@@ -35,7 +35,8 @@ namespace BecquerelMonitor.Probes
     /// <c>FSAReportView.SessionCompleted</c>, <c>DCResultView.FsaSessionCompleted</c>; пересчёт —
     /// настоящий (<c>Invalidate</c> + <c>EnsureUpToDate</c>), его события доходят до обоих окон
     /// сами. Кадр — настоящий <c>EnergySpectrumView.ShowFsaOverlay</c>, слои судятся маской
-    /// лент <c>DrawFsaBand</c> (приём П260 / П287).
+    /// лент <c>DrawFsaBand</c> (приём П260 / П287). Кадр проходит проверку,
+    /// если выбранные видимые ленты сохранили яркость, а остальные приглушены.
     ///
     ///   HighlightLastClickProbeP290 --spectrum=&lt;xml&gt; --eq=on|off --db=on|off
     ///                               --res=&lt;строка окна результата&gt; --rep=&lt;другая строка отчёта&gt;
@@ -52,6 +53,7 @@ namespace BecquerelMonitor.Probes
         static int timeoutS = 300;
         static int offRule, rigFail;
         static Bitmap noneFrame, maskFrame;
+        static List<FsaStackLayer> maskLayers;
         static string noneSha;
 
         static DocEnergySpectrum doc;
@@ -144,9 +146,9 @@ namespace BecquerelMonitor.Probes
             noneFrame = Render();
             maskFrame = Mask();
             noneSha = Sha(noneFrame);
-            List<FsaStackLayer> layers = Layers();
-            Console.WriteLine("SETUP\tслоёв в стеке {0}: [{1}]; кадр без выбора sha {2}", layers.Count,
-                              string.Join(", ", layers.ConvertAll(l => l.Name + (l.ChainRoot != null ? "→" + l.ChainRoot : ""))), noneSha);
+            maskLayers = Layers();
+            Console.WriteLine("SETUP\tслоёв в стеке {0}: [{1}]; кадр без выбора sha {2}", maskLayers.Count,
+                              string.Join(", ", maskLayers.ConvertAll(l => l.Name + (l.ChainRoot != null ? "→" + l.ChainRoot : ""))), noneSha);
 
             // ==== 1. щелчок в окне результата, затем перестройка отчёта (отчёт без выбора) ====
             Step("1", "отчёт без выбора → щелчок результата «" + res + "» → перестройка отчёта (конец счёта)");
@@ -371,13 +373,23 @@ namespace BecquerelMonitor.Probes
         {
             string hl = HighlightOf();
             bool chain = ChainOf();
-            List<FsaStackLayer> layers = Layers();
-            int lit = 0, muted = 0, mixed = 0;
+            int muted = 0, mixed = 0;
             var litNames = new List<string>();
+            var expectedLitNames = new List<string>();
+            bool bandsMatch = true;
             using (Bitmap frame = Render())
             {
+                List<FsaStackLayer> layers = Layers();
+                if (!MaskMatches(layers))
+                {
+                    Console.WriteLine("  ⛔ обвязка: {0}, слои кадра не совпадают со слоями маски", when);
+                    rigFail++;
+                    return;
+                }
+
                 long[] region = new long[layers.Count + 1];
                 long[] changed = new long[layers.Count + 1];
+                long[] darker = new long[layers.Count + 1];
                 for (int y = 0; y < maskFrame.Height; y++)
                 {
                     for (int x = 0; x < maskFrame.Width; x++)
@@ -385,21 +397,35 @@ namespace BecquerelMonitor.Probes
                         int id = maskFrame.GetPixel(x, y).R;
                         if (id == 0 || id > layers.Count) continue;
                         region[id]++;
-                        if (noneFrame.GetPixel(x, y).ToArgb() != frame.GetPixel(x, y).ToArgb()) changed[id]++;
+                        Color reference = noneFrame.GetPixel(x, y);
+                        Color pixel = frame.GetPixel(x, y);
+                        if (reference.ToArgb() == pixel.ToArgb()) continue;
+                        changed[id]++;
+                        if (Brightness(pixel) < Brightness(reference)) darker[id]++;
                     }
                 }
                 for (int k = 0; k < layers.Count; k++)
                 {
                     long r = region[k + 1], c = changed[k + 1];
                     if (r == 0) continue;
-                    if (c == 0) { lit++; litNames.Add(layers[k].Name); }
-                    else if (c * 10 > r * 9) muted++;
+                    FsaStackLayer layer = layers[k];
+                    bool expectedLit = expectName == null
+                        || string.Equals(layer.Name, expectName, StringComparison.Ordinal)
+                        || (expectChain && string.Equals(layer.ChainRoot, expectName, StringComparison.Ordinal));
+                    bool isLit = c == 0;
+                    bool isMuted = darker[k + 1] * 10 > r * 9;
+                    if (expectedLit) expectedLitNames.Add(layer.Name);
+                    if (isLit) litNames.Add(layer.Name);
+                    else if (isMuted) muted++;
                     else mixed++;
+                    bandsMatch &= expectedLit ? isLit : isMuted;
                 }
-                bool ok = string.Equals(hl, expectName, StringComparison.Ordinal) && chain == expectChain && mixed == 0;
+                bool ok = string.Equals(hl, expectName, StringComparison.Ordinal) && chain == expectChain
+                    && expectedLitNames.Count > 0 && bandsMatch;
                 if (!ok) offRule++;
                 Console.WriteLine("  {0}: подсветка «{1}», весь ряд {2}; горит {3} [{4}], приглушено {5}, смешанных {6}; sha {7}",
-                                  when, hl ?? "нет", chain ? "да" : "нет", lit, string.Join(", ", litNames), muted, mixed, Sha(frame));
+                                  when, hl ?? "нет", chain ? "да" : "нет", litNames.Count, string.Join(", ", litNames), muted, mixed, Sha(frame));
+                Console.WriteLine("    ожидаемые яркие ленты [{0}]", string.Join(", ", expectedLitNames));
                 Console.WriteLine("    выбор: отчёт «{0}», окно результата на экране [{1}], SelectedIndicies [{2}]",
                                   report.SelectedComponent ?? "нет", string.Join(", ", ResultVisiblySelected()), string.Join(", ", ResultSelectedIndicies()));
                 Console.WriteLine("    по правилу «{0}», весь ряд {1}: {2}{3}", expectName, expectChain ? "да" : "нет",
@@ -413,6 +439,12 @@ namespace BecquerelMonitor.Probes
                                       string.Join(", ", shown), expectResultRow, kept ? "ок" : "ВЫБОР ПОТЕРЯН");
                 }
             }
+        }
+
+        // Render composites both frames onto opaque black, so RGB measures the visible change.
+        static int Brightness(Color pixel)
+        {
+            return 30 * pixel.R + 59 * pixel.G + 11 * pixel.B;
         }
 
         static string HighlightOf()
@@ -503,8 +535,24 @@ namespace BecquerelMonitor.Probes
         // Кадр (приём П260 / П287): настоящий ShowFsaOverlay, маска лент DrawFsaBand
         // ==================================================================
 
+        static bool MaskMatches(List<FsaStackLayer> layers)
+        {
+            if (layers.Count != maskLayers.Count) return false;
+            for (int k = 0; k < layers.Count; k++)
+            {
+                if (!string.Equals(layers[k].Name, maskLayers[k].Name, StringComparison.Ordinal)
+                    || !string.Equals(layers[k].ChainRoot, maskLayers[k].ChainRoot, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         static List<FsaStackLayer> Layers()
         {
+            var stack = (List<FsaStackLayer>)Field(typeof(EnergySpectrumView), "fsaStack").GetValue(view);
+            if (stack != null) return stack;
             object presentation = Field(typeof(EnergySpectrumView), "fsaPresentation").GetValue(view);
             return (List<FsaStackLayer>)presentation.GetType().GetProperty("Layers").GetValue(presentation, null);
         }

@@ -17,15 +17,29 @@ STAMP = re.compile(r'<ComputeStamp>(phys=\d+;[^<]*)</ComputeStamp>')
 UPDATED = re.compile(r'<LastUpdated>[^<]*</LastUpdated>')
 want = 'phys=17; hist=200000;'
 tail = 'kdip=1; lys=2; etr=1; e+tr=1; e+off=1; rayl2=1'
+
+
+def spectra(directory):
+    return {os.path.normcase(os.path.basename(path)): path
+            for path in glob.glob(os.path.join(glob.escape(directory), '*.xml'))
+            if os.path.isfile(path)}
+
+
+def read_node(path):
+    if path is None:
+        return None
+    with io.open(path, encoding='utf-8-sig', newline='') as source:
+        return NODE.search(source.read())
+
+
+live, worktree = spectra(LIVE), spectra(WT)
 same = diff = only_live = only_wt = 0
 stamped = 0
 bad = []
-for path in sorted(glob.glob(os.path.join(LIVE, '*.xml'))):
-    name = os.path.basename(path)
-    a = io.open(path, encoding='utf-8-sig', newline='').read()
-    ma = NODE.search(a)
-    wp = os.path.join(WT, name)
-    mb = NODE.search(io.open(wp, encoding='utf-8-sig', newline='').read()) if os.path.exists(wp) else None
+for key in sorted(live.keys() | worktree.keys()):
+    live_path, worktree_path = live.get(key), worktree.get(key)
+    name = os.path.basename(live_path or worktree_path)
+    ma, mb = read_node(live_path), read_node(worktree_path)
     if ma is None and mb is None:
         continue
     if ma is None:

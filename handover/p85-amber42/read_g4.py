@@ -21,7 +21,7 @@ def read(path):
     files = ([path] if os.path.exists(path) else []) + sorted(glob.glob(path[:-4] + '_s*.log'))
     if not files:
         return None
-    decays, wins, setup, rdm, seeds = 0, {}, None, None, []
+    decays, wins, window_decays, setup, rdm, seeds = 0, {}, {}, None, None, []
     for f in files:
         d, w, s = None, {}, None
         for line in io.open(f, encoding='utf-8', errors='replace'):
@@ -35,9 +35,12 @@ def read(path):
             if m: rdm = int(m.group(1))
         if d:
             decays += d; seeds.append(s or '0')
-            for k, v in w.items(): wins[k] = wins.get(k, 0) + v
-    wins = {k: (v, v / decays if decays else 0.0) for k, v in wins.items()}
-    return dict(decays=decays, wins=wins, setup=setup, rdm=rdm, files=len(files), seeds=seeds)
+            for k, v in w.items():
+                wins[k] = wins.get(k, 0) + v
+                window_decays[k] = window_decays.get(k, 0) + d
+    wins = {k: (v, v / window_decays[k]) for k, v in wins.items()}
+    return dict(decays=decays, wins=wins, window_decays=window_decays,
+                setup=setup, rdm=rdm, files=len(files), seeds=seeds)
 
 def main():
     sys.stdout.reconfigure(encoding='utf-8')
@@ -60,11 +63,16 @@ def main():
         if off['setup'] != 0 or on['setup'] != 1:
             print('   ⛔ ФЛАГ НЕ ДОЕХАЛ: SETUP должен быть 0/1')
         print('   %-8s %10s %10s %8s %8s %8s   %s' % ('окно', 'ВЫКЛ', 'ВКЛ', 'ВКЛ/ВЫКЛ', 'σ', 'σ-ед.', 'что'))
-        for w in sorted(off['wins']):
-            c0, e0 = off['wins'][w]; c1, e1 = on['wins'].get(w, (0, 0.0))
-            n0, n1 = off['decays'], on['decays']
-            # на распад
-            r0, r1 = c0 / n0, c1 / n1
+        for w in sorted(off['wins'].keys() | on['wins'].keys()):
+            if w not in off['wins'] or w not in on['wins']:
+                print('   окно %.1f: нет результата %s' % (w, 'ВЫКЛ' if w not in off['wins'] else 'ВКЛ'))
+                continue
+            c0, r0 = off['wins'][w]
+            c1, r1 = on['wins'][w]
+            n0, n1 = off['window_decays'][w], on['window_decays'][w]
+            if n0 != off['decays'] or n1 != on['decays']:
+                print('   окно %.1f: учтено распадов ВЫКЛ %d из %d, ВКЛ %d из %d'
+                      % (w, n0, off['decays'], n1, on['decays']))
             s0, s1 = (math.sqrt(c0) / n0 if c0 else 0), (math.sqrt(c1) / n1 if c1 else 0)
             what = 'сумм-пик' if w in SUMS.get(nuc, []) else 'линия'
             if nuc == 'y88' and abs(w - 2734.1) < 0.05 and eps2734:

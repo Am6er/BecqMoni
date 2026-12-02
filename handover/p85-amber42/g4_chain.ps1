@@ -15,21 +15,35 @@ $nuc = @{
 }
 Set-Location $out
 "start $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" | Out-File -Append "$out\chain_status.txt"
+$status = 0
 foreach ($e in $Plan.Split(',')) {
   $n, $d = $e.Split(':')
+  [int]$decays = 0
+  if (-not $n -or -not $nuc.ContainsKey($n) -or -not [int]::TryParse($d, [ref]$decays) -or $decays -le 0) {
+    "неверный элемент -Plan '$e'" | Out-File -Append "$out\chain_status.txt"
+    if ($status -eq 0) { $status = 2 }
+    continue
+  }
   $c = $nuc[$n]
   foreach ($mode in 'off', 'on') {
     $key = if ($mode -eq 'on') { 'corr ' } else { '' }
     $log = "$out\g4_ion_${n}_$mode.log"
     $t = Get-Date
     "$n $mode $d начало $(Get-Date -Format HH:mm:ss)" | Out-File -Append "$out\chain_status.txt"
+    $global:LASTEXITCODE = 1
     cmd /c "`"$bat`" ${key}scene $scene ion $($c.z) $($c.a) $d $($c.win)" > $log 2> "$out\g4_ion_${n}_$mode.err"
-    "$n $mode rc=$LASTEXITCODE за $(((Get-Date)-$t).TotalMinutes.ToString('F1')) мин" | Out-File -Append "$out\chain_status.txt"
+    $code = $global:LASTEXITCODE
+    if ($status -eq 0 -and $code -ne 0) { $status = $code }
+    "$n $mode rc=$code за $(((Get-Date)-$t).TotalMinutes.ToString('F1')) мин" | Out-File -Append "$out\chain_status.txt"
   }
 }
 if (-not $SkipMono) {
   # моно 2734.0 кэВ — вклад собственной линии Y-88 2734 в окно сумм-пика 2734.1
+  $global:LASTEXITCODE = 1
   cmd /c "`"$bat`" scene $scene mono 2734.0 2000000" > "$out\g4_mono_2734.log" 2> "$out\g4_mono_2734.err"
-  "mono 2734 rc=$LASTEXITCODE" | Out-File -Append "$out\chain_status.txt"
+  $code = $global:LASTEXITCODE
+  if ($status -eq 0 -and $code -ne 0) { $status = $code }
+  "mono 2734 rc=$code" | Out-File -Append "$out\chain_status.txt"
 }
 "done $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" | Out-File -Append "$out\chain_status.txt"
+exit $status

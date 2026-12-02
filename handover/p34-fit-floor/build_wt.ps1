@@ -19,10 +19,24 @@ $msbuild = 'C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Curr
 if (-not $SkipWorktree) {
     Set-Location $root
     if (-not (Test-Path $wt)) {
+        $global:LASTEXITCODE = 1
         & git worktree add --detach $wt HEAD *>> $log
-        "worktree add code=$LASTEXITCODE" | Out-File -Append -Encoding utf8 $log
+        $gitCode = $global:LASTEXITCODE
+        "worktree add code=$gitCode" | Out-File -Append -Encoding utf8 $log
+        if ($gitCode -ne 0) {
+            Write-Error "Не удалось создать рабочее дерево $wt, код $gitCode"
+            exit $gitCode
+        }
     }
-    "HEAD стенда: " + (& git -C $wt rev-parse HEAD) | Out-File -Append -Encoding utf8 $log
+    $global:LASTEXITCODE = 1
+    $head = & git -C $wt rev-parse HEAD 2>&1
+    $gitCode = $global:LASTEXITCODE
+    if ($gitCode -ne 0) {
+        $head | Out-File -Append -Encoding utf8 $log
+        Write-Error "Не удалось прочитать HEAD рабочего дерева $wt, код $gitCode"
+        exit $gitCode
+    }
+    "HEAD стенда: $head" | Out-File -Append -Encoding utf8 $log
     foreach ($f in @('BecquerelMonitor\FullSpectrumAnalysis\FsaAnalyzer.cs',
                      'tools\effmaker\probes\CorpusFsaProbe.cs',
                      'tools\effmaker\probes\FsaFitFloorProfileProbe.cs')) {

@@ -43,6 +43,13 @@ namespace Pie
                     Environment.CurrentDirectory = options.WorkingDirectory;
                 }
 
+                List<string> spectrumFiles = ResolveSpectrumFiles(options.InputPath);
+                if (spectrumFiles.Count == 0)
+                {
+                    Console.Error.WriteLine("No input spectra in {0}.", Path.GetFullPath(options.InputPath));
+                    return 1;
+                }
+
                 GlobalConfigManager.GetInstance();
                 DeviceConfigManager.GetInstance();
                 NuclideDefinitionManager nuclideManager = NuclideDefinitionManager.GetInstance();
@@ -83,7 +90,7 @@ namespace Pie
                     runsWriter.WriteLine("spectrum,mode,eff,live_s,counts_range,ncomp,nactive,chi2ndf,gain,offset_ch,bg_cps,bg_z,ms");
                     compWriter.WriteLine("spectrum,mode,component,kind,amp_cps,damp_cps,z,share_pct,peak_counts,peak_share_pct");
 
-                    foreach (string file in ResolveSpectrumFiles(options.InputPath))
+                    foreach (string file in spectrumFiles)
                     {
                         try
                         {

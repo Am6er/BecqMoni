@@ -122,6 +122,10 @@ namespace BecquerelMonitor
             }
             ResultData activeResultData = activeDocument.ActiveResultData;
             ResultDataStatus resultDataStatus = activeResultData.ResultDataStatus;
+            if (resultDataStatus.Recording && resultDataStatus.WaveIn != null)
+            {
+                return;
+            }
             if (this.PresetTime < 0)
             {
                 MessageBox.Show(Resources.ERRInvalidPresetTime, Resources.InvalidValueDialogTitle, MessageBoxButtons.OK, MessageBoxIcon.Exclamation); // П319 Н6: заголовок и значок
@@ -204,29 +208,56 @@ namespace BecquerelMonitor
             {
                 return;
             }
-            ResultData activeResultData = activeDocument.ActiveResultData;
-            if (!activeResultData.ResultDataStatus.Recording)
+            this.StopMeasurement(activeDocument, activeDocument.ActiveResultData, manual);
+        }
+
+        internal void StopMeasurement(DocEnergySpectrum document, ResultData resultData, bool manual)
+        {
+            ResultDataStatus status = resultData.ResultDataStatus;
+            if (!status.NeedsDeviceStop)
             {
                 return;
             }
-            DeviceController device = activeResultData.MeasurementController.DeviceController;
+            bool cleanupOnly = status.AudioStartCleanupPending;
+            DeviceController device = resultData.MeasurementController.DeviceController;
             if (device != null && device.StopInProgress)
             {
                 return;   // the first Stop of the device still runs (AtomSpectra: its Stop question is open): it ends the run, saves and shows it
             }
-            activeDocument.UpdateSpectrum = false;
+            bool audio = device is AudioInputDeviceController;
+            if (!audio && ReferenceEquals(document.ActiveResultData, resultData))
+            {
+                document.UpdateSpectrum = false;
+            }
             bool closing = MainForm.ApplicationClosing;
-            activeResultData.MeasurementController.StopRecording(manual);   // the user's "Stop": a joined AtomSpectra acquisition may be asked about
+            if (!resultData.MeasurementController.TryStopRecording(manual))
+            {
+                return;
+            }
             if (MainForm.ApplicationClosing && !closing)
             {
                 return;   // the program began to close while that question was open (a modal loop): its forms are being torn down
             }
-            if (activeDocument.PulseDetector != null)
+            bool otherMeasurementActive = !manual && audio
+                && document.ResultDataFile.ResultDataList.Any(result => result.ResultDataStatus.Recording);
+            if (!otherMeasurementActive && ReferenceEquals(document.ActiveResultData, resultData))
             {
-                activeDocument.PulseDetector.DoUpdatePulseView = false;
+                document.UpdateSpectrum = false;
+                if (document.PulseDetector != null)
+                {
+                    document.PulseDetector.DoUpdatePulseView = false;
+                }
             }
-            this.ShowDocumentStatus();
-            if (activeDocument.AutoSave) this.documentManager.SaveDocument(activeDocument);
+            if (ReferenceEquals(this.mainForm.ActiveDocument, document))
+            {
+                this.ShowDocumentStatus();
+            }
+            bool awaitingAudioCleanup = !manual && audio && document.ResultDataFile.ResultDataList.Any(result =>
+                result.ResultDataStatus.AudioStopRequestedAt.HasValue || result.ResultDataStatus.WaveIn?.BufferWorkerFailed == true);
+            if (!cleanupOnly && !awaitingAudioCleanup && document.AutoSave)
+            {
+                this.documentManager.SaveDocument(document);
+            }
         }
 
         public void DetachFromDevice()
@@ -327,9 +358,9 @@ namespace BecquerelMonitor
             else
             {
                 this.startBtn.Enabled = true;
-                this.stopBtn.Enabled = false;
-                this.devConfigComboBox.Enabled = true;
-                this.reloadFromConfigBtn.Enabled = true;
+                this.stopBtn.Enabled = resultDataStatus.AudioStartCleanupPending;
+                this.devConfigComboBox.Enabled = !resultDataStatus.AudioStartCleanupPending;
+                this.reloadFromConfigBtn.Enabled = !resultDataStatus.AudioStartCleanupPending;
                 this.attachBtn.Text = Resources.Attach_BTN;
             }
             this.ShowRecordingStatus();
@@ -346,12 +377,6 @@ namespace BecquerelMonitor
         // Token: 0x06000296 RID: 662 RVA: 0x0000B9E4 File Offset: 0x00009BE4
         public void ShowRecordingStatus()
         {
-            bool flag = DCControlPanel.exept_flag;
-            if (flag)
-            {
-                DCControlPanel.exept_flag = false;
-                this.StopMeasurement(false);   // not the user's Stop: no question
-            }
             DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
             if (activeDocument == null)
             {
@@ -380,7 +405,9 @@ namespace BecquerelMonitor
                     // времени: счёт идёт по полному) — мёртвого времени не показываем, как прежде.
                     // Прибор насыщен: n·τ ≥ 1, и LiveTime.Calculate зажимает живое время в 0 — тогда
                     // мёртвое время 100 %, а не «0.0000» чёрным. Признак — то же правило, что в Calculate.
-                    double tau = activeResultData.DeviceConfig?.InputDeviceConfig?.DeadTime() ?? 0.0;
+                    var audio = activeResultData.MeasurementController?.DeviceController as AudioInputDeviceController;
+                    double tau = audio?.GetMeasurementDeadTime(activeResultData.EnergySpectrum)
+                        ?? activeResultData.DeviceConfig?.InputDeviceConfig?.DeadTime() ?? 0.0;
                     double measured = activeResultData.EnergySpectrum.MeasurementTime;
                     long total = activeResultData.EnergySpectrum.TotalPulseCount;
                     deadTime = (tau > 0.0 && measured > 0.0 && total > 0 && total / measured * tau >= 1.0) ? 100.0 : 0.0;
@@ -1278,6 +1305,5 @@ namespace BecquerelMonitor
         // Token: 0x040000D1 RID: 209
         bool formUpdating;
 
-        public static bool exept_flag;
     }
 }

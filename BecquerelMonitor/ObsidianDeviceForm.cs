@@ -1,9 +1,9 @@
 using BecquerelMonitor.Properties;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -15,22 +15,17 @@ namespace BecquerelMonitor
 {
     public partial class ObsidianDeviceForm : InputDeviceForm
     {
-        private readonly List<string> addressBLE = new List<string>();
-        private HashSet<ulong> devices;
+        private readonly HashSet<ulong> devices = new HashSet<ulong>();
         private BluetoothLEAdvertisementWatcher watcher;
-        private string DeviceSerial;
-        private int currentBLEindex = -1;
-        private bool formLoading = false;
-        private ObsidianDeviceConfig config;
-        // volatile: written by the BLE thread (troubleshoot handler is invoked directly,
-        // without Post), read by the UI polling loop.
-        private volatile string tshootText = "";
-        private volatile bool isRunning = false;
+        private int scanGeneration;
+        private bool formLoading;
+        private const int TroubleshootTimeoutMilliseconds = 15200;
+        private CancellationTokenSource troubleshootCancellation;
+        private bool troubleshootAvailable;
 
         public ObsidianDeviceForm()
         {
             InitializeComponent();
-            devices = new HashSet<ulong>();
         }
 
         public ObsidianDeviceForm(DeviceConfigForm deviceConfigForm)
@@ -40,12 +35,10 @@ namespace BecquerelMonitor
             this.deviceConfigForm = deviceConfigForm;
             base.DeviceTypeString = Resources.DeviceTypeObsidian;
             formLoading = false;
-            devices = new HashSet<ulong>();
         }
 
         private void button1_Click(object sender, EventArgs e)
         {
-            comboBox1.Items.Clear();
             ScanBLEDevices();
         }
 
@@ -94,26 +87,62 @@ namespace BecquerelMonitor
 
         private async void ScanBLEDevices()
         {
+            troubleshootCancellation?.Cancel();
+            StopScan();
+            int generation = scanGeneration;
+            formLoading = true;
+            comboBox1.Items.Clear();
+            formLoading = false;
+            devices.Clear();
+            SetTroubleshootAvailable(false);
             try
             {
                 await TestBT();
-                if (watcher == null)
+                if (generation != scanGeneration || IsDisposed || Disposing)
                 {
-                    watcher = new BluetoothLEAdvertisementWatcher();
+                    return;
                 }
-                addressBLE.Clear();
-                devices.Clear();
-                Thread.Sleep(200);
-                watcher.Stop();
-                watcher.Received -= Watcher_Recived;
+
                 TroubleshootText.Clear();
-                watcher.ScanningMode = BluetoothLEScanningMode.Active;
-                watcher.Received += Watcher_Recived;
-                watcher.Start();
+                var scan = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
+                watcher = scan;
+                scan.Received += Watcher_Recived;
+                scan.Start();
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"{Resources.ERRBLENotFoundObsidian} Message: {ex.Message}");
+                if (generation == scanGeneration && !IsDisposed && !Disposing)
+                {
+                    StopScan();
+                    MessageBox.Show($"{Resources.ERRBLENotFoundObsidian} Message: {ex.Message}");
+                }
+            }
+        }
+
+        private void StopScan()
+        {
+            scanGeneration++;
+            BluetoothLEAdvertisementWatcher scan = watcher;
+            watcher = null;
+            if (scan == null)
+            {
+                return;
+            }
+
+            try
+            {
+                try
+                {
+                    scan.Received -= Watcher_Recived;
+                }
+                finally
+                {
+                    scan.Stop();
+                }
+            }
+            catch (Exception)
+            {
+                // WinRT can close the watcher before the window finishes stopping it.
             }
         }
 
@@ -121,51 +150,44 @@ namespace BecquerelMonitor
         {
             try
             {
-                if (args == null)
-                {
-                    return;
-                }
-                string deviceName = args.Advertisement?.LocalName;
-                if (string.IsNullOrWhiteSpace(deviceName))
-                {
-                    return;
-                }
-                if (deviceName.IndexOf("Obsidian", StringComparison.OrdinalIgnoreCase) == -1)
-                {
-                    return;
-                }
-                if (devices == null)
-                {
-                    devices = new HashSet<ulong>();
-                }
-                if (devices.Contains(args.BluetoothAddress))
+                string deviceName = args?.Advertisement?.LocalName;
+                if (string.IsNullOrWhiteSpace(deviceName) || deviceName.IndexOf("Obsidian", StringComparison.OrdinalIgnoreCase) == -1)
                 {
                     return;
                 }
 
-                Trace.WriteLine(FormattableString.Invariant($"Found {deviceName} with addr {args.BluetoothAddress}"));
-                devices.Add(args.BluetoothAddress);
                 string serial = ExtractSerial(deviceName);
+                ulong address = args.BluetoothAddress;
                 comboBox1.Invoke(new Action(() =>
                 {
-                    addressBLE.Add(args.BluetoothAddress.ToString(CultureInfo.InvariantCulture));
-                    if (comboBox1.Items.IndexOf(serial) == -1)
+                    if (sender == null || !ReferenceEquals(sender, watcher) || !AddDiscoveredDevice(serial, address))
                     {
-                        comboBox1.Items.Add(serial);
+                        return;
                     }
+
+                    Trace.WriteLine(FormattableString.Invariant($"Found {deviceName} with addr {address}"));
+                    TroubleshootText.AppendText(FormattableString.Invariant($"Found device {serial} with BLE addr {address}{Environment.NewLine}"));
                     if (!comboBox1.DroppedDown)
                     {
                         comboBox1.DroppedDown = true;
                     }
                 }));
-                TroubleshootText.Invoke(new Action(() =>
-                {
-                    TroubleshootText.AppendText(FormattableString.Invariant($"Found device {serial} with BLE addr {args.BluetoothAddress}{Environment.NewLine}"));
-                }));
             }
             catch (Exception)
             {
+                // A callback may finish while its settings panel is being disposed.
             }
+        }
+
+        internal bool AddDiscoveredDevice(string serial, ulong address)
+        {
+            if (string.IsNullOrWhiteSpace(serial) || !devices.Add(address))
+            {
+                return false;
+            }
+
+            comboBox1.Items.Add(new BleDeviceSelection(serial, address.ToString(CultureInfo.InvariantCulture)));
+            return true;
         }
 
         private static string ExtractSerial(string name)
@@ -188,15 +210,16 @@ namespace BecquerelMonitor
             {
                 return;
             }
-            if (watcher != null)
+            if (troubleshootCancellation != null)
             {
-                watcher.Stop();
-                watcher.Received -= Watcher_Recived;
-                Thread.Sleep(200);
+                troubleshootCancellation.Cancel();
+                TroubleshootText.Clear();
             }
-            currentBLEindex = comboBox1.SelectedIndex;
-            if (addressBLE.Count <= currentBLEindex)
+            StopScan();
+            var selected = comboBox1.SelectedItem as BleDeviceSelection;
+            if (selected == null || string.IsNullOrWhiteSpace(selected.Address))
             {
+                SetTroubleshootAvailable(false);
                 return;
             }
 
@@ -211,7 +234,7 @@ namespace BecquerelMonitor
                 deviceConfigForm.LoadPeakFinderPresetContents(deviceConfigForm.ActiveDeviceConfig);
             }
 
-            troubleShootbtn.Enabled = true;
+            SetTroubleshootAvailable(true);
             SetActiveDeviceConfigDirty();
         }
 
@@ -220,146 +243,266 @@ namespace BecquerelMonitor
             deviceConfigForm.SetActiveDeviceConfigDirty();
         }
 
+        protected override void OnParentChanged(EventArgs e)
+        {
+            if (Parent == null)
+            {
+                troubleshootCancellation?.Cancel();
+                StopScan();
+            }
+            base.OnParentChanged(e);
+        }
+
         public override void FormClosing()
         {
-            if (watcher != null)
-            {
-                watcher.Stop();
-                watcher.Received -= Watcher_Recived;
-            }
+            troubleshootCancellation?.Cancel();
+            StopScan();
         }
 
         public override void LoadFormContents(InputDeviceConfig inputConfig)
         {
+            troubleshootCancellation?.Cancel();
+            StopScan();
             formLoading = true;
-            troubleShootbtn.Enabled = false;
-            ObsidianDeviceConfig obsidianInputDevice = (ObsidianDeviceConfig)inputConfig;
-            config = obsidianInputDevice;
-            DeviceSerial = obsidianInputDevice.DeviceSerial;
-            // `AMBER165`-родня (05.10.2026, полоса fixdev2): индекс выбранного
-            //   прибора — от ПРОШЛОЙ конфигурации; сбрасывается вместе со
-            //   списком адресов, как в `RadiaCodeDeviceForm.LoadFormContents`.
-            addressBLE.Clear();
-            currentBLEindex = -1;
-            if (DeviceSerial != null)
+            try
             {
+                var config = (ObsidianDeviceConfig)inputConfig;
+                devices.Clear();
                 comboBox1.Items.Clear();
-                comboBox1.Items.Add(DeviceSerial);
-                comboBox1.SelectedIndex = 0;
-                if (!string.IsNullOrWhiteSpace(obsidianInputDevice.AddressBLE))
+                if (!string.IsNullOrEmpty(config.DeviceSerial))
                 {
-                    addressBLE.Add(obsidianInputDevice.AddressBLE);
-                    currentBLEindex = 0;
+                    comboBox1.Items.Add(new BleDeviceSelection(config.DeviceSerial, config.AddressBLE));
+                    comboBox1.SelectedIndex = 0;
                 }
-                troubleShootbtn.Enabled = true;
+                SetTroubleshootAvailable(!string.IsNullOrEmpty(config.DeviceSerial) && !string.IsNullOrWhiteSpace(config.AddressBLE));
+                TroubleshootText.Clear();
             }
-            TroubleshootText.Clear();
-            formLoading = false;
+            finally
+            {
+                formLoading = false;
+            }
         }
 
         public override bool SaveFormContents(InputDeviceConfig inputConfig)
         {
-            try
-            {
-                ObsidianDeviceConfig obsidianInputDevice = (ObsidianDeviceConfig)inputConfig;
-                if (comboBox1.Items.Count > 0 && comboBox1.SelectedItem != null && currentBLEindex >= 0 && addressBLE.Count > currentBLEindex)
-                {
-                    obsidianInputDevice.DeviceSerial = comboBox1.SelectedItem.ToString();
-                    obsidianInputDevice.AddressBLE = addressBLE.ElementAt(currentBLEindex);
-                    troubleShootbtn.Enabled = true;
-                }
-                else if (addressBLE.Count == 0
-                         && comboBox1.SelectedItem != null
-                         && obsidianInputDevice.DeviceSerial != null
-                         && comboBox1.SelectedItem.ToString() == obsidianInputDevice.DeviceSerial)
-                {
-                    // (полоса fixdev2, 05.10.2026) Конфигурация с серийником, но без
-                    //   адреса, и в форме выбран её же серийник без нового поиска:
-                    //   менять нечего. Прежде эта ветка падала в «пусто» ниже и
-                    //   ОБНУЛЯЛА серийник, адрес и калибровку прибора при любом
-                    //   сохранении окна настроек.
-                }
-                else
-                {
-                    obsidianInputDevice.DeviceSerial = null;
-                    obsidianInputDevice.AddressBLE = null;
-                    obsidianInputDevice.OBS_EnergyCalibration = null;
-                    troubleShootbtn.Enabled = false;
-                }
-            }
-            catch (Exception)
+            if (!TryPrepareSave(inputConfig, out Action save))
             {
                 return false;
             }
+            save();
             return true;
         }
 
-        private void troubleShootbtn_Click(object sender, EventArgs e)
+        internal bool TryPrepareSave(InputDeviceConfig inputConfig, out Action save)
         {
-            if (config.DeviceSerial == null || config.AddressBLE == null)
+            save = null;
+            if (!(inputConfig is ObsidianDeviceConfig candidate))
+            {
+                return false;
+            }
+
+            var selected = comboBox1.SelectedItem as BleDeviceSelection;
+            if (selected == null && comboBox1.Items.Count != 0)
+            {
+                return false;
+            }
+            if (selected == null && !string.IsNullOrEmpty(candidate.DeviceSerial))
+            {
+                // Starting a search temporarily clears the selector.
+                save = () => SetTroubleshootAvailable(false);
+                return true;
+            }
+            if (selected != null && string.IsNullOrWhiteSpace(selected.Address))
+            {
+                // Keep an existing Obsidian profile created before selection of a BLE address.
+                if (!string.Equals(selected.Serial, candidate.DeviceSerial, StringComparison.Ordinal)
+                    || !string.IsNullOrWhiteSpace(candidate.AddressBLE))
+                {
+                    return false;
+                }
+                save = () => SetTroubleshootAvailable(false);
+                return true;
+            }
+
+            save = () =>
+            {
+                candidate.DeviceSerial = selected?.Serial;
+                candidate.AddressBLE = selected?.Address;
+                if (selected == null)
+                {
+                    candidate.OBS_EnergyCalibration = null;
+                }
+                SetTroubleshootAvailable(selected != null && !string.IsNullOrWhiteSpace(selected.Address));
+            };
+            return true;
+        }
+
+        private void SetTroubleshootAvailable(bool available)
+        {
+            troubleshootAvailable = available;
+            troubleShootbtn.Enabled = available && troubleshootCancellation == null;
+        }
+
+        private async void troubleShootbtn_Click(object sender, EventArgs e)
+        {
+            if (troubleshootCancellation != null || !troubleShootbtn.Enabled)
+            {
+                return;
+            }
+
+            DeviceConfigInfo device = deviceConfigForm?.ActiveDeviceConfig;
+            string guid = device?.Guid;
+            var selected = comboBox1.SelectedItem as BleDeviceSelection;
+            if (string.IsNullOrEmpty(guid) || selected == null || string.IsNullOrWhiteSpace(selected.Address))
             {
                 MessageBox.Show(Resources.ERREmptyObsidianData);
                 return;
             }
-            if (!troubleShootbtn.Enabled)
+            string serial = selected.Serial;
+            string address = selected.Address;
+
+            using (var cancellation = new CancellationTokenSource())
             {
-                return;
+                troubleshootCancellation = cancellation;
+                CancellationToken token = cancellation.Token;
+                bool CanUpdate() => !IsDisposed && !Disposing && !token.IsCancellationRequested;
+                var messages = new ConcurrentQueue<string>();
+                bool clearOnFirstMessage = true;
+                void FlushMessages()
+                {
+                    if (!CanUpdate() || !ReferenceEquals(troubleshootCancellation, cancellation))
+                    {
+                        return;
+                    }
+                    while (messages.TryDequeue(out string line))
+                    {
+                        if (clearOnFirstMessage)
+                        {
+                            TroubleshootText.Clear();
+                            clearOnFirstMessage = false;
+                        }
+                        TroubleshootText.AppendText(line);
+                    }
+                }
+
+                var ui = SynchronizationContext.Current;
+                void Report(string line)
+                {
+                    if (token.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    messages.Enqueue(line);
+                    try
+                    {
+                        ui.Post(_ => FlushMessages(), null);
+                    }
+                    catch (InvalidOperationException) when (token.IsCancellationRequested)
+                    {
+                        // The UI thread can shut down while a diagnostic message is in flight.
+                    }
+                }
+
+                EventHandler cancelOnDispose = (s, args) => cancellation.Cancel();
+                Disposed += cancelOnDispose;
+                try
+                {
+                    troubleShootbtn.Enabled = false;
+                    if (!ObsidianIn.TryClaimForTroubleshoot(guid, device.Name, out string refusal, out ObsidianIn previous))
+                    {
+                        AppUi.Report(refusal, Resources.ErrorDialogTitle, MessageBoxIcon.Exclamation);
+                        return;
+                    }
+                    await Task.Run(() => RunTroubleshootAsync(guid, previous, serial, address, Report, token));
+                }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine("Obsidian troubleshooting failed: " + ex);
+                    messages.Enqueue(ex.Message + Environment.NewLine);
+                }
+                finally
+                {
+                    // The worker can finish before the posted log callbacks reach the UI.
+                    FlushMessages();
+                    Disposed -= cancelOnDispose;
+                    troubleshootCancellation = null;
+                    if (!IsDisposed && !Disposing)
+                    {
+                        troubleShootbtn.Enabled = troubleshootAvailable;
+                    }
+                }
             }
-            // ⛔ `A17`. Разбор забирает связь с прибором себе; разбор беды и
-            //    довод — у близнеца в `RadiaCodeDeviceForm.troubleShootbtn_Click`.
-            string refusal;
-            bool wasRunning;
-            if (!ObsidianIn.TryClaimForTroubleshoot(deviceConfigForm.ActiveDeviceConfig.Guid,
-                    deviceConfigForm.ActiveDeviceConfig.Name, out refusal, out wasRunning))
-            {
-                AppUi.Report(refusal, Resources.ErrorDialogTitle, MessageBoxIcon.Exclamation);
-                return;
-            }
-            troubleShootbtn.Enabled = false;
-            TroubleshootText.Clear();
-            tshootText = "";
-            if (wasRunning)
-            {
-                tshootText += FormattableString.Invariant($"{DateTime.Now:dd-MM-yyyy HH:mm:ss} Obsidian instance with {deviceConfigForm.ActiveDeviceConfig.Guid} already running. Shutdown it first.{Environment.NewLine}");
-            }
-            tshootText += FormattableString.Invariant($"{DateTime.Now:dd-MM-yyyy HH:mm:ss} Starting new ObsidianIn instance for GUID {deviceConfigForm.ActiveDeviceConfig.Guid}{Environment.NewLine}");
-            ObsidianIn obsidianIn = ObsidianIn.getInstance(deviceConfigForm.ActiveDeviceConfig.Guid, troubleshoot: true);
-            obsidianIn.TroubleShoot += ObsidianIn_TroubleShoot;
-            obsidianIn.setDeviceSerial(config.DeviceSerial, config.AddressBLE);
-            obsidianIn.sendCommand("Start");
-            isRunning = true;
-            int counter = 0;
-            while (isRunning && counter <= 75)
-            {
-                counter++;
-                TroubleshootText.Text = tshootText;
-                TroubleshootText.Refresh();
-                Thread.Sleep(200);
-            }
-            obsidianIn.TroubleShoot -= ObsidianIn_TroubleShoot;
-            ObsidianIn.cleanUp(deviceConfigForm.ActiveDeviceConfig.Guid);
-            if (counter >= 75)
-            {
-                tshootText += $"Error. Timeout troubleshooting.{Environment.NewLine}";
-            }
-            else
-            {
-                tshootText += $"Finish{Environment.NewLine}";
-            }
-            TroubleshootText.Text = tshootText;
-            TroubleshootText.Refresh();
-            troubleShootbtn.Enabled = true;
         }
 
-        private void ObsidianIn_TroubleShoot(object sender, ObsidianTroubleShootArgs e)
+        private static async Task RunTroubleshootAsync(string guid, ObsidianIn previous,
+            string serial, string address, Action<string> report, CancellationToken token)
         {
-            Trace.WriteLine("-->> Got event: " + e.Text);
-            if (e.Text.Equals("QUIT"))
+            ObsidianIn diagnostic = null;
+            var quit = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnTroubleshoot(object sender, ObsidianTroubleShootArgs args)
             {
-                isRunning = false;
-                return;
+                Trace.WriteLine("-->> Got event: " + args.Text);
+                if (args.Text == "QUIT")
+                {
+                    quit.TrySetResult(true);
+                }
+                else
+                {
+                    report(FormattableString.Invariant($"{DateTime.Now:dd-MM-yyyy HH:mm:ss} {args.Text}{Environment.NewLine}"));
+                }
             }
-            tshootText += DateTime.Now.ToString("dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture) + " " + e.Text + Environment.NewLine;
+
+            try
+            {
+                if (previous != null)
+                {
+                    try
+                    {
+                        report(FormattableString.Invariant($"{DateTime.Now:dd-MM-yyyy HH:mm:ss} Obsidian instance with {guid} already running. Shutdown it first.{Environment.NewLine}"));
+                    }
+                    finally
+                    {
+                        previous.StopAndWaitForTroubleshoot();
+                    }
+                }
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
+                report(FormattableString.Invariant($"{DateTime.Now:dd-MM-yyyy HH:mm:ss} Starting new ObsidianIn instance for GUID {guid}{Environment.NewLine}"));
+
+                // The form owns this instance, separately from the measurement registry.
+                diagnostic = new ObsidianIn(guid, troubleshoot: true, cancellationToken: token);
+                diagnostic.TroubleShoot += OnTroubleshoot;
+                diagnostic.setDeviceSerial(serial, address);
+                diagnostic.sendCommand("Start");
+                await Task.WhenAny(quit.Task, Task.Delay(TroubleshootTimeoutMilliseconds, token)).ConfigureAwait(false);
+            }
+            finally
+            {
+                try
+                {
+                    if (diagnostic != null)
+                    {
+                        // The lease covers worker exit, even when a pending BLE call is slow.
+                        await Task.Run(diagnostic.StopAndWaitForTroubleshoot).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    if (diagnostic != null)
+                    {
+                        diagnostic.TroubleShoot -= OnTroubleshoot;
+                    }
+                    MeasurementController.ReleaseTroubleshootLease(guid);
+                }
+            }
+
+            if (!token.IsCancellationRequested)
+            {
+                // The reader may deliver QUIT while cleanup is already waiting for it.
+                report((quit.Task.IsCompleted ? "Finish" : "Error. Timeout troubleshooting.") + Environment.NewLine);
+            }
         }
     }
 

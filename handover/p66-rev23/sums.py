@@ -5,7 +5,7 @@
 
     python handover/p66-rev23/sums.py <каталог> [<каталог> …] [--part=known|unknown] [--only=<mini.csv>]
 """
-import csv, glob, io, os, statistics, sys
+import csv, glob, io, math, os, statistics, sys
 sys.stdout.reconfigure(encoding='utf-8')
 
 
@@ -33,13 +33,13 @@ def main():
             print('%-24s пусто' % os.path.basename(d)); continue
         def num(x):
             try:
-                return float(x)
+                value = float(x)
             except (TypeError, ValueError):
                 return None
+            return value if math.isfinite(value) else None
         chi = [v for v in (num(r['chi2ndf']) for r in rs) if v is not None]
         chp = [v for v in (num(r.get('chi2ndf_pois')) for r in rs) if v is not None]
         res = [v for v in (num(r.get('model_residual_pct')) for r in rs) if v is not None]
-        skipped = len(rs) - len(chi)
         found = sum(1 for r in rs if r.get('matrix_found') == '1')
         applied = sum(1 for r in rs if r.get('matrix_applied') == '1')
         print(u'%-24s n=%-3d (разобраны %d) Σχ²ndf %8.1f  медиана %6.2f  Σχ²p %8.1f  нев.мед %5.1f %%  матрица %d / %d'

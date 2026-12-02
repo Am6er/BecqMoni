@@ -26,6 +26,8 @@ def area(h, e, half=2, side=(0.6, 3.0)):
     left = h[max(0, k - a1):k - a0]
     right = h[k + a0:min(len(h) - 1, k + a1)]  # последний бин моно — сам пик, в подложку не брать
     sb = np.concatenate([left, right]) if len(right) else left
+    if not len(sb):
+        sys.exit(f'Для линии {e:g} кэВ нет боковых бинов для оценки подложки.')
     bg = sb.mean() * (hi - lo + 1)
     var = win + (hi - lo + 1) ** 2 * sb.var() / max(1, len(sb))
     return win - bg, np.sqrt(max(var, 1.0))
@@ -43,8 +45,10 @@ def kesc_bins(mono, e_lo, e_hi):
     """Бины K-вылета: в моно-спектре — выше подложки на 6σ."""
     k0, k1 = int(e_lo / step + 0.5), int(e_hi / step + 0.5)
     seg = mono[k0:k1 + 1]
+    if not len(seg):
+        return []
     med = np.median(seg)
-    return [k0 + j for j, v in enumerate(seg) if v > med + 6 * np.sqrt(max(med, 1.0))], med
+    return [k0 + j for j, v in enumerate(seg) if v > med + 6 * np.sqrt(max(med, 1.0))]
 
 
 def ratio_bins(bins, mono, n_mono):
@@ -74,11 +78,14 @@ r, s, ai, am = ratio(511.0, m26, n26, half=1)
 rows.append(("511.0 аннигиляция вне кристалла (AnnihilationOutside)", ai, am, r, s, r / r_fep))
 r58, s58r, ai, am = ratio(583.2, m58, n58)
 rows.append(("583.19 полное поглощение (канал Peak)", ai, am, r58, s58r, 1.0))
-bins, med = kesc_bins(m58, 545.0, 557.0)
-r, s, ai, am = ratio_bins(bins, m58, n58)
-rows.append(("583 K-вылет (%d бинов %.2f…%.2f, EscapeXrayK)" % (len(bins), min(bins) * step, max(bins) * step), ai, am, r, s, r / r58))
+bins = kesc_bins(m58, 545.0, 557.0)
+if bins:
+    r, s, ai, am = ratio_bins(bins, m58, n58)
+    rows.append(("583 K-вылет (%d бинов %.2f…%.2f, EscapeXrayK)" % (len(bins), min(bins) * step, max(bins) * step), ai, am, r, s, r / r58))
 for label, ai, am, r, s, rr in rows:
     print("%-44s %10.0f %10.0f %9.5f %9.5f %12.4f" % (label, ai, am, r, s, rr))
 print()
 print("1 − L_out по пику 2614.5 (без выхода): r_пика / Y; Y(2614.5) Geant4 ≈ 0.9975 → %.4f; CF = %.4f" % (r_fep / 0.9975, 0.9975 / r_fep))
 print("1 − L_out по пику 583.19: Y(583) Geant4 ≈ 0.8450 → %.4f" % (r58 / 0.845))
+if not bins:
+    sys.exit('583 K-вылет: в моно-спектре нет бинов выше порога 6σ в диапазоне 545–557 кэВ.')

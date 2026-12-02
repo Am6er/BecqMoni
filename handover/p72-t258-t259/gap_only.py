@@ -16,6 +16,7 @@ GAP_BLOCK = ['+', '+// Gap between reflector and cladding ', '+DS_nCrystalGapEle
 def main():
     text = io.open(sys.argv[1], encoding='utf-8').read()
     blocks = re.split(r'\n(?=РАЗОШЁЛСЯ|НЕТ|ЛИШНИЙ|index|живых)', text)
+    unpaired = [b.splitlines()[0] for b in blocks if b.startswith(('НЕТ У ГЕНЕРАТОРА', 'ЛИШНИЙ У ГЕНЕРАТОРА'))]
     n_gap_only, n_other = 0, 0
     for b in blocks:
         if not b.startswith('РАЗОШЁЛСЯ'):
@@ -37,7 +38,9 @@ def main():
                   % (name, 'да' if have >= want else 'нет', sum(rest.values()), sorted(rest.elements())))
     print()
     print('разошедшихся: %d — только блок зазора %d, иное %d' % (n_gap_only + n_other, n_gap_only, n_other))
-    return 0 if n_other == 0 else 1
+    for header in unpaired:
+        print(header, file=sys.stderr)
+    return 1 if n_other or unpaired else 0
 
 if __name__ == '__main__':
     for s in (sys.stdout, sys.stderr):

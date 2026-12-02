@@ -5,6 +5,7 @@
 param([string]$Tag = '', [switch]$SkipRestore)
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'Continue'
+$PSNativeCommandUseErrorActionPreference = $false
 if (-not $env:OS) { $env:OS = 'Windows_NT' }
 $root = 'C:\Users\moroz\source\repos\BQ Eng res .NET 4.8'
 $art  = "$root\handover\p142-rev33"
@@ -17,22 +18,37 @@ $obj  = "obj\Release_p142$Tag\"
 $out  = "$root\tools\effmaker\probes\build_p142$Tag"
 $codes = "$art\codes_p142$Tag.txt"
 "=== сборка П142$Tag $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ===" | Out-File $codes
-Set-Location $root
+Set-Location -LiteralPath $root -ErrorAction Stop
 if (-not $SkipRestore) {
+    $global:LASTEXITCODE = 1
     & $msb $proj /t:Restore /p:Configuration=Release /p:Platform=AnyCPU *> "$art\build_restore_p142$Tag.log"
-    "Restore code=$LASTEXITCODE" | Out-File -Append $codes
+    $code = $global:LASTEXITCODE
+    "Restore code=$code" | Out-File -Append $codes
+    if ($code -ne 0) { exit $code }
 }
+$global:LASTEXITCODE = 1
 & $msb $proj /t:Build /p:Configuration=Release /p:Platform=AnyCPU `
     /p:SignManifests=false /p:GenerateManifests=false `
     "/p:OutputPath=$bin" "/p:IntermediateOutputPath=$obj" *> "$art\build_app_p142$Tag.log"
-"Release app code=$LASTEXITCODE -> $bin" | Out-File -Append $codes
+$code = $global:LASTEXITCODE
+"Release app code=$code -> $bin" | Out-File -Append $codes
+if ($code -ne 0) { exit $code }
+$global:LASTEXITCODE = 1
 & pwsh -NoLogo -NoProfile -File "$root\tools\effmaker\probes\build_all.ps1" `
     -Bin "$root\BecquerelMonitor\$($bin.TrimEnd('\'))" -Out $out *> "$art\build_probes_p142$Tag.log"
-"probes build_all code=$LASTEXITCODE -> $out" | Out-File -Append $codes
-$a = (Get-FileHash "$root\BecquerelMonitor\$($bin.TrimEnd('\'))\BecquerelMonitor.exe" -Algorithm SHA256).Hash
-$p = (Get-FileHash "$out\BecquerelMonitor.exe" -Algorithm SHA256).Hash
+$code = $global:LASTEXITCODE
+"probes build_all code=$code -> $out" | Out-File -Append $codes
+if ($code -ne 0) { exit $code }
+$appExe = "$root\BecquerelMonitor\$($bin.TrimEnd('\'))\BecquerelMonitor.exe"
+$probeExe = "$out\BecquerelMonitor.exe"
+foreach ($exe in $appExe, $probeExe) {
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "нет файла сборки $exe" }
+}
+$a = (Get-FileHash -LiteralPath $appExe -Algorithm SHA256 -ErrorAction Stop).Hash
+$p = (Get-FileHash -LiteralPath $probeExe -Algorithm SHA256 -ErrorAction Stop).Hash
 "sha256 app  = $a" | Out-File -Append $codes
 "sha256 probe= $p" | Out-File -Append $codes
 "sha256 равны: $($a -eq $p)" | Out-File -Append $codes
 "проб .exe в каталоге: $((Get-ChildItem $out -Filter *.exe).Count)" | Out-File -Append $codes
 Get-Content $codes
+exit 0

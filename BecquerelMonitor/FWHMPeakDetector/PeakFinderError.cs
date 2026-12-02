@@ -8,9 +8,8 @@ namespace BecquerelMonitor.FWHMPeakDetector
 {
     public class PeakFinderError : Exception
     {
-        public PeakFinderError(string ex)
+        public PeakFinderError(string ex) : base(ex)
         {
-            throw new Exception(ex);
         }
     }
 }

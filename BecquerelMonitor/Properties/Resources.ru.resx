@@ -2421,6 +2421,9 @@ http://xptable.sourceforge.net/</value>
   <data name="ERRAudioDeviceDisconnected" xml:space="preserve">
     <value>Устройство отключено от звукового входа!</value>
   </data>
+  <data name="ERRAudioStopPending" xml:space="preserve">
+    <value>Звуковой вход ещё не остановлен. Повторите «Стоп» перед новым запуском или сохранением спектра.</value>
+  </data>
   <data name="ERROpenLinkFailure" xml:space="preserve">
     <value>Ссылку "{0}" не удалось открыть.
 ({1})</value>
@@ -2438,6 +2441,15 @@ http://xptable.sourceforge.net/</value>
   </data>
   <data name="VCPDeviceStatusReason" xml:space="preserve">
     <value>Причина: {0}</value>
+  </data>
+  <data name="ERRRadiaCodeCalibrationAddress" xml:space="preserve">
+    <value>Выберите прибор RadiaCode и сохраните его Bluetooth-адрес перед работой с калибровкой.</value>
+  </data>
+  <data name="ERRRadiaCodeCalibrationAddressChanged" xml:space="preserve">
+    <value>Прибор RadiaCode занят или его Bluetooth-адрес изменился. Остановите текущую операцию и повторите попытку.</value>
+  </data>
+  <data name="ERRRadiaCodeOperationBusy" xml:space="preserve">
+    <value>На приборе «{0}» выполняется диагностика или запись калибровки. Дождитесь окончания операции.</value>
   </data>
   <data name="ERRTroubleshootDeviceBusy" xml:space="preserve">
     <value>Прибор «{0}» сейчас пишет спектр. Разбор забирает связь с прибором себе, и идущее измерение продолжит считать время, не получая данных. Сначала остановите то измерение.</value>

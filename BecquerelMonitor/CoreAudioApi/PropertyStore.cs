@@ -25,9 +25,7 @@ namespace CoreAudioApi
             get
             {
                 PropertyKey key = this.Get(index);
-                PropVariant value;
-                Marshal.ThrowExceptionForHR(this._Store.GetValue(ref key, out value));
-                return new PropertyStoreProperty(key, value);
+                return new PropertyStoreProperty(key, this.ReadValue(key));
             }
         }
 
@@ -54,9 +52,7 @@ namespace CoreAudioApi
                     PropertyKey key = this.Get(i);
                     if (key.fmtid == guid)
                     {
-                        PropVariant value;
-                        Marshal.ThrowExceptionForHR(this._Store.GetValue(ref key, out value));
-                        return new PropertyStoreProperty(key, value);
+                        return new PropertyStoreProperty(key, this.ReadValue(key));
                     }
                 }
                 return null;
@@ -74,10 +70,22 @@ namespace CoreAudioApi
         // Token: 0x060015F7 RID: 5623 RVA: 0x0006D57C File Offset: 0x0006B77C
         public PropVariant GetValue(int index)
         {
-            PropertyKey propertyKey = this.Get(index);
-            PropVariant result;
-            Marshal.ThrowExceptionForHR(this._Store.GetValue(ref propertyKey, out result));
-            return result;
+            return this.ReadValue(this.Get(index));
+        }
+
+        PropVariant ReadValue(PropertyKey key)
+        {
+            NativePropVariant value;
+            Marshal.ThrowExceptionForHR(this._Store.GetValue(ref key, out value));
+            try
+            {
+                // Copy strings and blobs into managed memory before clearing the native value.
+                return new PropVariant(value.Value);
+            }
+            finally
+            {
+                value.Clear();
+            }
         }
 
         // Token: 0x060015F8 RID: 5624 RVA: 0x0006D5AC File Offset: 0x0006B7AC

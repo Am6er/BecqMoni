@@ -2,7 +2,7 @@
 r"""П85 (AMBER42): чтение отчётов TCCFCALC2 (tccfcalc.out) для пар angular=0/1.
 Повторы (_r0, _r1, …) складываются по Areas/AreasCoi (один поток, разные зёрна).
 
-    python read_tccf.py <корень D:\BqMoni_Claude\p85> <tag> [--nuc co60,y88,...] [--all]
+    python read_tccf.py <корень D:\BqMoni_Claude\p85> <tag> [--nuc=co60,y88,...] [--all]
 
 Печатает по нуклиду: линии (I ≥ порога) — CF ВЫКЛ/ВКЛ и отношение с σ (σ_rel(CF) = dCF(%) из отчёта,
 σ отношения = hypot); сумм-пики (таблица «Coincidence sum peaks» и AreasCoi линий с Areas ≈ 0 —
@@ -30,13 +30,39 @@ def parse(path):
                                      areas=float(parts[8]), coi=float(parts[9]))
     return lines, sums
 
-def load(root, tag, nuc, ang):
-    files = sorted(glob.glob(os.path.join(root, 'tccf_%s_ang%d*' % (nuc, ang), 'out_%s_%s_ang%d*.txt' % (tag, nuc, ang))))
+def find_reports(root, tag, nuc, ang):
+    run = '%s_ang%d' % (nuc, ang)
+    folder = 'tccf_' + run
+    filename = 'out_%s_%s' % (tag, run)
+    pattern = os.path.join(glob.escape(root), glob.escape(folder) + '*', glob.escape(filename) + '*.txt')
+    folder = os.path.normcase(folder)
+    filename = os.path.normcase(filename)
+    reports = {}
+    for path in sorted(glob.glob(pattern)):
+        match = re.fullmatch(re.escape(filename) + r'(_r[0-9]+)?\.txt', os.path.normcase(os.path.basename(path)))
+        if match is None:
+            continue
+        suffix = match.group(1) or ''
+        if os.path.normcase(os.path.basename(os.path.dirname(path))) != folder + suffix:
+            raise ValueError('каталог отчёта не соответствует имени: %s' % path)
+        reports[suffix] = path
+    if '' in reports and len(reports) > 1:
+        raise ValueError('одиночный отчёт и повторы одновременно: %s' % ', '.join(reports.values()))
+    return reports
+
+def load(root, tag, nuc, ang, files=None):
+    if files is None:
+        files = find_reports(root, tag, nuc, ang).values()
     if not files:
         return None, None, 0
     L, S = {}, {}
     for f in files:
-        l, s = parse(f)
+        try:
+            l, s = parse(f)
+        except (OSError, ValueError) as exc:
+            raise ValueError('%s: %s' % (f, exc)) from exc
+        if not l:
+            raise ValueError('в отчёте нет строк линий: %s' % f)
         for e, v in l.items():
             d = L.setdefault(e, dict(I=v['I'], areas=0.0, coi=0.0))
             d['areas'] += v['areas']; d['coi'] += v['coi']
@@ -55,14 +81,27 @@ def main():
     for a in sys.argv[3:]:
         if a.startswith('--nuc='):
             nucs = a[6:]
+    status = 0
     for nuc in nucs.split(','):
-        L0, S0, n0 = load(root, tag, nuc, 0)
-        L1, S1, n1 = load(root, tag, nuc, 1)
-        if not L0 or not L1:
-            print('== %s: нет отчётов (ang0 файлов %d, ang1 файлов %d)' % (nuc, n0, n1)); continue
+        try:
+            files0 = find_reports(root, tag, nuc, 0)
+            files1 = find_reports(root, tag, nuc, 1)
+            if not files0 or not files1 or files0.keys() != files1.keys():
+                ids = [', '.join(key[1:] or 'одиночный' for key in files) or 'нет'
+                       for files in (files0, files1)]
+                raise ValueError('нет полного набора пар отчётов (ang0: %s; ang1: %s)' % tuple(ids))
+            L0, S0, n0 = load(root, tag, nuc, 0, files0.values())
+            L1, S1, n1 = load(root, tag, nuc, 1, files1.values())
+            common_lines = sorted(L0.keys() & L1.keys())
+            if not common_lines:
+                raise ValueError('нет общих энергий линий для сравнения')
+        except ValueError as exc:
+            print('== %s: %s' % (nuc, exc), file=sys.stderr)
+            status = 1
+            continue
         print('== %s: файлов ВЫКЛ %d, ВКЛ %d' % (nuc, n0, n1))
         print('   %-10s %10s %10s %8s %8s %8s   %s' % ('кэВ', 'CF ВЫКЛ', 'CF ВКЛ', 'ВКЛ/ВЫКЛ', 'σ', 'σ-ед.', 'I'))
-        for e in sorted(set(L0) & set(L1)):
+        for e in common_lines:
             a, b = L0[e], L1[e]
             if (a['I'] < 0.005 or e < 100.0) and not show_all:
                 continue
@@ -90,15 +129,20 @@ def main():
                 continue
             r = c1 / c0 if c0 else float('nan'); sr = math.hypot(rel_err(c0), rel_err(c1))
             print('   Σ %-8.2f %10.0f %10.0f %8.4f %8.4f %8.1f   сумм-пик (таблица)' % (e, c0, c1, r, r * sr, (r - 1) / sr))
-        for e in sorted(set(L0) & set(L1)):
+        for e in common_lines:
             a, b = L0[e], L1[e]
             if a['coi'] >= 30 and a['I'] < 0.02 and a['coi'] > 3 * a['areas'] + 5:
                 # площадь суммы ≈ AreasCoi − Areas (собственная линия слаба и без каскада — вынос ≈ 0)
                 c0, c1 = a['coi'] - a['areas'], b['coi'] - b['areas']
-                r = c1 / c0 if c0 else float('nan')
+                label = 'сумм-пик на линии %.3f (AreasCoi−Areas; Areas %.0f/%.0f)' % (e, a['areas'], b['areas'])
+                if c1 <= 0:
+                    print('   Σ %-8.2f %10.0f %10.0f %8s %8s %8s   %s' % (e, c0, c1, 'н/д', 'н/д', 'н/д', label))
+                    continue
+                r = c1 / c0
                 sr = math.hypot(math.sqrt(a['coi'] + a['areas']) / c0, math.sqrt(b['coi'] + b['areas']) / c1)
-                print('   Σ %-8.2f %10.0f %10.0f %8.4f %8.4f %8.1f   сумм-пик на линии %.3f (AreasCoi−Areas; Areas %.0f/%.0f)'
-                      % (e, c0, c1, r, r * sr, (r - 1) / sr, e, a['areas'], b['areas']))
+                print('   Σ %-8.2f %10.0f %10.0f %8.4f %8.4f %8.1f   %s'
+                      % (e, c0, c1, r, r * sr, (r - 1) / sr, label))
+    return status
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

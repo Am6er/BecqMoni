@@ -198,7 +198,7 @@ def main():
         need = want.get(key)
         if not need or need in donors:
             continue
-        text = io.open(path, encoding='utf-8-sig').read()
+        text = geom_names.read_spectrum(path)
         m = NODE.search(text)
         if m is not None and node_name(text) == need:
             donors[need] = m.group(0)
@@ -207,7 +207,7 @@ def main():
     declined, undue = [], []
     for path in sorted(glob.glob(os.path.join(args.spectra, '*.xml'))):
         key = os.path.splitext(os.path.basename(path))[0]
-        text = io.open(path, encoding='utf-8-sig').read()
+        text = geom_names.read_spectrum(path)
 
         # ⛔ Возвращать узел ТОЛЬКО тому, кому он положен (`W29`, решение Amber
         # 24.08.2026). До 24.08.2026 это условие проверялось лишь у УЖЕ
@@ -275,7 +275,8 @@ def main():
                 if src is not None:
                     m_src = NODE.search(src)
                     src_node = m_src.group(0) if m_src is not None else None
-                if src_node is None or (have is not None and have.group(0) == src_node):
+                if src_node is None or (have is not None and
+                        re.sub(r'\r\n?', '\n', have.group(0)) == re.sub(r'\r\n?', '\n', src_node)):
                     already += 1
                     continue
 
@@ -343,8 +344,7 @@ def main():
             continue
 
         i = text.index(anchor) + len(anchor)
-        io.open(path, 'w', encoding='utf-8', newline='').write(
-            u'﻿' + text[:i] + node + text[i:])
+        geom_names.write_spectrum(path, text[:i] + node + text[i:], geom_names.has_bom(path))
 
     print()
     print('вернуть узлов: %d (из них взамен ЧУЖИХ: %d, взамен УСТАРЕВШИХ: %d); '

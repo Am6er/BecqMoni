@@ -58,28 +58,55 @@ def interp(pts, e):
     return float('nan'), float('nan')
 
 
-changed = subprocess.run(['git', '-C', WT, 'diff', '--name-only', '--', 'tools/CORPUS/corpus/spectra'],
-                         capture_output=True, text=True).stdout.split()
-by_scene = collections.OrderedDict()
+def git(*args, text=False):
+    command = ['git', '-C', WT, *args]
+    try:
+        result = subprocess.run(command, capture_output=True, text=text)
+    except OSError as exc:
+        raise SystemExit('git %s: %s' % (args[0], exc)) from None
+    if result.returncode:
+        detail = result.stderr if text else result.stderr.decode('utf-8', errors='replace')
+        print('git %s: %s' % (args[0], detail.strip()), file=sys.stderr)
+        raise SystemExit(result.returncode)
+    return result.stdout
+
+
+changed = git('diff', '--name-only', '--', 'tools/CORPUS/corpus/spectra', text=True).splitlines()
+groups = collections.OrderedDict()
 for rel in changed:
     name = os.path.basename(rel)[:-4]
     if SPEC and SPEC not in name:
         continue
-    old = subprocess.run(['git', '-C', WT, 'show', 'HEAD:' + rel], capture_output=True).stdout
+    old = git('show', 'HEAD:' + rel)
     new = open(os.path.join(WT, rel), 'rb').read()
     o = parse(old)
     n = parse(new)
     if not o or not n:
         print(u'%s: кривой нет (old %s, new %s)' % (name, bool(o), bool(n)))
         continue
-    key = n[1]
-    by_scene.setdefault(key, {'spectra': [], 'o': o, 'n': n})['spectra'].append(name)
+    variants = groups.setdefault(n[1], {})
+    # repr даёт одинаковый ключ для пропущенных ErrorPercent (nan) в обеих кривых.
+    signature = repr((o, n))
+    variants.setdefault(signature, {'spectra': [], 'o': o, 'n': n})['spectra'].append(name)
+
+if not groups:
+    print('Нет кривых для сравнения')
+    sys.exit(0)
+
+by_scene = []
+for scene, variants in groups.items():
+    for i, data in enumerate(variants.values(), 1):
+        label = scene
+        if len(variants) > 1:
+            label = '%s [%d]' % (scene, i)
+            print('%s: %s' % (label, ', '.join(data['spectra'])))
+        by_scene.append((label, data))
 
 bands = [(0, 40), (40, 100), (100, 3001)]
 print(u'сцена                            спектров узлов(о/н) | медиана n/o−1 и худшее по полосам <40 / 40–100 / >100 кэВ | ' +
       ' | '.join(u'%g кэВ n/o−1 (шум)' % e for e in AT))
 allr = []
-for key, d in by_scene.items():
+for key, d in by_scene:
     o, n = d['o'], d['n']
     oe = [p[0] for p in o[2]]
     ne = [p[0] for p in n[2]]
@@ -105,8 +132,13 @@ for key, d in by_scene.items():
         at.append(u'%+.2f%% (%.2f%%)' % (100 * (nv / ov - 1.0), ns) if ov == ov and ov > 0 else u'—')
     print(u'%-32s %3d %3d/%3d%s | %s | %s' % (key, len(d['spectra']), len(oe), len(ne), '' if same_grid else u' сетка≠',
                                             ' / '.join(cells), ' | '.join(at)))
-print(u'клеймо было: %s' % list(by_scene.values())[0]['o'][3][:300])
-print(u'клеймо стало: %s' % list(by_scene.values())[0]['n'][3][:300])
+if any(len(variants) > 1 for variants in groups.values()):
+    for label, data in by_scene:
+        print(u'%s: клеймо было: %s' % (label, data['o'][3][:300]))
+        print(u'%s: клеймо стало: %s' % (label, data['n'][3][:300]))
+else:
+    print(u'клеймо было: %s' % by_scene[0][1]['o'][3][:300])
+    print(u'клеймо стало: %s' % by_scene[0][1]['n'][3][:300])
 for lo, hi in bands:
     rs = [r for k, l, r in allr if l == lo]
     if rs:

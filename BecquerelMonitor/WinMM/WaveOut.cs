@@ -2,7 +2,9 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Xml;
@@ -26,7 +28,14 @@ namespace WinMM
         // Token: 0x060014DA RID: 5338 RVA: 0x0006AAF8 File Offset: 0x00068CF8
         ~WaveOut()
         {
-            this.Dispose(false);
+            try
+            {
+                this.Dispose(false);
+            }
+            catch (Exception error)
+            {
+                TraceCleanupFailure(error);
+            }
         }
 
         // Token: 0x14000066 RID: 102
@@ -204,6 +213,7 @@ namespace WinMM
                         Monitor.Pulse(this.bufferingLock);
                     }
                     this.bufferMaintainerThread.Join();
+                    this.ReleasePendingBuffers();
                     this.handle.Close();
                     this.handle = null;
                 }
@@ -215,23 +225,64 @@ namespace WinMM
         {
             lock (this.startStopLock)
             {
-                IntPtr intPtr = Marshal.AllocHGlobal(bufferData.Length);
-                Marshal.Copy(bufferData, 0, intPtr, bufferData.Length);
-                NativeMethods.WAVEHDR wavehdr = new NativeMethods.WAVEHDR
+                if (this.handle == null || !this.buffering)
                 {
-                    dwBufferLength = (uint)bufferData.Length,
-                    dwFlags = (NativeMethods.WAVEHDRFLAGS)0,
-                    lpData = intPtr,
-                    dwUser = new IntPtr(12345)
-                };
-                IntPtr intPtr2 = Marshal.AllocHGlobal(Marshal.SizeOf(wavehdr));
-                Marshal.StructureToPtr(wavehdr, intPtr2, false);
-                NativeMethods.Throw(NativeMethods.waveOutPrepareHeader(this.handle, intPtr2, (uint)Marshal.SizeOf(typeof(NativeMethods.WAVEHDR))), NativeMethods.ErrorSource.WaveOut);
-                NativeMethods.Throw(NativeMethods.waveOutWrite(this.handle, intPtr2, (uint)Marshal.SizeOf(typeof(NativeMethods.WAVEHDR))), NativeMethods.ErrorSource.WaveOut);
-                lock (this.bufferingLock)
+                    throw new InvalidOperationException("The device is not open for writing.");
+                }
+
+                IntPtr data = Marshal.AllocHGlobal(bufferData.Length);
+                IntPtr header = IntPtr.Zero;
+                try
                 {
-                    this.bufferQueueCount++;
-                    Monitor.Pulse(this.bufferingLock);
+                    Marshal.Copy(bufferData, 0, data, bufferData.Length);
+                    var waveHeader = new NativeMethods.WAVEHDR
+                    {
+                        dwBufferLength = (uint)bufferData.Length,
+                        dwFlags = (NativeMethods.WAVEHDRFLAGS)0,
+                        lpData = data,
+                        dwUser = new IntPtr(12345)
+                    };
+                    header = Marshal.AllocHGlobal((int)WaveHeaderSize);
+                    Marshal.StructureToPtr(waveHeader, header, false);
+                    // Track ownership before calling a driver that can complete Write synchronously.
+                    lock (this.bufferingLock)
+                    {
+                        this.buffersAwaitingDone.Add(header);
+                    }
+                    NativeMethods.Throw(NativeMethods.waveOutPrepareHeader(this.handle, header, WaveHeaderSize), NativeMethods.ErrorSource.WaveOut);
+                }
+                catch
+                {
+                    lock (this.bufferingLock)
+                    {
+                        this.buffersAwaitingDone.Remove(header);
+                        Monitor.Pulse(this.bufferingLock);
+                    }
+                    if (header != IntPtr.Zero)
+                    {
+                        Marshal.FreeHGlobal(header);
+                    }
+                    Marshal.FreeHGlobal(data);
+                    throw;
+                }
+
+                try
+                {
+                    NativeMethods.Throw(NativeMethods.waveOutWrite(this.handle, header, WaveHeaderSize), NativeMethods.ErrorSource.WaveOut);
+                }
+                catch
+                {
+                    bool returnedToWriter;
+                    lock (this.bufferingLock)
+                    {
+                        returnedToWriter = this.buffersAwaitingDone.Remove(header);
+                        Monitor.Pulse(this.bufferingLock);
+                    }
+                    if (returnedToWriter)
+                    {
+                        this.ReleaseBufferOrDefer(header);
+                    }
+                    throw;
                 }
             }
         }
@@ -331,17 +382,13 @@ namespace WinMM
         // Token: 0x060014F1 RID: 5361 RVA: 0x0006B400 File Offset: 0x00069600
         static uint FloatToFixed(float value)
         {
-            short num = (short)value;
-            ushort num2 = (ushort)((value - (float)num) * 65535f);
-            return (uint)((int)num << 8 | (int)((uint)num2 >> 8));
+            return (uint)(value * 65536.0);
         }
 
         // Token: 0x060014F2 RID: 5362 RVA: 0x0006B428 File Offset: 0x00069628
         static float FixedToFloat(uint value)
         {
-            short num = (short)(value >> 8);
-            ushort num2 = (ushort)value;
-            return (float)num + (float)num2 / 65535f;
+            return (float)(value / 65536.0);
         }
 
         // Token: 0x060014F3 RID: 5363 RVA: 0x0006B44C File Offset: 0x0006964C
@@ -364,9 +411,11 @@ namespace WinMM
             {
                 lock (this.bufferingLock)
                 {
-                    this.bufferReleaseQueue.Enqueue(param1);
-                    this.bufferQueueCount--;
-                    Monitor.Pulse(this.bufferingLock);
+                    if (this.buffersAwaitingDone.Remove(param1))
+                    {
+                        this.bufferReleaseQueue.Enqueue(param1);
+                        Monitor.Pulse(this.bufferingLock);
+                    }
                 }
             }
             if (this.MessageReceived != null)
@@ -380,19 +429,22 @@ namespace WinMM
         {
             try
             {
-                while (this.buffering || this.bufferQueueCount > 0 || this.bufferReleaseQueue.Count > 0)
+                while (true)
                 {
+                    IntPtr header;
                     lock (this.bufferingLock)
                     {
-                        while (this.bufferReleaseQueue.Count == 0 && (this.bufferQueueCount > 0 || this.buffering))
+                        while (this.bufferReleaseQueue.Count == 0 && (this.buffersAwaitingDone.Count > 0 || this.buffering))
                         {
-                            Monitor.Wait(this.bufferingLock, 1000);
+                            Monitor.Wait(this.bufferingLock);
                         }
+                        if (this.bufferReleaseQueue.Count == 0)
+                        {
+                            return;
+                        }
+                        header = this.bufferReleaseQueue.Dequeue();
                     }
-                    while (this.bufferReleaseQueue.Count > 0)
-                    {
-                        this.ProcessDone();
-                    }
+                    this.ReleaseBufferOrDefer(header);
                 }
             }
             catch (ThreadAbortException)
@@ -400,19 +452,67 @@ namespace WinMM
             }
         }
 
-        // Token: 0x060014F6 RID: 5366 RVA: 0x0006B5D8 File Offset: 0x000697D8
-        void ProcessDone()
+        void ReleaseBuffer(IntPtr header)
         {
-            IntPtr intPtr;
-            lock (this.bufferingLock)
+            IntPtr data = ((NativeMethods.WAVEHDR)Marshal.PtrToStructure(header, typeof(NativeMethods.WAVEHDR))).lpData;
+            NativeMethods.Throw(NativeMethods.waveOutUnprepareHeader(this.handle, header, WaveHeaderSize), NativeMethods.ErrorSource.WaveOut);
+            Marshal.FreeHGlobal(data);
+            Marshal.FreeHGlobal(header);
+        }
+
+        void ReleaseBufferOrDefer(IntPtr header)
+        {
+            try
             {
-                intPtr = this.bufferReleaseQueue.Dequeue();
-                Monitor.Pulse(this.bufferingLock);
+                this.ReleaseBuffer(header);
             }
-            IntPtr lpData = ((NativeMethods.WAVEHDR)Marshal.PtrToStructure(intPtr, typeof(NativeMethods.WAVEHDR))).lpData;
-            NativeMethods.Throw(NativeMethods.waveOutUnprepareHeader(this.handle, intPtr, (uint)Marshal.SizeOf(typeof(NativeMethods.WAVEHDR))), NativeMethods.ErrorSource.WaveOut);
-            Marshal.FreeHGlobal(lpData);
-            Marshal.FreeHGlobal(intPtr);
+            catch (Exception error)
+            {
+                lock (this.bufferingLock)
+                {
+                    this.pendingUnprepare.Enqueue(header);
+                }
+                TraceCleanupFailure(error);
+            }
+        }
+
+        void ReleasePendingBuffers()
+        {
+            // Close holds startStopLock and has joined the only other consumer.
+            Exception firstFailure = null;
+            int count = this.pendingUnprepare.Count;
+            for (int i = 0; i < count; i++)
+            {
+                IntPtr header = this.pendingUnprepare.Dequeue();
+                try
+                {
+                    this.ReleaseBuffer(header);
+                }
+                catch (Exception error)
+                {
+                    this.pendingUnprepare.Enqueue(header);
+                    if (firstFailure == null)
+                    {
+                        firstFailure = error;
+                    }
+                }
+            }
+            if (firstFailure != null)
+            {
+                ExceptionDispatchInfo.Capture(firstFailure).Throw();
+            }
+        }
+
+        static void TraceCleanupFailure(Exception error)
+        {
+            try
+            {
+                Trace.TraceError("WaveOut cleanup: {0}", error);
+            }
+            catch (Exception)
+            {
+                // A failing trace listener cannot take over driver cleanup.
+            }
         }
 
         // Token: 0x060014F7 RID: 5367 RVA: 0x0006B670 File Offset: 0x00069870
@@ -446,10 +546,13 @@ namespace WinMM
         bool buffering;
 
         // Token: 0x04000C31 RID: 3121
-        int bufferQueueCount;
+        readonly HashSet<IntPtr> buffersAwaitingDone = new HashSet<IntPtr>();
 
         // Token: 0x04000C32 RID: 3122
         Queue<IntPtr> bufferReleaseQueue = new Queue<IntPtr>();
+
+        readonly Queue<IntPtr> pendingUnprepare = new Queue<IntPtr>();
+        static readonly uint WaveHeaderSize = (uint)Marshal.SizeOf(typeof(NativeMethods.WAVEHDR));
 
         // Token: 0x04000C33 RID: 3123
         Thread bufferMaintainerThread;

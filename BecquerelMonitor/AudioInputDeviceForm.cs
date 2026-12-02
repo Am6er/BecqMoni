@@ -1,4 +1,5 @@
 ﻿using BecquerelMonitor.Properties;
+using CoreAudioApi;
 using System;
 using System.Collections.ObjectModel;
 using System.Globalization;
@@ -12,10 +13,11 @@ namespace BecquerelMonitor
     {
         private ReadOnlyCollection<WaveInDeviceCaps> waveDeviceList;
         private StandardPulseRecorder pulseRecorder = new StandardPulseRecorder();
-        private AudioVolumeController audioVolumeController;
+        private AudioEndpointVolume pulseRecordingVolume;
         private float previousVolume;
         private Timer timer;
         private AudioInputDeviceConfig tempConfig;
+        private bool pulseStopInProgress;
 
         public AudioInputDeviceForm()
         {
@@ -72,16 +74,34 @@ namespace BecquerelMonitor
         // Token: 0x06001041 RID: 4161 RVA: 0x00059CB4 File Offset: 0x00057EB4
         public override void FormClosing()
         {
-            if (this.pulseRecorder.Recording)
+            if (this.TryStopPulseRecording(leaving: true))
             {
-                this.pulseRecorder.StopRecording();
+                this.timer?.Stop();
             }
-            this.timer.Stop();
+        }
+
+        internal bool PulseStopInProgress => this.pulseStopInProgress;
+
+        internal bool TryStopPulseRecordingBeforeLeaving()
+        {
+            return !this.pulseStopInProgress
+                && ((!this.pulseRecorder.Recording && !this.pulseRecorder.CleanupPending)
+                    || this.TryStopPulseRecording(leaving: true));
         }
 
         // Token: 0x06001042 RID: 4162 RVA: 0x00059CDC File Offset: 0x00057EDC
         void OnTimer(object sender, EventArgs e)
         {
+            if (!this.pulseStopInProgress && this.pulseRecorder.TakeBufferWorkerFailure())
+            {
+                this.StopPulseRecording();
+                if (!this.pulseRecorder.CleanupPending)
+                {
+                    AppUi.Report(Resources.ERRAudioDeviceDisconnected, Resources.ErrorDialogTitle, MessageBoxIcon.Hand);
+                }
+                return;
+            }
+
             if (this.deviceConfigForm != null && this.deviceConfigForm.ActiveDeviceConfig != null && this.pulseRecorder.Recording)
             {
                 this.textBox4.Text = this.pulseRecorder.NumberOfPulses.ToString(CultureInfo.InvariantCulture);
@@ -215,6 +235,12 @@ namespace BecquerelMonitor
         // Token: 0x06001045 RID: 4165 RVA: 0x0005A200 File Offset: 0x00058400
         void StartPulseRecording()
         {
+            if (this.pulseStopInProgress || (this.pulseRecorder.CleanupPending && !this.TryStopPulseRecording(leaving: false)))
+            {
+                return;
+            }
+
+            this.button2.Enabled = false;
             this.tempConfig = new AudioInputDeviceConfig();
             if (!this.SaveFormContents(this.tempConfig))
             {
@@ -233,15 +259,18 @@ namespace BecquerelMonitor
             if (this.tempConfig.AutoVolumeSetting)
             {
                 int deviceId = this.tempConfig.AudioInputDevice.DeviceId;
-                this.audioVolumeController = new AudioVolumeController();
                 try
                 {
-                    this.previousVolume = this.audioVolumeController.GetVolume(deviceId);
-                    this.audioVolumeController.SetVolume(deviceId, (float)this.tempConfig.Volume / 100f);
+                    AudioEndpointVolume endpointVolume = new AudioVolumeController().FindDevice(deviceId)?.AudioEndpointVolume;
+                    if (endpointVolume != null)
+                    {
+                        this.previousVolume = endpointVolume.MasterVolumeLevelScalar;
+                        endpointVolume.MasterVolumeLevelScalar = (float)this.tempConfig.Volume / 100f;
+                        this.pulseRecordingVolume = endpointVolume;
+                    }
                 }
                 catch (Exception)
                 {
-                    this.audioVolumeController = null;
                 }
             }
             WaveFormat waveFormat = new WaveFormat();
@@ -249,26 +278,100 @@ namespace BecquerelMonitor
             waveFormat.SamplesPerSecond = this.tempConfig.SamplesPerSecond;
             waveFormat.BitsPerSample = (short)this.tempConfig.BitsPerSample;
             waveFormat.Channels = 1;
-            if (!this.pulseRecorder.StartRecording(this.tempConfig.AudioInputDevice, waveFormat, this.tempConfig.NegativePolarity))
+            bool started = false;
+            try
             {
-                this.button1.Enabled = true;
-                this.button2.Enabled = false;
+                started = this.pulseRecorder.StartRecording(this.tempConfig.AudioInputDevice, waveFormat, this.tempConfig.NegativePolarity);
+            }
+            finally
+            {
+                if (!started && !this.pulseRecorder.Recording)
+                {
+                    this.RestorePulseRecordingVolume();
+                    this.button1.Enabled = true;
+                    this.button2.Enabled = this.pulseRecorder.CleanupPending;
+                }
             }
         }
 
         // Token: 0x06001046 RID: 4166 RVA: 0x0005A37C File Offset: 0x0005857C
         void StopPulseRecording()
         {
-            this.button1.Enabled = true;
-            this.button2.Enabled = false;
-            this.pulseRecorder.StopRecording();
+            if (!this.TryStopPulseRecording(leaving: false))
+            {
+                return;
+            }
+
             this.textBox4.Text = this.pulseRecorder.NumberOfPulses.ToString(CultureInfo.InvariantCulture);
             this.standardPulseView1.Invalidate();
-            if (this.audioVolumeController != null && this.tempConfig != null)
-            {
-                this.audioVolumeController.SetVolume(this.tempConfig.AudioInputDevice.DeviceId, this.previousVolume);
-            }
             this.SetActiveDeviceConfigDirty();
+        }
+
+        bool TryStopPulseRecording(bool leaving)
+        {
+            // WinMM's Join may process window messages while a stop is in progress.
+            if (this.pulseStopInProgress)
+            {
+                return false;
+            }
+
+            this.pulseStopInProgress = true;
+            try
+            {
+                this.button1.Enabled = false;
+                this.button2.Enabled = false;
+                Exception stopError = null;
+                try
+                {
+                    this.pulseRecorder.StopRecording();
+                }
+                catch (Exception ex) when (ex is TimeoutException || (!leaving && (ex is MMSystemException || ex is InvalidHandleException)))
+                {
+                    stopError = ex;
+                }
+                finally
+                {
+                    this.RestorePulseRecordingVolume();
+                    this.button1.Enabled = true;
+                    this.button2.Enabled = this.pulseRecorder.CleanupPending;
+                }
+
+                if (stopError == null)
+                {
+                    return true;
+                }
+                AppUi.Report(stopError.Message, Resources.ErrorDialogTitle, MessageBoxIcon.Error);
+                return false;
+            }
+            finally
+            {
+                this.pulseStopInProgress = false;
+            }
+        }
+
+        void RestorePulseRecordingVolume()
+        {
+            AudioEndpointVolume endpointVolume = this.pulseRecordingVolume;
+            this.pulseRecordingVolume = null;
+            if (endpointVolume == null)
+            {
+                return;
+            }
+            try
+            {
+                endpointVolume.MasterVolumeLevelScalar = this.previousVolume;
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    System.Diagnostics.Trace.WriteLine("Audio input volume restore after pulse recording failed: " + ex.Message);
+                }
+                catch (Exception)
+                {
+                    // Keep any recording error and let the form finish resetting its controls.
+                }
+            }
         }
 
         // Token: 0x06001047 RID: 4167 RVA: 0x0005A418 File Offset: 0x00058618
@@ -398,7 +501,7 @@ namespace BecquerelMonitor
         // Token: 0x06001057 RID: 4183 RVA: 0x0005A624 File Offset: 0x00058824
         void button2_Click(object sender, EventArgs e)
         {
-            if (this.deviceConfigForm == null || this.deviceConfigForm.ActiveDeviceConfig == null)
+            if (!this.pulseRecorder.CleanupPending && (this.deviceConfigForm == null || this.deviceConfigForm.ActiveDeviceConfig == null))
             {
                 return;
             }

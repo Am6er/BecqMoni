@@ -56,6 +56,16 @@ namespace XPTable.Renderers
 
 
         #region Methods
+        public override void Dispose()
+        {
+            if (this.lineColorPen != null)
+            {
+                this.lineColorPen.Dispose();
+                this.lineColorPen = null;
+            }
+            base.Dispose();
+        }
+
         /// <summary>
         /// Gets the Rectangle that specifies the Size and Location of 
         /// the check box contained in the current Cell
@@ -185,6 +195,8 @@ namespace XPTable.Renderers
             {
                 if (this.lineColorPen == null)
                     this.lineColorPen = new Pen(this.lineColor);
+                else if (this.lineColorPen.Color.ToArgb() != this.lineColor.ToArgb())
+                    this.lineColorPen.Color = this.lineColor;
                 return this.lineColorPen;
             }
         }

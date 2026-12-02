@@ -8,8 +8,13 @@ A = {(r['kind'], r['name']): r for r in json.load(io.open(sys.argv[1], encoding=
 B = {(r['kind'], r['name']): r for r in json.load(io.open(sys.argv[2], encoding='utf-8'))}
 FRESH = sys.argv[3]
 # первая дата появления каждого верхнего элемента handover в истории
-log = subprocess.run(['git', '-C', ROOT, '-c', 'core.quotepath=false', 'log', '--reverse', '--format=@%ad', '--date=short',
-                      '--name-only', '--diff-filter=A', '--', 'handover'], capture_output=True).stdout.decode('utf-8')
+history = subprocess.run(['git', '-C', ROOT, '-c', 'core.quotepath=false', 'log', '--reverse', '--format=@%ad', '--date=short',
+                          '--name-only', '--diff-filter=A', '--', 'handover'], capture_output=True)
+if history.returncode:
+    detail = history.stderr.decode('utf-8', errors='replace').strip()
+    print('git log завершился с кодом %d — %s' % (history.returncode, detail), file=sys.stderr)
+    sys.exit(history.returncode)
+log = history.stdout.decode('utf-8')
 first = {}
 d = None
 for ln in log.splitlines():
@@ -28,7 +33,7 @@ def date_of(name):
     return first.get(name, '9999-99-99')
 
 def struck_ref(r):
-    return any(x.startswith('struck:') for x in r['refs'])
+    return r.get('has_struck_ref', False) or any(x.startswith('struck:') for x in r['refs'])
 
 def protected(key, r):
     if key[1] == 'registry-artefacts':

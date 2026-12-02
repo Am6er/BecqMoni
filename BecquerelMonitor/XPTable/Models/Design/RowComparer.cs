@@ -60,16 +60,7 @@ namespace XPTable.Models.Design
                 return 1;
             }
 
-            if (row1.InternalIndex < row2.InternalIndex)
-            {
-                return -1;
-            }
-            else if (row1.InternalIndex < row2.InternalIndex)
-            {
-                return 1;
-            }
-
-            return 0;
+            return row1.InternalIndex.CompareTo(row2.InternalIndex);
         }
     }
 }

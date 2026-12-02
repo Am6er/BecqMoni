@@ -94,7 +94,16 @@ namespace BecquerelMonitor.Probes
                 {
                     foreach (string part in a.Substring(7).Split(','))
                     {
-                        if (part.Trim().Length > 0) thins.Add(double.Parse(part.Trim(), CultureInfo.InvariantCulture));
+                        string token = part.Trim();
+                        if (token.Length == 0) continue;
+                        if (!double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out double fraction) ||
+                            !(fraction > 0.0 && fraction <= 1.0))
+                        {
+                            Console.Error.WriteLine("--thin= ждёт доли от 0 (исключая) до 1 (включая): " + token);
+                            return 2;
+                        }
+
+                        thins.Add(fraction);
                     }
                 }
                 else if (a.StartsWith("--passport=", StringComparison.Ordinal))

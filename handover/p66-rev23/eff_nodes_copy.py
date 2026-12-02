@@ -13,6 +13,11 @@ import io
 import os
 import re
 import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'tools' / 'CORPUS' / 'scripts'))
+from matrix_install import install_with_diagnostics
 
 NODE = re.compile(r'<Efficiency>\s*<Guid>.*</Efficiency>', re.S)
 STAMP = re.compile(r'<ComputeStamp>([^<]*)</ComputeStamp>')
@@ -21,7 +26,8 @@ MAR = re.compile(r'<MarinelliBeakerDiameter>([^<]*)</MarinelliBeakerDiameter>')
 
 def main():
     src, dst, keys = sys.argv[1], sys.argv[2], sys.argv[3].split(',')
-    done = 0
+    pairs = []
+    messages = []
     for key in keys:
         a = io.open(os.path.join(src, key + '.xml'), 'rb').read()
         b_path = os.path.join(dst, key + '.xml')
@@ -32,6 +38,9 @@ def main():
         if not ma or not mb:
             raise SystemExit('%s: узла нет (источник %s, приёмник %s)' % (key, bool(ma), bool(mb)))
         node = ma.group(0)
+        stamp = STAMP.search(node)
+        if stamp is None:
+            raise SystemExit('%s: в исходном узле нет ComputeStamp' % key)
         if b.count(b'\r\n') and not a.count(b'\r\n'):
             node = node.replace('\n', '\r\n')
         elif a.count(b'\r\n') and not b.count(b'\r\n'):
@@ -39,12 +48,16 @@ def main():
         new = tb[:mb.start()] + node + tb[mb.end():]
         d_before = MAR.search(mb.group(0)).group(1) if MAR.search(mb.group(0)) else '?'
         d_after = MAR.search(node).group(1) if MAR.search(node) else '?'
-        bom = b.startswith(b'\xef\xbb\xbf')
-        with open(b_path, 'wb') as fh:
-            fh.write((b'\xef\xbb\xbf' if bom else b'') + new.encode('utf-8'))
-        print('%-26s узел заменён: Ø маринелли %s -> %s; клеймо %s' % (key, d_before, d_after, STAMP.search(node).group(1)[:40]))
-        done += 1
-    print('перенесено узлов: %d' % done)
+        encoding = 'utf-8-sig' if b.startswith(b'\xef\xbb\xbf') else 'utf-8'
+        pairs.append((new.encode(encoding), b_path))
+        messages.append('%-26s узел заменён: Ø маринелли %s -> %s; клеймо %s'
+                        % (key, d_before, d_after, stamp.group(1)[:40]))
+
+    if not install_with_diagnostics(pairs, copy=lambda data, path: Path(path).write_bytes(data)):
+        return 1
+    for message in messages:
+        print(message)
+    print('перенесено узлов: %d' % len(pairs))
     return 0
 
 

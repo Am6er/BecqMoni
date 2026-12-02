@@ -39,7 +39,12 @@ scan('live', 'CLAUDE.md', read(os.path.join(ROOT, 'CLAUDE.md')))
 for n in os.listdir(MEM):
     if n.endswith('.md'):
         scan('live', 'memory/' + n, read(os.path.join(MEM, n)))
-tracked = subprocess.run(['git', '-C', ROOT, 'ls-files', '-z'], capture_output=True).stdout.decode('utf-8').split('\0')
+index = subprocess.run(['git', '-C', ROOT, 'ls-files', '-z'], capture_output=True)
+if index.returncode:
+    detail = index.stderr.decode('utf-8', errors='replace').strip()
+    print('git ls-files завершился с кодом %d — %s' % (index.returncode, detail), file=sys.stderr)
+    sys.exit(index.returncode)
+tracked = index.stdout.decode('utf-8').split('\0')
 for t in tracked:
     if not t or t.lower() in ('todo.md', 'done.md', 'claude.md'):
         continue

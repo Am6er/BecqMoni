@@ -25,8 +25,13 @@ a, b = runs(A), runs(B); ca, cb = comps(A), comps(B)
 print('спектры, у которых B отличается от A (маска ms/cpu_ms): A=%s B=%s' % (os.path.basename(A), os.path.basename(B)))
 print('%-24s %-7s %9s %8s %8s | %8s %8s | %6s %6s' % ('спектр', 'часть', 'χ²ndf A', 'B', 'Δ', 'χ²p A', 'B', 'нев A', 'B'))
 sums = {}
-for k in sorted(a):
-    if k not in b: print(k, 'нет в B'); continue
+for k in sorted(a.keys() | b.keys()):
+    if k not in a:
+        print(k, 'нет в A')
+        continue
+    if k not in b:
+        print(k, 'нет в B')
+        continue
     ra, rb = a[k], b[k]
     if all(ra[c] == rb[c] for c in ra if c not in ('ms', 'cpu_ms')): continue
     part = parts.get(k, '?')

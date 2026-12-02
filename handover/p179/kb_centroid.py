@@ -2,12 +2,30 @@
 # kb = (w_KM*E_KM + (w_Kb - w_KM)*E_KN) / w_Kb; E_KM, w_KM — fluorescence_k; w_Kb — xray_fluorescence;
 # E_KN — медиана KpB2 nucdb по наборам, элемент узнаётся по KA1 того же набора (допуск 0.03 кэВ).
 # Режимы: print (только печать) | write <путь к КОПИИ matdb>
-import sqlite3, sys, statistics
-root = r'C:\Users\moroz\source\repos\BQ Eng res .NET 4.8\BecquerelMonitor'
-mode = sys.argv[1]
-src = sys.argv[2] if len(sys.argv) > 2 else root + r'\matdb.sqlite'
-m = sqlite3.connect('file:' + src + ('?mode=ro' if mode == 'print' else ''), uri=True)
-n = sqlite3.connect('file:' + root + r'\nucdb.sqlite?mode=ro', uri=True)
+import argparse
+import sqlite3
+import statistics
+from pathlib import Path
+
+parser = argparse.ArgumentParser(description="П179: пересчёт центроидов Kβ")
+parser.add_argument("mode", choices=("print", "write"))
+parser.add_argument("matdb", nargs="?", type=Path, help="путь к matdb.sqlite; для записи нужна копия")
+args = parser.parse_args()
+root = Path(__file__).resolve().parents[2] / "BecquerelMonitor"
+live = root / "matdb.sqlite"
+if args.mode == "write" and args.matdb is None:
+    parser.error("для write укажите путь к отдельной копии matdb.sqlite")
+
+src = (args.matdb if args.matdb is not None else live).resolve()
+if not src.is_file():
+    parser.error(f"файл matdb.sqlite не найден: {src}")
+if args.mode == "write" and (src == live.resolve() or (live.is_file() and src.samefile(live))):
+    parser.error("запись в поставочную matdb.sqlite запрещена; укажите отдельную копию")
+
+mode = args.mode
+access = "ro" if mode == "print" else "rw"
+m = sqlite3.connect(src.as_uri() + "?mode=" + access, uri=True)
+n = sqlite3.connect((root / "nucdb.sqlite").as_uri() + "?mode=ro", uri=True)
 fk = {r[0]: r for r in m.execute('select z, ka1_ev, kb_ev, kb_weight from fluorescence_k')}
 xf = {r[0]: r for r in m.execute('select z, ka1_ev, kb_ev, kb_weight from xray_fluorescence')}
 sets = {}

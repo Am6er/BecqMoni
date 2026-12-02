@@ -276,7 +276,15 @@ public static class LimitCoverageProbeA274
             else if (s == "lim") v = lim0;
             else if (s.EndsWith("lim", StringComparison.Ordinal)) v = lim0 * double.Parse(s.Substring(0, s.Length - 3), CultureInfo.InvariantCulture);
             else if (s.EndsWith("thr", StringComparison.Ordinal)) v = thr0 * double.Parse(s.Substring(0, s.Length - 3), CultureInfo.InvariantCulture);
-            else if (s.EndsWith("bq", StringComparison.Ordinal)) v = double.Parse(s.Substring(0, s.Length - 2), CultureInfo.InvariantCulture);
+            else if (s.EndsWith("bq", StringComparison.Ordinal))
+            {
+                if (!double.TryParse(s.Substring(0, s.Length - 2), NumberStyles.Float | NumberStyles.AllowThousands,
+                                     CultureInfo.InvariantCulture, out v) || double.IsNaN(v) || double.IsInfinity(v))
+                {
+                    Console.Error.WriteLine("уровень в Бк требует число перед bq: " + s);
+                    return 2;
+                }
+            }
             else { Console.Error.WriteLine("уровень? " + s); return 2; }
             levels.Add(new KeyValuePair<string, double>(s, v));
         }

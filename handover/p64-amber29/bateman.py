@@ -53,13 +53,15 @@ def halflives():
     return hl
 
 
-def chain_matrix(lams):
+def chain_matrix(lams, branches=None):
+    """branches задаёт долю перехода по индексу предшественника (по умолчанию 1)."""
+    branches = branches or {}
     n = len(lams)
     M = np.zeros((n, n))
     for i, l in enumerate(lams):
         M[i, i] = -l
         if i + 1 < n:
-            M[i + 1, i] = l
+            M[i + 1, i] = branches.get(i, 1.0) * l
     return M
 
 
@@ -166,11 +168,12 @@ def main():
     # ---- п. 3: торон — ожидаемый уход
     print('\n== п. 3: торон из воздуха, ожидание ухода (Pb-212 T½ = %.2f ч, Bi-212 %.1f мин, Tl-208 %.2f мин) ==' % (hl['212PB'] / 3600, hl['212BI'] / 60, hl['208TL'] / 60))
     lt = np.array([lam['212PB'], lam['212BI'], lam['208TL']])
-    Mt = chain_matrix(lt)
+    br_tl = 0.3594  # доля распадов Bi-212 в Tl-208 (nucdb)
+    Mt = chain_matrix(lt, branches={1: br_tl})
     ref = [r for r in rows if r['key'] == 'coal_t20m'][0]
     t_ref = (float(ref['t_start_h']) * 3600.0, float(ref['t_start_h']) * 3600.0 + float(ref['live_s']))
     for r0 in (0.0, 0.5, 1.0):
-        n0 = np.array([1.0 / lt[0], r0 / lt[1], r0 * 0.3594 / lt[2]])
+        n0 = np.array([1.0 / lt[0], r0 / lt[1], r0 * br_tl / lt[2]])
         a_ref = window_mean_activity(Mt, lt, n0, *t_ref)
         print('  Bi-212/Pb-212 на t₀ = %.1f: Pb-212 ⟨окно⟩/⟨t20m⟩ и Bi-212/Pb-212 (физ.) по съёмкам:' % r0)
         for key in ('coal_t20m', 'coal_t2h', 'coal_t3h', 'coal_e01', 'coal_e02', 'coal_e03', 'coal_e05', 'coal_e10'):
@@ -178,7 +181,7 @@ def main():
             tf = float(rr['t_start_h']) * 3600.0
             a = window_mean_activity(Mt, lt, n0, tf, tf + float(rr['live_s']))
             print('    %-9s Pb-212 %.4f   Bi-212/Pb-212 %.3f   Tl-208/Bi-212 %.3f (в ед. FSA %.3f)'
-                  % (key, a[0] / a_ref[0], a[1] / a[0], a[2] / a[1], a[2] / a[1] / 0.3594))
+                  % (key, a[0] / a_ref[0], a[1] / a[0], a[2] / a[1], a[2] / a[1] / br_tl))
             lines.append('thoron,%s,%.1f,r0=%.1f,%.0f,%.0f,%.5f,%.4f,%.4f,' % (key, 0.0, r0, tf, tf + float(rr['live_s']), a[0] / a_ref[0], a[1] / a[0], a[2] / a[1]))
     if out:
         with io.open(out, 'w', encoding='utf-8', newline='') as fh:

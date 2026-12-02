@@ -8,10 +8,13 @@ u"""П342: плечи А/Б по мерке паспорта — разбор/п
 (в %), χ²/ndf спектра (Пуассон, `chi2ndf_pois` из `*_runs.csv`) и итог по группам.
 Отношение считается ТЕМ ЖЕ кодом, что мерка корпуса (`tools/pie/passport.py`: паспорт на
 начало набора, масса по сосуду файла). Спектр, у которого в плече нет строки, — отказ словами.
+Медиана и знаменатель по группе считаются по конечным отношениям каждого плеча.
+Без строки контроля группа и допуск берутся из первого плеча с паспортной строкой.
 """
 import argparse
 import csv
 import io
+import math
 import os
 import statistics
 import sys
@@ -54,17 +57,18 @@ def main():
     a = ap.parse_args()
     keys = score.read_only(a.only)
     arms = []
+    passport_rows = {}
     for spec in a.arms:
         name, _, path = spec.partition('=')
         if not os.path.isabs(path):
             path = os.path.join(REPO, path)
         rows, refused, chi = arm_rows(path, keys)
         arms.append((name, rows, refused, chi))
+        for kn, row in rows.items():
+            passport_rows.setdefault(kn, row)
         for k, n, why in refused:
             print('⚠ %s: %s %s — %s' % (name, k, n, why))
-    base = arms[0][1]
-    allk = sorted(set().union(*[set(x[1]) for x in arms]),
-                  key=lambda kn: (base.get(kn, {}).get('det', ''), base.get(kn, {}).get('group', ''), kn))
+    allk = sorted(passport_rows, key=lambda kn: (passport_rows[kn]['det'], passport_rows[kn]['group'], kn))
     names = [x[0] for x in arms]
     print('%-24s %-7s %-10s ' % ('спектр', 'нуклид', 'группа') +
           ' '.join('%7s' % n for n in names) + '  ' + ' '.join('Δ%-6s' % n for n in names[1:]) +
@@ -72,25 +76,34 @@ def main():
     out = []
     grp = defaultdict(lambda: defaultdict(list))
     for kn in allk:
-        r0 = base.get(kn)
+        passport_row = passport_rows[kn]
         vals = [x[1].get(kn, {}).get('ratio', float('nan')) for x in arms]
         chis = [x[3].get(kn[0], float('nan')) for x in arms]
         d = [100.0 * (v / vals[0] - 1.0) if vals[0] == vals[0] else float('nan') for v in vals[1:]]
-        g = (r0 or {}).get('det', '?') + ' ' + (r0 or {}).get('group', '?')
-        tol = (r0 or {}).get('tol', float('nan'))
-        print('%-24s %-7s %-10s ' % (kn[0], kn[1], (r0 or {}).get('group', '?')) +
+        g = passport_row['det'] + ' ' + passport_row['group']
+        tol = passport_row['tol']
+        print('%-24s %-7s %-10s ' % (kn[0], kn[1], passport_row['group']) +
               ' '.join('%7.3f' % v for v in vals) + '  ' + ' '.join('%+6.2f%%' % x for x in d) +
               '  ' + ' '.join('%7.2f' % c for c in chis))
+        group = grp[g]
         for n, v in zip(names, vals):
-            grp[g][n].append((v, abs(v - 1.0) > tol))
+            if math.isfinite(v):
+                group[n].append((v, abs(v - 1.0) > tol))
         out.append([kn[0], kn[1], g, '%.3f' % tol] + ['%.5f' % v for v in vals] + ['%.3f' % x for x in d] +
                    ['%.4f' % c for c in chis])
     print()
     print('по группам: медиана [вне порога]')
-    for g in sorted(grp):
-        print('  %-18s ' % g + '  '.join('%s %.3f [%d/%d]' % (n, statistics.median([v for v, _ in grp[g][n]]),
-                                                            sum(1 for _, o in grp[g][n] if o), len(grp[g][n]))
-                                        for n in names if grp[g][n]))
+    for g, group in sorted(grp.items()):
+        summaries = []
+        for n in names:
+            values = group[n]
+            if values:
+                median = statistics.median([v for v, _ in values])
+                outside = sum(1 for _, is_outside in values if is_outside)
+                summaries.append('%s %.3f [%d/%d]' % (n, median, outside, len(values)))
+            else:
+                summaries.append('%s н/д [0/0]' % n)
+        print('  %-18s ' % g + '  '.join(summaries))
     tot = {n: sum(1 for g in grp for _, o in grp[g][n] if o) for n in names}
     print('вне порога всего: ' + ', '.join('%s %d' % (n, tot[n]) for n in names))
     if a.csv:

@@ -1882,6 +1882,11 @@ namespace FsaStackShot
                     channels++;
                 }
 
+                if (channels == 0)
+                {
+                    Console.WriteLine("невязка (S174) {0}: нет каналов", band.Name);
+                    continue;
+                }
                 Console.WriteLine("невязка (S174) {0}: каналы {1}..{2} ({3}), измерение фита {4}, модель {5}, не описано {6} ({7} %), лишнее {8} ({9} %)",
                                   band.Name, band.Lo, band.Hi, channels,
                                   measured.ToString("F1", CultureInfo.InvariantCulture),

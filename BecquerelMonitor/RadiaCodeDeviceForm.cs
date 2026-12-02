@@ -4,7 +4,6 @@ using Windows.Devices.Bluetooth.Advertisement;
 using Windows.Devices.Bluetooth;
 using BecquerelMonitor.Properties;
 using System.Globalization;
-using System.Linq;
 using System.Threading;
 using System.Diagnostics;
 using System.Windows.Forms;
@@ -13,25 +12,22 @@ using Windows.Devices.Radios;
 
 namespace BecquerelMonitor
 {
+
     public partial class RadiaCodeDeviceForm : InputDeviceForm
     {
-        private List<String> adressBLE = new List<String>();
-        private HashSet<ulong> devices = new HashSet<ulong>();
-        private Dictionary<string, string> devicePreset = new Dictionary<string, string>();
+        private readonly HashSet<ulong> devices = new HashSet<ulong>();
         private BluetoothLEAdvertisementWatcher watcher;
-        private string DeviceSerial;
-        private int currentBLEindex = -1;
-        bool formLoading = false;
-        private RadiaCodeDeviceConfig config;
-        // volatile: written by the BLE thread (troubleshoot handler is invoked directly,
-        // without Post), read by the UI polling loop.
+        private int scanGeneration;
+        private bool formLoading;
+        private const int TroubleshootTimeoutMilliseconds = 15200;
+        private readonly object troubleshootLogLock = new object();
         private volatile string tshootText = "";
+        private CancellationTokenSource troubleshootCancellation;
+        private bool troubleshootAvailable;
 
         public RadiaCodeDeviceForm()
         {
             InitializeComponent();
-            devices = new HashSet<ulong>();
-            devicePreset = new Dictionary<string, string>();
         }
 
         public RadiaCodeDeviceForm(DeviceConfigForm deviceConfigForm)
@@ -45,7 +41,6 @@ namespace BecquerelMonitor
 
         private void button1_Click(object sender, EventArgs e)
         {
-            this.comboBox1.Items.Clear();
             ScanBLEDevices();
         }
 
@@ -105,26 +100,62 @@ namespace BecquerelMonitor
 
         private async void ScanBLEDevices()
         {
+            troubleshootCancellation?.Cancel();
+            StopScan();
+            int generation = scanGeneration;
+            formLoading = true;
+            comboBox1.Items.Clear();
+            formLoading = false;
+            devices.Clear();
+            SetTroubleshootAvailable(false);
             try
             {
                 await TestBT();
-                if (watcher == null) watcher = new BluetoothLEAdvertisementWatcher();
-                adressBLE.Clear();
-                devices.Clear();
-                devicePreset.Clear();
-                Thread.Sleep(200);
-                watcher.Stop();
-                watcher.Received -= Watcher_Recived;
+                if (generation != scanGeneration || IsDisposed || Disposing)
+                {
+                    return;
+                }
+
                 TroubleshootText.Clear();
-                //watcher.SignalStrengthFilter.InRangeThresholdInDBm = -110;
-                //watcher.SignalStrengthFilter.OutOfRangeThresholdInDBm = -110;
-                watcher.ScanningMode = BluetoothLEScanningMode.Active;
-                watcher.Received += Watcher_Recived;
-                watcher.Start();
-            } catch (Exception ex)
+                var scan = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
+                watcher = scan;
+                scan.Received += Watcher_Recived;
+                scan.Start();
+            }
+            catch (Exception ex)
             {
-                MessageBox.Show($"{Resources.ERRBLENotFound} Message: {ex.Message}");
+                if (generation == scanGeneration && !IsDisposed && !Disposing)
+                {
+                    StopScan();
+                    MessageBox.Show($"{Resources.ERRBLENotFound} Message: {ex.Message}");
+                }
+            }
+        }
+
+        private void StopScan()
+        {
+            scanGeneration++;
+            BluetoothLEAdvertisementWatcher scan = watcher;
+            watcher = null;
+            if (scan == null)
+            {
                 return;
+            }
+
+            try
+            {
+                try
+                {
+                    scan.Received -= Watcher_Recived;
+                }
+                finally
+                {
+                    scan.Stop();
+                }
+            }
+            catch (Exception)
+            {
+                // WinRT can close the watcher before the window finishes stopping it.
             }
         }
 
@@ -132,67 +163,71 @@ namespace BecquerelMonitor
         {
             try
             {
-                if (args == null)
-                {
-                    return;
-                }
-
-                string deviceName = args.Advertisement?.LocalName;
+                string deviceName = args?.Advertisement?.LocalName;
                 if (string.IsNullOrWhiteSpace(deviceName) || deviceName.IndexOf("RadiaCode-1", StringComparison.OrdinalIgnoreCase) == -1)
                 {
                     return;
                 }
-                if (devices.Contains(args.BluetoothAddress))
-                {
-                    return;
-                }
-
-                Trace.WriteLine(FormattableString.Invariant($"Found {deviceName} with addr {args.BluetoothAddress}"));
-                devices.Add(args.BluetoothAddress);
 
                 string[] nameParts = deviceName.Split('#');
-                string model = nameParts.Length > 0 ? nameParts[0] : deviceName;
-                string name = nameParts.Length > 1 ? nameParts[1] : deviceName;
-                devicePreset[args.BluetoothAddress.ToString(CultureInfo.InvariantCulture)] = model;
-
+                string model = nameParts[0];
+                string serial = nameParts.Length > 1 ? nameParts[1] : model;
+                ulong address = args.BluetoothAddress;
                 comboBox1.Invoke(new Action(() =>
                 {
-                    adressBLE.Add(args.BluetoothAddress.ToString(CultureInfo.InvariantCulture));
-                    int item = comboBox1.Items.IndexOf(name);
-                    if (item == -1) comboBox1.Items.Add(name);
-                    if (!comboBox1.DroppedDown) comboBox1.DroppedDown = true;
-                }));
-                TroubleshootText.Invoke(new Action(() =>
-                {
-                    TroubleshootText.AppendText(FormattableString.Invariant($"Found device {name} with BLE addr {args.BluetoothAddress}") + System.Environment.NewLine);
+                    if (sender == null || !ReferenceEquals(sender, watcher) || !AddDiscoveredDevice(serial, address, model))
+                    {
+                        return;
+                    }
+
+                    Trace.WriteLine(FormattableString.Invariant($"Found {deviceName} with addr {address}"));
+                    TroubleshootText.AppendText(FormattableString.Invariant($"Found device {serial} with BLE addr {address}{Environment.NewLine}"));
+                    if (!comboBox1.DroppedDown)
+                    {
+                        comboBox1.DroppedDown = true;
+                    }
                 }));
             }
             catch (Exception)
             {
+                // A callback may finish while its settings panel is being disposed.
             }
+        }
+
+        internal bool AddDiscoveredDevice(string serial, ulong address, string model)
+        {
+            if (string.IsNullOrWhiteSpace(serial) || !devices.Add(address))
+            {
+                return false;
+            }
+
+            comboBox1.Items.Add(new BleDeviceSelection(serial, address.ToString(CultureInfo.InvariantCulture), model));
+            return true;
         }
 
         private void comboBox1_SelectedIndexChanged(object sender, EventArgs e)
         {
             if (this.formLoading) return;
-            if (watcher != null)
+            if (troubleshootCancellation != null)
             {
-                watcher.Stop();
-                watcher.Received -= Watcher_Recived;
-                Thread.Sleep(200);
+                troubleshootCancellation.Cancel();
+                TroubleshootText.Clear();
             }
-            currentBLEindex = comboBox1.SelectedIndex;
-            if (adressBLE.Count <= currentBLEindex) return;
+            StopScan();
+            var selected = comboBox1.SelectedItem as BleDeviceSelection;
+            if (selected == null || string.IsNullOrWhiteSpace(selected.Address))
+            {
+                SetTroubleshootAvailable(false);
+                return;
+            }
 
-            //Dialog to load RC presets for peak searching
-            devicePreset.TryGetValue(adressBLE.ElementAt(currentBLEindex), out string model);
-            DialogResult dialogResult = MessageBox.Show(string.Format(Resources.LoadDefaultPeakFinderSettingsQuestion, model), Resources.LoadDefaultPeakFinderSettingsQuestionTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            DialogResult dialogResult = MessageBox.Show(string.Format(Resources.LoadDefaultPeakFinderSettingsQuestion, selected.Model), Resources.LoadDefaultPeakFinderSettingsQuestionTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (dialogResult == DialogResult.Yes)
             {
                 // (`AMBER269`) Кривая FWHM заготовки строится по её трём числам на
                 //   шкале этого прибора (см. RadiacodePresets).
                 EnergyCalibration scale = deviceConfigForm.ActiveDeviceConfig.EnergyCalibration;
-                switch (model)
+                switch (selected.Model)
                 {
                     case "RadiaCode-101": deviceConfigForm.ActiveDeviceConfig.PeakDetectionMethodConfig = RadiacodePresets.RC101_FWHM_Preset(scale); break;
                     case "RadiaCode-102": deviceConfigForm.ActiveDeviceConfig.PeakDetectionMethodConfig = RadiacodePresets.RC102_FWHM_Preset(scale); break;
@@ -202,7 +237,7 @@ namespace BecquerelMonitor
                 
                 deviceConfigForm.LoadPeakFinderPresetContents(deviceConfigForm.ActiveDeviceConfig);
             }
-            this.troubleShootbtn.Enabled = true;
+            this.SetTroubleshootAvailable(true);
 
             SetActiveDeviceConfigDirty();
         }
@@ -212,145 +247,279 @@ namespace BecquerelMonitor
             this.deviceConfigForm.SetActiveDeviceConfigDirty();
         }
 
+        protected override void OnParentChanged(EventArgs e)
+        {
+            if (Parent == null)
+            {
+                troubleshootCancellation?.Cancel();
+                StopScan();
+            }
+            base.OnParentChanged(e);
+        }
+
         public override void FormClosing()
         {
-            if (watcher != null)
-            {
-                watcher.Stop();
-                watcher.Received -= Watcher_Recived;
-            }
+            troubleshootCancellation?.Cancel();
+            StopScan();
         }
 
         public override void LoadFormContents(InputDeviceConfig inputConfig)
         {
-            this.formLoading = true;
-            this.troubleShootbtn.Enabled = false;
-            RadiaCodeDeviceConfig radiaCodeInputDevice = (RadiaCodeDeviceConfig)inputConfig;
-            this.config = radiaCodeInputDevice;
-            this.DeviceSerial = radiaCodeInputDevice.DeviceSerial;
-            // ⛔ `AMBER165`, 05.10.2026. Список адресов и выбранный индекс — от
-            //    ПРОШЛОГО поиска, и форма одна на все конфигурации RadiaCode в
-            //    окне настроек. Без сброса здесь `SaveFormContents` писал в
-            //    конфигурацию B адрес прибора, выбранного поиском в конфигурации
-            //    A (`adressBLE.ElementAt(currentBLEindex)`): серийник свой, адрес
-            //    чужой — и набор шёл с чужого прибора. Сброс перенесён из
-            //    `ObsidianDeviceForm.LoadFormContents`, где он стоял давно.
-            this.adressBLE.Clear();
-            this.currentBLEindex = -1;
-            if (this.DeviceSerial != null)
+            troubleshootCancellation?.Cancel();
+            StopScan();
+            formLoading = true;
+            try
             {
+                var config = (RadiaCodeDeviceConfig)inputConfig;
+                devices.Clear();
                 comboBox1.Items.Clear();
-                comboBox1.Items.Add(this.DeviceSerial);
-                comboBox1.SelectedIndex = 0;
-                if (!string.IsNullOrWhiteSpace(radiaCodeInputDevice.AddressBLE))
+                if (!string.IsNullOrEmpty(config.DeviceSerial))
                 {
-                    this.adressBLE.Add(radiaCodeInputDevice.AddressBLE);
-                    this.currentBLEindex = 0;
+                    comboBox1.Items.Add(new BleDeviceSelection(config.DeviceSerial, config.AddressBLE));
+                    comboBox1.SelectedIndex = 0;
                 }
-                this.troubleShootbtn.Enabled = true;
+                SetTroubleshootAvailable(!string.IsNullOrEmpty(config.DeviceSerial) && !string.IsNullOrWhiteSpace(config.AddressBLE));
+                TroubleshootText.Clear();
             }
-            TroubleshootText.Clear();
-            this.formLoading = false;
+            finally
+            {
+                formLoading = false;
+            }
         }
 
         public override bool SaveFormContents(InputDeviceConfig inputConfig)
         {
-            try
-            {
-                RadiaCodeDeviceConfig radiaCodeInputDevice = (RadiaCodeDeviceConfig)inputConfig;
-                if (comboBox1.Items.Count > 0 && comboBox1.SelectedItem != null)
-                {
-                    radiaCodeInputDevice.DeviceSerial = comboBox1.SelectedItem.ToString();
-                    radiaCodeInputDevice.AddressBLE = adressBLE.ElementAt(currentBLEindex);
-                    radiaCodeInputDevice.RC_EnergyCalibration = radiaCodeInputDevice.RC_EnergyCalibration;
-                    this.troubleShootbtn.Enabled = true;
-                }
-                else
-                {
-                    radiaCodeInputDevice.DeviceSerial = null;
-                    radiaCodeInputDevice.AddressBLE = null;
-                    radiaCodeInputDevice.RC_EnergyCalibration = null;
-                    this.troubleShootbtn.Enabled = false;
-                }
-            }
-            catch (Exception)
+            if (!TryPrepareSave(inputConfig, out Action save))
             {
                 return false;
             }
+            save();
             return true;
         }
 
-        volatile bool isRunning = false;
-
-        private void troubleShootbtn_Click(object sender, EventArgs e)
+        internal bool TryPrepareSave(InputDeviceConfig inputConfig, out Action save)
         {
-            if (config.DeviceSerial == null || config.AddressBLE == null)
+            save = null;
+            if (!(inputConfig is RadiaCodeDeviceConfig candidate))
             {
-                MessageBox.Show(Properties.Resources.ERREmptyRadiaCodeData);
+                return false;
+            }
+
+            var selected = comboBox1.SelectedItem as BleDeviceSelection;
+            if (selected == null && comboBox1.Items.Count != 0)
+            {
+                return false;
+            }
+            if (selected == null && !string.IsNullOrEmpty(candidate.DeviceSerial))
+            {
+                // Starting a search temporarily clears the selector.
+                if (string.IsNullOrWhiteSpace(candidate.AddressBLE))
+                {
+                    return false;
+                }
+                save = () => SetTroubleshootAvailable(false);
+                return true;
+            }
+            if (selected != null && string.IsNullOrWhiteSpace(selected.Address))
+            {
+                // A RadiaCode profile needs a selected address before it can be saved.
+                return false;
+            }
+
+            save = () =>
+            {
+                candidate.DeviceSerial = selected?.Serial;
+                candidate.AddressBLE = selected?.Address;
+                if (selected == null)
+                {
+                    candidate.RC_EnergyCalibration = null;
+                }
+                SetTroubleshootAvailable(selected != null && !string.IsNullOrWhiteSpace(selected.Address));
+            };
+            return true;
+        }
+
+        private void SetTroubleshootAvailable(bool available)
+        {
+            troubleshootAvailable = available;
+            troubleShootbtn.Enabled = available && troubleshootCancellation == null;
+        }
+
+        private async void troubleShootbtn_Click(object sender, EventArgs e)
+        {
+            if (troubleshootCancellation != null || !troubleShootbtn.Enabled)
+            {
                 return;
             }
-            if (!troubleShootbtn.Enabled) return;
-            // ⛔ `A17`. Разбор ЗАБИРАЕТ связь с прибором себе: ниже создаётся
-            //    свежий экземпляр, а прежний уничтожается. Идущее измерение
-            //    держит прибор не ссылкой, а достаёт заново по `guid`
-            //    (`RadiaCodeDeviceController`), поэтому после разбора оно молча
-            //    получало неподключённый экземпляр — счётчик идёт, данных нет.
-            //    Настройку прибора при этом ОТКРЫТЬ МОЖНО: окно немодальное
-            //    (`MainForm.ShowDeviceConfigForm` зовёт `Show()`), пункт меню
-            //    «Edit device configuration» не гаснет никогда, а кнопка разбора
-            //    гаснет только по пустому серийнику. Поэтому спрашиваем аренду.
-            string refusal;
-            bool wasRunning;
-            if (!RadiaCodeIn.TryClaimForTroubleshoot(deviceConfigForm.ActiveDeviceConfig.Guid,
-                    deviceConfigForm.ActiveDeviceConfig.Name, out refusal, out wasRunning))
+
+            DeviceConfigInfo device = deviceConfigForm?.ActiveDeviceConfig;
+            string guid = device?.Guid;
+            var selected = comboBox1.SelectedItem as BleDeviceSelection;
+            if (string.IsNullOrEmpty(guid) || selected == null || string.IsNullOrWhiteSpace(selected.Address))
             {
-                AppUi.Report(refusal, Resources.ErrorDialogTitle, MessageBoxIcon.Exclamation);
+                MessageBox.Show(Resources.ERREmptyRadiaCodeData);
                 return;
             }
-            troubleShootbtn.Enabled = false;
-            TroubleshootText.Clear();
-            tshootText = "";
-            if (wasRunning)
+
+            string serial = selected.Serial;
+            string address = selected.Address;
+
+            using (var cancellation = new CancellationTokenSource())
+            using (var timer = new System.Windows.Forms.Timer { Interval = 200 })
             {
-                tshootText += $"{System.DateTime.Now.ToString("dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture)} Radiacode instance with {deviceConfigForm.ActiveDeviceConfig.Guid} allready running. Shutdown it first." + Environment.NewLine;
+                troubleshootCancellation = cancellation;
+                CancellationToken token = cancellation.Token;
+                string displayedText = tshootText;
+                bool CanUpdate() => !IsDisposed && !Disposing && !token.IsCancellationRequested;
+                void FlushLog()
+                {
+                    string text = tshootText;
+                    if (CanUpdate() && !ReferenceEquals(text, displayedText))
+                    {
+                        TroubleshootText.Text = text;
+                        displayedText = text;
+                    }
+                }
+
+                EventHandler cancelOnDispose = (s, args) => cancellation.Cancel();
+                Disposed += cancelOnDispose;
+                try
+                {
+                    troubleShootbtn.Enabled = false;
+                    timer.Tick += (s, args) => FlushLog();
+                    timer.Start();
+                    if (DeviceConfigForm.IsRadiaCodeCalibrationUploadActive(guid))
+                    {
+                        AppUi.Report(string.Format(Resources.ERRRadiaCodeOperationBusy, device.Name),
+                            Resources.ErrorDialogTitle, MessageBoxIcon.Exclamation);
+                        return;
+                    }
+                    if (!RadiaCodeIn.TryClaimForTroubleshoot(guid, device.Name, out string refusal, out RadiaCodeIn previous))
+                    {
+                        AppUi.Report(refusal, Resources.ErrorDialogTitle, MessageBoxIcon.Exclamation);
+                        return;
+                    }
+
+                    tshootText = "";
+                    await Task.Run(() => RunTroubleshootAsync(guid, previous, serial, address, token));
+                }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine("RadiaCode troubleshooting failed: " + ex);
+                    AppendTroubleshootLine(ex.Message);
+                }
+                finally
+                {
+                    timer.Stop();
+                    Disposed -= cancelOnDispose;
+                    troubleshootCancellation = null;
+                    FlushLog();
+                    if (!IsDisposed && !Disposing)
+                    {
+                        troubleShootbtn.Enabled = troubleshootAvailable;
+                    }
+                }
             }
-            tshootText += $"{System.DateTime.Now.ToString("dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture)} Starting new RadiaCodeIn instance for GUID {deviceConfigForm.ActiveDeviceConfig.Guid}" + Environment.NewLine;
-            RadiaCodeIn radiaCodeIn = RadiaCodeIn.getInstance(deviceConfigForm.ActiveDeviceConfig.Guid, troubleshoot: true);
-            radiaCodeIn.TroubleShoot += RadiaCodeIn_TroubleShoot;
-            radiaCodeIn.setDeviceSerial(config.DeviceSerial, config.AddressBLE);
-            radiaCodeIn.sendCommand("Start");
-            isRunning = true;
-            int counter = 0;
-            while(isRunning && counter <= 75)
+        }
+
+        private async Task RunTroubleshootAsync(string guid, RadiaCodeIn previous, string serial,
+            string address, CancellationToken token)
+        {
+            RadiaCodeIn diagnostic = null;
+            var quit = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnTroubleshoot(object sender, RadiaCodeTroubleShootArgs args)
             {
-                counter++;
-                TroubleshootText.Text = tshootText;
-                TroubleshootText.Refresh();
-                Thread.Sleep(200);
+                if (args.Text == "QUIT")
+                {
+                    quit.TrySetResult(true);
+                }
+                else
+                {
+                    RadiaCodeIn_TroubleShoot(sender, args);
+                }
             }
-            radiaCodeIn.TroubleShoot -= RadiaCodeIn_TroubleShoot;
-            RadiaCodeIn.cleanUp(deviceConfigForm.ActiveDeviceConfig.Guid);
-            if (counter >= 75)
+
+            try
             {
-                tshootText += "Error. Timeout troubleshooting." + Environment.NewLine;
-            } else
-            {
-                tshootText += "Finish" + Environment.NewLine;
+                if (previous != null)
+                {
+                    try
+                    {
+                        AppendTroubleshootLine($"RadiaCode instance with {guid} already running. Shutdown it first.");
+                    }
+                    finally
+                    {
+                        previous.StopAndWaitForTroubleshoot();
+                    }
+                }
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                AppendTroubleshootLine($"Starting new RadiaCodeIn instance for GUID {guid}");
+                // The form owns this instance separately from ordinary measurement cleanup.
+                diagnostic = new RadiaCodeIn(guid, troubleshoot: true, cancellationToken: token);
+                diagnostic.TroubleShoot += OnTroubleshoot;
+                diagnostic.setDeviceSerial(serial, address);
+                diagnostic.sendCommand("Start");
+                await Task.WhenAny(quit.Task, Task.Delay(TroubleshootTimeoutMilliseconds, token)).ConfigureAwait(false);
             }
-            TroubleshootText.Text = tshootText;
-            TroubleshootText.Refresh();
-            troubleShootbtn.Enabled = true;
+            finally
+            {
+                try
+                {
+                    diagnostic?.StopAndWaitForTroubleshoot();
+                }
+                finally
+                {
+                    if (diagnostic != null)
+                    {
+                        diagnostic.TroubleShoot -= OnTroubleshoot;
+                    }
+                    MeasurementController.ReleaseTroubleshootLease(guid);
+                }
+            }
+
+            if (!token.IsCancellationRequested)
+            {
+                // A reader can deliver QUIT after the wait expired, while cleanup is joining it.
+                AppendTroubleshootLine(quit.Task.IsCompleted ? "Finish" : "Error. Timeout troubleshooting.", timestamp: false);
+            }
         }
 
         private void RadiaCodeIn_TroubleShoot(object sender, RadiaCodeTroubleShootArgs e)
         {
             Trace.WriteLine("-->> Got event: " + e.Text);
-            if (e.Text.Equals("QUIT"))
+            AppendTroubleshootLine(e.Text);
+        }
+
+        private void AppendTroubleshootLine(string text, bool timestamp = true)
+        {
+            string line = timestamp ? FormattableString.Invariant($"{DateTime.Now:dd-MM-yyyy HH:mm:ss} {text}") : text;
+            lock (troubleshootLogLock)
             {
-                isRunning = false;
-                return;
+                tshootText += line + Environment.NewLine;
             }
-            tshootText += System.DateTime.Now.ToString("dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture) + " " + e.Text + Environment.NewLine;
+        }
+    }
+
+    internal sealed class BleDeviceSelection
+    {
+        internal BleDeviceSelection(string serial, string address, string model = null)
+        {
+            Serial = serial;
+            Address = address;
+            Model = model;
+        }
+
+        internal string Serial { get; }
+        internal string Address { get; }
+        internal string Model { get; }
+
+        public override string ToString()
+        {
+            return string.IsNullOrWhiteSpace(Address) ? Serial : Serial + " (" + Address + ")";
         }
     }
 

@@ -126,9 +126,14 @@ def main():
     scene, e = sys.argv[1], sys.argv[2]
     md = '--md' in sys.argv
     data, esc = load(scene, e)
+    unavailable = [key for key, (hist, _) in data.items() if not hist]
+    for key in unavailable:
+        print(f'{key}: нет точек гистограммы для {scene} {e}', file=sys.stderr)
+        del data[key]
+        esc.pop(key, None)
     if not data:
         print('нет данных для %s %s' % (scene, e))
-        return
+        return int(bool(unavailable))
     p = max(max(h) for h, n in data.values())
     ms = {k: measures(h, p, float(e)) for k, (h, n) in data.items()}
     ns = {k: n for k, (h, n) in data.items()}
@@ -232,7 +237,8 @@ def main():
             g = ms[c][bb] - ms[d0][bb]
             cells.append('%13.2f' % (o / g) if abs(g) > 1e-12 else '%13s' % '—')
         print('%-38s' % name + ''.join(cells))
+    return int(bool(unavailable))
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

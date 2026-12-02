@@ -1128,6 +1128,34 @@ namespace BecquerelMonitor.EfficiencyMaker
                 return null;
             }
 
+            double lo = grid[0], hi = grid[grid.Length - 1];
+            if (!(lo > 0.0 && hi > lo) || double.IsInfinity(hi))
+            {
+                return null;
+            }
+
+            double[] energies = new double[nodes];
+            double logLo = Math.Log(lo), logHi = Math.Log(hi);
+            double previous = 0.0;
+            for (int i = 0; i < nodes; i++)
+            {
+                double energy = Math.Exp(logLo + (logHi - logLo) * i / (nodes - 1));
+                if (!(energy > previous) || double.IsInfinity(energy))
+                {
+                    return null;
+                }
+
+                energies[i] = energy;
+                previous = energy;
+            }
+
+            // Even distinct energies can yield a rounded ratio of 1 (zero smoothing radius).
+            double firstEnergyRatio = energies[1] / energies[0];
+            if (!(firstEnergyRatio > 1.0) || double.IsInfinity(firstEnergyRatio))
+            {
+                return null;
+            }
+
             int blocksDone = 0, blocksNow = JointBlocks;
             Action blockDone = null;
             if (jointProgress != null)
@@ -1138,14 +1166,6 @@ namespace BecquerelMonitor.EfficiencyMaker
                     jointProgress(d, Volatile.Read(ref blocksNow));
                 };
                 jointProgress(0, blocksNow);
-            }
-
-            double lo = grid[0], hi = grid[grid.Length - 1];
-            double[] energies = new double[nodes];
-            double logLo = Math.Log(lo), logHi = Math.Log(hi);
-            for (int i = 0; i < nodes; i++)
-            {
-                energies[i] = Math.Exp(logLo + (logHi - logLo) * i / (nodes - 1));
             }
 
             // Допуск пика — СВОЙ на каждую энергию сетки κ (`E34`): поле

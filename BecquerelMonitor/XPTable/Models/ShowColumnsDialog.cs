@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Windows.Forms;
 using XPTable.Events;
 using XPTable.Win32;
@@ -133,23 +134,7 @@ namespace XPTable.Models
 
             if (indicies.Length > 0)
             {
-                if (this.widthTextBox.Text.Length == 0)
-                {
-                    this.columnTable.TableModel[indicies[0], 0].Tag = Column.MinimumWidth;
-                }
-                else
-                {
-                    int width = Convert.ToInt32(this.widthTextBox.Text, System.Globalization.CultureInfo.InvariantCulture);
-
-                    if (width < Column.MinimumWidth)
-                    {
-                        this.columnTable.TableModel[indicies[0], 0].Tag = Column.MinimumWidth;
-                    }
-                    else
-                    {
-                        this.columnTable.TableModel[indicies[0], 0].Tag = width;
-                    }
-                }
+                SaveWidth(indicies[0]);
             }
 
             for (int i = 0; i < this.columnTable.TableModel.Rows.Count; i++)
@@ -162,6 +147,18 @@ namespace XPTable.Models
         }
 
 
+        private void SaveWidth(int rowIndex)
+        {
+            string text = this.widthTextBox.Text;
+            int width = Column.MinimumWidth;
+            if (text.Length > 0 && !int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out width))
+            {
+                return;
+            }
+            this.columnTable.TableModel[rowIndex, 0].Tag = Math.Max(width, Column.MinimumWidth);
+        }
+
+
         /// <summary>
         /// 
         /// </summary>
@@ -171,23 +168,7 @@ namespace XPTable.Models
         {
             if (e.OldSelectedIndicies.Length > 0)
             {
-                if (this.widthTextBox.Text.Length == 0)
-                {
-                    this.columnTable.TableModel[e.OldSelectedIndicies[0], 0].Tag = Column.MinimumWidth;
-                }
-                else
-                {
-                    int width = Convert.ToInt32(this.widthTextBox.Text, System.Globalization.CultureInfo.InvariantCulture);
-
-                    if (width < Column.MinimumWidth)
-                    {
-                        this.columnTable.TableModel[e.OldSelectedIndicies[0], 0].Tag = Column.MinimumWidth;
-                    }
-                    else
-                    {
-                        this.columnTable.TableModel[e.OldSelectedIndicies[0], 0].Tag = width;
-                    }
-                }
+                SaveWidth(e.OldSelectedIndicies[0]);
             }
 
             if (e.NewSelectedIndicies.Length > 0)

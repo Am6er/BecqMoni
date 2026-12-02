@@ -12,14 +12,16 @@ XML — `handover/p64-amber29/mk_spectra.py` (прибор корпуса G1S24,
 
     python handover/p66-rev23/mk_pinned.py <каталог XML mk_spectra.py>
 """
-import io
 import os
 import re
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, os.pardir, os.pardir))
 PINNED = os.path.join(REPO, 'tools', 'CORPUS', 'corpus', 'pinned')
+sys.path.insert(0, os.path.join(REPO, 'tools', 'CORPUS', 'scripts'))
+from matrix_install import install_matrices
 
 # корпусный ключ -> (ключ П64, старт съёмки по MEASBEGIN, что это)
 MAP = [
@@ -36,24 +38,39 @@ NOTE = (u'П66 AMBER29 (решение Amber 14.09.2026): активирован
 
 def main():
     src = sys.argv[1]
-    os.makedirs(PINNED, exist_ok=True)
+    pairs = []
+    messages = []
     for key, p64, what in MAP:
-        path = os.path.join(src, p64 + '.xml')
-        raw = open(path, 'rb').read()
+        path = Path(src) / (p64 + '.xml')
+        try:
+            raw = path.read_bytes()
+            text = raw.decode('utf-8')
+        except (OSError, UnicodeError) as error:
+            print('%s: %s' % (path, error), file=sys.stderr)
+            return 1
         if raw.count(b'\r\n'):
             raise SystemExit('%s: CRLF в XML mk_spectra (ждали LF)' % p64)
-        text = raw.decode('utf-8')
         n = text.count('<Note>')
         if n != 1:
             raise SystemExit('%s: <Note> встречается %d раз' % (p64, n))
-        text = re.sub(r'<Note>[^<]*</Note>', lambda m: u'<Note>%s</Note>' % (NOTE % what), text, count=1)
-        out = os.path.join(PINNED, key + '.xml')
-        if os.path.exists(out):
-            raise SystemExit('уже есть: ' + out)
-        with io.open(out, 'w', encoding='utf-8', newline='\n') as fh:
-            fh.write(text)
-        m = re.findall(r'<LiveTime>([^<]+)', text)
-        print('%-28s <- %-10s live %s / фон %s, байт %d' % (key, p64, m[0], m[1], len(text.encode('utf-8'))))
+        text, replaced = re.subn(r'<Note>[^<]*</Note>', lambda m: u'<Note>%s</Note>' % (NOTE % what), text, count=1)
+        if not replaced:
+            raise SystemExit('%s: не удалось заменить содержимое <Note>' % p64)
+        times = re.findall(r'<LiveTime>([^<]+)', text)
+        if len(times) < 2:
+            raise SystemExit('%s: нет LiveTime съёмки или фона' % p64)
+        data = text.encode('utf-8')
+        pairs.append((data, os.path.join(PINNED, key + '.xml')))
+        messages.append('%-28s <- %-10s live %s / фон %s, байт %d' % (key, p64, times[0], times[1], len(data)))
+
+    try:
+        os.makedirs(PINNED, exist_ok=True)
+        install_matrices(pairs, copy=lambda data, path: Path(path).write_bytes(data), require_new=True)
+    except OSError as error:
+        print('Не удалось установить закреплённые спектры: %s' % error, file=sys.stderr)
+        return 1
+    for message in messages:
+        print(message)
     return 0
 
 

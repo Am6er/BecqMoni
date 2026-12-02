@@ -105,82 +105,94 @@ TAIL_TYPES = {'Message': 'string', 'StackTrace': 'string', 'Name': 'string',
               'ConnectionStatus': 'enum', 'Coefficients': 'double'}
 
 
-def strip_str(src):
-    """Как в scan_culture.py: содержимое литералов и комментариев -> пробелы,
-    но маркер `$\"` остаётся."""
-    out = list(src)
-    i, n = 0, len(src)
+INTERPOLATION = re.compile(r'\$@"|@\$"|\$"')
+COMMENT_OR_LITERAL = re.compile(
+    r'''//[^\r\n]*|/\*[\s\S]*?(?:\*/|\Z)|\$@"|@\$"|\$"|@"(?:""|[^"])*"|'''
+    r'"(?:\\.|[^"\\\r\n])*"|'
+    r"'(?:\\.|[^'\\\r\n])*'"
+)
+
+
+def interpolation(src, start, prefix):
+    """Вернуть конец литерала и диапазоны выражений в его дырах."""
+    spans = []
+    i, n = start + len(prefix), len(src)
+    verbatim = '@' in prefix
     while i < n:
         c = src[i]
-        if c == '/' and i + 1 < n and src[i + 1] == '/':
-            j = src.find('\n', i)
-            j = n if j < 0 else j
-            for k in range(i, j):
-                out[k] = ' '
-            i = j
-            continue
-        if c == '/' and i + 1 < n and src[i + 1] == '*':
-            j = src.find('*/', i + 2)
-            j = n if j < 0 else j + 2
-            for k in range(i, j):
-                if src[k] != '\n':
-                    out[k] = ' '
-            i = j
-            continue
-        i += 1
-    return ''.join(out)
-
-
-def interp_span(s, start):
-    """[start] = '$' в '$\"'. Вернуть индекс за закрывающей кавычкой."""
-    i, depth, n = start + 2, 0, len(s)
-    while i < n:
-        c = s[i]
-        if c == '\\':
+        if (c == '\\' and not verbatim
+                or i + 1 < n and src[i + 1] == c and (c in '{}' or c == '"' and verbatim)):
             i += 2
             continue
-        if c in '{}' and i + 1 < n and s[i + 1] == c:
-            i += 2
-            continue
+        if c == '"':
+            return i + 1, spans
         if c == '{':
-            depth += 1
-        elif c == '}':
-            depth -= 1
-        elif c == '"':
-            if depth == 0:
-                return i + 1
-            j = i + 1
-            while j < n and s[j] != '"':
-                j += 2 if s[j] == '\\' else 1
-            i = j
-        i += 1
-    return -1
-
-
-def holes(text):
-    """Выражения дыр интерполяции (без формата после ':')."""
-    res, i, n = [], 0, len(text)
-    while i < n:
-        if text[i] == '{' and i + 1 < n and text[i + 1] == '{':
-            i += 2
-            continue
-        if text[i] == '{':
-            depth, j = 1, i + 1
-            while j < n and depth:
-                if text[j] == '{':
+            left = i = i + 1
+            depth, nested = 1, 0
+            while i < n:
+                token = COMMENT_OR_LITERAL.match(src, i)
+                if token:
+                    if INTERPOLATION.fullmatch(token[0]):
+                        i, _ = interpolation(src, i, token[0])
+                        if i < 0:
+                            return -1, []
+                    else:
+                        i = token.end()
+                    continue
+                c = src[i]
+                if c == '{':
                     depth += 1
-                elif text[j] == '}':
+                elif c == '}':
                     depth -= 1
-                elif text[j] == '"':
-                    j += 1
-                    while j < n and text[j] != '"':
-                        j += 1
-                j += 1
-            res.append(text[i + 1:j - 1])
-            i = j
-            continue
+                    if not depth:
+                        spans.append((left, i, i))
+                        break
+                elif c in '([':
+                    nested += 1
+                elif c in ')]':
+                    nested -= 1
+                elif c == ':' and depth == 1 and not nested:
+                    if src.startswith('::', i):
+                        i += 2
+                        continue
+                    right = i
+                    i = src.find('}', i + 1)
+                    if i < 0:
+                        return -1, []
+                    spans.append((left, right, i))
+                    break
+                i += 1
         i += 1
-    return res
+    return -1, []
+
+
+def strip_str(src):
+    # Сохраняем позиции, кавычки для проверки склейки и код выражений в дырах.
+    out = list(src)
+
+    def mask(start, end):
+        out[start:end] = (c if c in '\r\n' else ' ' for c in src[start:end])
+
+    def walk(start, stop):
+        while token := COMMENT_OR_LITERAL.search(src, start, stop):
+            left, start = token.span()
+            if token[0].startswith('/'):
+                mask(left, start)
+            elif INTERPOLATION.fullmatch(token[0]):
+                end, spans = interpolation(src, left, token[0])
+                if end < 0:
+                    continue
+                for a, b, _ in spans:
+                    mask(start, a)
+                    walk(a, b)
+                    start = b
+                mask(start, end - 1)
+                start = end
+            else:
+                mask(left + (2 if token[0].startswith('@') else 1), start - 1)
+
+    walk(0, len(src))
+    return ''.join(out)
 
 
 ROOT_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
@@ -248,24 +260,13 @@ def _classify(path, rel):
     rows = []
 
     # --- интерполяции
-    for mo in re.finditer(r'\$"', code):
+    for mo in INTERPOLATION.finditer(code):
         st = mo.start()
-        end = interp_span(code, st)
-        body = src[st + 2:end - 1]
+        end, spans = interpolation(src, st, mo.group())
+        if end < 0:
+            continue
         wrapped = code[:st].rstrip().endswith('FormattableString.Invariant(')
-        hs = []
-        for h in holes(body):
-            # отрезать формат после последнего ':' верхнего уровня
-            depth, cut = 0, None
-            for k, ch in enumerate(h):
-                if ch in '([{':
-                    depth += 1
-                elif ch in ')]}':
-                    depth -= 1
-                elif ch == ':' and depth == 0 and not (k and h[k - 1] == '?'):
-                    cut = k
-            hs.append((h[:cut] if cut is not None else h, h))
-        kinds = [(type_of(a), raw) for a, raw in hs]
+        kinds = [(type_of(src[a:b]), src[a:hole_end]) for a, b, hole_end in spans]
         num = [r for k, r in kinds if k == 'NUM']
         unk = [r for k, r in kinds if k == '?']
         line = code.count('\n', 0, st) + 1

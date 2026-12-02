@@ -87,6 +87,11 @@ static class GuideShot
         if (args.Length == 1 && args[0].StartsWith("--diff="))
         {
             string[] pair = args[0].Substring(7).Split('|');
+            if (pair.Length != 2 || string.IsNullOrWhiteSpace(pair[0]) || string.IsNullOrWhiteSpace(pair[1]))
+            {
+                Console.Error.WriteLine("GuideShot.exe \"--diff=<первый снимок>|<второй снимок>\"");
+                return 2;
+            }
             return Diff(pair[0], pair[1]);
         }
 
@@ -102,7 +107,14 @@ static class GuideShot
         {
             if (a.StartsWith("--scene=")) scene = a.Substring(8);
             else if (a.StartsWith("--out=")) outDir = a.Substring(6);
-            else if (a.StartsWith("--wait=")) waitSeconds = int.Parse(a.Substring(7), CultureInfo.InvariantCulture);
+            else if (a.StartsWith("--wait="))
+            {
+                if (!int.TryParse(a.Substring(7), NumberStyles.Integer, CultureInfo.InvariantCulture, out waitSeconds))
+                {
+                    Console.Error.WriteLine("GuideShot.exe: --wait требует целое число секунд: " + a);
+                    return 2;
+                }
+            }
             else if (a == "--stale-control") staleControl = true;
             else if (a.StartsWith("--gdml=")) gdmlPath = a.Substring(7);
         }

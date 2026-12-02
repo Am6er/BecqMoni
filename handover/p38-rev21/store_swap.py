@@ -7,9 +7,12 @@
                                                      сверка sha256 с store_sha256.txt / store_response_sha256.txt П37
   python handover/p38-rev21/store_swap.py verify   -- только сверка живого склада с П37
 
-Ничего не удаляется: файлы перезаписываются поимённо. Точка — разделитель, newline=''.
+Перенос выполняется пакетом с откатом при ошибке или непрошедшей проверке. Точка — разделитель, newline=''.
 """
-import hashlib, io, os, shutil, sys
+import hashlib, io, os, shutil, sys, tempfile
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'tools', 'CORPUS', 'scripts')))
+from matrix_install import install_with_diagnostics
 
 ROOT = r'C:\Users\moroz\source\repos\BQ Eng res .NET 4.8'
 LIVE = os.path.join(ROOT, 'tools', 'CORPUS', 'corpus', 'geometries')
@@ -89,15 +92,38 @@ def backup():
     return 0 if same and bad == 0 else 1
 
 
-def verify():
+AFTER_REPORTS = (
+    'live_store_phys17_after_sha256.txt',
+    'live_store_phys17_after_response_sha256.txt',
+)
+
+
+def publish_inventory(directory, names):
+    pairs = [(os.path.join(directory, name), os.path.join(ART, name)) for name in names]
+    return install_with_diagnostics(pairs, copy=shutil.copy2)
+
+
+def verify(report_dir=None):
     live = listing(LIVE)
     resp = listing(os.path.join(LIVE, 'response'))
-    write_list(live, os.path.join(ART, 'live_store_phys17_after_sha256.txt'))
-    write_list(resp, os.path.join(ART, 'live_store_phys17_after_response_sha256.txt'))
     bad = compare(live, read_p37(os.path.join(P37, 'store_sha256.txt')), u'живой склад против store_sha256 П37')
     bad += compare(resp, read_p37(os.path.join(P37, 'store_response_sha256.txt')),
                    u'живой response/ против store_response_sha256 П37')
-    return 0 if bad == 0 else 1
+    if bad:
+        return 1
+
+    names = AFTER_REPORTS
+
+    def write_reports(directory):
+        write_list(live, os.path.join(directory, names[0]))
+        write_list(resp, os.path.join(directory, names[1]))
+
+    if report_dir is not None:
+        write_reports(report_dir)
+        return 0
+    with tempfile.TemporaryDirectory() as reports:
+        write_reports(reports)
+        return 0 if publish_inventory(reports, names) else 1
 
 
 def swap():
@@ -106,12 +132,16 @@ def swap():
     if len(wt) != 45 or len(wtr) != 45:
         print(u'ОТКАЗ: в worktree %d .rmx и %d response/, ждали 45/45' % (len(wt), len(wtr)))
         return 1
-    for f in wt:
-        shutil.copy2(os.path.join(WT, f), os.path.join(LIVE, f))
-    for f in wtr:
-        shutil.copy2(os.path.join(WT, 'response', f), os.path.join(LIVE, 'response', f))
+    pairs = [(os.path.join(WT, name), os.path.join(LIVE, name)) for name in wt]
+    pairs += [(os.path.join(WT, 'response', name), os.path.join(LIVE, 'response', name)) for name in wtr]
+    with tempfile.TemporaryDirectory() as reports:
+        if not install_with_diagnostics(pairs, copy=shutil.copy2, verify=lambda: verify(report_dir=reports) == 0):
+            return 1
+        # Publish only verified reports. These hashes are an input to later archive scripts.
+        if not publish_inventory(reports, AFTER_REPORTS):
+            return 1
     print(u'перенесено: %d .rmx + %d response/ из %s' % (len(wt), len(wtr), WT))
-    return verify()
+    return 0
 
 
 if __name__ == '__main__':

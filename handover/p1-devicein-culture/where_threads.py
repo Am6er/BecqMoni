@@ -10,9 +10,9 @@
 Скрипт берёт правленые строки ИЗ `git diff` (а не из списка по памяти),
 находит охватывающий метод и раскладывает по потокам таблицей ниже.
 
-  python where_threads.py            # из корня дерева
+  python where_threads.py [базовый-коммит]   # по умолчанию HEAD
 """
-import io, os, re, subprocess, sys, collections
+import argparse, io, os, re, subprocess, sys, collections
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 FILES = ['RadiaCodeIn.cs', 'ObsidianIn.cs', 'AtomSpectraVCPDeviceForm.cs',
@@ -86,8 +86,8 @@ DECL = re.compile(
     r'[A-Za-z_][A-Za-z0-9_.<>,\[\]\?\(\) ]*)\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*\(')
 
 
-def changed_lines(rel):
-    out = subprocess.check_output(['git', 'diff', '-U0', '--', rel], cwd=ROOT)
+def changed_lines(rel, base):
+    out = subprocess.check_output(['git', 'diff', '-U0', base, '--', rel], cwd=ROOT)
     txt = out.decode('utf-8', 'replace')
     lines, cur = [], 0
     for ln in txt.split('\n'):
@@ -116,18 +116,35 @@ def method_at(src_lines, idx):
 
 
 def main():
+    parser = argparse.ArgumentParser(description='Разобрать изменённые строки C# относительно базового коммита.')
+    parser.add_argument('base', nargs='?', default='HEAD', help='базовый коммит (по умолчанию HEAD)')
+    args = parser.parse_args()
+    base = subprocess.run(
+        ['git', 'rev-parse', '--verify', '--end-of-options', args.base + '^{commit}'],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    if base.returncode:
+        parser.error('git не смог найти базовый коммит: ' + base.stderr.strip())
+    revision = base.stdout.strip()
     tally = collections.Counter()
     rows = []
     for f in FILES:
         rel = 'BecquerelMonitor/' + f
-        src = io.open(os.path.join(ROOT, rel), encoding='utf-8-sig', newline='').read().split('\n')
-        for ln, text in changed_lines(rel):
+        lines = changed_lines(rel, revision)
+        if not lines:
+            continue
+        with io.open(os.path.join(ROOT, rel), encoding='utf-8-sig', newline='') as fh:
+            src = fh.read().split('\n')
+        for ln, text in lines:
             if text.lstrip().startswith('using '):
                 continue          # вставленная директива, не место печати
             nm = method_at(src, ln - 1)
             where = THREAD.get(nm, 'НЕ РАЗМЕЧЕН')
             rows.append((rel, ln, nm, where, text.strip()[:90]))
             tally[where.split(':')[0]] += 1
+
+    if not rows:
+        sys.exit('Относительно %s нет изменённых строк для разбора.' % args.base)
 
     out = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                'threads-named.txt'), 'w', encoding='utf-8', newline='')

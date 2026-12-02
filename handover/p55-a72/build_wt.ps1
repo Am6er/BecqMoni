@@ -11,12 +11,21 @@ $proj = "$wt\BecquerelMonitor\BecquerelMonitor.csproj"
 $outDir = "bin\Release_p55_$Tag\"
 $objDir = "obj\Release_p55_$Tag\"
 
+$global:LASTEXITCODE = 1
 & $msb $proj /t:Restore /p:Configuration=Release /p:Platform=AnyCPU /p:SignManifests=false /p:GenerateManifests=false "/p:OutputPath=$outDir" "/p:BaseIntermediateOutputPath=$objDir" /v:m /nologo 2>&1 | Out-File "D:\BqMoni_Claude\p55\build_${Tag}_restore.log"
-"restore $Tag code=$LASTEXITCODE $(Get-Date -Format 'HH:mm:ss')" | Out-File -Append $log
+$code = $global:LASTEXITCODE
+"restore $Tag code=$code $(Get-Date -Format 'HH:mm:ss')" | Out-File -Append $log
+if ($code -ne 0) { exit $code }
 
+$global:LASTEXITCODE = 1
 & $msb $proj /t:Build /p:Configuration=Release /p:Platform=AnyCPU /p:SignManifests=false /p:GenerateManifests=false "/p:OutputPath=$outDir" "/p:BaseIntermediateOutputPath=$objDir" /v:m /nologo 2>&1 | Out-File "D:\BqMoni_Claude\p55\build_${Tag}_app.log"
-"app $Tag code=$LASTEXITCODE $(Get-Date -Format 'HH:mm:ss')" | Out-File -Append $log
+$code = $global:LASTEXITCODE
+"app $Tag code=$code $(Get-Date -Format 'HH:mm:ss')" | Out-File -Append $log
+if ($code -ne 0) { exit $code }
 
 Set-Location $wt
+$global:LASTEXITCODE = 1
 pwsh -File "$wt\tools\effmaker\probes\build_all.ps1" -Bin "$wt\BecquerelMonitor\bin\Release_p55_$Tag" -Out "$wt\tools\effmaker\probes\build_p55_$Tag" 2>&1 | Out-File "D:\BqMoni_Claude\p55\build_${Tag}_probes.log"
-"probes $Tag code=$LASTEXITCODE $(Get-Date -Format 'HH:mm:ss')" | Out-File -Append $log
+$code = $global:LASTEXITCODE
+"probes $Tag code=$code $(Get-Date -Format 'HH:mm:ss')" | Out-File -Append $log
+exit $code

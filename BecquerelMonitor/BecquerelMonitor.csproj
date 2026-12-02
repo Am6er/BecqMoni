@@ -36,7 +36,7 @@
     <CreateWebPageOnPublish>true</CreateWebPageOnPublish>
     <WebPage>index.html</WebPage>
     <ApplicationRevision>1</ApplicationRevision>
-    <ApplicationVersion>2026.11.27.01</ApplicationVersion>
+    <ApplicationVersion>2026.12.02.01</ApplicationVersion>
     <UseApplicationTrust>true</UseApplicationTrust>
     <PublishWizardCompleted>true</PublishWizardCompleted>
     <BootstrapperEnabled>true</BootstrapperEnabled>
@@ -1263,6 +1263,9 @@
     <EmbeddedResource Include="ToolStripEnergyCalibrationControl.resx">
       <DependentUpon>ToolStripEnergyCalibrationControl.cs</DependentUpon>
       <SubType>Designer</SubType>
+    </EmbeddedResource>
+    <EmbeddedResource Include="ToolStripEnergyCalibrationControl.ru.resx">
+      <DependentUpon>ToolStripEnergyCalibrationControl.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="ToolWindow.resx">
       <DependentUpon>ToolWindow.cs</DependentUpon>

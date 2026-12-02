@@ -72,7 +72,7 @@ namespace WinMM
 
         // Token: 0x0600150A RID: 5386
         [DllImport("winmm.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        public static extern NativeMethods.MMSYSERROR waveInClose(WaveInSafeHandle hwi);
+        public static extern NativeMethods.MMSYSERROR waveInClose(IntPtr hwi);
 
         // Token: 0x0600150B RID: 5387
         [DllImport("winmm.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -108,7 +108,7 @@ namespace WinMM
 
         // Token: 0x06001513 RID: 5395
         [DllImport("winmm.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        public static extern NativeMethods.MMSYSERROR waveOutClose(WaveOutSafeHandle hwo);
+        public static extern NativeMethods.MMSYSERROR waveOutClose(IntPtr hwo);
 
         // Token: 0x06001514 RID: 5396
         [DllImport("winmm.dll", CharSet = CharSet.Unicode, SetLastError = true)]

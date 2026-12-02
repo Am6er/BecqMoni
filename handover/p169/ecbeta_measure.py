@@ -154,9 +154,12 @@ def main():
         ratios.append(r_pred / (ie / ib))
         if d > 2 * sig:
             bad.append((d / max(sig, 1e-12), ds["dsid"], ds["lev"], e0, ib, ie, s_rec, s_pred))
+    print("E-записей с IB>0, IE>0 и погрешностями: %d" % tot)
+    if not tot:
+        print("Нет E-записей, пригодных для сравнения после отбора.", file=sys.stderr)
+        return 1
     ratios.sort()
     q = lambda f: ratios[int(f * (len(ratios) - 1))]
-    print("E-записей с IB>0, IE>0 и погрешностями: %d" % tot)
     print("доля β⁺ в пределах 1σ записи: %d (%.1f %%), в пределах 2σ: %d (%.1f %%)"
           % (inside1, 100.0 * inside1 / tot, inside2, 100.0 * inside2 / tot))
     print("отношение (ε/β⁺)теор / (IE/IB)ENSDF: медиана %.4f, 5 %% %.4f, 25 %% %.4f, 75 %% %.4f, 95 %% %.4f"
@@ -172,4 +175,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -61,10 +61,10 @@ namespace XPTable.Renderers
         /// <returns></returns>
         public override int GetCellHeight(Graphics graphics, Cell cell)
         {
-            base.GetCellHeight(graphics, cell);
-
             if (cell == null)
                 return 0;
+
+            base.GetCellHeight(graphics, cell);
 
             this.Font = cell.Font;
             // Need to set this.Bounds before we access Client rectangle

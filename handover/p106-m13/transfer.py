@@ -2,7 +2,13 @@
 # П106: перенос правленых файлов из worktree в главное дерево по sha256 — файл копируется, ТОЛЬКО если в главном дереве он
 # равен основе (чистый worktree `wt_base` коммита a7ad8933; `git show` отдаёт LF-форму индекса, рабочее дерево — CRLF).
 # Печатает sha до/после. Образец — handover/p100-m13/transfer.py.
-import hashlib, io, os, sys, shutil
+import hashlib
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools' / 'CORPUS' / 'scripts'))
+from matrix_install import install_matrices
+
 sys.stdout.reconfigure(encoding='utf-8')
 MAIN = r'C:\Users\moroz\source\repos\BQ Eng res .NET 4.8'
 WT = r'D:\BqMoni_Claude\p106\wt'
@@ -24,21 +30,45 @@ FILES = [
 def sha(b):
     return hashlib.sha256(b).hexdigest()
 
-ok = True
-for rel in FILES:
-    base = open(os.path.join(BASEWT, rel.replace('/', os.sep)), 'rb').read()
-    main_path = os.path.join(MAIN, rel.replace('/', os.sep))
-    wt_path = os.path.join(WT, rel.replace('/', os.sep))
-    cur = open(main_path, 'rb').read()
-    new = open(wt_path, 'rb').read()
-    if sha(cur) != sha(base):
-        print('⛔ %s: в главном дереве НЕ основа (sha %s… против %s…) — не копирую' % (rel, sha(cur)[:12], sha(base)[:12]))
-        ok = False
-        continue
-    if sha(new) == sha(cur):
-        print('= %s: без изменений' % rel)
-        continue
-    shutil.copyfile(wt_path, main_path)
-    after = open(main_path, 'rb').read()
-    print('✅ %s: %s… → %s… (worktree %s…) %s' % (rel, sha(cur)[:12], sha(after)[:12], sha(new)[:12], 'OK' if sha(after) == sha(new) else 'РАСХОЖДЕНИЕ'))
-print('all ok' if ok else 'ЕСТЬ ОТКАЗЫ')
+def main():
+    pairs = []
+    expected = {}
+    messages = []
+
+    def verify():
+        for path, digest in expected.items():
+            if sha(path.read_bytes()) != digest:
+                raise OSError('Расхождение SHA-256 после переноса ' + str(path))
+        return True
+
+    try:
+        for rel in FILES:
+            base = sha((Path(BASEWT) / rel).read_bytes())
+            target = Path(MAIN) / rel
+            source = Path(WT) / rel
+            previous = sha(target.read_bytes())
+            if previous != base:
+                raise OSError('%s в главном дереве отличается от основы (sha %s… против %s…)' % (rel, previous[:12], base[:12]))
+            digest = sha(source.read_bytes())
+            if digest == previous:
+                messages.append('= %s: без изменений' % rel)
+                continue
+            pairs.append((source, target))
+            expected[target] = digest
+            messages.append('✅ %s: %s… → %s… (worktree %s…) OK' % (rel, previous[:12], digest[:12], digest[:12]))
+
+        install_matrices(pairs, verify=verify)
+    except OSError as error:
+        path = error.filename2 or error.filename
+        detail = '%s — %s' % (Path(path).as_posix(), error.strerror) if path else str(error)
+        print('⛔ ' + detail, file=sys.stderr)
+        print('ЕСТЬ ОТКАЗЫ')
+        return 1
+    for message in messages:
+        print(message)
+    print('all ok')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

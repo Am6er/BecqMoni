@@ -25,15 +25,28 @@ $all = [ordered]@{
 }
 if ($Arms.Count -eq 0) { $Arms = @($all.Keys) }
 $Arms = @($Arms | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+$status = 0
+if ($Arms.Count -eq 0) {
+    "нет выбранных плеч" | Out-File -Append $log
+    exit 2
+}
 Push-Location $Sb
 foreach ($name in $Arms) {
-    if (-not $all.Contains($name)) { "нет плеча $name" | Out-File -Append $log; continue }
+    if (-not $all.Contains($name)) {
+        "нет плеча $name" | Out-File -Append $log
+        if ($status -eq 0) { $status = 2 }
+        continue
+    }
     $pkeys = $all[$name][0]
     $keys = $all[$name][1]
     $out = "$here\$name"
+    $global:LASTEXITCODE = 1
     & "$Sb\FsaNnlsDumpProbe.exe" "--out=$out" @pkeys -- "--spectrum=$Sb\Th-232_amber.xml" "--out=$out\stack.png" "--dump=$out\dump.csv" `
         --scale=pow --from=15 --to=2800 @keys *> "$here\probe_$name.txt"
-    "$name code=$LASTEXITCODE $(Get-Date -Format 'HH:mm:ss') probe=[$($pkeys -join ' ')] keys=[$($keys -join ' ')]" | Out-File -Append $log
+    $code = $global:LASTEXITCODE
+    if ($status -eq 0 -and $code -ne 0) { $status = $code }
+    "$name code=$code $(Get-Date -Format 'HH:mm:ss') probe=[$($pkeys -join ' ')] keys=[$($keys -join ' ')]" | Out-File -Append $log
 }
 Pop-Location
 "done $(Get-Date -Format 'HH:mm:ss')" | Out-File -Append $log
+exit $status

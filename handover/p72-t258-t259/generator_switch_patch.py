@@ -15,7 +15,9 @@
 
     python handover/p72-t258-t259/generator_switch_patch.py --apply   (иначе — только проверка якорей)
 """
-import io, os, sys
+import os
+import sys
+from pathlib import Path
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 SCRIPTS = os.path.join(REPO, 'tools', 'CORPUS', 'scripts')
@@ -100,12 +102,18 @@ WANT = {"         chains=['Ra-226', 'Th-228'], from_corpus=True,\n": 4}
 
 def main():
     apply = '--apply' in sys.argv
+    pairs = []
+    messages = []
     for name, edits in EDITS.items():
         path = os.path.join(SCRIPTS, name)
-        raw = open(path, 'rb').read()
+        try:
+            raw = Path(path).read_bytes()
+            text = raw.decode('utf-8-sig').replace('\r\n', '\n')
+        except (OSError, UnicodeError) as error:
+            print('%s — %s' % (name, error), file=sys.stderr)
+            return 1
         crlf = b'\r\n' in raw
         bom = raw.startswith(b'\xef\xbb\xbf')
-        text = raw.decode('utf-8-sig').replace('\r\n', '\n')
         for old, new in edits:
             n = text.count(old)
             want = WANT.get(old, 1)
@@ -115,10 +123,21 @@ def main():
             text = text.replace(old, new)
         if apply:
             out = text.replace('\n', '\r\n') if crlf else text
-            open(path, 'wb').write((b'\xef\xbb\xbf' if bom else b'') + out.encode('utf-8'))
-            print('%s: применено (%d правок)' % (name, len(edits)))
+            pairs.append(((b'\xef\xbb\xbf' if bom else b'') + out.encode('utf-8'), path))
+            messages.append('%s: применено (%d правок)' % (name, len(edits)))
         else:
-            print('%s: якоря на месте (%d правок), не применено' % (name, len(edits)))
+            messages.append('%s: якоря на месте (%d правок), не применено' % (name, len(edits)))
+    if apply:
+        sys.path.insert(0, SCRIPTS)
+        from matrix_install import install_matrices
+
+        try:
+            install_matrices(pairs, copy=lambda data, path: Path(path).write_bytes(data))
+        except OSError as error:
+            print('Не удалось применить патч — %s' % error, file=sys.stderr)
+            return 1
+    for message in messages:
+        print(message)
     return 0
 
 

@@ -63,6 +63,7 @@ def read(path):
         pos += 4
         count = struct.unpack_from('<i', b, pos)[0]
         pos += 4
+        out['qk_count'] = count
         rows = []
         for i in range(count):
             vals = struct.unpack_from('<10dq', b, pos)
@@ -96,12 +97,19 @@ def main(argv):
         elif a.startswith('--at='):
             at = [float(x) for x in a[5:].split(',') if x]
     m = read(path)
+    count = m.get('qk_count', 0)
+    if count < 0 or (count != 0 and count != m['nodes']):
+        print('ОТКАЗ: %s: ANGK: узлов %d при %d узлах сетки' % (path, count, m['nodes']), file=sys.stderr)
+        return 1
     print(path)
     print('  format %d  stamp %s  nodes %d' % (m['format'], m['stamp'], m['nodes']))
     if m['qk'] is None:
         print('  блока ANGK нет (формат %d)' % m['format'])
         return 0
     rows = m['qk']
+    if at and not rows:
+        print('ОТКАЗ: пустой блок ANGK, интерполяция невозможна', file=sys.stderr)
+        return 1
     print('  блок ANGK: узлов %d' % len(rows))
     print('  %8s %9s %8s %9s %8s %9s %9s %11s %11s %9s' % ('E', 'Q2', 'dQ2', 'Q4', 'dQ4', 'Q2T', 'Q4T', 'eps_peak', 'eps_total', 'hist'))
     for e, r in zip(m['energies'], rows):

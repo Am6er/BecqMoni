@@ -64,15 +64,17 @@ def fwhm(y, a, b, mode, frac):
 rng = random.Random(11)
 modes = [('max', 0), ('lin', 0.35), ('lin', 0.25), ('log', 0.35), ('log', 0.5)]
 print('окно ±1.5 FWHM, ступенька 4 % высоты, 1500 выделений, центр пика дробный случайный')
-print('смещение среднего FWHM, %  (разброс одного выделения, %)')
-hdr = '{:>5} {:>6} | ' + ' | '.join(['{:^15}'] * len(modes))
+print('смещение среднего FWHM, %  (разброс одного выделения, %)  успехи/попытки')
+hdr = '{:>5} {:>6} | ' + ' | '.join(['{:^25}'] * len(modes))
 print(hdr.format('sigma', 'A', *['{} {}'.format(m, f) for m, f in modes]))
 for sigma in (1.3, 3.0, 8.0):
     tf = 2*math.sqrt(2*math.log(2))*sigma
     for A in (100000, 10000, 1000, 300, 100, 30):
         R = 0.2 * A
         out = {m: [] for m in modes}
+        trials = 0
         for t in range(1500):
+            trials += 1
             w = int(round(1.5*tf)); n = 2*w + 60
             x0 = n/2.0 + rng.random() - 0.5
             a = int(round(n/2.0)) - w; b = int(round(n/2.0)) + w
@@ -83,5 +85,7 @@ for sigma in (1.3, 3.0, 8.0):
         cells = []
         for m in modes:
             f = out[m]
-            cells.append('{:+6.2f} ({:5.2f})'.format(100*(statistics.fmean(f)/tf-1), 100*statistics.pstdev(f)/tf))
+            summary = ('{:+6.2f} ({:5.2f})'.format(100*(statistics.fmean(f)/tf-1), 100*statistics.pstdev(f)/tf)
+                       if f else 'отказ')
+            cells.append('{} {}/{}'.format(summary, len(f), trials))
         print(hdr.format(sigma, A, *cells))

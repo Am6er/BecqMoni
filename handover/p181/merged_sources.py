@@ -26,10 +26,21 @@ print(u'worktree: файлов %d, sources=%s; клеймо прогона %s; �
 
 
 def git(*a):
-    return subprocess.run(['git', '-C', WT] + list(a), capture_output=True).stdout
+    command = 'git ' + ' '.join(a)
+    try:
+        result = subprocess.run(['git', '-C', WT] + list(a), capture_output=True)
+    except OSError as exc:
+        raise SystemExit('%s: %s' % (command, exc)) from None
+    if result.returncode:
+        detail = result.stderr.decode('utf-8', errors='replace').strip()
+        print('%s: код %d %s' % (command, result.returncode, detail), file=sys.stderr)
+        raise SystemExit(result.returncode)
+    return result.stdout
 
 
 base = git('merge-base', 'master', 'p180-physics25').decode().strip()
+if not base:
+    raise SystemExit('git merge-base: нет базы слияния')
 m_changed = set(git('diff', '--name-only', base, 'master').decode().split())
 b_changed = set(git('diff', '--name-only', base, 'p180-physics25').decode().split())
 both = sorted((m_changed & b_changed) & set(tree))

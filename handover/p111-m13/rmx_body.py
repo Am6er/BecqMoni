@@ -129,7 +129,9 @@ def main(argv):
     print('тело: %s' % ('ПОБИТОВО' if a['body_sha'] == b['body_sha'] else 'РАЗОШЛОСЬ'))
     print('%9s %10s %8s %8s %8s %8s %8s %8s' % ('E', 'полоса', 'пик', 'q0', 'q1', 'q2', 'q3', '0-100'))
     for e, ra, rb, d in compare(a, b, at):
-        print('%9.1f %10s %8.4f %8.4f %8.4f %8.4f %8.4f %8.4f' % (e, 'A доля', ra['peak'] / ra['sum'], ra['q0'] / ra['sum'], ra['q1'] / ra['sum'], ra['q2'] / ra['sum'], ra['q3'] / ra['sum'], ra['k0_100'] / ra['sum']))
+        shares = tuple(ra[band] / ra['sum'] if ra['sum'] > 0 else float('nan')
+                       for band in ('peak', 'q0', 'q1', 'q2', 'q3', 'k0_100'))
+        print('%9.1f %10s %8.4f %8.4f %8.4f %8.4f %8.4f %8.4f' % ((e, 'A доля') + shares))
         print('%9s %10s %+8.2f %+8.2f %+8.2f %+8.2f %+8.2f %+8.2f   сумма %+.2f %%' % ('', 'B/A-1 %', d['peak'], d['q0'], d['q1'], d['q2'], d['q3'], d['k0_100'], d['sum']))
     return 0
 

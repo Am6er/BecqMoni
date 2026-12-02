@@ -67,6 +67,17 @@ def arm(a, na, b, nb, p):
     return out
 
 
+def ratio_with_sigma(ours, reference):
+    value, sigma = ours
+    divisor, divisor_sigma = reference
+    if not divisor:
+        return '—'
+    ratio = value / divisor
+    # Производные отношения остаются определёнными при нулевом числителе.
+    error = math.hypot(sigma / divisor, ratio * divisor_sigma / divisor)
+    return '%.3f ± %.3f' % (ratio, error)
+
+
 def main():
     scene, e = sys.argv[1], sys.argv[2]
     g4def, g4kill = sys.argv[3], sys.argv[4]
@@ -85,15 +96,16 @@ def main():
         hk, n2 = read_ours(os.path.join(ROOT, 'ours', 'ours_%s_%s_%s.csv' % (scene, e, ok)))
         oa = arm(hd, n1, hk, n2, p)
         print('%-34s' % ('наша %s − %s' % (od, ok)) + ''.join('%+12.3E ±%7.1E' % oa[b] for b in BANDS))
-        print('%-34s' % '   наша/G4' + ''.join('%22s' % ('%.3f ± %.3f' % (oa[b][0] / g4arm[b][0], abs(oa[b][0] / g4arm[b][0]) * math.sqrt((oa[b][1] / oa[b][0]) ** 2 + (g4arm[b][1] / g4arm[b][0]) ** 2)) if g4arm[b][0] else '—') for b in BANDS))
+        print('%-34s' % '   наша/G4' + ''.join('%22s' % ratio_with_sigma(oa[b], g4arm[b]) for b in BANDS))
     print()
     print('уровни (доля на историю):')
-    print('%-34s' % 'G4 def' + ''.join('%22.4E' % measures(gd, p)[b] for b in BANDS))
+    g4_levels = measures(gd, p)
+    print('%-34s' % 'G4 def' + ''.join('%22.4E' % g4_levels[b] for b in BANDS))
     for od, ok in pairs:
         hd, n1 = read_ours(os.path.join(ROOT, 'ours', 'ours_%s_%s_%s.csv' % (scene, e, od)))
         md = measures(hd, p)
         print('%-34s' % ('наша ' + od) + ''.join('%22.4E' % md[b] for b in BANDS))
-        print('%-34s' % '   наша/G4 def' + ''.join('%22.3f' % (md[b] / measures(gd, p)[b]) for b in BANDS))
+        print('%-34s' % '   наша/G4 def' + ''.join('%22s' % ('%.3f' % (md[b] / g4_levels[b]) if g4_levels[b] else '—') for b in BANDS))
 
 
 main()

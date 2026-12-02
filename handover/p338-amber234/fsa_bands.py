@@ -16,10 +16,17 @@ def counts(xml):
 
 def read(path, delim):
     with open(path, encoding='utf-8') as f:
-        r = csv.reader(f, delimiter=delim); h = next(r); rows = [list(map(float, x)) for x in r]
+        r = csv.reader(f, delimiter=delim)
+        h = next(r, None)
+        if not h:
+            raise ValueError(f'{path}: пустой заголовок CSV')
+        rows = [list(map(float, x)) for x in r]
+        if not rows:
+            raise ValueError(f'{path}: в CSV нет строк')
     a = np.array(rows); return {k: a[:, i] for i, k in enumerate(h)}
 
 
+status = 0
 for key, xml in (('berry', 'GS2020_berry_482g.xml'), ('th232', 'GS2020_Th232_oisn10.xml')):
     data = counts(G + xml)
     s = read(F + key + '.shot.curves.csv', ',')
@@ -27,13 +34,23 @@ for key, xml in (('berry', 'GS2020_berry_482g.xml'), ('th232', 'GS2020_Th232_ois
     print(f'== {key}: (модель + фон)/данные; фон нашего разбора = данные − net снимка')
     cols = [('приложение', s['model'])]
     for floor in ('ship', '150'):
+        path = F + f'{key}.dump.{floor}.csv'
         try:
-            d = read(F + f'{key}.dump.{floor}.csv', ';')
-            dif = np.max(np.abs(d['measured'] - net[:len(d['measured'])])) if len(d['measured']) == len(net) else float('nan')
-            cols.append((f'дамп, пол {floor} (|meas−net|max {dif:.1f})', d['model']))
+            d = read(path, ';')
+            # Обе пробы записывают номер канала и энергии с одинаковой точностью F3.
+            if not np.array_equal(d['channel'], s['ch']) or not np.array_equal(d['energy_kev'], e):
+                raise ValueError('ось каналов или энергий не совпадает со снимком')
+            if not np.array_equal(d['measured'], net):
+                dif = np.max(np.abs(d['measured'] - net))
+                raise ValueError(f'measured расходится с net (|meas−net|max {dif:.1f})')
+            cols.append((f'дамп, пол {floor} (|meas−net|max 0.0)', d['model']))
         except FileNotFoundError:
             pass
+        except (OSError, ValueError, IndexError, KeyError) as exc:
+            print(f'{path}: {exc}', file=sys.stderr)
+            status = 1
     print('   полоса кэВ | данные | наш фон | доля фона | ' + ' | '.join(c[0] for c in cols))
     for a, b in BANDS:
         m = (e >= a) & (e < b); D = data[:len(e)][m].sum(); B = bg[m].sum()
         print(f'   {a:4d}-{b:<4d} {D:11.0f} {B:11.0f} {B / D:6.3f} | ' + ' | '.join(f'{(c[1][m].sum() + B) / D:6.3f}' for c in cols))
+sys.exit(status)

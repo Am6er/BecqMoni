@@ -43,7 +43,7 @@ corpus = sys.argv[1]
 rows = [r for r in csv.DictReader(open(os.path.join(corpus, 'manifest.csv'), encoding='utf-8-sig')) if '137CS' in r['nuclides'].upper()]
 parts = {r['spectrum']: r['part'] for r in csv.DictReader(open(os.path.join(corpus, 'parts.csv'), encoding='utf-8-sig'))}
 print('{:<24} {:>7} {:>8} {:>8} {:>8} {:>8}'.format('спектр', 'A', 'фит,кан', 'прежн.%', 'нов.%', '±фит %'))
-do, dn = [], []
+groups = {}
 for r in rows:
     key = r['key']
     coeffs, y = load(os.path.join(corpus, 'spectra', key + '.xml'), int(r['result_data'] or 0))
@@ -60,13 +60,21 @@ for r in rows:
         return (A*np.exp(-0.5*((x-mu)/sg)**2) + b0 + b1*(x-top) - yy) * w
     p0 = [max(yy.max() - min(yy[0], yy[-1]), 1), top, fw/2.3548, min(yy[0], yy[-1]), 0.0]
     fit = least_squares(res, p0)
+    if not fit.success:
+        print(f'{key}: подгонка не сошлась ({fit.message})', file=sys.stderr)
+        continue
     J = fit.jac; cov = np.linalg.pinv(J.T @ J) * max(1.0, (fit.fun**2).sum() / (len(x) - 5))
     fwfit = 2.3548 * abs(fit.x[2]); efit = 2.3548 * math.sqrt(max(cov[2, 2], 0)) / fwfit
     wo = half_width(y, a, b, 'old'); wn = half_width(y, a, b, 'new')
     d_o = wo / fwfit - 1; d_n = wn / fwfit - 1
+    part = parts.get(key, '?')
+    do, dn = groups.setdefault(part, ([], []))
     do.append(d_o); dn.append(d_n)
-    print('{:<24} {:>7.0f} {:>8.2f} {:>+8.2f} {:>+8.2f} {:>8.2f}  {}'.format(key, fit.x[0], fwfit, 100*d_o, 100*d_n, 100*efit, parts.get(key)))
-print()
-print('часть known, спектров {}: половинная высота против подгонки гаусса'.format(len(do)))
-print('  прежний: медиана {:+.2f} %, средняя {:+.2f} %, медиана |откл.| {:.2f} %'.format(100*statistics.median(do), 100*statistics.fmean(do), 100*statistics.median([abs(v) for v in do])))
-print('  новый  : медиана {:+.2f} %, средняя {:+.2f} %, медиана |откл.| {:.2f} %'.format(100*statistics.median(dn), 100*statistics.fmean(dn), 100*statistics.median([abs(v) for v in dn])))
+    print('{:<24} {:>7.0f} {:>8.2f} {:>+8.2f} {:>+8.2f} {:>8.2f}  {}'.format(key, fit.x[0], fwfit, 100*d_o, 100*d_n, 100*efit, part))
+if not groups:
+    sys.exit('Нет спектров с пригодной подгонкой гаусса.')
+for part, (do, dn) in sorted(groups.items()):
+    print()
+    print('часть {}, спектров {}: половинная высота против подгонки гаусса'.format(part, len(do)))
+    print('  прежний: медиана {:+.2f} %, средняя {:+.2f} %, медиана |откл.| {:.2f} %'.format(100*statistics.median(do), 100*statistics.fmean(do), 100*statistics.median([abs(v) for v in do])))
+    print('  новый  : медиана {:+.2f} %, средняя {:+.2f} %, медиана |откл.| {:.2f} %'.format(100*statistics.median(dn), 100*statistics.fmean(dn), 100*statistics.median([abs(v) for v in dn])))

@@ -432,8 +432,21 @@ namespace BecquerelMonitor
                     request.Completed(reading);
                 }
             }
+            catch (Exception error)
+            {
+                TraceLineFailure("completion", error);
+            }
+        }
+
+        static void TraceLineFailure(string operation, Exception error)
+        {
+            try
+            {
+                System.Diagnostics.Trace.TraceError("Amplituda serial {0} failed: {1}", operation, error);
+            }
             catch (Exception)
             {
+                // A failing trace listener must not stop the serial worker or its fallback.
             }
         }
 
@@ -473,8 +486,9 @@ namespace BecquerelMonitor
                     port.DiscardInput();
                     return;
                 }
-                catch (Exception)
+                catch (Exception error)
                 {
+                    TraceLineFailure("DiscardInput", error);
                 }
             }
             ClosePort();

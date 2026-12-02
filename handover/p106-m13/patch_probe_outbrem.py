@@ -1,13 +1,19 @@
 # -*- coding: utf-8 -*-
 # П106: слово outbrem в --ret-kill= (G4RawProbe.cs, BOM+CRLF) и поле LayerBornBremsstrahlung в реестре check_matrix_keys.py (CRLF).
+from pathlib import Path
+import sys
+
 p = r'D:\BqMoni_Claude\p106\wt\tools\effmaker\probes\G4RawProbe.cs'
-d = open(p, 'rb').read()
-assert d[:3] == b'\xef\xbb\xbf'
+probe_path = Path(p)
+d = probe_path.read_bytes()
+if not d.startswith(b'\xef\xbb\xbf'):
+    sys.exit(f'{probe_path}: нет UTF-8 BOM')
 s = d[3:].decode('utf-8')
 n = 0
 def rep(old, new):
     global s, n
-    assert s.count(old) == 1, old[:60]
+    if s.count(old) != 1:
+        sys.exit(f'{probe_path}: отсутствует или повторяется строка {old[:60]!r}')
     s = s.replace(old, new); n += 1
 rep('    ///                [--elmix=0|1] [--ret-kill=own,carry,brem,ret,same,other]\r\n',
     '    ///                [--elmix=0|1] [--ret-kill=own,carry,brem,ret,same,other,outbrem]\r\n')
@@ -25,17 +31,24 @@ rep('            simulator.LayerReturnKill = retKill;\r\n',
     '            simulator.LayerReturnKill = retKill;\r\n            simulator.LayerBornBremsstrahlung = retOutBrem;\r\n')
 rep('                                + ", тормозное выхода " + (retBrem ? "есть" : "НЕТ")\r\n',
     '                                + ", тормозное выхода " + (retBrem ? "есть" : "НЕТ")\r\n                                + ", тормозное рождённых в обвязке " + (retOutBrem ? "есть" : "НЕТ")\r\n')
-open(p, 'wb').write(b'\xef\xbb\xbf' + s.encode('utf-8'))
-print('probe patched', n)
+probe_data = b'\xef\xbb\xbf' + s.encode('utf-8')
 
 p = r'D:\BqMoni_Claude\p106\wt\tools\check_matrix_keys.py'
-d = open(p, 'rb').read()
+registry_path = Path(p)
+d = registry_path.read_bytes()
 s = d.decode('utf-8')
 old = ("    (u'LayerReturnKill', False, False, u'неприменимо',\r\n"
        "     u'M13, П106: рычаг замера — списать вернувшегося своего электрона на входе: 1 всех, 2 через ту же грань, 3 через другую (= killret/killretsame/killretother); двигает G4RawProbe --ret-kill=ret|same|other'),\r\n")
 new = old + ("    (u'LayerBornBremsstrahlung', False, False, u'неприменимо',\r\n"
              "     u'M13, П106: рычаг замера — тормозное электронов, рождённых в обвязке/пробе (OutsideBremsstrahlung), не разыгрывать (= killoutbrem); двигает G4RawProbe --ret-kill=outbrem'),\r\n")
-assert s.count(old) == 1
+if s.count(old) != 1:
+    sys.exit(f'{registry_path}: отсутствует или повторяется запись LayerReturnKill')
 s = s.replace(old, new)
-open(p, 'wb').write(s.encode('utf-8'))
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools' / 'CORPUS' / 'scripts'))
+from matrix_install import install_matrices
+
+install_matrices([(probe_data, probe_path), (s.encode('utf-8'), registry_path)],
+                 copy=lambda data, path: Path(path).write_bytes(data))
+print('probe patched', n)
 print('keys patched')

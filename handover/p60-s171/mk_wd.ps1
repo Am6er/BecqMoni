@@ -9,14 +9,24 @@
 # под её guid (копия, только чтение); config\NuclideDefinition.xml снимается (AMBER19).
 param([Parameter(Mandatory)][ValidateSet('a','b')][string]$Arm)
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
 $repo  = 'C:\Users\moroz\source\repos\BQ Eng res .NET 4.8'
 $build = Join-Path $repo ('tools\effmaker\probes\build_p60' + $(if ($Arm -eq 'a') { 'a' } else { '' }))
 $wd    = "D:\BqMoni_Claude\p60\wd_$Arm"
 $store = 'D:\BqMoni_Claude\p60\store'
+$asn16 = Join-Path $store 'response\b8a158da-14a3-b2e3-2511-9b3315c75da2.rmx' # ASN16_rn_side
+$as80  = Join-Path $repo 'tools\CORPUS\corpus\geometries\response\c2b5212c-6b5a-50d8-7870-0b0c3104daa2.rmx' # AS80_th_disk
 
 if (-not (Test-Path (Join-Path $build 'FsaStackShot.exe'))) { throw "нет $build\FsaStackShot.exe" }
+foreach ($matrix in $asn16, $as80) {
+    if (-not (Test-Path -LiteralPath $matrix -PathType Leaf) -or (Get-Item -LiteralPath $matrix).Length -eq 0) {
+        throw "нет непустой матрицы $matrix"
+    }
+}
+$global:LASTEXITCODE = 8
 & robocopy $build $wd /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
-if ($LASTEXITCODE -gt 7) { throw "robocopy код $LASTEXITCODE" }
+$code = $global:LASTEXITCODE
+if ($code -lt 0 -or $code -gt 7) { throw "robocopy код $code" }
 
 $dev = Join-Path $wd 'config\device'
 Get-ChildItem (Join-Path $dev '*.xml') -File -Force | Remove-Item -Force
@@ -28,9 +38,7 @@ if (Test-Path $nd) { Remove-Item $nd -Force }
 $rsp = Join-Path $dev 'response'
 New-Item -ItemType Directory -Force $rsp | Out-Null
 Get-ChildItem (Join-Path $rsp '*.rmx') -File -Force -ErrorAction SilentlyContinue | Remove-Item -Force
-if (Test-Path (Join-Path $store 'response')) { Copy-Item (Join-Path $store 'response\*.rmx') $rsp }
-# AS80_th_disk: guid = StableGuid('AS80_th_disk') = c2b5212c-6b5a-50d8-7870-0b0c3104daa2 (из спектра AS80_Th232Medal)
-Copy-Item (Join-Path $repo 'tools\CORPUS\corpus\geometries\response\c2b5212c-6b5a-50d8-7870-0b0c3104daa2.rmx') $rsp
+Copy-Item -LiteralPath $asn16, $as80 -Destination $rsp
 
 "рабочий каталог: $wd (сборка $build)"
 "  приборов: {0}, матриц: {1}" -f (Get-ChildItem (Join-Path $dev '*.xml') -File).Count, (Get-ChildItem (Join-Path $rsp '*.rmx') -File).Count

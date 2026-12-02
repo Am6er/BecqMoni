@@ -8,10 +8,11 @@
 (строки окна отчёта) — числа с допуском rel 1e-9 / abs 1e-6 (как у сторожа), строки дословно.
 Печатает по паре: число расхождений, все строки |Δ| ≥ 1 % и сводку остальных, крупнейшие.
 """
-import io, json, os, sys, glob
+import io, json, math, os, sys, glob
 for s in (sys.stdout,): s.reconfigure(encoding='utf-8', errors='replace')
 A, B = sys.argv[1], sys.argv[2]
 REL, ABS = 1e-9, 1e-6
+FROM_ZERO = object()
 
 def walk(prefix, x, out):
     if isinstance(x, dict):
@@ -44,25 +45,34 @@ for fa in sorted(glob.glob(os.path.join(A, '*.json'))):
         x, y = ra.get(k), rb.get(k)
         if k not in ra or k not in rb or not close(x, y):
             if isinstance(x, (int, float)) and isinstance(y, (int, float)) and not isinstance(x, bool):
-                pct = (y - x) / abs(x) * 100 if x else float('inf')
+                pct = (y - x) / abs(x) * 100 if x else FROM_ZERO
                 diffs.append((k, x, y, pct))
             else:
                 diffs.append((k, x, y, None))
     total += len(diffs)
-    big = [d for d in diffs if d[3] is not None and abs(d[3]) >= 1.0 and d[3] != float('inf')]
-    top = sorted([d for d in diffs if d[3] is not None and d[3] != float('inf')], key=lambda d: -abs(d[3]))[:4]
-    print('| %s | %d | %d | %s |' % (name.replace('__', ' / '), len(diffs), len(big),
+    finite = [d for d in diffs if isinstance(d[3], float) and math.isfinite(d[3])]
+    big = sum(abs(d[3]) >= 1.0 for d in finite)
+    top = sorted(finite, key=lambda d: -abs(d[3]))[:4]
+    print('| %s | %d | %d | %s |' % (name.replace('__', ' / '), len(diffs), big,
           '; '.join('%s %+.2f %%' % ('/'.join(d[0][1:]), d[3]) for d in top) if top else '—'))
-    details.append((name, diffs, big))
+    details.append((name, diffs))
+for name, diffs in details:
+    from_zero = sum(d[3] is FROM_ZERO for d in diffs)
+    if from_zero:
+        print('\n%s: переходов с нуля: %d.' % (name.replace('__', ' / '), from_zero))
 print('\nвсего расхождений: %d\n' % total)
-for name, diffs, big in details:
+for name, diffs in details:
     if not diffs: continue
     print('## %s — %d расхождений\n' % (name.replace('__', ' / '), len(diffs)))
     print('| раздел | ключ | было | стало | Δ % |')
     print('|---|---|---|---|---|')
-    for k, x, y, pct in sorted(diffs, key=lambda d: (-(abs(d[3]) if d[3] not in (None, float('inf')) else 1e9))):
+    for k, x, y, pct in sorted(diffs, key=lambda d: (-(abs(d[3]) if isinstance(d[3], float) and math.isfinite(d[3]) else 1e9))):
         if pct is None:
             print('| %s | %s | `%s` | `%s` | текст |' % (k[0], '/'.join(k[1:]), str(x)[:80], str(y)[:80]))
+        elif pct is FROM_ZERO:
+            print('| %s | %s | %.6g | %.6g | с нуля |' % (k[0], '/'.join(k[1:]), x, y))
+        elif not math.isfinite(pct):
+            print('| %s | %s | %.6g | %.6g | н/д |' % (k[0], '/'.join(k[1:]), x, y))
         else:
             print('| %s | %s | %.6g | %.6g | %+.3f |' % (k[0], '/'.join(k[1:]), x, y, pct))
     print()

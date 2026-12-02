@@ -8,9 +8,8 @@ namespace BecquerelMonitor.FWHMPeakDetector
 {
     public class SpectrumError : Exception
     {
-        public SpectrumError(string ex)
+        public SpectrumError(string ex) : base(ex)
         {
-            throw new Exception(ex);
         }
     }
 }

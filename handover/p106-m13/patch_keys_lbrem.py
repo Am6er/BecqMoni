@@ -3,10 +3,18 @@
 p = r'D:\BqMoni_Claude\p106\wt\tools\check_matrix_keys.py'
 d = open(p, 'rb').read()
 s = d.decode('utf-8')
+newline = '\r\n' if b'\r\n' in d else '\n'
+
+
 def rep(old, new):
     global s
-    assert s.count(old) == 1, old[:70]
+    old = old.replace('\r\n', newline)
+    new = new.replace('\r\n', newline)
+    if s.count(old) != 1:
+        raise SystemExit(f'Ожидался один якорь в {p}: {old[:70]}')
     s = s.replace(old, new)
+
+
 # MATRIX (реестр 1)
 rep("     u'тело побитово = склад rev29. Путь КРИВОЙ берёт ключ от этого же умолчания (реестр 3)'),\r\n    (u'Seed', True, u'--seed=', None, u'намеренно',\r\n",
     "     u'тело побитово = склад rev29. Путь КРИВОЙ берёт ключ от этого же умолчания (реестр 3)'),\r\n"

@@ -23,18 +23,31 @@ $all = [ordered]@{
 }
 if ($Arms.Count -eq 0) { $Arms = @('off', 'thr') }
 $Arms = @($Arms | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+$status = 0
+if ($Arms.Count -eq 0) {
+    "нет выбранных плеч" | Out-File -Append $log
+    exit 2
+}
 foreach ($name in $Arms) {
-    if (-not $all.Contains($name)) { "нет плеча $name" | Out-File -Append $log; continue }
+    if (-not $all.Contains($name)) {
+        "нет плеча $name" | Out-File -Append $log
+        if ($status -eq 0) { $status = 2 }
+        continue
+    }
     $out = "$root\tools\pie\out_p34_${Suffix}_$name"
     $curves = "$here\curves_${Suffix}_$name"
     New-Item -ItemType Directory -Force $curves | Out-Null
     $extra = @("--dump-curves=$curves", '--residuals=12') + $all[$name]
     Set-Location $wt
     $t0 = Get-Date
+    $global:LASTEXITCODE = 1
     & "$wt\tools\CORPUS\scripts\run_mini.ps1" -Out $out -Wd $wd `
         -Bin "$wt\BecquerelMonitor\bin\Release_p34" -ProbeBuild "$wt\tools\effmaker\probes\build_p34" `
         -Store "$wt\tools\CORPUS\corpus\geometries" -Extra $extra *> "$here\run_${Suffix}_$name.log"
-    "$name code=$LASTEXITCODE $(Get-Date -Format 'HH:mm:ss') ($([int]((Get-Date)-$t0).TotalSeconds) s) extra=[$($all[$name] -join ' ')] out=$out" | Out-File -Append $log
+    $code = $global:LASTEXITCODE
+    if ($status -eq 0 -and $code -ne 0) { $status = $code }
+    "$name code=$code $(Get-Date -Format 'HH:mm:ss') ($([int]((Get-Date)-$t0).TotalSeconds) s) extra=[$($all[$name] -join ' ')] out=$out" | Out-File -Append $log
     # score.py по малой базе зовёт сам run_mini.ps1 (с --only=mini.csv) — его строки «итого» лежат в run_*.log
 }
 "done $(Get-Date -Format 'HH:mm:ss')" | Out-File -Append $log
+exit $status

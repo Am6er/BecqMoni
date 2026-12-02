@@ -97,29 +97,35 @@ static class N42MakerProbeP284
     static List<string> Collect(string dirs)
     {
         var files = new List<string>();
+        int unreadable = 0;
         foreach (string d in dirs.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
         {
             if (File.Exists(d)) { files.Add(d); continue; }
             foreach (string f in Directory.GetFiles(d, "*.xml", SearchOption.AllDirectories).OrderBy(x => x, StringComparer.Ordinal))
             {
-                if (IsResultDataFile(f)) files.Add(f);
+                try
+                {
+                    if (IsResultDataFile(f)) files.Add(f);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    unreadable++;
+                    Console.WriteLine("  Не удалось проверить XML " + f + ": " + Short(ex.Message));
+                }
             }
         }
+        if (unreadable > 0) Console.WriteLine("обрывов чтения XML при обходе " + unreadable.ToString(Inv));
         return files;
     }
 
     static bool IsResultDataFile(string f)
     {
-        try
+        using (var r = new StreamReader(f, true))
         {
-            using (var r = new StreamReader(f, true))
-            {
-                char[] buf = new char[600];
-                int n = r.Read(buf, 0, buf.Length);
-                return new string(buf, 0, n).Contains("<ResultDataFile");
-            }
+            char[] buf = new char[600];
+            int n = r.Read(buf, 0, buf.Length);
+            return new string(buf, 0, n).Contains("<ResultDataFile");
         }
-        catch { return false; }
     }
 
     static void Drop(DocEnergySpectrum d)

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Media;
 using System.Windows.Forms;
+using WinMM;
 
 namespace BecquerelMonitor
 {
@@ -16,6 +17,7 @@ namespace BecquerelMonitor
         // physical stop while the other stayed with Recording == true.
         static readonly Dictionary<string, MeasurementController> deviceLeases = new Dictionary<string, MeasurementController>();
         static readonly object deviceLeaseLock = new object();
+        string audioLeaseGuid;
 
         bool AcquireDeviceLease()
         {
@@ -34,15 +36,21 @@ namespace BecquerelMonitor
                     return false;
                 }
                 deviceLeases[guid] = this;
+                if (this.resultData.DeviceConfig.InputDeviceConfig is AudioInputDeviceConfig)
+                {
+                    this.audioLeaseGuid = guid;
+                }
                 return true;
             }
         }
 
         void ReleaseDeviceLease()
         {
-            string guid = this.resultData != null && this.resultData.DeviceConfig != null
-                ? this.resultData.DeviceConfig.Guid
-                : null;
+            if (this.resultData?.ResultDataStatus.AudioStartCleanupPending == true)
+            {
+                return;
+            }
+            string guid = this.audioLeaseGuid ?? this.resultData?.DeviceConfig?.Guid;
             if (guid == null)
             {
                 return;
@@ -51,6 +59,50 @@ namespace BecquerelMonitor
             {
                 MeasurementController owner;
                 if (deviceLeases.TryGetValue(guid, out owner) && owner == this)
+                {
+                    deviceLeases.Remove(guid);
+                }
+                this.audioLeaseGuid = null;
+            }
+        }
+
+        // A null lease owner reserves the device for diagnostics.
+        internal static bool TryAcquireTroubleshootLease(string guid)
+        {
+            return TryAcquireTroubleshootLease(guid, out _);
+        }
+
+        internal static bool TryAcquireTroubleshootLease(string guid, out bool diagnosticsAlreadyRunning)
+        {
+            lock (deviceLeaseLock)
+            {
+                if (deviceLeases.TryGetValue(guid, out MeasurementController owner))
+                {
+                    diagnosticsAlreadyRunning = owner == null;
+                    return false;
+                }
+                diagnosticsAlreadyRunning = false;
+                deviceLeases.Add(guid, null);
+                return true;
+            }
+        }
+        internal static bool HasTroubleshootLease(string guid)
+        {
+            if (string.IsNullOrEmpty(guid))
+            {
+                return false;
+            }
+            lock (deviceLeaseLock)
+            {
+                return deviceLeases.TryGetValue(guid, out MeasurementController owner) && owner == null;
+            }
+        }
+
+        internal static void ReleaseTroubleshootLease(string guid)
+        {
+            lock (deviceLeaseLock)
+            {
+                if (deviceLeases.TryGetValue(guid, out MeasurementController owner) && owner == null)
                 {
                     deviceLeases.Remove(guid);
                 }
@@ -106,7 +158,7 @@ namespace BecquerelMonitor
             lock (deviceLeaseLock)
             {
                 MeasurementController owner;
-                return deviceLeases.TryGetValue(guid, out owner) && owner != self;
+                return deviceLeases.TryGetValue(guid, out owner) && (owner == null || owner != self);
             }
         }
 
@@ -147,7 +199,10 @@ namespace BecquerelMonitor
         // the GUID in deviceLeases until process restart.
         public void ReleaseLeaseIfHeld()
         {
-            this.ReleaseDeviceLease();
+            if (!this.audioOperationInProgress)
+            {
+                this.ReleaseDeviceLease();
+            }
         }
 
         /// <summary>
@@ -432,6 +487,17 @@ namespace BecquerelMonitor
         public bool StartRecording()
         {
             ResultDataStatus resultDataStatus = this.resultData.ResultDataStatus;
+            // The lease permits its current owner to enter again. Check before it
+            // can replace the audio controller or release the old lease.
+            if (this.audioOperationInProgress || (resultDataStatus.Recording && resultDataStatus.WaveIn != null))
+            {
+                return false;
+            }
+            if (resultDataStatus.AudioStartCleanupPending && !this.TryStopRecording(true))
+            {
+                return false;
+            }
+
             if (!this.AcquireDeviceLease())
             {
                 string busy = string.Format(Resources.ERRDeviceBusy, this.resultData.DeviceConfig.Name);
@@ -452,6 +518,7 @@ namespace BecquerelMonitor
             }
             try
             {
+                this.audioOperationInProgress = this.deviceController is AudioInputDeviceController;
                 bool result = this.deviceController.StartMeasurement(this.resultData);
                 if (!result)
                 {
@@ -472,15 +539,24 @@ namespace BecquerelMonitor
                         "BecqMoni: the device failed at the start of the measurement (" + ex.GetType().Name + "): "
                         + ex.Message + " A headless run must not continue: the spectrum would stay empty.", ex);
                 }
-                AppUi.Report(Resources.ERRBTNotSupportedByOS, "", MessageBoxIcon.None);
+                if (resultDataStatus.AudioStartCleanupPending)
+                {
+                    AppUi.Report(Resources.ERRAudioStopPending + Environment.NewLine + ex.Message,
+                        Resources.ErrorDialogTitle, MessageBoxIcon.Error);
+                }
+                else
+                {
+                    AppUi.Report(Resources.ERRBTNotSupportedByOS, "", MessageBoxIcon.None);
+                }
                 this.ReleaseDeviceLease();
                 return false;
             }
             finally
             {
+                this.audioOperationInProgress = false;
                 // П300: и на отказе — прибор мог сдвинуть начало до него.
                 // П305: начало, которое поставит первый пакет, правило увидит там.
-                if (!StartAwaitsPacket(this.deviceController))
+                if (!resultDataStatus.AudioStartCleanupPending && !StartAwaitsPacket(this.deviceController))
                 {
                     SampleTimeFollowsStart(this.resultData);
                 }
@@ -492,6 +568,11 @@ namespace BecquerelMonitor
         public bool AttachToDevice()
         {
             ResultDataStatus resultDataStatus = this.resultData.ResultDataStatus;
+            if (this.audioOperationInProgress || resultDataStatus.AudioStartCleanupPending
+                || (resultDataStatus.Recording && resultDataStatus.WaveIn != null))
+            {
+                return false;
+            }
             if (!this.AcquireDeviceLease())
             {
                 string busy = string.Format(Resources.ERRDeviceBusy, this.resultData.DeviceConfig.Name);
@@ -649,36 +730,103 @@ namespace BecquerelMonitor
         // manual: the user's own "Stop" - the only Stop that may ask a question (see DeviceController.StopMeasurement)
         public void StopRecording(bool manual)
         {
-            if (this.deviceController == null)
+            this.TryStopRecording(manual);
+        }
+
+        internal bool TryStopRecording(bool manual)
+        {
+            if (this.audioOperationInProgress)
             {
-                return;
+                return false;
+            }
+
+            ResultDataStatus status = this.resultData.ResultDataStatus;
+            bool cleanupFailedStart = status.AudioStartCleanupPending;
+            if (this.deviceController == null && !cleanupFailedStart)
+            {
+                return true;
+            }
+            bool audio = cleanupFailedStart || this.deviceController is AudioInputDeviceController;
+            if (audio && !status.NeedsDeviceStop)
+            {
+                return true;
             }
             // A Stop entered while the device's own Stop still runs (AtomSpectra TCP/REST: its Stop question is open): the first Stop ends
             // the run and tells the views; this one only gives the device its turn - no second lease release, no second MeasurementTerminated
             // (the views, a save after it). The program closing is not held back by it. Other devices never report StopInProgress.
-            bool nested = this.deviceController.StopInProgress && !MainForm.ApplicationClosing;
+            bool nested = !cleanupFailedStart && this.deviceController.StopInProgress && !MainForm.ApplicationClosing;
             bool closing = MainForm.ApplicationClosing;
-            this.deviceController.StopMeasurement(this.resultData, manual);
+            try
+            {
+                // Join can pump sent window messages on the UI thread.
+                this.audioOperationInProgress = audio;
+                if (cleanupFailedStart)
+                {
+                    AudioInputDeviceController.ClosePreviousInput(status);
+                }
+                else
+                {
+                    this.deviceController.StopMeasurement(this.resultData, manual);
+                }
+            }
+            catch (Exception ex) when (audio && (cleanupFailedStart || status.AudioStopRequestedAt.HasValue)
+                && (ex is TimeoutException || ex is MMSystemException || ex is InvalidHandleException))
+            {
+                if (!AppUi.HasWindows)
+                {
+                    throw;
+                }
+                try
+                {
+                    System.Diagnostics.Trace.WriteLine("Audio measurement stop is pending: " + ex.Message);
+                }
+                catch (Exception)
+                {
+                    // A failed log writer must not prevent the caller from deferring completion.
+                }
+                if (manual)
+                {
+                    AppUi.Report(Resources.ERRAudioStopPending + Environment.NewLine + ex.Message, Resources.ErrorDialogTitle, MessageBoxIcon.Error);
+                }
+                return false;
+            }
+            finally
+            {
+                this.audioOperationInProgress = false;
+            }
+
+            if (cleanupFailedStart)
+            {
+                this.ReleaseDeviceLease();
+                return true;
+            }
             if (nested)
             {
-                return;
+                return true;
+            }
+            if (audio)
+            {
+                this.retryPresetAudioStop = false;
             }
             this.ReleaseDeviceLease();
             if (MainForm.ApplicationClosing && !closing)
             {
                 // the program began to close while this Stop asked its question (a modal loop): its forms are being torn down,
                 // there are no views left to tell
-                return;
+                return true;
             }
             if (this.MeasurementTerminated != null)
             {
                 this.MeasurementTerminated(this, new EventArgs());
             }
+            return true;
         }
 
         public void DetachFromDevice()
         {
-            if (this.deviceController == null)
+            ResultDataStatus status = this.resultData.ResultDataStatus;
+            if (this.deviceController == null || this.audioOperationInProgress
+                || status.AudioStartCleanupPending || status.AudioStopRequestedAt.HasValue)
             {
                 return;
             }
@@ -699,6 +847,11 @@ namespace BecquerelMonitor
         // ask = the window question of the caller (DCControlPanel: the release MessageBox without owner); used by every device except AtomSpectra TCP/REST.
         public bool ConfirmClearAsking(Func<bool> ask)
         {
+            ResultDataStatus status = this.resultData.ResultDataStatus;
+            if (status.AudioStartCleanupPending || status.AudioStopRequestedAt.HasValue)
+            {
+                return false;
+            }
             return this.deviceController != null ? this.deviceController.ConfirmClear(this.resultData, ask) : (ask != null ? ask() : DeviceController.AskClearDocument());
         }
 
@@ -722,7 +875,8 @@ namespace BecquerelMonitor
         // Token: 0x060006AE RID: 1710 RVA: 0x0002814C File Offset: 0x0002634C
         public void ClearMeasurementResult()
         {
-            if (this.deviceController == null)
+            ResultDataStatus status = this.resultData.ResultDataStatus;
+            if (this.deviceController == null || status.AudioStartCleanupPending || status.AudioStopRequestedAt.HasValue)
             {
                 return;
             }
@@ -761,9 +915,21 @@ namespace BecquerelMonitor
         public void OnTimer(object sender, EventArgs e)
         {
             ResultDataStatus resultDataStatus = this.resultData.ResultDataStatus;
+            if (resultDataStatus.AudioStopRequestedAt.HasValue)
+            {
+                // A preset stop gets one automatic retry once the worker has exited.
+                // The UI timer must not wait for a busy worker on every tick.
+                if (this.retryPresetAudioStop && !this.audioOperationInProgress && !resultDataStatus.WaveIn.BufferWorkerRunning)
+                {
+                    this.retryPresetAudioStop = false;
+                    this.TryStopAtPreset();
+                }
+                return;
+            }
             if (resultDataStatus.Recording)
             {
-                if (this.resultData.MeasurementController.DeviceController is AtomSpectraDeviceController)
+                DeviceController controller = this.resultData.MeasurementController.DeviceController;
+                if (controller is AtomSpectraDeviceController)
                 {
                     //resultDataStatus.ElapsedTime = resultDataStatus.TotalTime;
                     AtomSpectraDeviceConfig devconfig = (AtomSpectraDeviceConfig)resultData.DeviceConfig.InputDeviceConfig;
@@ -779,18 +945,18 @@ namespace BecquerelMonitor
                         AtomSpectraVCPIn.getInstance(this.resultData.DeviceConfig.Guid).RequestShow();
                     }
                 }
-                else if (this.resultData.MeasurementController.DeviceController is RadiaCodeDeviceController)
-                {
-                    //resultDataStatus.ElapsedTime = resultDataStatus.TotalTime;
-                }
-                else if (this.resultData.MeasurementController.DeviceController is AudioInputDeviceController)
+
+                if (controller is AudioInputDeviceController audio)
                 {
                     resultDataStatus.ElapsedTime = DateTime.Now - this.resultData.StartTime + resultDataStatus.TotalTime;
+                    audio.SetMeasurementTimes(this.resultData.EnergySpectrum, resultDataStatus.ElapsedTime.TotalSeconds);
                 }
-                // A device that measures live time itself writes it from its controller.
-                SetSpectrumTimes(this.resultData.EnergySpectrum, resultDataStatus.ElapsedTime.TotalSeconds,
-                                 this.resultData.DeviceConfig,
-                                 this.resultData.MeasurementController.DeviceController is IDeviceLiveTimeSource);
+                else
+                {
+                    // A device that measures live time itself writes it from its controller.
+                    SetSpectrumTimes(this.resultData.EnergySpectrum, resultDataStatus.ElapsedTime.TotalSeconds,
+                                     this.resultData.DeviceConfig, controller is IDeviceLiveTimeSource);
+                }
             }
             else
             {
@@ -805,19 +971,34 @@ namespace BecquerelMonitor
                     // does not end it again (no second save, no completion sound)
                     return;
                 }
-                this.StopRecording();
-                this.document.UpdateSpectrum = false;
-                if (this.saveOnMeasurementEnd)
+                if (!this.TryStopAtPreset())
                 {
-                    this.documentManager.SaveDocument(this.document);
-                }
-                GlobalConfigInfo globalConfig = GlobalConfigManager.GetInstance().GlobalConfig;
-                string measurementCompletion = globalConfig.SoundConfig.MeasurementCompletion;
-                if (measurementCompletion != null && measurementCompletion != "")
-                {
-                    MeasurementController.PlayCompletionSound(measurementCompletion);
+                    this.retryPresetAudioStop = resultDataStatus.AudioStopRequestedAt.HasValue;
                 }
             }
+        }
+
+        bool audioOperationInProgress;
+        bool retryPresetAudioStop;
+
+        bool TryStopAtPreset()
+        {
+            if (!this.TryStopRecording(false))
+            {
+                return false;
+            }
+            this.document.UpdateSpectrum = false;
+            if (this.saveOnMeasurementEnd)
+            {
+                this.documentManager.SaveDocument(this.document);
+            }
+            GlobalConfigInfo globalConfig = GlobalConfigManager.GetInstance().GlobalConfig;
+            string measurementCompletion = globalConfig.SoundConfig.MeasurementCompletion;
+            if (measurementCompletion != null && measurementCompletion != "")
+            {
+                MeasurementController.PlayCompletionSound(measurementCompletion);
+            }
+            return true;
         }
 
         /// <summary>

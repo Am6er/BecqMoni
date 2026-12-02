@@ -5,9 +5,41 @@ using System.Runtime.InteropServices;
 namespace CoreAudioApi
 {
     // Token: 0x020001CF RID: 463
-    [StructLayout(LayoutKind.Explicit)]
     public struct PropVariant
     {
+        readonly object value;
+        readonly bool initialized;
+
+        internal PropVariant(object value)
+        {
+            this.value = value;
+            this.initialized = true;
+        }
+
+        public object Value
+        {
+            get
+            {
+                if (!this.initialized)
+                {
+                    return "FIXME Type = VT_EMPTY";
+                }
+                var bytes = this.value as byte[];
+                return bytes == null ? this.value : bytes.Clone();
+            }
+        }
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    internal struct NativePropVariant
+    {
+        [DllImport("ole32.dll", ExactSpelling = true)]
+        static extern int PropVariantClear(ref NativePropVariant value);
+
+        internal void Clear()
+        {
+            Marshal.ThrowExceptionForHR(PropVariantClear(ref this));
+        }
         // Token: 0x0600163B RID: 5691 RVA: 0x0006DC00 File Offset: 0x0006BE00
         internal byte[] GetBlob()
         {
@@ -124,14 +156,6 @@ namespace CoreAudioApi
         // Token: 0x04000CCC RID: 3276
         [FieldOffset(8)]
         Blob blobVal;
-
-        // Token: 0x04000CCD RID: 3277
-        [FieldOffset(8)]
-        DateTime date;
-
-        // Token: 0x04000CCE RID: 3278
-        [FieldOffset(8)]
-        bool boolVal;
 
         // Token: 0x04000CCF RID: 3279
         [FieldOffset(8)]

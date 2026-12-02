@@ -16,6 +16,7 @@ import io
 import math
 import os
 import sys
+from statistics import median
 import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -90,7 +91,7 @@ def main():
                 ds.append(abs(v / at(cor, e) - 1.0))
         ds.sort()
         print('  %-24s медиана %.4f %%, худший %.4f %%, клеймо %s' % (
-            key, 100 * ds[len(ds) // 2], 100 * ds[-1], 'то же' if st_ref == st_cor else 'ДРУГОЕ'))
+            key, 100 * median(ds), 100 * ds[-1], 'то же' if st_ref == st_cor else 'ДРУГОЕ'))
     print()
     print('%-24s %-7s %-10s %7s | %-18s | ε_var/ε_ref | прогноз | порог' % ('спектр', 'нуклид', 'группа', 'rev47',
                                                                           'сцена кривых'))

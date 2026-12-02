@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Xml.Serialization;
 
 namespace BecquerelMonitor.EfficiencyMaker
@@ -108,14 +109,19 @@ namespace BecquerelMonitor.EfficiencyMaker
         {
             using (SHA256 sha = SHA256.Create())
             {
-                StringBuilder text = new StringBuilder();
-                foreach (byte b in sha.ComputeHash(content))
-                {
-                    text.Append(b.ToString("x2", CultureInfo.InvariantCulture));
-                }
-
-                return text.ToString();
+                return FormatHash(sha.ComputeHash(content));
             }
+        }
+
+        private static string FormatHash(byte[] hash)
+        {
+            StringBuilder text = new StringBuilder();
+            foreach (byte b in hash)
+            {
+                text.Append(b.ToString("x2", CultureInfo.InvariantCulture));
+            }
+
+            return text.ToString();
         }
 
         public static string PathOf(string sha256)
@@ -123,20 +129,81 @@ namespace BecquerelMonitor.EfficiencyMaker
             return Path.Combine(Directory, sha256 + ".gdml");
         }
 
-        /// <summary>Положить копию; уже лежит такая же — не переписывается. Возвращает sha256.</summary>
+        /// <summary>Положить копию или восстановить повреждённую. Возвращает sha256.</summary>
         public static string Put(byte[] content)
         {
             string sha = Sha256Of(content);
             string path = PathOf(sha);
-            if (!File.Exists(path))
+            if (HasExpectedHash(path, sha))
             {
-                System.IO.Directory.CreateDirectory(Directory);
-                string temp = path + ".tmp";
-                File.WriteAllBytes(temp, content);
-                File.Move(temp, path);
+                return sha;
+            }
+
+            string directory = Path.GetDirectoryName(path);
+            System.IO.Directory.CreateDirectory(directory);
+            string temp = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
+            var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            try
+            {
+                using (stream)
+                {
+                    stream.Write(content, 0, content.Length);
+                    stream.Flush(true);
+                }
+
+                PublishCopy(temp, path, sha);
+            }
+            finally
+            {
+                try { File.Delete(temp); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
             }
 
             return sha;
+        }
+
+        private static void PublishCopy(string temp, string path, string sha)
+        {
+            // ReplaceFile can leave a system temporary file if two writers replace the target at once.
+            using (var publication = new Mutex(false, @"Local\BecqMoni_GdmlCopy_" + sha))
+            {
+                try
+                {
+                    if (!publication.WaitOne(TimeSpan.FromSeconds(2)))
+                    {
+                        if (HasExpectedHash(path, sha))
+                        {
+                            return;
+                        }
+                        throw new IOException("Timed out waiting to publish the GDML copy.");
+                    }
+                }
+                catch (AbandonedMutexException)
+                {
+                    // This thread owns the mutex. Check the copy left by the previous process.
+                }
+
+                try
+                {
+                    if (HasExpectedHash(path, sha))
+                    {
+                        return;
+                    }
+                    if (File.Exists(path))
+                    {
+                        File.Replace(temp, path, null);
+                    }
+                    else
+                    {
+                        File.Move(temp, path);
+                    }
+                }
+                finally
+                {
+                    publication.ReleaseMutex();
+                }
+            }
         }
 
         /// <summary>Путь копии, если она лежит на складе и её содержимое то самое; иначе null.</summary>
@@ -156,17 +223,26 @@ namespace BecquerelMonitor.EfficiencyMaker
             }
 
             string path = PathOf(sha256);
+            return HasExpectedHash(path, sha256) ? path : null;
+        }
+
+        private static bool HasExpectedHash(string path, string expected)
+        {
             try
             {
-                return File.Exists(path) && string.Equals(Sha256Of(File.ReadAllBytes(path)), sha256, StringComparison.Ordinal) ? path : null;
+                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                using (SHA256 sha = SHA256.Create())
+                {
+                    return string.Equals(FormatHash(sha.ComputeHash(stream)), expected, StringComparison.Ordinal);
+                }
             }
             catch (IOException)
             {
-                return null;
+                return false;
             }
             catch (UnauthorizedAccessException)
             {
-                return null;
+                return false;
             }
         }
     }

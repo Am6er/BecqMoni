@@ -1,4 +1,5 @@
 ﻿using BecquerelMonitor.Properties;
+using CoreAudioApi;
 using System.Globalization;
 using System;
 using System.Diagnostics;
@@ -10,6 +11,8 @@ namespace BecquerelMonitor
     // Token: 0x020000C4 RID: 196
     public class AudioInputDeviceController : DeviceController
     {
+        private double? measurementDeadTime;
+
         // Token: 0x17000295 RID: 661
         // (get) Token: 0x0600096E RID: 2414 RVA: 0x000373D8 File Offset: 0x000355D8
         // (set) Token: 0x0600096F RID: 2415 RVA: 0x000373E0 File Offset: 0x000355E0
@@ -43,8 +46,12 @@ namespace BecquerelMonitor
         public override bool StartMeasurement(ResultData resultData)
         {
             ResultDataStatus resultDataStatus = resultData.ResultDataStatus;
-            DeviceConfigInfo deviceConfig = resultData.DeviceConfig;
+            if (resultDataStatus.Recording && resultDataStatus.WaveIn != null)
+            {
+                return false;
+            }
 
+            DeviceConfigInfo deviceConfig = resultData.DeviceConfig;
             if (!(deviceConfig.InputDeviceConfig is AudioInputDeviceConfig))
             {
                 if (!AppUi.HasWindows)
@@ -61,6 +68,8 @@ namespace BecquerelMonitor
 
             AudioInputDeviceConfig audioInputDeviceConfig = (AudioInputDeviceConfig)deviceConfig.InputDeviceConfig;
 
+            // A refused start can leave the previous input owned if its close also failed.
+            ClosePreviousInput(resultDataStatus);
             WaveFormat waveFormat = this.ConstructWaveFormat(audioInputDeviceConfig);
             int deviceId = -1;
             WaveIn waveIn = null;
@@ -117,14 +126,19 @@ namespace BecquerelMonitor
             this.pulseDetector.Pulses = resultData.PulseCollection;
             this.pulseDetector.Initialize(audioInputDeviceConfig, waveFormat, resultDataStatus.TimeInSamples);
             this.pulseDetector.EnergySpectrum = resultData.EnergySpectrum;
-            resultDataStatus.AudioVolumeChanged = false;
+            double deadTime = audioInputDeviceConfig.DeadTime();
             if (audioInputDeviceConfig.AutoVolumeSetting)
             {
                 try
                 {
-                    resultDataStatus.PreviousVolume = this.audioVolumeController.GetVolume(deviceId);
-                    this.audioVolumeController.SetVolume(deviceId, (float)audioInputDeviceConfig.Volume / 100f);
-                    resultDataStatus.AudioVolumeChanged = true;
+                    AudioEndpointVolume endpointVolume = this.audioVolumeController.FindDevice(deviceId)?.AudioEndpointVolume;
+                    if (endpointVolume != null)
+                    {
+                        float previousVolume = endpointVolume.MasterVolumeLevelScalar;
+                        endpointVolume.MasterVolumeLevelScalar = (float)audioInputDeviceConfig.Volume / 100f;
+                        resultDataStatus.PreviousAudioVolume = previousVolume;
+                        resultDataStatus.AudioVolumeEndpoint = endpointVolume;
+                    }
                 }
                 catch (Exception)
                 {
@@ -134,8 +148,13 @@ namespace BecquerelMonitor
             {
                 waveIn.Open(waveFormat);
             }
-            catch (MMSystemException ex2)
+            catch (Exception ex2)
             {
+                RestoreInputVolume(resultDataStatus);
+                if (!(ex2 is MMSystemException))
+                {
+                    throw;
+                }
                 if (!AppUi.HasWindows)
                 {
                     waveIn.Dispose();
@@ -147,6 +166,8 @@ namespace BecquerelMonitor
                 waveIn.Dispose();
                 return false;
             }
+            // The open input and the pulse detector already use the settings selected at Start.
+            this.measurementDeadTime = deadTime;
             return this.BeginRecording(resultData, waveIn, deviceId);
         }
 
@@ -183,38 +204,86 @@ namespace BecquerelMonitor
             }
             catch (Exception)
             {
+                resultDataStatus.AudioStartCleanupPending = true;
                 resultDataStatus.Recording = false;
-                try
-                {
-                    waveIn.Stop();
-                    waveIn.Close();
-                }
-                catch (Exception ex)
-                {
-                    Trace.WriteLine("WaveIn stop after a refused start failed: " + ex.Message);
-                }
+                this.measurementDeadTime = null;
                 waveIn.DataReady -= this.waveIn_DataReady;
                 try
                 {
-                    waveIn.Dispose();
+                    ClosePreviousInput(resultDataStatus);
                 }
                 catch (Exception ex)
                 {
-                    Trace.WriteLine("WaveIn dispose after a refused start failed: " + ex.Message);
-                }
-                if (resultDataStatus.AudioVolumeChanged)
-                {
                     try
                     {
-                        this.audioVolumeController.SetVolume(deviceId, resultDataStatus.PreviousVolume);
+                        Trace.WriteLine("WaveIn cleanup after a refused start failed for input "
+                            + deviceId.ToString(CultureInfo.InvariantCulture) + ": " + ex.Message);
                     }
-                    catch (Exception) { }
-                    resultDataStatus.AudioVolumeChanged = false;
+                    catch (Exception)
+                    {
+                        // Keep the original Start error even if the trace listener fails.
+                    }
                 }
+                RestoreInputVolume(resultDataStatus);
                 throw;
             }
             resultData.StartTime = DateTime.Now;
             return true;
+        }
+
+        static void RestoreInputVolume(ResultDataStatus status)
+        {
+            AudioEndpointVolume endpointVolume = status.AudioVolumeEndpoint;
+            status.AudioVolumeEndpoint = null;
+            if (endpointVolume == null)
+            {
+                return;
+            }
+
+            try
+            {
+                // The input configuration or WinMM device IDs may have changed during recording.
+                endpointVolume.MasterVolumeLevelScalar = status.PreviousAudioVolume;
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    Trace.WriteLine("Audio input volume restore failed: " + ex.Message);
+                }
+                catch (Exception)
+                {
+                    // Preserve the outcome of the recording operation if logging also fails.
+                }
+            }
+        }
+
+        internal static void ClosePreviousInput(ResultDataStatus status)
+        {
+            if (status.WaveIn != null)
+            {
+                CloseInput(status.WaveIn);
+            }
+            status.WaveIn = null;
+            status.AudioStartCleanupPending = false;
+        }
+
+        static void CloseInput(WaveIn waveIn)
+        {
+            try
+            {
+                waveIn.Stop();
+                waveIn.Dispose();
+            }
+            catch (InvalidHandleException)
+            {
+                // A disconnected device can already have lost its handle.
+                if (!waveIn.TryDiscardInvalidHandle())
+                {
+                    throw;
+                }
+                waveIn.Dispose();
+            }
         }
 
         public override bool AttachToDevice(ResultData resultData)
@@ -248,48 +317,46 @@ namespace BecquerelMonitor
         // Token: 0x06000973 RID: 2419 RVA: 0x0003762C File Offset: 0x0003582C
         public override void StopMeasurement(ResultData resultData)
         {
-            ResultDataStatus resultDataStatus = resultData.ResultDataStatus;
-            DeviceConfigInfo deviceConfig = resultData.DeviceConfig;
-            AudioInputDeviceConfig audioInputDeviceConfig = (AudioInputDeviceConfig)deviceConfig.InputDeviceConfig;
-            WaveIn waveIn = resultDataStatus.WaveIn;
-            try
+            ResultDataStatus status = resultData.ResultDataStatus;
+            if (!status.Recording)
             {
-                // waveInReset/waveInClose throw MMSystemException if the USB audio device
-                // was unplugged mid-recording; this path runs on the UI thread with no
-                // handler above it, so a dead device used to crash the application.
-                waveIn.Stop();
-                waveIn.Close();
+                return;
             }
-            catch (Exception ex)
+
+            WaveIn waveIn = status.WaveIn;
+            if (!status.AudioStopRequestedAt.HasValue)
             {
-                Trace.WriteLine("WaveIn stop failed (device removed?): " + ex.Message);
+                status.AudioStopRequestedAt = DateTime.Now;
             }
+            DateTime stopRequestedAt = status.AudioStopRequestedAt.Value;
+
+            // Keep the subscription and the input until the final buffer has been
+            // processed and the device has closed. A failed Stop can be retried.
+            CloseInput(waveIn);
             waveIn.DataReady -= this.waveIn_DataReady;
-            resultDataStatus.TotalTime += DateTime.Now - resultData.StartTime;
-            resultDataStatus.ElapsedTime = resultDataStatus.TotalTime;
-            resultDataStatus.TimeInSamples = this.pulseDetector.TimeInSamples;
-            resultData.EndTime = DateTime.Now;
-            resultData.EnergySpectrum.MeasurementTime = resultDataStatus.TotalTime.TotalSeconds;
-            resultData.EnergySpectrum.NumberOfSamples = resultDataStatus.TimeInSamples;
-            resultData.EnergySpectrum.LiveTime = Utils.LiveTime.Calculate(resultData.EnergySpectrum.MeasurementTime,
-                                                                            resultData.EnergySpectrum.TotalPulseCount,
-                                                                            audioInputDeviceConfig.DeadTime());
-            resultDataStatus.Recording = false;
-            try
-            {
-                waveIn.Dispose();
-            }
-            catch (Exception ex)
-            {
-                Trace.WriteLine("WaveIn dispose failed (device removed?): " + ex.Message);
-            }
-            if (resultDataStatus.AudioVolumeChanged)
-            {
-                try
-                {
-                    this.audioVolumeController.SetVolume(audioInputDeviceConfig.AudioInputDevice.DeviceId, resultDataStatus.PreviousVolume);
-                } catch (Exception) { }
-            }
+
+            status.TotalTime += stopRequestedAt - resultData.StartTime;
+            status.ElapsedTime = status.TotalTime;
+            status.TimeInSamples = this.pulseDetector.TimeInSamples;
+            resultData.EndTime = stopRequestedAt;
+            resultData.EnergySpectrum.NumberOfSamples = status.TimeInSamples;
+            this.SetMeasurementTimes(resultData.EnergySpectrum, status.TotalTime.TotalSeconds);
+            status.Recording = false;
+            status.WaveIn = null;
+            status.AudioStopRequestedAt = null;
+            RestoreInputVolume(status);
+        }
+
+        internal void SetMeasurementTimes(EnergySpectrum spectrum, double measurementSeconds)
+        {
+            spectrum.MeasurementTime = measurementSeconds;
+            spectrum.LiveTime = Utils.LiveTime.Calculate(measurementSeconds, spectrum.TotalPulseCount,
+                this.measurementDeadTime.GetValueOrDefault());
+        }
+
+        internal double? GetMeasurementDeadTime(EnergySpectrum spectrum)
+        {
+            return ReferenceEquals(this.pulseDetector?.EnergySpectrum, spectrum) ? this.measurementDeadTime : null;
         }
 
         // Token: 0x06000974 RID: 2420 RVA: 0x0003772C File Offset: 0x0003592C

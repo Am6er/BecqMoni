@@ -159,8 +159,9 @@ namespace BecquerelMonitor
         {
             get
             {
-                if (geometry != null && gdmlImport != null && geometry.TransportScene == null)
-                    geometry.TransportScene = GdmlTransportScene.Restore(gdmlImport,geometry);
+                // An earlier open with a missing or damaged copy can leave an empty scene.
+                if (geometry != null && gdmlImport != null && string.IsNullOrEmpty(geometry.TransportScene?.Packed))
+                    geometry.TransportScene = GdmlTransportScene.Restore(gdmlImport,geometry.Source);
                 return geometry;
             }
             set

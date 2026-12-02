@@ -37,8 +37,8 @@ import io
 import math
 import os
 import re
-import shutil
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, os.pardir, os.pardir))
@@ -47,6 +47,9 @@ DATA = os.path.join(REPO, 'tools', 'CORPUS', 'data', 'lsrm_spectrum_geometry.csv
 STORE = r'D:\BqMoni_Claude\p66\store'
 BEFORE = os.path.join(HERE, 'scenes_before')
 AFTER = os.path.join(HERE, 'scenes_after')
+
+sys.path.insert(0, os.path.join(REPO, 'tools', 'CORPUS', 'scripts'))
+from matrix_install import install_with_diagnostics
 
 # чертёж ОМАСН, мм
 D_OUT, H_BEAKER, D_HOLE, H_HOLE, WALL = 154.0, 112.0, 97.0, 65.0, 2.0
@@ -118,8 +121,10 @@ def main():
     apply = '--apply' in sys.argv
     with io.open(DATA, encoding='utf-8-sig', newline='') as fh:
         geo = {r[u'спектр']: r for r in csv.DictReader(fh)}
-    with io.open(os.path.join(GEOM, 'index.csv'), encoding='utf-8-sig', newline='') as fh:
-        index_rows = list(csv.DictReader(fh))
+    idx_path = os.path.join(GEOM, 'index.csv')
+    raw_idx = Path(idx_path).read_bytes()
+    text_idx = raw_idx.decode('utf-8-sig')
+    index_rows = list(csv.DictReader(io.StringIO(text_idx, newline='')))
     scenes = sorted(set(r['geometry'] for r in index_rows if r['geometry'].startswith('G1S_mar1l_')))
     if len(scenes) != 17:
         raise SystemExit('ждали 17 сцен G1S_mar1l_*, нашли %d' % len(scenes))
@@ -176,34 +181,30 @@ def main():
         print('план напечатан; --apply — записать')
         return 0
 
-    for d in (BEFORE, AFTER, STORE):
-        os.makedirs(d, exist_ok=True)
-    for key, specs, vol, h, before, v_b, v_a, raw, new in plan:
-        with open(os.path.join(BEFORE, key + '.in'), 'wb') as fh:
-            fh.write(raw)
-        out = new.encode('cp1251')
-        for d in (GEOM, AFTER, STORE):
-            with open(os.path.join(d, key + '.in'), 'wb') as fh:
-                fh.write(out)
-    out = coal.encode('cp1251')
-    if os.path.exists(os.path.join(GEOM, COAL_KEY + '.in')):
+    if os.path.lexists(os.path.join(GEOM, COAL_KEY + '.in')):
         raise SystemExit('сцена угля уже есть в корпусе: ' + COAL_KEY)
-    for d in (GEOM, AFTER, STORE):
-        with open(os.path.join(d, COAL_KEY + '.in'), 'wb') as fh:
-            fh.write(out)
-    # опись корпуса: +4 строки угля (в конце, как дописывает CorpusGeomProbe новые сцены)
-    idx_path = os.path.join(GEOM, 'index.csv')
-    raw_idx = open(idx_path, 'rb').read()
-    nl = b'\r\n' if raw_idx.count(b'\r\n') == raw_idx.count(b'\n') and raw_idx.count(b'\n') else b'\n'
-    text_idx = raw_idx.decode('utf-8-sig')
     if COAL_KEY in text_idx:
         raise SystemExit('опись уже содержит ' + COAL_KEY)
-    add = u''.join(u'%s,%s,Gamma-1S UDS-GC 63x63,"%s"%s' % (COAL_KEY, s, COAL_VESSEL, nl.decode()) for s in COAL_SPECTRA)
-    if not text_idx.endswith(nl.decode()):
-        text_idx += nl.decode()
-    bom = raw_idx.startswith(b'\xef\xbb\xbf')
-    with open(idx_path, 'wb') as fh:
-        fh.write((b'\xef\xbb\xbf' if bom else b'') + (text_idx + add).encode('utf-8'))
+
+    # Сначала готовим все байты сцен и описей, включая проверки кодировки.
+    pairs = []
+    for key, *_, raw, new in plan:
+        name = key + '.in'
+        pairs.append((raw, os.path.join(BEFORE, name)))
+        out = new.encode('cp1251')
+        for d in (GEOM, AFTER, STORE):
+            pairs.append((out, os.path.join(d, name)))
+    out = coal.encode('cp1251')
+    for d in (GEOM, AFTER, STORE):
+        pairs.append((out, os.path.join(d, COAL_KEY + '.in')))
+
+    # Опись корпуса: +4 строки угля в конце, в исходной кодировке и с тем же переводом строк.
+    nl = '\r\n' if raw_idx.count(b'\r\n') == raw_idx.count(b'\n') and raw_idx.count(b'\n') else '\n'
+    add = u''.join(u'%s,%s,Gamma-1S UDS-GC 63x63,"%s"%s' % (COAL_KEY, s, COAL_VESSEL, nl) for s in COAL_SPECTRA)
+    if not text_idx.endswith(nl):
+        text_idx += nl
+    encoding = 'utf-8-sig' if raw_idx.startswith(b'\xef\xbb\xbf') else 'utf-8'
+    pairs.append(((text_idx + add).encode(encoding), idx_path))
     # опись склада полосы: только 18 сцен
     rows = [u'geometry,spectrum,preset,vessel']
     for r in index_rows:
@@ -211,8 +212,12 @@ def main():
             rows.append(u'%s,%s,%s,"%s"' % (r['geometry'], r['spectrum'], r['preset'], r['vessel']))
     for s in COAL_SPECTRA:
         rows.append(u'%s,%s,Gamma-1S UDS-GC 63x63,"%s"' % (COAL_KEY, s, COAL_VESSEL))
-    with io.open(os.path.join(STORE, 'index.csv'), 'w', encoding='utf-8', newline='') as fh:
-        fh.write(u'\n'.join(rows) + u'\n')
+    pairs.append(((u'\n'.join(rows) + u'\n').encode('utf-8'), os.path.join(STORE, 'index.csv')))
+
+    for d in (BEFORE, AFTER, STORE):
+        os.makedirs(d, exist_ok=True)
+    if not install_with_diagnostics(pairs, copy=lambda data, path: Path(path).write_bytes(data)):
+        return 1
     print('записано: %d сцен ДО -> %s; %d сцен ПОСЛЕ -> %s, %s, %s; index.csv корпуса +%d строк; index.csv склада %d строк'
           % (len(plan), BEFORE, len(plan) + 1, GEOM, AFTER, STORE, len(COAL_SPECTRA), len(rows) - 1))
     return 0

@@ -102,7 +102,7 @@ namespace BecquerelMonitor
         // Token: 0x06000515 RID: 1301 RVA: 0x00020684 File Offset: 0x0001E884
         void DeviceConfigForm_FormClosing(object sender, FormClosingEventArgs e)
         {
-            if (!this.ConfirmSaveDeviceConfig(true))
+            if (this.PulseStopInProgress || !this.ConfirmSaveDeviceConfig(true) || !this.TryStopPulseBeforeReplacing(null))
             {
                 // Actually cancel the close. A bare return let the form close anyway
                 // while skipping the cleanup below (the 50 ms AudioInputDeviceForm timer
@@ -750,7 +750,7 @@ namespace BecquerelMonitor
         // Token: 0x0600051F RID: 1311 RVA: 0x00020C20 File Offset: 0x0001EE20
         void button5_Click(object sender, EventArgs e)
         {
-            if (!this.ConfirmSaveDeviceConfig(true))
+            if (this.PulseStopInProgress || !this.ConfirmSaveDeviceConfig(true) || !this.TryStopPulseBeforeReplacing(null))
             {
                 return;
             }
@@ -758,6 +758,15 @@ namespace BecquerelMonitor
         }
 
         // Token: 0x06000520 RID: 1312 RVA: 0x00020C34 File Offset: 0x0001EE34
+        bool PulseStopInProgress => this.inputDeviceForm is AudioInputDeviceForm audio && audio.PulseStopInProgress;
+
+        bool TryStopPulseBeforeReplacing(DeviceType type)
+        {
+            return !(this.inputDeviceForm is AudioInputDeviceForm audio)
+                || type?.DeviceConfigFormType == typeof(AudioInputDeviceForm)
+                || audio.TryStopPulseRecordingBeforeLeaving();
+        }
+
         void PrepareDeviceForm(DeviceType type)
         {
             if (type != null)
@@ -942,6 +951,12 @@ namespace BecquerelMonitor
         // Token: 0x06000522 RID: 1314 RVA: 0x00020E94 File Offset: 0x0001F094
         void LoadFormContents(DeviceConfigInfo config)
         {
+            DeviceType.DeviceTypeMap.TryGetValue(config.DeviceType, out DeviceType type);
+            if (!this.TryStopPulseBeforeReplacing(type))
+            {
+                return;
+            }
+
             this.contentsLoading = true;
             this.LoadEfficiencyTab(config);
             this.LoadCrystalMaterial(config);
@@ -952,8 +967,6 @@ namespace BecquerelMonitor
             this.tractCurvatureTextBox.Text = TractCurvatureText(config.TractCurvature);
             this.textBox19.Text = config.Note;
             this.deviceFormLoading = true;
-            DeviceType type = null;
-            DeviceType.DeviceTypeMap.TryGetValue(config.DeviceType, out type);
             try
             {
                 this.PrepareDeviceForm(type);
@@ -1284,6 +1297,15 @@ namespace BecquerelMonitor
                 }
                 // `AMBER155` (в): кривизна тракта разбирается ТУТ ЖЕ, до первой
                 // записи (`A6`) — нечисло не должно оставить конфигурацию смесью.
+                Action saveBleSelection = null;
+                if ((this.inputDeviceForm is RadiaCodeDeviceForm radiaCodeForm
+                        && !radiaCodeForm.TryPrepareSave(config.InputDeviceConfig, out saveBleSelection))
+                    || (this.inputDeviceForm is ObsidianDeviceForm obsidianForm
+                        && !obsidianForm.TryPrepareSave(config.InputDeviceConfig, out saveBleSelection)))
+                {
+                    return false;
+                }
+
                 double tractCurvature = this.TractCurvatureFromForm();
                 if (config.Guid == null || config.Guid == "")
                 {
@@ -1328,7 +1350,14 @@ namespace BecquerelMonitor
                         obs_config.OBS_EnergyCalibration = (PolynomialEnergyCalibration)cal.Clone();
                     }
                 }
-                this.inputDeviceForm.SaveFormContents(config.InputDeviceConfig);
+                if (saveBleSelection != null)
+                {
+                    saveBleSelection();
+                }
+                else
+                {
+                    this.inputDeviceForm.SaveFormContents(config.InputDeviceConfig);
+                }
                 this.thermometerForm.SaveFormContents(config.ThermometerConfig);
                 // ⛔ (`AMBER280`, 29.10.2026) КОЭФФИЦИЕНТЫ ШКАЛЫ ИЗ ПОЛЕЙ НЕ РАЗБИРАЮТСЯ.
                 // Вопросником Amber того же дня, дословно: коэффициенты — «Только
@@ -1418,6 +1447,12 @@ namespace BecquerelMonitor
             // счётом закрывался, точки многоточечной калибровки стирались.
             bool switching = deviceConfigInfo != null
                 && (this.activeDeviceConfig == null || deviceConfigInfo.Guid != this.activeDeviceConfig.Guid);
+            if (switching && this.PulseStopInProgress)
+            {
+                this.ListupConfigFiles(true);
+                this.reenter = false;
+                return;
+            }
             if (switching)
             {
                 // Конструкторы кривой привязаны к прежнему клону конфигурации:
@@ -1438,6 +1473,16 @@ namespace BecquerelMonitor
                 this.ListupConfigFiles(true);
                 this.reenter = false;
                 return;
+            }
+            if (switching)
+            {
+                DeviceType.DeviceTypeMap.TryGetValue(deviceConfigInfo.DeviceType, out DeviceType type);
+                if (!this.TryStopPulseBeforeReplacing(type))
+                {
+                    this.ListupConfigFiles(true);
+                    this.reenter = false;
+                    return;
+                }
             }
             if (deviceConfigInfo != null && row != null && row.TableModel != this.tableModel1)
             {
@@ -2439,36 +2484,36 @@ namespace BecquerelMonitor
                 }
             } else if (this.activeDeviceConfig.DeviceType == "RadiaCode")
             {
-                RadiaCodeDeviceConfig deviceconfig = (RadiaCodeDeviceConfig)this.activeDeviceConfig.InputDeviceConfig;
-                RadiaCodeIn device = null;
-                List<RadiaCodeIn> instances = RadiaCodeIn.getAllInstances();
-                bool runexist = false;
-                if (instances.Count > 0)
+                string guid = this.activeDeviceConfig.Guid;
+                if (MeasurementController.HasTroubleshootLease(guid) || IsRadiaCodeCalibrationUploadActive(guid))
                 {
-                    foreach (RadiaCodeIn instance in instances)
-                    {
-                        if (instance.GUID == this.activeDeviceConfig.Guid)
-                        {
-                            device = instance;
-                            runexist = true;
-                            break;
-                        }
-                    }
+                    ShowOwnedMessageBox(string.Format(Resources.ERRRadiaCodeOperationBusy, this.activeDeviceConfig.Name));
+                    return;
                 }
-                if (!runexist)
+
+                RadiaCodeDeviceConfig deviceconfig = (RadiaCodeDeviceConfig)this.activeDeviceConfig.InputDeviceConfig;
+                if (!TryGetRadiaCodeCalibrationAddress(deviceconfig.AddressBLE, out ulong address))
                 {
-                    device = new RadiaCodeIn(this.activeDeviceConfig.Guid);
-                    device.setDeviceSerial(deviceconfig.DeviceSerial, deviceconfig.AddressBLE);
-                    device.sendCommand("Start");
+                    ShowOwnedMessageBox(Resources.ERRRadiaCodeCalibrationAddress);
+                    return;
+                }
+                if (!TryOpenRadiaCodeCalibrationReader(guid, deviceconfig.DeviceSerial, address, out RadiaCodeIn device, out bool temporary))
+                {
+                    ShowOwnedMessageBox(Resources.ERRRadiaCodeCalibrationAddressChanged);
+                    return;
                 }
 
                 try
                 {
+                    if (temporary)
+                    {
+                        device.sendCommand("Start");
+                    }
                     PolynomialEnergyCalibration polynomialEnergyCalibration;
                     for (int i = 0; i < 50; i++)
                     {
                         Thread.Sleep(200);
-                        polynomialEnergyCalibration = device.GetCalibration();
+                        polynomialEnergyCalibration = device.GetCalibration(address);
                         if (polynomialEnergyCalibration != null)
                         {
                             this.activeDeviceConfig.EnergyCalibration = polynomialEnergyCalibration;
@@ -2494,12 +2539,9 @@ namespace BecquerelMonitor
                 }
                 finally
                 {
-                    // The locally created RadiaCodeIn bypasses the static instances
-                    // registry (finishAll cannot see it), so it MUST be disposed here -
-                    // including on exceptions, which used to leak its BLE threads.
-                    if (!runexist)
+                    if (temporary)
                     {
-                        device.Dispose();
+                        CloseRadiaCodeCalibrationReader(guid, device);
                     }
                 }
             }
@@ -2583,6 +2625,61 @@ namespace BecquerelMonitor
             return saved.NumberOfChannels;
         }
 
+        internal static bool TryGetRadiaCodeCalibrationAddress(string address, out ulong value)
+        {
+            return ulong.TryParse(address, NumberStyles.Integer, CultureInfo.InvariantCulture, out value)
+                && value != 0;
+        }
+
+        internal static bool TryOpenRadiaCodeCalibrationReader(string guid, string serial, ulong address,
+            out RadiaCodeIn device, out bool temporary)
+        {
+            device = RadiaCodeIn.getAllInstances().Find(instance =>
+                instance.GUID == guid && instance.MatchesCalibrationAddress(address));
+            temporary = device == null;
+            if (!temporary)
+            {
+                return true;
+            }
+            // Reserve the profile while a temporary reader uses its newly selected address.
+            // A matching reader can still supply calibration during measurement.
+            if (!MeasurementController.TryAcquireTroubleshootLease(guid))
+            {
+                return false;
+            }
+            try
+            {
+                device = new RadiaCodeIn(guid);
+                device.setDeviceSerial(serial, address.ToString(CultureInfo.InvariantCulture));
+                return true;
+            }
+            catch
+            {
+                CloseRadiaCodeCalibrationReader(guid, device);
+                throw;
+            }
+        }
+
+        private static void CloseRadiaCodeCalibrationReader(string guid, RadiaCodeIn device)
+        {
+            try
+            {
+                device?.Dispose();
+            }
+            finally
+            {
+                MeasurementController.ReleaseTroubleshootLease(guid);
+            }
+        }
+
+        // Accessed by setup windows and completion callbacks on the UI thread.
+        static readonly HashSet<string> radiaCodeCalibrationUploads = new HashSet<string>();
+
+        internal static bool IsRadiaCodeCalibrationUploadActive(string guid)
+        {
+            return radiaCodeCalibrationUploads.Contains(guid);
+        }
+
         void button14_Click(object sender, EventArgs e)
         {
             this.button14.Enabled = false;
@@ -2601,6 +2698,32 @@ namespace BecquerelMonitor
             {
                 this.button14.Enabled = true;
                 return;
+            }
+
+            string calibrationGuid = uploadConfig.DeviceType == "RadiaCode" ? uploadConfig.Guid : null;
+            if (calibrationGuid != null
+                && (MeasurementController.HasTroubleshootLease(calibrationGuid)
+                    || IsRadiaCodeCalibrationUploadActive(calibrationGuid)))
+            {
+                this.button14.Enabled = true;
+                ShowOwnedMessageBox(string.Format(Resources.ERRRadiaCodeOperationBusy, uploadConfig.Name));
+                return;
+            }
+
+            ulong radiaCodeAddress = 0;
+            string radiaCodeSerial = null;
+            PolynomialEnergyCalibration radiaCodeCalibration = null;
+            if (calibrationGuid != null && !configNotSaved)
+            {
+                RadiaCodeDeviceConfig config = (RadiaCodeDeviceConfig)uploadConfig.InputDeviceConfig;
+                if (!TryGetRadiaCodeCalibrationAddress(config.AddressBLE, out radiaCodeAddress))
+                {
+                    this.button14.Enabled = true;
+                    ShowOwnedMessageBox(Resources.ERRRadiaCodeCalibrationAddress);
+                    return;
+                }
+                radiaCodeSerial = config.DeviceSerial;
+                radiaCodeCalibration = (PolynomialEnergyCalibration)config.RC_EnergyCalibration?.Clone();
             }
 
             BackgroundWorker worker = new BackgroundWorker();
@@ -2725,40 +2848,22 @@ namespace BecquerelMonitor
                     {
                         Cursor.Current = Cursors.WaitCursor;
                         b.ReportProgress(0);
-                        RadiaCodeDeviceConfig rc_config = (RadiaCodeDeviceConfig)uploadConfig.InputDeviceConfig;
-                        PolynomialEnergyCalibration polynomialEnergyCalibration = rc_config.RC_EnergyCalibration;
-                        if (polynomialEnergyCalibration == null)
+                        if (radiaCodeCalibration == null)
                         {
                             ShowOwnedMessageBox(Resources.ERRUploadCoefficientsToDevice + Environment.NewLine + "Empty calibration");
                             return;
                         }
+                        if (!TryOpenRadiaCodeCalibrationReader(calibrationGuid, radiaCodeSerial, radiaCodeAddress,
+                            out RadiaCodeIn device, out bool temporary))
+                        {
+                            ShowOwnedMessageBox(Resources.ERRRadiaCodeCalibrationAddressChanged);
+                            return;
+                        }
 
                         bool commands_accepted = false;
-                        RadiaCodeIn device = null;
-                        List<RadiaCodeIn> instances = RadiaCodeIn.getAllInstances();
-                        bool runexist = false;
-                        if (instances.Count > 0)
-                        {
-                            foreach (RadiaCodeIn instance in instances)
-                            {
-                                if (instance.GUID == uploadConfig.Guid)
-                                {
-                                    device = instance;
-                                    runexist = true;
-                                    break;
-                                }
-                            }
-                        }
-                        if (!runexist)
-                        {
-                            device = new RadiaCodeIn(uploadConfig.Guid);
-                            device.setDeviceSerial(rc_config.DeviceSerial, rc_config.AddressBLE);
-                        }
                         try
                         {
-                            device.setCalibration(polynomialEnergyCalibration);
-
-                            device.sendCommand("Calibration");
+                            device.BeginCalibration(radiaCodeAddress, radiaCodeCalibration);
 
                             for (int i = 0; i < 100; i++)
                             {
@@ -2778,12 +2883,9 @@ namespace BecquerelMonitor
                         }
                         finally
                         {
-                            // The locally created RadiaCodeIn bypasses the instances
-                            // registry, so dispose it even on exceptions (it used to
-                            // leak its BLE threads).
-                            if (!runexist)
+                            if (temporary)
                             {
-                                device.Dispose();
+                                CloseRadiaCodeCalibrationReader(calibrationGuid, device);
                             } else
                             {
                                 device.sendCommand("Continue");
@@ -2875,6 +2977,10 @@ namespace BecquerelMonitor
 
             worker.RunWorkerCompleted += new RunWorkerCompletedEventHandler(delegate (object o, RunWorkerCompletedEventArgs args)
             {
+                if (calibrationGuid != null)
+                {
+                    radiaCodeCalibrationUploads.Remove(calibrationGuid);
+                }
                 mainForm.ClearStatusTextLeft();
                 this.button14.Enabled = true;
                 // Errors from DoWork used to be silently swallowed.
@@ -2884,7 +2990,22 @@ namespace BecquerelMonitor
                 }
             });
 
-            worker.RunWorkerAsync();
+            if (calibrationGuid != null)
+            {
+                radiaCodeCalibrationUploads.Add(calibrationGuid);
+            }
+            try
+            {
+                worker.RunWorkerAsync();
+            }
+            catch
+            {
+                if (calibrationGuid != null)
+                {
+                    radiaCodeCalibrationUploads.Remove(calibrationGuid);
+                }
+                throw;
+            }
         }
 
         // Token: 0x06000530 RID: 1328 RVA: 0x000218B4 File Offset: 0x0001FAB4
@@ -3094,9 +3215,15 @@ namespace BecquerelMonitor
                 this.deviceFormLoading = false;
                 return;
             }
-            this.selectedDeviceIndex = this.comboBox4.SelectedIndex;
             DeviceType deviceType = (DeviceType)this.comboBox4.SelectedItem;
             this.deviceFormLoading = true;
+            if (!this.TryStopPulseBeforeReplacing(deviceType))
+            {
+                this.comboBox4.SelectedIndex = this.selectedDeviceIndex;
+                this.deviceFormLoading = false;
+                return;
+            }
+            this.selectedDeviceIndex = this.comboBox4.SelectedIndex;
             try
             {
                 this.PrepareDeviceForm(deviceType);

@@ -20,6 +20,10 @@ import os
 import shutil
 import sys
 
+# The archive is also launched with python -I from outside the repository.
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'tools', 'CORPUS', 'scripts')))
+from matrix_install import install_with_diagnostics  # noqa: E402
+
 ROOT = r'C:\Users\moroz\source\repos\BQ Eng res .NET 4.8'
 LIVE = os.path.join(ROOT, 'tools', 'CORPUS', 'corpus', 'geometries')
 STORE = r'D:\BqMoni_Claude\p66\store'
@@ -123,12 +127,13 @@ def swap():
             print(u'ОТКАЗ: ключа %s нет в живом складе — перенос только поверх известных 17' % f); return 1
     if not os.path.isdir(BACKUP) or len(rmx(BACKUP)) != N_LIVE:
         print(u'ОТКАЗ: сперва backup (снимка нет или он неполон)'); return 1
-    for f, _, _ in lane:
-        shutil.copy2(os.path.join(STORE, f), os.path.join(LIVE, f))
-    for f, _, _ in laner:
-        shutil.copy2(os.path.join(STORE, 'response', f), os.path.join(LIVE, 'response', f))
+    response = 'response'
+    pairs = [(os.path.join(STORE, f), os.path.join(LIVE, f)) for f, _, _ in lane]
+    pairs += [(os.path.join(STORE, response, f), os.path.join(LIVE, response, f)) for f, _, _ in laner]
+    if not install_with_diagnostics(pairs, copy=shutil.copy2, verify=lambda: verify() == 0):
+        return 1
     print(u'перенесено: %d .rmx + %d response/ из %s' % (len(lane), len(laner), STORE))
-    return verify()
+    return 0
 
 
 def verify():

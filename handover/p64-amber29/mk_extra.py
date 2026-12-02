@@ -25,30 +25,45 @@ def main():
     # ⚠ внутри <Curve> есть <Efficiency>число</Efficiency> — узел ловится по <UseResponseMatrix>
     NODE = r'<Efficiency><Guid>.*?</UseResponseMatrix></Efficiency>'
     eff = re.search(NODE, e01, re.S).group(0)
+    first_spectrum = re.search(r'<EnergySpectrum>(.*?)</EnergySpectrum>', e01, re.S)
+    spectra = {}
+    calibration = None
+    channels = None
+    for i in range(1, 31):
+        name = 'coalA_e%02d.xml' % i
+        if i == 1:
+            es = first_spectrum.group(1)
+        else:
+            s = io.open(os.path.join(sp, name), encoding='utf-8-sig').read()
+            es = re.search(r'<EnergySpectrum>(.*?)</EnergySpectrum>', s, re.S).group(1)
+        c = re.search(r'<Coefficients>(.*?)</Coefficients>', es, re.S).group(1)
+        pts = [int(x) for x in re.findall(r'<DataPoint>(-?\d+)</DataPoint>', es)]
+        if i == 1:
+            calibration, channels = c, len(pts)
+        if not channels or len(pts) != channels:
+            raise SystemExit('%s: каналов %d, ожидалось %d (число каналов должно быть положительным)'
+                             % (name, len(pts), channels))
+        if c != calibration:
+            raise SystemExit('%s: калибровка отличается от coalA_e01.xml' % name)
+        spectra[i] = (pts, float(re.search(r'<LiveTime>([^<]+)', es).group(1)),
+                      float(re.search(r'<MeasurementTime>([^<]+)', es).group(1)))
+
     # --- суммы
     for tag, rng in (('sum30', range(1, 31)), ('sum10', range(21, 31))):
-        total = None
+        total = [0] * channels
         live = real = 0.0
-        cal = None
         for i in rng:
-            s = io.open(os.path.join(sp, 'coalA_e%02d.xml' % i), encoding='utf-8-sig').read()
-            es = re.search(r'<EnergySpectrum>(.*?)</EnergySpectrum>', s, re.S).group(1)
-            c = re.search(r'<Coefficients>(.*?)</Coefficients>', es, re.S).group(1)
-            cal = cal or c
-            assert c == cal, i
-            pts = [int(x) for x in re.findall(r'<DataPoint>(-?\d+)</DataPoint>', es)]
-            total = pts if total is None else [a + b for a, b in zip(total, pts)]
-            live += float(re.search(r'<LiveTime>([^<]+)', es).group(1))
-            real += float(re.search(r'<MeasurementTime>([^<]+)', es).group(1))
-        s = e01
-        es = re.search(r'<EnergySpectrum>(.*?)</EnergySpectrum>', s, re.S)
-        block = es.group(1)
+            pts, measured_live, measured_real = spectra[i]
+            total = [a + b for a, b in zip(total, pts)]
+            live += measured_live
+            real += measured_real
+        block = first_spectrum.group(1)
         block = re.sub(r'<Spectrum>.*?</Spectrum>', '<Spectrum>\n' + '\n'.join('          <DataPoint>%d</DataPoint>' % v for v in total) + '\n        </Spectrum>', block, flags=re.S)
         block = re.sub(r'<LiveTime>[^<]+', '<LiveTime>%.3f' % live, block)
         block = re.sub(r'<MeasurementTime>[^<]+', '<MeasurementTime>%.3f' % real, block)
         block = re.sub(r'<ValidPulseCount>\d+', '<ValidPulseCount>%d' % sum(total), block)
         block = re.sub(r'<TotalPulseCount>\d+', '<TotalPulseCount>%d' % sum(total), block)
-        s = s[:es.start(1)] + block + s[es.end(1):]
+        s = e01[:first_spectrum.start(1)] + block + e01[first_spectrum.end(1):]
         s = s.replace('<Name>Уголь активированный с радоном в равновесии с дпр_01</Name>', '<Name>уголь: сумма %s</Name>' % tag)
         with io.open(os.path.join(sp, 'coalA_%s.xml' % tag), 'w', encoding='utf-8', newline='\n') as fh:
             fh.write(s)

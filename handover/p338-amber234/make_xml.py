@@ -75,6 +75,7 @@ SRC = ('спектр и фон — CSV репозитория VibeEngineering-LL
        'шкалы — page_scale их страницы; П338 AMBER234')
 hb, bg = csv('bg_marinelli_water_1l_33.2h.csv'); bg[-1] = 0
 dev = None
+spectra = []
 for key, fn, bgi, name, note in (
         ('GS2020_Th232_oisn10', 'th232_reference_marinelli_1l.csv', 1, 'Th-232 OISN-10 1052 g (VibeEngineering)',
          'Th-232 ОИСН-10, Маринелли 1 л, 1052 г, 910 Бк/кг ± 6 %; ' + SRC),
@@ -97,23 +98,36 @@ for key, fn, bgi, name, note in (
           '        <Pulses />', '      </PulseCollection>']
     fb, a, p, d = fwhm_block(cs, '      '); L += fb
     L += ['    </ResultData>', '  </ResultDataList>', '</ResultDataFile>']
-    open(OUT + 'spectra/' + key + '.xml', 'wb').write(('\ufeff' + '\n'.join(L) + '\n').encode('utf-8'))
-    print(f'{key}: отсчётов {y.sum():.0f}, живое {hs["live_time_s"][0]} с; ПШПВ в каналах a={a:.4f} p={p:.4f} '
-          f'(откл. от закона ≤ {100 * d:.2f} %)')
+    message = (f'{key}: отсчётов {y.sum():.0f}, живое {hs["live_time_s"][0]} с; ПШПВ в каналах a={a:.4f} p={p:.4f} '
+               f'(откл. от закона ≤ {100 * d:.2f} %)')
+    spectra.append((key, ('\ufeff' + '\n'.join(L) + '\n').encode('utf-8'), message))
     if key.startswith('GS2020_berry'):
         dev = (a, p, cs)
 
 # прибор: копия AS80 витрины, новый Guid/имя, ПШПВ GS2020, своих кривых нет
 a, p, cs = dev
 t = open(DEV_TPL, encoding='utf-8-sig').read()
-t = t.replace('<Guid>33100348-421f-475d-adda-33736e6af7f8</Guid>', f'<Guid>{DEV_GUID}</Guid>', 1)
-t = t.replace('<Name>Atom Spectra 80x80</Name>', f'<Name>{DEV_NAME}</Name>', 1)
-t = re.sub(r'(<PolynomialEnergyCalibration>\s*<PolynomialOrder>4</PolynomialOrder>\s*<Coefficients>).*?(</Coefficients>)',
+
+
+def replace_field(text, pattern, replacement, field):
+    updated, count = re.subn(pattern, replacement, text, flags=re.S)
+    if count != 1:
+        sys.exit(f'{DEV_TPL}: ожидался один элемент {field}, найдено {count}')
+    return updated
+
+
+t = replace_field(t, '<Guid>33100348-421f-475d-adda-33736e6af7f8</Guid>', f'<Guid>{DEV_GUID}</Guid>', 'Guid')
+t = replace_field(t, '<Name>Atom Spectra 80x80</Name>', f'<Name>{DEV_NAME}</Name>', 'Name')
+t = replace_field(t, r'(<PolynomialEnergyCalibration>\s*<PolynomialOrder>4</PolynomialOrder>\s*<Coefficients>).*?(</Coefficients>)',
            lambda m: m.group(1) + ''.join(f'\n        <Coefficient>{INV(c)}</Coefficient>' for c in cs) + '\n      ' + m.group(2),
-           t, count=1, flags=re.S)
-t = re.sub(r'(<PowerFwhmCalibration>.*?<Coefficients>).*?(</Coefficients>\s*<PeakType>)1(</PeakType>)',
+           'PolynomialEnergyCalibration')
+t = replace_field(t, r'(<PowerFwhmCalibration>.*?<Coefficients>).*?(</Coefficients>\s*<PeakType>)1(</PeakType>)',
            lambda m: m.group(1) + f'\n          <Coefficient>{INV(a)}</Coefficient>\n          <Coefficient>{INV(p)}</Coefficient>\n        '
-           + m.group(2) + '0' + m.group(3), t, count=1, flags=re.S)
-t = re.sub(r'<EfficiencyConfigs>.*?</EfficiencyConfigs>', '<EfficiencyConfigs />', t, count=1, flags=re.S)
+           + m.group(2) + '0' + m.group(3), 'PowerFwhmCalibration')
+t = replace_field(t, r'<EfficiencyConfigs\s*/>|<EfficiencyConfigs>.*?</EfficiencyConfigs>', '<EfficiencyConfigs />', 'EfficiencyConfigs')
+for key, data, message in spectra:
+    with open(OUT + 'spectra/' + key + '.xml', 'wb') as destination:
+        destination.write(data)
+    print(message)
 open(OUT + 'config/device/' + DEV_NAME + '.xml', 'wb').write(('\ufeff' + t).encode('utf-8'))
 print('прибор записан; Guid', t.count(DEV_GUID), 'раз; кривых', t.count('<EfficiencyConfigData>'))

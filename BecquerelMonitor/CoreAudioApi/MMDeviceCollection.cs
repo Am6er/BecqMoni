@@ -1,4 +1,5 @@
 ﻿using CoreAudioApi.Interfaces;
+using System;
 using System.Runtime.InteropServices;
 
 namespace CoreAudioApi
@@ -24,9 +25,35 @@ namespace CoreAudioApi
             get
             {
                 IMMDevice realDevice;
-                this._MMDeviceCollection.Item((uint)index, out realDevice);
+                Marshal.ThrowExceptionForHR(this._MMDeviceCollection.Item((uint)index, out realDevice));
+                if (realDevice == null)
+                {
+                    throw new InvalidOperationException("Core Audio returned no endpoint for the requested index.");
+                }
+
                 return new MMDevice(realDevice);
             }
+        }
+
+        internal MMDevice FindById(string endpointId)
+        {
+            int count = this.Count;
+            for (int index = 0; index < count; index++)
+            {
+                IMMDevice device;
+                if (this._MMDeviceCollection.Item((uint)index, out device) < 0 || device == null)
+                {
+                    continue;
+                }
+
+                string id;
+                if (device.GetId(out id) >= 0 && string.Equals(id, endpointId, StringComparison.Ordinal))
+                {
+                    return new MMDevice(device);
+                }
+            }
+
+            return null;
         }
 
         // Token: 0x060015FB RID: 5627 RVA: 0x0006D608 File Offset: 0x0006B808

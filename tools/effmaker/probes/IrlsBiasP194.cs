@@ -49,7 +49,15 @@ public static class IrlsBiasP194
             else if (a.StartsWith("--bg=")) bg = double.Parse(a.Substring(5), CultureInfo.InvariantCulture);
             else if (a == "--rawbg") rawBg = true;
             else if (a == "--floor") floorArm = true;
-            else if (a.StartsWith("--copies=")) copies = int.Parse(a.Substring(9), CultureInfo.InvariantCulture);
+            else if (a.StartsWith("--copies=", StringComparison.Ordinal))
+            {
+                if (!int.TryParse(a.Substring(9), NumberStyles.Integer, CultureInfo.InvariantCulture, out copies) || copies <= 0)
+                {
+                    Console.Error.WriteLine("--copies= ждёт положительное целое число: " + a);
+                    Environment.ExitCode = 2;
+                    return;
+                }
+            }
         }
 
         // образ пика единичной площади

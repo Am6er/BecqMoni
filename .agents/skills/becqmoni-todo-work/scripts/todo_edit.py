@@ -44,9 +44,16 @@
    Признак двойного применения — дописанный кусок стоит в строке дважды.
 """
 import argparse
+from contextlib import contextmanager
+import hashlib
 import io
 import json
+import os
+from pathlib import Path
+import shutil
+import stat
 import sys
+import tempfile
 
 # T137: cp1251-консоль не роняет печать знаков вне неё (⛔, →, σ): приговор кодом важнее вида.
 for _stream in (sys.stdout, sys.stderr):
@@ -75,6 +82,81 @@ def cells_of(line, rid, cols3=False):
     return parts
 
 
+@contextmanager
+def registry_lock(path):
+    # Блокировка привязана к реестру и не зависит от TEMP процесса.
+    if os.name != 'nt':
+        import fcntl
+        lock_path = path.with_name('.' + path.name + '.lock')
+        with lock_path.open('a+b') as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            yield
+        return
+
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    create = kernel.CreateMutexW
+    create.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+    create.restype = wintypes.HANDLE
+    wait = kernel.WaitForSingleObject
+    wait.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    wait.restype = wintypes.DWORD
+    release = kernel.ReleaseMutex
+    release.argtypes = (wintypes.HANDLE,)
+    release.restype = wintypes.BOOL
+    close = kernel.CloseHandle
+    close.argtypes = (wintypes.HANDLE,)
+    close.restype = wintypes.BOOL
+
+    key = hashlib.sha256(os.fsencode(os.path.normcase(str(path)))).hexdigest()
+    handle = create(None, False, 'Global\\BecqMoniRegistry-' + key)
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        wait_object_0 = 0
+        wait_abandoned = 0x80
+        wait_timeout = 0x102
+        result = wait(handle, 10000)
+        if result == wait_timeout:
+            raise TimeoutError('Не дождались блокировки реестра ' + str(path))
+        if result not in (wait_object_0, wait_abandoned):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            yield
+        finally:
+            release(handle)
+    finally:
+        close(handle)
+
+
+def save_registry(path, original, updated):
+    staged = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='wb', dir=path.parent, prefix='.' + path.name + '-',
+                                         suffix='.tmp', delete=False) as stream:
+            staged = Path(stream.name)
+            stream.write(updated)
+            stream.flush()
+            os.fsync(stream.fileno())
+        with registry_lock(path):
+            if path.read_bytes() != original:
+                sys.exit('Реестр изменился после чтения. Перечитайте его перед повтором правки.')
+            shutil.copymode(path, staged)
+            os.replace(staged, path)
+    finally:
+        if staged is not None:
+            try:
+                try:
+                    staged.unlink(missing_ok=True)
+                except PermissionError:
+                    staged.chmod(stat.S_IMODE(staged.stat().st_mode) | stat.S_IWUSR)
+                    staged.unlink(missing_ok=True)
+            except OSError as error:
+                print('Не удалось удалить временный файл %s — %s' % (staged, error), file=sys.stderr)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('job')
@@ -84,8 +166,10 @@ def main():
     with io.open(args.job, 'r', encoding='utf-8') as f:
         job = json.load(f)
 
-    with io.open(args.todo, 'r', encoding='utf-8', newline='') as f:
-        lines = f.read().split('\n')
+    todo = Path(args.todo).resolve()
+    original = todo.read_bytes()
+    lines = original.decode('utf-8').split('\n')
+    messages = []
 
     cols3 = set(job.get('cols3', []))
     touched = (set(job.get('status', {})) | set(job.get('append', {}))
@@ -139,7 +223,7 @@ def main():
         if len(parts) != before:
             sys.exit('у %s изменилось число клеток — правка порвала строку' % rid)
         lines[i] = '|'.join(parts)
-        print('правлена ' + rid)
+        messages.append('правлена ' + rid)
 
     # Вставки — снизу вверх, чтобы уже найденные места не съезжали.
     plan = []
@@ -159,10 +243,14 @@ def main():
         tail = '\r' if lines[i].endswith('\r') else ''
         rows = [r if r.endswith(tail) else r + tail for r in rows]
         lines[i + 1:i + 1] = rows
-        print('вставлено %d за строкой %d' % (len(rows), i + 1))
+        messages.append('вставлено %d за строкой %d' % (len(rows), i + 1))
 
-    with io.open(args.todo, 'w', encoding='utf-8', newline='') as f:
-        f.write('\n'.join(lines))
+    try:
+        save_registry(todo, original, '\n'.join(lines).encode('utf-8'))
+    except OSError as error:
+        sys.exit('Не удалось записать реестр %s — %s' % (todo, error))
+    for message in messages:
+        print(message)
     print('готово')
 
 

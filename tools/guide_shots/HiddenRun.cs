@@ -5,6 +5,7 @@
 //   HiddenRun.exe --self-test                    — потомок cmd /c exit 7 обязан вернуть 7.
 // Потоки вывода потомка — те же, что у запускателя (перенаправление снаружи).
 using System;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -65,7 +66,15 @@ static class HiddenRun
 
     static int Run(string[] args)
     {
-        int seconds = int.Parse(args[0]);
+        const int maxSeconds = (int)(uint.MaxValue / 1000u);
+        int seconds;
+        if (!int.TryParse(args[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out seconds)
+            || seconds < 0 || seconds > maxSeconds)
+        {
+            Console.Error.WriteLine("HiddenRun.exe: таймаут должен быть целым числом секунд от 0 до "
+                + maxSeconds.ToString(CultureInfo.InvariantCulture));
+            return 2;
+        }
         var cmd = new StringBuilder();
         for (int i = 1; i < args.Length; i++) cmd.Append(i > 1 ? " " : "").Append(Quote(args[i]));
         string name = "guideshot_" + Guid.NewGuid().ToString("N").Substring(0, 8);

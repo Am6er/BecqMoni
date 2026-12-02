@@ -119,17 +119,18 @@ def run(sigma, A, R, H, slope, k, n_edge, noise, trials, seed=1):
     return true_fwhm, res
 
 
-def fmt(r):
+def fmt(r, trials=None):
     if r is None:
-        return "     отказ      "
+        return "отказ 0/{}".format(trials) if trials is not None else "отказ n=0"
     bias, sd, cshift, n = r
-    return "{:+6.2f}% ±{:5.2f}% c{:+5.2f}".format(100 * bias, 100 * sd, cshift)
+    coverage = "{}/{}".format(n, trials) if trials is not None else "n={}".format(n)
+    return "{:+6.2f}% ±{:5.2f}% c{:+5.2f} {}".format(100 * bias, 100 * sd, cshift, coverage)
 
 
 if __name__ == "__main__":
     import sys
     sys.stdout.reconfigure(encoding="utf-8")
-    print("смещение FWHM, % (среднее) ± разброс одного выделения, сдвиг середины полувысот в долях FWHM")
+    print("смещение FWHM, % (среднее) ± разброс одного выделения, сдвиг середины полувысот в долях FWHM, успехи/попытки")
     print("sigma=8 кан. (FWHM 18.8), окно ±k·FWHM, края n=5 каналов для lineN/step")
     print()
     print("== без шума: только систематика ступеньки ==")
@@ -137,7 +138,7 @@ if __name__ == "__main__":
     for H in (0.0, 0.05, 0.1, 0.2, 0.5, 1.0):
         for k in (1.0, 1.5, 2.5):
             _, r = run(8.0, 1000.0, 200.0, H * 1000.0, 0.0, k, 5, False, 1)
-            print("{:>6.2f} {:>4.1f} | {} | {} | {}".format(H, k, fmt(r["line1"]), fmt(r["lineN"]), fmt(r["step"])))
+            print("{:>6.2f} {:>4.1f} | {} | {} | {}".format(H, k, fmt(r["line1"], 1), fmt(r["lineN"], 1), fmt(r["step"], 1)))
     print()
     print("== с шумом Пуассона, 400 выделений: вершина A над подложкой ==")
     print("{:>6} {:>6} {:>4} | {:^22} | {:^22} | {:^22}".format("A", "H/A", "k", "line1", "lineN", "step"))
@@ -145,4 +146,4 @@ if __name__ == "__main__":
         for H in (0.0, 0.1, 0.3):
             for k in (1.5,):
                 _, r = run(8.0, A, R, H * A, 0.0, k, 5, True, 400)
-                print("{:>6.0f} {:>6.2f} {:>4.1f} | {} | {} | {}".format(A, H, k, fmt(r["line1"]), fmt(r["lineN"]), fmt(r["step"])))
+                print("{:>6.0f} {:>6.2f} {:>4.1f} | {} | {} | {}".format(A, H, k, fmt(r["line1"], 400), fmt(r["lineN"], 400), fmt(r["step"], 400)))

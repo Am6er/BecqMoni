@@ -15,10 +15,12 @@ $wd = "$wt\tools\CORPUS\scripts\wd_p31"
 $log = "$here\arms.log"
 
 if (-not (Test-Path "$wd\CorpusFsaProbe.exe")) {
+    $global:LASTEXITCODE = 1
     & "$wt\tools\CORPUS\scripts\mk_appwd.ps1" -Bin "$wt\BecquerelMonitor\bin\Release_P31" -Wd $wd `
         -ProbeBuild "$wt\tools\effmaker\probes\build_p31" *> "$here\mk_appwd.log"
-    "mk_appwd code=$LASTEXITCODE $(Get-Date -Format 'HH:mm:ss')" | Out-File -Append $log
-    if ($LASTEXITCODE -ne 0) { exit 3 }
+    $code = $global:LASTEXITCODE
+    "mk_appwd code=$code $(Get-Date -Format 'HH:mm:ss')" | Out-File -Append $log
+    if ($code -ne 0) { exit 3 }
 }
 
 $all = [ordered]@{
@@ -32,16 +34,29 @@ $all = [ordered]@{
 }
 if ($Arms.Count -eq 0) { $Arms = @($all.Keys) }
 $Arms = @($Arms | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+$status = 0
+if ($Arms.Count -eq 0) {
+    "нет выбранных плеч" | Out-File -Append $log
+    exit 2
+}
 foreach ($name in $Arms) {
-    if (-not $all.Contains($name)) { "нет плеча $name" | Out-File -Append $log; continue }
+    if (-not $all.Contains($name)) {
+        "нет плеча $name" | Out-File -Append $log
+        if ($status -eq 0) { $status = 2 }
+        continue
+    }
     $out = "$root\tools\pie\out_p31_$name"
     $curves = "$here\curves_$name"
     New-Item -ItemType Directory -Force $curves | Out-Null
     $extra = @("--dump-curves=$curves", '--residuals=12') + $all[$name]
     Set-Location $wt
+    $global:LASTEXITCODE = 1
     & "$wt\tools\CORPUS\scripts\run_mini.ps1" -Out $out -Wd $wd `
         -Bin "$wt\BecquerelMonitor\bin\Release_P31" -ProbeBuild "$wt\tools\effmaker\probes\build_p31" `
         -Extra $extra *> "$here\run_$name.log"
-    "$name code=$LASTEXITCODE $(Get-Date -Format 'HH:mm:ss') extra=[$($all[$name] -join ' ')]" | Out-File -Append $log
+    $code = $global:LASTEXITCODE
+    if ($status -eq 0 -and $code -ne 0) { $status = $code }
+    "$name code=$code $(Get-Date -Format 'HH:mm:ss') extra=[$($all[$name] -join ' ')]" | Out-File -Append $log
 }
 "done $(Get-Date -Format 'HH:mm:ss')" | Out-File -Append $log
+exit $status

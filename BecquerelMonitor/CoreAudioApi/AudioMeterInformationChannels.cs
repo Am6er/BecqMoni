@@ -25,8 +25,14 @@ namespace CoreAudioApi
             {
                 float[] array = new float[this.Count];
                 GCHandle gchandle = GCHandle.Alloc(array, GCHandleType.Pinned);
-                Marshal.ThrowExceptionForHR(this._AudioMeterInformation.GetChannelsPeakValues(array.Length, gchandle.AddrOfPinnedObject()));
-                gchandle.Free();
+                try
+                {
+                    Marshal.ThrowExceptionForHR(this._AudioMeterInformation.GetChannelsPeakValues(array.Length, gchandle.AddrOfPinnedObject()));
+                }
+                finally
+                {
+                    gchandle.Free();
+                }
                 return array[index];
             }
         }

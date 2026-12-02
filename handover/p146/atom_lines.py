@@ -12,7 +12,9 @@ P=lambda c,x: sum(ci*x**k for k,ci in enumerate(c))
 c,y,t=read_atom(sys.argv[1])
 bg=None
 if len(sys.argv)>2:
-    cb,yb,tb=read_atom(sys.argv[2]); assert cb==c or True
+    cb,yb,tb=read_atom(sys.argv[2])
+    if cb != c or yb.shape != y.shape:
+        raise SystemExit('фон: энергетическая калибровка и число каналов должны совпадать со спектром')
     bg=yb*t/tb
 x=np.arange(len(y),dtype=float)
 def inv(E):

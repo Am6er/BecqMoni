@@ -605,8 +605,9 @@ namespace BecquerelMonitor
                     keepEndWithoutData = false;     // P309: the document is not the one the old end belongs to
                 }
             }
-            catch (Exception)
+            catch (Exception error)
             {
+                AppLog.TryTraceError("Amplituda serial ClearMeasurementResult failed", error);
             }
         }
 
@@ -664,8 +665,9 @@ namespace BecquerelMonitor
                     acquisition.Abort();
                 }
             }
-            catch (Exception)
+            catch (Exception error)
             {
+                AppLog.TryTraceError("Amplituda serial acquisition Abort failed", error);
             }
             ReleaseAll();
         }

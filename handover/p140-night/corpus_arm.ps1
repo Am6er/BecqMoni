@@ -38,8 +38,15 @@ switch ($Stage) {
         & "$wt\tools\CORPUS\scripts\check_appwd.ps1" -Wd $wd -Bin $bin -ProbeBuild $pb -Store $store *> "$art\check_appwd.log"
         $c2 = $LASTEXITCODE
         "[wd] check_appwd code=$c2" | Out-File -Append -Encoding UTF8 $log
-        $rmx = @(Get-ChildItem "$wd\config\device\response\*.rmx" -ErrorAction SilentlyContinue).Count
-        "[wd] матриц в оснастке: $rmx (ждём 49)" | Out-File -Append -Encoding UTF8 $log
+        $matrixDir = "$wd\config\device\response"
+        $rmx = @(Get-ChildItem -LiteralPath $matrixDir -Filter '*.rmx' -File -ErrorAction SilentlyContinue).Count
+        if ($rmx -ne 0) {
+            "[wd] матриц в оснастке: $rmx (ждём 49)" | Out-File -Append -Encoding UTF8 $log
+        } elseif (Test-Path -LiteralPath $matrixDir -PathType Container) {
+            "[wd] каталог матриц существует, файлов *.rmx нет: $matrixDir (ждём 49)" | Out-File -Append -Encoding UTF8 $log
+        } else {
+            "[wd] каталог матриц отсутствует: $matrixDir (ждём 49)" | Out-File -Append -Encoding UTF8 $log
+        }
         if ($c1 -ne 0) { $rc = 10 } elseif ($c2 -ne 0) { $rc = 11 } elseif ($rmx -ne 49) { $rc = 11 }
     }
     'mini' {

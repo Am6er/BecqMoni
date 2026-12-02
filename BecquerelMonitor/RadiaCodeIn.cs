@@ -18,6 +18,8 @@ namespace BecquerelMonitor
     {
         private Thread readerThread, discoveryThread;
         private volatile bool thread_alive = true;
+        private readonly CancellationToken troubleshootCancellation;
+        private bool StopRequested => !thread_alive || troubleshootCancellation.IsCancellationRequested;
         private readonly int[] hystogram_buffered = new int[1024];
         private readonly object connectionLock = new object();
         private readonly object packetLock = new object();
@@ -38,7 +40,8 @@ namespace BecquerelMonitor
         private const string RC_VS_ENERGY_CALIB = "\x18\x00\x00\x00'\x08\x00\x83\x02\x02\x00\x00\x0c\x00\x00\x00";
         BluetoothLEDevice dev = null;
         GattDeviceService service = null;
-        GattCharacteristic characteristic, characteristicNotify = null;
+        GattCharacteristic characteristic;
+        private volatile GattCharacteristic characteristicNotify;
         RCSpectrum packet = new RCSpectrum();
         private BluetoothLEAdvertisementWatcher watcher;
         private readonly object watcherLock = new object();
@@ -57,36 +60,31 @@ namespace BecquerelMonitor
         // One-shot guard: the reader thread waits for the initial discovery scan to finish before
         // its very first connect attempt (wake-before-connect), so attempt #1 no longer races.
         private volatile bool initialDiscoveryJoined = false;
-        private bool calibration = false;
-        private bool calibration_sent = false;
-        // `AMBER164`: запись калибровки подняла прибор из покоя (Stopped/Disconnected) —
-        // команда «Continue» возвращает его в тот же покой, а не в опрос.
-        private bool restIdleAfterCalibration = false;
-        private State restStateAfterCalibration = State.Stopped;
-        private PolynomialEnergyCalibration polynomialEnergyCalibration;
-
-        float A0, A1, A2;
-
-        public void setCalibration(PolynomialEnergyCalibration cal)
+        private CalibrationRequest calibrationRequest;
+        private volatile bool calibration_sent;
+        // The calibration worker may restore this state only while its operation is pending.
+        // State and permission to resume are protected by stateLock.
+        private State? calibrationResumeState;
+        private sealed class CalibrationRequest
         {
-            this.polynomialEnergyCalibration = cal;
+            internal readonly ulong Address;
+            internal readonly PolynomialEnergyCalibration Coefficients;
+
+            internal CalibrationRequest(ulong address, PolynomialEnergyCalibration coefficients)
+            {
+                Address = address;
+                Coefficients = coefficients;
+            }
         }
+
+        // The packet cache is tagged with the physical source, including after Stop.
+        private ulong notifyAddress;
+        private ulong cachedCalibrationAddress;
+        float A0, A1, A2;
 
         public static void cleanUp(string guid)
         {
-            RadiaCodeIn instanceToDispose = null;
-            lock (instancesLock)
-            {
-                foreach (RadiaCodeIn s in instances.ToArray())
-                {
-                    if (s != null && s.GUID.Equals(guid))
-                    {
-                        instances.Remove(s);
-                        instanceToDispose = s;
-                        break;
-                    }
-                }
-            }
+            RadiaCodeIn instanceToDispose = RemoveInstance(guid);
             if (instanceToDispose != null)
             {
                 instanceToDispose.Dispose();
@@ -94,15 +92,29 @@ namespace BecquerelMonitor
             }
         }
 
-        private void sendTroubleShoot(string text)
+        private static RadiaCodeIn RemoveInstance(string guid)
         {
-            if (TroubleShoot != null && this.trshoot)
+            lock (instancesLock)
             {
-
-                TroubleShoot(this, new RadiaCodeTroubleShootArgs(text));
+                foreach (RadiaCodeIn instance in instances.ToArray())
+                {
+                    if (instance != null && instance.GUID.Equals(guid))
+                    {
+                        instances.Remove(instance);
+                        return instance;
+                    }
+                }
+                return null;
             }
         }
 
+        private void sendTroubleShoot(string text)
+        {
+            if (trshoot)
+            {
+                TroubleShoot?.Invoke(this, new RadiaCodeTroubleShootArgs(text));
+            }
+        }
         // ⛔ `A15`, разряд 1. Последний отказ прибора — то, ЧЕМ он объясняет
         //    отсутствие данных. До этой правки причина уходила только в
         //    `Trace.WriteLine` и в `sendTroubleShoot`, а последний молчит без
@@ -213,35 +225,35 @@ namespace BecquerelMonitor
         /// (<c>deviceLeases</c>), заводимую на старте измерения и снимаемую на
         /// остановке. Это ровно тот признак, которого не хватало.
         ///
-        /// Возвращает false и текст отказа для человека; true — прибор свободен
-        /// и уже освобождён (<paramref name="wasRunning"/> говорит, был ли
-        /// экземпляр).
+        /// Аренда остаётся у формы до окончания диагностики и выхода потоков.
         /// </summary>
-        public static bool TryClaimForTroubleshoot(string guid, string deviceName, out string refusal, out bool wasRunning)
+        internal static bool TryClaimForTroubleshoot(string guid, string deviceName, out string refusal, out RadiaCodeIn previous)
         {
             refusal = null;
-            wasRunning = false;
-            if (MeasurementController.IsDeviceBusy(guid))
+            previous = null;
+            if (!MeasurementController.TryAcquireTroubleshootLease(guid, out bool diagnosticsAlreadyRunning))
             {
-                refusal = string.Format(BecquerelMonitor.Properties.Resources.ERRTroubleshootDeviceBusy,
-                    string.IsNullOrEmpty(deviceName) ? guid : deviceName);
+                string message = diagnosticsAlreadyRunning
+                    ? BecquerelMonitor.Properties.Resources.ERRRadiaCodeOperationBusy
+                    : BecquerelMonitor.Properties.Resources.ERRTroubleshootDeviceBusy;
+                refusal = string.Format(message, string.IsNullOrEmpty(deviceName) ? guid : deviceName);
                 return false;
             }
-            foreach (RadiaCodeIn instance in getAllInstances())
+            try
             {
-                if (instance != null && instance.GUID == guid)
+                previous = RemoveInstance(guid);
+                if (previous != null)
                 {
-                    wasRunning = true;
-                    break;
+                    previous.thread_alive = false;
                 }
+                return true;
             }
-            if (wasRunning)
+            catch
             {
-                cleanUp(guid);
+                MeasurementController.ReleaseTroubleshootLease(guid);
+                throw;
             }
-            return true;
         }
-
         /// <summary>
         /// Переход по КОМАНДЕ (человек, контроллер, <see cref="Dispose"/>) —
         /// безусловный.
@@ -286,6 +298,13 @@ namespace BecquerelMonitor
                 }
                 else
                 {
+                    if (!keepStopped && state == State.Stopped)
+                    {
+                        // Stop invalidates the worker's later Continue, even after a new Start.
+                        calibrationResumeState = null;
+                        Volatile.Write(ref calibrationRequest, null);
+                        calibration_sent = false;
+                    }
                     this.state = state;
                     nextStatus = GetStateString(state);
                 }
@@ -504,6 +523,10 @@ namespace BecquerelMonitor
 
         private void doDiscovery()
         {
+            if (StopRequested)
+            {
+                return;
+            }
             TestBT();
             Trace.WriteLine("Run discovery, to awaiken device");
             // Serialize the whole discovery session under watcherLock: doDiscovery runs from
@@ -512,6 +535,10 @@ namespace BecquerelMonitor
             // watcher, so two sessions could Start/Stop the same instance concurrently.
             lock (watcherLock)
             {
+                if (StopRequested)
+                {
+                    return;
+                }
                 if (watcher == null) watcher = new BluetoothLEAdvertisementWatcher();
                 watcher.ScanningMode = BluetoothLEScanningMode.Active;
                 watcher.Received -= Watcher_Recived;
@@ -522,7 +549,14 @@ namespace BecquerelMonitor
                 try
                 {
                     watcher.Start();
-                    Thread.Sleep(5000);
+                    if (troubleshootCancellation.CanBeCanceled)
+                    {
+                        troubleshootCancellation.WaitHandle.WaitOne(5000);
+                    }
+                    else
+                    {
+                        Thread.Sleep(5000);
+                    }
                 }
                 catch (Exception ex) {
                     // No MessageBox from the reader thread: it blocked BLE reception until
@@ -557,8 +591,9 @@ namespace BecquerelMonitor
                     discoveryLastRssi = args.RawSignalStrengthInDBm;
                 }
             }
-            catch (Exception)
+            catch (Exception error)
             {
+                AppLog.TryTraceError("RadiaCode BLE diagnostic advertisement", error);
             }
         }
 
@@ -575,6 +610,10 @@ namespace BecquerelMonitor
                     Stopwatch sw = trshoot ? Stopwatch.StartNew() : null;
                     Trace.WriteLine($"Try to connect BLE at addr: {addrBLE}");
                     sendTroubleShoot($"Try to connect BLE at addr: {addrBLE}");
+                    if (StopRequested)
+                    {
+                        return false;
+                    }
                     localDevice = BluetoothLEDevice.FromBluetoothAddressAsync(Convert.ToUInt64(addrBLE, CultureInfo.InvariantCulture)).AsTask().GetAwaiter().GetResult();
                     if (localDevice == null)
                     {
@@ -592,6 +631,10 @@ namespace BecquerelMonitor
                         sendTroubleShoot(FormattableString.Invariant($"BLE device resolved in {ElapsedMs(sw)} ms: name='{localDevice.Name}', connStatus={preConnStatus}"));
                     }
 
+                    if (StopRequested)
+                    {
+                        return false;
+                    }
                     GattDeviceServicesResult servicesResult = localDevice.GetGattServicesForUuidAsync(Guid.Parse(RC_BLE_Service)).AsTask().GetAwaiter().GetResult();
                     if (servicesResult == null || servicesResult.Status != GattCommunicationStatus.Success || servicesResult.Services.Count == 0)
                     {
@@ -601,6 +644,10 @@ namespace BecquerelMonitor
                     sendTroubleShoot(FormattableString.Invariant($"GATT service acquired after {ElapsedMs(sw)} ms."));
 
                     localService = servicesResult.Services[0];
+                    if (StopRequested)
+                    {
+                        return false;
+                    }
                     GattCharacteristicsResult writeResult = localService.GetCharacteristicsForUuidAsync(Guid.Parse(RC_BLE_Characteristic)).AsTask().GetAwaiter().GetResult();
                     if (writeResult == null || writeResult.Status != GattCommunicationStatus.Success || writeResult.Characteristics.Count == 0)
                     {
@@ -615,6 +662,10 @@ namespace BecquerelMonitor
                         return false;
                     }
 
+                    if (StopRequested)
+                    {
+                        return false;
+                    }
                     GattCharacteristicsResult notifyResult = localService.GetCharacteristicsForUuidAsync(Guid.Parse(RC_BLE_Notify)).AsTask().GetAwaiter().GetResult();
                     if (notifyResult == null || notifyResult.Status != GattCommunicationStatus.Success || notifyResult.Characteristics.Count == 0)
                     {
@@ -629,6 +680,10 @@ namespace BecquerelMonitor
                         return false;
                     }
 
+                    if (StopRequested)
+                    {
+                        return false;
+                    }
                     localNotifyCharacteristic.ValueChanged += Characteristic_ValueChanged;
                     GattCommunicationStatus cccdStatus = localNotifyCharacteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
                         GattClientCharacteristicConfigurationDescriptorValue.Notify).AsTask().GetAwaiter().GetResult();
@@ -640,14 +695,26 @@ namespace BecquerelMonitor
                     }
                     sendTroubleShoot(FormattableString.Invariant($"BLE connected: notifications enabled after {ElapsedMs(sw)} ms total."));
 
+                    if (StopRequested)
+                    {
+                        return false;
+                    }
                     localDevice.ConnectionStatusChanged += Dev_ConnectionStatusChanged;
                     dev = localDevice;
                     service = localService;
                     characteristic = localWriteCharacteristic;
-                    characteristicNotify = localNotifyCharacteristic;
+                    lock (packetLock)
+                    {
+                        notifyAddress = localDevice.BluetoothAddress;
+                        characteristicNotify = localNotifyCharacteristic;
+                    }
 
                     ResetPacket();
                     sendTroubleShoot("Send RC_SET_EXCHANGE handshake");
+                    if (StopRequested)
+                    {
+                        return false;
+                    }
                     WritePacket(RC_SET_EXCHANGE);
                     return true;
                 }
@@ -712,6 +779,10 @@ namespace BecquerelMonitor
 
         private void Characteristic_ValueChanged(GattCharacteristic sender, GattValueChangedEventArgs args)
         {
+            if (!ReferenceEquals(sender, characteristicNotify))
+            {
+                return;
+            }
             try
             {
                 DataReader reader = DataReader.FromBuffer(args.CharacteristicValue);
@@ -737,24 +808,16 @@ namespace BecquerelMonitor
                     }
                     return;
                 }
-                if (calibration && calibration_sent)
+                CalibrationRequest request = Volatile.Read(ref calibrationRequest);
+                if (request != null && calibration_sent)
                 {
-                    if (bufferSignature.StartsWith("8,0,0,0,39,8,0,131"))
+                    if (bufferSignature.StartsWith("8,0,0,0,39,8,0,131")
+                        && ReferenceEquals(sender, characteristicNotify))
                     {
-                        if (buffer.Length > 9 && buffer[8] == 1)
+                        bool succeeded = buffer.Length > 9 && buffer[8] == 1;
+                        if (TrySetCalibrationResult(request, succeeded ? State.CalibrationDone : State.CalibrationFail))
                         {
-                            Trace.WriteLine("Calibration response - calibration done.");
-                            setStatusAuto(State.CalibrationDone);
-                            calibration = false;
-                            calibration_sent = false;
-                            return;
-                        } else
-                        {
-                            Trace.WriteLine("Calibration response - calibration fail.");
-                            setStatusAuto(State.CalibrationFail);
-                            calibration = false;
-                            calibration_sent = false;
-                            return;
+                            Trace.WriteLine(succeeded ? "Calibration response - calibration done." : "Calibration response - calibration fail.");
                         }
                     }
                     return;
@@ -762,6 +825,10 @@ namespace BecquerelMonitor
 
                 lock (packetLock)
                 {
+                    if (!ReferenceEquals(sender, characteristicNotify))
+                    {
+                        return;
+                    }
                     // Resync: 0x80000A26 at offset 4 marks the start of a new spectrum response.
                     // (Was "x == 2147485734 && x == 1" - the same expression compared to two
                     // constants, i.e. always false, so resync never fired.)
@@ -804,6 +871,7 @@ namespace BecquerelMonitor
                             this.A0 = calibrationValues[0];
                             this.A1 = calibrationValues[1];
                             this.A2 = calibrationValues[2];
+                            this.cachedCalibrationAddress = notifyAddress;
                         } catch (Exception ex)
                         {
                             Trace.WriteLine($"Exception: {ex.Message} {ex.StackTrace}");
@@ -852,9 +920,15 @@ namespace BecquerelMonitor
         }
 
         public RadiaCodeIn(string guid, bool troubleshoot = false)
+            : this(guid, troubleshoot, CancellationToken.None)
+        {
+        }
+
+        internal RadiaCodeIn(string guid, bool troubleshoot, CancellationToken cancellationToken)
         {
             this.guid = guid;
             this.trshoot = troubleshoot;
+            troubleshootCancellation = cancellationToken;
             Trace.WriteLine("RadiaCodeIn instance created " + guid);
 
             readerThread = new Thread(this.run);
@@ -886,74 +960,147 @@ namespace BecquerelMonitor
             }
         }
 
+        internal bool MatchesCalibrationAddress(ulong address)
+        {
+            return address != 0
+                && ulong.TryParse(Volatile.Read(ref addressble), NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong configured)
+                && configured == address;
+        }
+
+        internal void BeginCalibration(ulong address, PolynomialEnergyCalibration coefficients)
+        {
+            clearFailure();
+            calibration_sent = false;
+            lock (stateLock)
+            {
+                Volatile.Write(ref calibrationRequest, new CalibrationRequest(address, coefficients));
+                bool wasIdle = state == State.Disconnected || state == State.Stopped;
+                calibrationResumeState = wasIdle ? state : State.Connected;
+                if (wasIdle)
+                {
+                    setStatus(State.Starting);
+                }
+            }
+        }
+
         public void sendCommand(string command)
         {
             Trace.WriteLine("Command sent: " + command);
             // Новая попытка человека — прежняя причина отказа больше не про неё.
-            if (command == "Start" || command == "Calibration")
+            if (command == "Start")
             {
                 clearFailure();
             }
             switch (command)
             {
                 case "Start":
-                    // Человек запустил набор — «Continue» записи калибровки его не гасит.
-                    restIdleAfterCalibration = false;
+                    // An explicit Start during calibration supersedes its original idle state.
+                    lock (stateLock)
+                    {
+                        if (calibrationResumeState.HasValue)
+                        {
+                            calibrationResumeState = State.Connected;
+                        }
+                    }
                     setStatus(State.Starting);
                     break;
                 case "Stop": setStatus(State.Stopped); DisconnectBLE(); break;
                 case "Reset": setStatus(State.Resetting); break;
-                case "Calibration":
-                    {
-                        calibration = true;
-                        lock (stateLock)
-                        {
-                            if (this.state == State.Disconnected || this.state == State.Stopped)
-                            {
-                                restIdleAfterCalibration = true;
-                                restStateAfterCalibration = this.state;
-                                setStatus(State.Starting);
-                            }
-                            else
-                            {
-                                restIdleAfterCalibration = false;
-                            }
-                        }
-                        break;
-                    }
                 case "Continue":
-                    // `AMBER164`: «Continue» шлёт окно записи коэффициентов по
-                    // окончании. Прибор, поднятый для записи из остановленного,
-                    // туда и возвращается — иначе опрос доходил до «Recording»,
-                    // и остановленный набор оживал без Start.
-                    if (restIdleAfterCalibration)
-                    {
-                        restIdleAfterCalibration = false;
-                        setStatus(restStateAfterCalibration);
-                        DisconnectBLE();
-                    }
-                    else
-                    {
-                        setStatus(State.Connected);
-                    }
+                    FinishCalibration();
                     break;
                 default: setStatus(State.Faulted); break;
             }
         }
 
-        public PolynomialEnergyCalibration GetCalibration()
+        private bool TryEnterCalibration(CalibrationRequest request)
         {
-            if (this.A0 != 0 && this.A1 != 0 && this.A2 != 0)
+            lock (stateLock)
             {
-                PolynomialEnergyCalibration calibration = new PolynomialEnergyCalibration();
-                calibration.PolynomialOrder = 2;
-                calibration.Coefficients = new double[3];
-                calibration.Coefficients[0] = this.A0;
-                calibration.Coefficients[1] = this.A1;
-                calibration.Coefficients[2] = this.A2;
-                return calibration;
+                if (request == null || StopRequested || !ReferenceEquals(calibrationRequest, request)
+                    || (state != State.Connected && state != State.Recording))
+                {
+                    return false;
+                }
+
+                return setStatusAuto(State.Calibration);
             }
-            return null;
+        }
+
+        private bool TrySetCalibrationResult(CalibrationRequest request, State result, string failure = null)
+        {
+            lock (stateLock)
+            {
+                if (request == null || StopRequested || !ReferenceEquals(calibrationRequest, request))
+                {
+                    return false;
+                }
+
+                Volatile.Write(ref calibrationRequest, null);
+                calibration_sent = false;
+                if (failure != null)
+                {
+                    setFailure(failure);
+                }
+                return setStatusAuto(result);
+            }
+        }
+
+        private void RetryCalibration(CalibrationRequest request, string failure = null)
+        {
+            lock (stateLock)
+            {
+                if (request == null || StopRequested || !ReferenceEquals(calibrationRequest, request))
+                {
+                    return;
+                }
+
+                if (failure != null)
+                {
+                    setFailure(failure);
+                    calibration_sent = false;
+                }
+                setStatusAuto(State.Reconnecting);
+            }
+        }
+
+        private void FinishCalibration()
+        {
+            State resumeState;
+            lock (stateLock)
+            {
+                if (!calibrationResumeState.HasValue)
+                {
+                    return;
+                }
+
+                resumeState = calibrationResumeState.Value;
+                calibrationResumeState = null;
+                Volatile.Write(ref calibrationRequest, null);
+                calibration_sent = false;
+                setStatusAuto(resumeState);
+            }
+
+            if (resumeState != State.Connected)
+            {
+                DisconnectBLE();
+            }
+        }
+
+        internal PolynomialEnergyCalibration GetCalibration(ulong address)
+        {
+            lock (packetLock)
+            {
+                if (address == 0 || cachedCalibrationAddress != address || A0 == 0 || A1 == 0 || A2 == 0)
+                {
+                    return null;
+                }
+                return new PolynomialEnergyCalibration
+                {
+                    PolynomialOrder = 2,
+                    Coefficients = new double[] { A0, A1, A2 }
+                };
+            }
         }
 
         private void WritePacket(string packet)
@@ -976,8 +1123,9 @@ namespace BecquerelMonitor
             }
         }
 
-        private void WriteCalibration(PolynomialEnergyCalibration calibration)
+        private bool WriteCalibration(CalibrationRequest request)
         {
+            PolynomialEnergyCalibration calibration = request.Coefficients;
             byte[] a0 = BitConverter.GetBytes(Convert.ToSingle(calibration.Coefficients[0]));
             byte[] a1 = BitConverter.GetBytes(Convert.ToSingle(calibration.Coefficients[1]));
             byte[] a2 = BitConverter.GetBytes(Convert.ToSingle(calibration.Coefficients[2]));
@@ -989,9 +1137,13 @@ namespace BecquerelMonitor
 
             lock (connectionLock)
             {
-                if (characteristic == null)
+                if (!ReferenceEquals(Volatile.Read(ref calibrationRequest), request) || StopRequested)
                 {
-                    throw new InvalidOperationException("Write characteristic is not available.");
+                    return false;
+                }
+                if (dev == null || characteristic == null || dev.BluetoothAddress != request.Address)
+                {
+                    return false;
                 }
 
                 DataWriter writer1 = new DataWriter();
@@ -1009,6 +1161,7 @@ namespace BecquerelMonitor
                 {
                     throw new InvalidOperationException($"Calibration write step 2 failed with status {result}.");
                 }
+                return true;
             }
         }
 
@@ -1060,8 +1213,9 @@ namespace BecquerelMonitor
                 {
                     notifyCharacteristic.ValueChanged -= Characteristic_ValueChanged;
                 }
-                catch (Exception)
+                catch (Exception error)
                 {
+                    AppLog.TryTraceError("RadiaCode BLE notification unsubscribe", error);
                 }
             }
             if (gattService != null)
@@ -1094,7 +1248,7 @@ namespace BecquerelMonitor
 
         public void run()
         {
-            while (thread_alive)
+            while (!StopRequested)
             {
                 if (device_serial_changed)
                 {
@@ -1103,9 +1257,11 @@ namespace BecquerelMonitor
                 }
 
                 State currentState;
+                CalibrationRequest request;
                 lock (stateLock)
                 {
                     currentState = state;
+                    request = calibrationRequest;
                 }
 
                 switch (currentState)
@@ -1136,8 +1292,16 @@ namespace BecquerelMonitor
                                     {
                                         sendTroubleShoot("Waiting for initial discovery scan to finish before first connect...");
                                         discovery.Join(7000);
+                                        if (StopRequested)
+                                        {
+                                            break;
+                                        }
                                         sendTroubleShoot("Initial discovery scan done; proceeding to first connect.");
                                     }
+                                }
+                                if (StopRequested)
+                                {
+                                    break;
                                 }
                                 sendTroubleShoot(FormattableString.Invariant($"Connect cycle: entryState={GetStateString(currentState)}, attempt={(trshoot ? trshootCount + 1 : 0)}"));
                                 if (currentState != State.Reconnecting)
@@ -1146,6 +1310,10 @@ namespace BecquerelMonitor
                                 }
                                 DisconnectBLE();
                                 bool connected = ConnectBLE(addressble);
+                                if (StopRequested)
+                                {
+                                    break;
+                                }
                                 if (connected)
                                 {
                                     if (trshoot)
@@ -1203,7 +1371,7 @@ namespace BecquerelMonitor
                     case State.Resetting:
                         try
                         {
-                            if (!thread_alive)
+                            if (StopRequested)
                             {
                                 break;
                             }
@@ -1229,20 +1397,31 @@ namespace BecquerelMonitor
                     case State.Calibration:
                         try
                         {
-                            if (!thread_alive)
+                            if (request == null || StopRequested)
                             {
                                 break;
                             }
                             if (!HasActiveConnection())
                             {
-                                setStatusAuto(State.Reconnecting);
+                                RetryCalibration(request);
                                 break;
                             }
-                            if (polynomialEnergyCalibration != null && !calibration_sent)
+                            if (!calibration_sent)
                             {
                                 ResetPacket();
-                                WriteCalibration(this.polynomialEnergyCalibration);
-                                calibration_sent = true;
+                                if (!WriteCalibration(request))
+                                {
+                                    TrySetCalibrationResult(request, State.CalibrationFail,
+                                        BecquerelMonitor.Properties.Resources.ERRRadiaCodeCalibrationAddressChanged);
+                                    break;
+                                }
+                                lock (stateLock)
+                                {
+                                    if (!StopRequested && ReferenceEquals(calibrationRequest, request))
+                                    {
+                                        calibration_sent = true;
+                                    }
+                                }
                                 Trace.WriteLine("Calibration sent");
                             }
                             if (calibration_sent)
@@ -1259,9 +1438,7 @@ namespace BecquerelMonitor
                             //    `CalibrationFailureText` — до этой правки оно
                             //    показывало отказ с ПУСТОЙ причиной (разбор у
                             //    того метода).
-                            setFailure(ex.Message);
-                            calibration_sent = false;
-                            setStatusAuto(State.Reconnecting);
+                            RetryCalibration(request, ex.Message);
                         }
                         break;
 
@@ -1279,7 +1456,7 @@ namespace BecquerelMonitor
                     case State.Recording:
                         try
                         {
-                            if (!thread_alive)
+                            if (StopRequested)
                             {
                                 break;
                             }
@@ -1288,9 +1465,10 @@ namespace BecquerelMonitor
                                 setStatusAuto(State.Reconnecting);
                                 break;
                             }
-                            if (calibration)
+                            CalibrationRequest pending = Volatile.Read(ref calibrationRequest);
+                            if (pending != null)
                             {
-                                setStatusAuto(State.Calibration);
+                                TryEnterCalibration(pending);
                                 break;
                             }
                             ResetPacket();
@@ -1311,7 +1489,7 @@ namespace BecquerelMonitor
                                 {
                                     pollingState = state;
                                 }
-                                if (complete || broken || !thread_alive || (pollingState != State.Connected && pollingState != State.Recording))
+                                if (complete || broken || StopRequested || (pollingState != State.Connected && pollingState != State.Recording))
                                 {
                                     break;
                                 }
@@ -1327,7 +1505,7 @@ namespace BecquerelMonitor
                                     setStatusAuto(State.Reconnecting);
                                 }
                             }
-                            if (!thread_alive)
+                            if (StopRequested)
                             {
                                 break;
                             }
@@ -1438,6 +1616,22 @@ namespace BecquerelMonitor
             }
         }
 
+        // Called off the UI thread with the diagnostic lease held until both threads exit.
+        internal void StopAndWaitForTroubleshoot()
+        {
+            thread_alive = false;
+            try
+            {
+                setStatus(State.Stopped);
+            }
+            finally
+            {
+                readerThread?.Join();
+                discoveryThread?.Join();
+                DisconnectBLE();
+            }
+        }
+
         private void DisconnectBLE()
         {
             // Diagnostics (troubleshoot form): the reader thread always calls DisconnectBLE before
@@ -1485,8 +1679,12 @@ namespace BecquerelMonitor
             {
                 lock (connectionLock)
                 {
-                    notifyToDetach = characteristicNotify;
-                    characteristicNotify = null;
+                    lock (packetLock)
+                    {
+                        notifyToDetach = characteristicNotify;
+                        characteristicNotify = null;
+                        notifyAddress = 0;
+                    }
                     characteristic = null;
                     serviceToDispose = service;
                     service = null;

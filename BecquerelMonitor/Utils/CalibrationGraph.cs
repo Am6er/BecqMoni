@@ -104,38 +104,36 @@ namespace BecquerelMonitor.Utils
             double en_step = 500.0;
             int x_points = this.maxChannels / ch_step;
             int y_points = (int)(this.maxEnergy / en_step);
-            Brush brush = new SolidBrush(this.globalConfigManager.GlobalConfig.ColorConfig.AxisFigureColor.Color);
-            Pen pen = new Pen(this.globalConfigManager.GlobalConfig.ColorConfig.GridColor1.Color);
-            for (int i = 1; i < x_points; i++)
+            using (Brush brush = new SolidBrush(this.globalConfigManager.GlobalConfig.ColorConfig.AxisFigureColor.Color))
+            using (Pen pen = new Pen(this.globalConfigManager.GlobalConfig.ColorConfig.GridColor1.Color))
             {
-                int x_high = this.ChanToPx(i * ch_step);
-                int y_high = this.startheight;
-                int x_low = x_high;
-                int y_low = this.height;
-                g.DrawLine(pen, x_high, y_high, x_low, y_low);
-                Rectangle r = new Rectangle(x_low, y_low - 16, 32, 32);
-                g.DrawString((i * ch_step).ToString(CultureInfo.InvariantCulture), this.Font, brush, r);
+                for (int i = 1; i < x_points; i++)
+                {
+                    int x_high = this.ChanToPx(i * ch_step);
+                    int y_high = this.startheight;
+                    int x_low = x_high;
+                    int y_low = this.height;
+                    g.DrawLine(pen, x_high, y_high, x_low, y_low);
+                    Rectangle r = new Rectangle(x_low, y_low - 16, 32, 32);
+                    g.DrawString((i * ch_step).ToString(CultureInfo.InvariantCulture), this.Font, brush, r);
+                }
+
+                for (int i = 1; i < y_points; i++)
+                {
+                    int x_left = this.startwidth;
+                    int y_left = this.height - this.EnergyToPx(i * en_step);
+                    int x_right = this.width;
+                    int y_right = y_left;
+                    g.DrawLine(pen, x_left, y_left, x_right, y_right);
+                    Rectangle r = new Rectangle(x_left, y_left - 16, 32, 32);
+                    g.DrawString((i * (int)en_step).ToString(CultureInfo.InvariantCulture), this.Font, brush, r);
+                }
+
+                Rectangle rlabel = new Rectangle(this.startwidth, this.startheight, 120, 32);
+                g.DrawString(Resources.ChartHeaderEnergy, this.Font, brush, rlabel);
+                rlabel = new Rectangle(this.width - 60, this.height - 32, 120, 32);
+                g.DrawString(Resources.ChartHeaderChannel, this.Font, brush, rlabel);
             }
-
-            for (int i = 1; i < y_points; i++)
-            {
-                int x_left = this.startwidth;
-                int y_left = this.height - this.EnergyToPx(i * en_step);
-                int x_right = this.width;
-                int y_right = y_left;
-                g.DrawLine(pen, x_left, y_left, x_right, y_right);
-                Rectangle r = new Rectangle(x_left, y_left - 16, 32, 32);
-                g.DrawString((i * (int)en_step).ToString(CultureInfo.InvariantCulture), this.Font, brush, r);
-            }
-
-            Rectangle rlabel = new Rectangle(this.startwidth, this.startheight, 120, 32);
-            g.DrawString(Resources.ChartHeaderEnergy, this.Font, brush, rlabel);
-            rlabel = new Rectangle(this.width - 60, this.height - 32, 120, 32);
-            g.DrawString(Resources.ChartHeaderChannel, this.Font, brush, rlabel);
-
-            // Dispose GDI objects: this runs on every paint and used to leak handles.
-            brush.Dispose();
-            pen.Dispose();
         }
 
         void PaintChart(Graphics g)

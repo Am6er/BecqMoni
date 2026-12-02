@@ -33,14 +33,21 @@ def cell(v, base, nv, nb):
 def main():
     scene, e = sys.argv[1], sys.argv[2]
     md = '--md' in sys.argv
-    data, esc = a.load(scene, e)
+    data, _ = a.load(scene, e)
+    data = {key: (h, n) for key, (h, n) in data.items() if h}
     if 'G4 def' not in data:
-        print('нет G4 def для %s %s' % (scene, e)); return
+        print('нет G4 def для %s %s' % (scene, e), file=sys.stderr)
+        return 1
+    cols = [('П103 (elmix1)/def', 'наша elmix1100'), ('ВКЛ lbrem1/def', 'наша lbrem1')]
+    missing = [label for label, key in cols if key not in data]
+    if missing:
+        print('нет плеч для %s %s: %s' % (scene, e, ', '.join(missing)), file=sys.stderr)
+    cols = [c for c in cols if c[1] in data]
+    if not cols:
+        return 1
     p = max(max(h) for h, n in data.values())
     ms = {k: measures(h, p, float(e)) for k, (h, n) in data.items()}
     ns = {k: n for k, (h, n) in data.items()}
-    cols = [('П103 (elmix1)/def', 'наша elmix1100'), ('ВКЛ lbrem1/def', 'наша lbrem1')]
-    cols = [c for c in cols if c[1] in ms]
     print('=== %s, E = %s кэВ (арбитр def n=%s; наши n=%s)' % (scene, e, ns['G4 def'], ', '.join('%s %s' % (c[1], ns[c[1]]) for c in cols)))
     if md:
         print('| полоса | ' + ' | '.join(c[0] for c in cols) + ' |')
@@ -51,7 +58,8 @@ def main():
             print('| %s | ' % k + ' | '.join(row) + ' |')
         else:
             print('%-16s' % k + ''.join('%22s' % r for r in row))
+    return 1 if missing else 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

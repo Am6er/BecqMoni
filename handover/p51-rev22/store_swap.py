@@ -10,10 +10,13 @@ r"""П51 шаг 1–2 — снимок живого склада физики 17
                                                      -> живой корпус; до копии — контроль, что файл worktree
                                                      отличается от git HEAD ТОЛЬКО внутри узла <Efficiency>
 
-Ничего не удаляется: файлы перезаписываются поимённо. Точка — разделитель, newline=''.
+Перенос выполняется пакетом с откатом при ошибке или непрошедшей проверке. Точка — разделитель, newline=''.
 Образец — handover/p38-rev21/store_swap.py (П38).
 """
-import hashlib, io, os, re, shutil, subprocess, sys
+import hashlib, io, os, re, shutil, subprocess, sys, tempfile
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'tools', 'CORPUS', 'scripts')))
+from matrix_install import install_with_diagnostics
 
 ROOT = r'C:\Users\moroz\source\repos\BQ Eng res .NET 4.8'
 LIVE = os.path.join(ROOT, 'tools', 'CORPUS', 'corpus', 'geometries')
@@ -96,11 +99,20 @@ def backup():
     return 0 if same and bad == 0 and len(live) == 45 and len(resp) == 45 else 1
 
 
-def verify(tag='after'):
+AFTER_REPORTS = (
+    'live_store_phys18_after_sha256.txt',
+    'live_store_phys18_after_response_sha256.txt',
+)
+
+
+def publish_inventory(directory, names):
+    pairs = [(os.path.join(directory, name), os.path.join(ART, name)) for name in names]
+    return install_with_diagnostics(pairs, copy=shutil.copy2)
+
+
+def verify(tag='after', report_dir=None):
     live = listing(LIVE)
     resp = listing(os.path.join(LIVE, 'response'))
-    write_list(live, os.path.join(ART, 'live_store_phys18_%s_sha256.txt' % tag))
-    write_list(resp, os.path.join(ART, 'live_store_phys18_%s_response_sha256.txt' % tag))
     bad = compare(live, read_ref(os.path.join(P50, 'store_sha256.txt')), u'живой склад против store_sha256 П50')
     bad += compare(resp, read_ref(os.path.join(P50, 'store_response_sha256.txt')),
                    u'живой response/ против store_response_sha256 П50')
@@ -110,7 +122,21 @@ def verify(tag='after'):
     print(u'множества sha256 по ключам и под guid %s' % (u'РАВНЫ' if s_key == s_guid else u'РАЗОШЛИСЬ'))
     if s_key != s_guid:
         bad += 1
-    return 0 if bad == 0 else 1
+    if bad:
+        return 1
+
+    names = ('live_store_phys18_%s_sha256.txt' % tag, 'live_store_phys18_%s_response_sha256.txt' % tag)
+
+    def write_reports(directory):
+        write_list(live, os.path.join(directory, names[0]))
+        write_list(resp, os.path.join(directory, names[1]))
+
+    if report_dir is not None:
+        write_reports(report_dir)
+        return 0
+    with tempfile.TemporaryDirectory() as reports:
+        write_reports(reports)
+        return 0 if publish_inventory(reports, names) else 1
 
 
 def swap():
@@ -128,12 +154,16 @@ def swap():
         print(u'ОТКАЗ: имена под guid в worktree и живом складе расходятся: %s'
               % sorted(set(wtr) ^ live_resp))
         return 1
-    for f in wt:
-        shutil.copy2(os.path.join(WT, f), os.path.join(LIVE, f))
-    for f in wtr:
-        shutil.copy2(os.path.join(WT, 'response', f), os.path.join(LIVE, 'response', f))
+    pairs = [(os.path.join(WT, name), os.path.join(LIVE, name)) for name in wt]
+    pairs += [(os.path.join(WT, 'response', name), os.path.join(LIVE, 'response', name)) for name in wtr]
+    with tempfile.TemporaryDirectory() as reports:
+        if not install_with_diagnostics(pairs, copy=shutil.copy2, verify=lambda: verify(report_dir=reports) == 0):
+            return 1
+        # Publish only verified reports. These hashes are an input to later archive scripts.
+        if not publish_inventory(reports, AFTER_REPORTS):
+            return 1
     print(u'перенесено: %d .rmx + %d response/ из %s' % (len(wt), len(wtr), WT))
-    return verify()
+    return 0
 
 
 RE_EFF = re.compile(r'<Efficiency>.*</Efficiency>', re.S)
@@ -156,6 +186,9 @@ def _strip_eff(data):
 def spectra():
     out = subprocess.run(['git', 'status', '--porcelain', '--', 'tools/CORPUS/corpus/spectra'],
                          cwd=WT_ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if out.returncode != 0:
+        print(u'ОТКАЗ git status: %s' % out.stderr.decode('utf-8', 'replace').strip(), file=sys.stderr)
+        return 1
     names = []
     for line in out.stdout.decode('utf-8', 'replace').splitlines():
         if line[:2].strip() != 'M':
@@ -167,7 +200,9 @@ def spectra():
     if len(names) != 85:
         print(u'ОТКАЗ: ждали 85')
         return 1
-    bad = 0; copied = 0; stamp18 = 0
+    bad = 0
+    pairs = []
+    expected_hashes = {}
     for name in names:
         wt_path = os.path.join(WT_SPECTRA, name)
         head = _git_show('tools/CORPUS/corpus/spectra/' + name)
@@ -189,31 +224,38 @@ def spectra():
         if _strip_eff(wt_bytes.replace(b'\r\n', b'\n')) != _strip_eff(head):
             print(u'  %s: worktree отличается от HEAD НЕ ТОЛЬКО узлом <Efficiency>' % name); bad += 1; continue
         m = re.search(r'<ComputeStamp>([^<]*)</ComputeStamp>', wt_bytes.decode('utf-8-sig'))
-        if m and m.group(1).startswith('phys=18;') and 'ecomp=1' in m.group(1) and 'bpath=2' in m.group(1):
-            stamp18 += 1
-        else:
+        if not (m and m.group(1).startswith('phys=18;') and 'ecomp=1' in m.group(1) and 'bpath=2' in m.group(1)):
             print(u'  %s: клеймо кривой не физики 18: %s' % (name, m.group(1) if m else u'нет')); bad += 1; continue
-        shutil.copy2(wt_path, live_path)
-        copied += 1
-    print(u'скопировано: %d; клеймо phys=18 ecomp=1 bpath=2: %d; отказов: %d' % (copied, stamp18, bad))
-    # приёмка по живым файлам: 85 узлов phys=18, phys=17 — 0 (по всему каталогу spectra)
-    n18 = n17 = nother = 0
-    for f in sorted(os.listdir(LIVE_SPECTRA)):
-        if not f.endswith('.xml'):
-            continue
-        with open(os.path.join(LIVE_SPECTRA, f), 'rb') as fh:
-            t = fh.read().decode('utf-8-sig')
-        m = re.search(r'<ComputeStamp>([^<]*)</ComputeStamp>', t)
-        if not m:
-            continue
-        if m.group(1).startswith('phys=18;'):
-            n18 += 1
-        elif m.group(1).startswith('phys=17;'):
-            n17 += 1
-        else:
-            nother += 1
-    print(u'живые спектры: клеймо phys=18 — %d, phys=17 — %d, иное — %d' % (n18, n17, nother))
-    return 0 if bad == 0 and copied == 85 and n18 == 85 and n17 == 0 else 1
+        pairs.append((wt_path, live_path))
+        expected_hashes[live_path] = hashlib.sha256(wt_bytes).hexdigest()
+    if bad:
+        print(u'ОТКАЗ: %d спектров не прошли проверку, перенос не начат' % bad)
+        return 1
+
+    def verify_spectra():
+        # Приёмка по всему каталогу spectra: 85 узлов phys=18, phys=17 — 0.
+        n18 = n17 = nother = 0
+        for f in sorted(os.listdir(LIVE_SPECTRA)):
+            if not f.endswith('.xml'):
+                continue
+            with open(os.path.join(LIVE_SPECTRA, f), 'rb') as fh:
+                t = fh.read().decode('utf-8-sig')
+            m = re.search(r'<ComputeStamp>([^<]*)</ComputeStamp>', t)
+            if not m:
+                continue
+            if m.group(1).startswith('phys=18;'):
+                n18 += 1
+            elif m.group(1).startswith('phys=17;'):
+                n17 += 1
+            else:
+                nother += 1
+        print(u'живые спектры: клеймо phys=18 — %d, phys=17 — %d, иное — %d' % (n18, n17, nother))
+        return n18 == 85 and n17 == 0 and all(sha(path) == digest for path, digest in expected_hashes.items())
+
+    if not install_with_diagnostics(pairs, copy=shutil.copy2, verify=verify_spectra):
+        return 1
+    print(u'скопировано: %d спектров с клеймом phys=18 ecomp=1 bpath=2' % len(pairs))
+    return 0
 
 
 if __name__ == '__main__':

@@ -3,7 +3,9 @@ using BecquerelMonitor.Properties;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -28,13 +30,47 @@ namespace WinMM
         // Token: 0x0600158E RID: 5518 RVA: 0x0006C4AC File Offset: 0x0006A6AC
         ~WaveIn()
         {
-            this.Dispose(false);
+            try
+            {
+                this.Dispose(false);
+            }
+            catch (Exception ex)
+            {
+                TraceBufferFailure("WaveIn cleanup during finalization failed", ex);
+            }
         }
 
         // Token: 0x14000067 RID: 103
         // (add) Token: 0x0600158F RID: 5519 RVA: 0x0006C4DC File Offset: 0x0006A6DC
         // (remove) Token: 0x06001590 RID: 5520 RVA: 0x0006C518 File Offset: 0x0006A718
         public event EventHandler<DataReadyEventArgs> DataReady;
+
+        internal bool BufferWorkerRunning => this.bufferMaintainerThread?.IsAlive == true;
+
+        internal bool BufferWorkerFailed => Volatile.Read(ref this.bufferWorkerFailed) != 0;
+
+        internal bool TakeBufferWorkerFailure()
+        {
+            return Interlocked.Exchange(ref this.bufferWorkerFailed, 0) != 0;
+        }
+
+        // Only call after the driver reports an invalid handle. There must be
+        // no worker or outstanding buffers to reclaim.
+        internal bool TryDiscardInvalidHandle()
+        {
+            lock (this.startStopLock)
+            {
+                if (this.BufferWorkerRunning || this.preparedBuffers.Count != 0)
+                {
+                    return false;
+                }
+
+                this.handle?.SetHandleAsInvalid();
+                this.handle = null;
+                this.bufferMaintainerThread = null;
+                return true;
+            }
+        }
 
         // Token: 0x1700067F RID: 1663
         // (get) Token: 0x06001591 RID: 5521 RVA: 0x0006C554 File Offset: 0x0006A754
@@ -149,7 +185,7 @@ namespace WinMM
                     if (!this.handle.IsClosed && !this.handle.IsInvalid)
                     {
                         this.Stop();
-                        this.handle.Close();
+                        this.handle.CloseDevice();
                     }
                     this.handle = null;
                 }
@@ -165,6 +201,7 @@ namespace WinMM
                 {
                     throw new InvalidOperationException("The device has already been started.");
                 }
+                Interlocked.Exchange(ref this.bufferWorkerFailed, 0);
                 lock (this.bufferingLock)
                 {
                     this.buffering = true;
@@ -183,17 +220,39 @@ namespace WinMM
         {
             lock (this.startStopLock)
             {
-                if (this.bufferMaintainerThread != null)
+                if (this.bufferMaintainerThread == null && this.preparedBuffers.Count == 0)
                 {
-                    lock (this.bufferingLock)
-                    {
-                        this.buffering = false;
-                        Monitor.Pulse(this.bufferingLock);
-                    }
-                    NativeMethods.Throw(NativeMethods.waveInReset(this.handle), NativeMethods.ErrorSource.WaveIn);
-                    if (!this.bufferMaintainerThread.Join(5000)) { this.bufferMaintainerThread.Abort(); }
-                    this.bufferMaintainerThread = null;
+                    return;
                 }
+
+                lock (this.bufferingLock)
+                {
+                    this.buffering = false;
+                    Monitor.Pulse(this.bufferingLock);
+                }
+                // Serialize Reset with buffer submission, without holding the callback's lock.
+                var wait = Stopwatch.StartNew();
+                if (!Monitor.TryEnter(this.bufferSubmissionLock, BufferStopTimeoutMs))
+                {
+                    throw new TimeoutException("The audio input driver did not finish submitting a buffer.");
+                }
+                try
+                {
+                    NativeMethods.Throw(NativeMethods.waveInReset(this.handle), NativeMethods.ErrorSource.WaveIn);
+                }
+                finally
+                {
+                    Monitor.Exit(this.bufferSubmissionLock);
+                }
+
+                int remaining = (int)Math.Max(0, BufferStopTimeoutMs - wait.ElapsedMilliseconds);
+                if (this.bufferMaintainerThread != null && !this.bufferMaintainerThread.Join(remaining))
+                {
+                    throw new TimeoutException("The audio input buffer thread did not stop.");
+                }
+
+                this.ReleaseStoppedBuffers(wait);
+                this.bufferMaintainerThread = null;
             }
         }
 
@@ -297,59 +356,86 @@ namespace WinMM
                         this.ProcessDone();
                     }
                 }
-                while (this.bufferReleaseQueue.Count > 0 || this.bufferQueueCount > 0)
+                while (true)
                 {
                     lock (this.bufferingLock)
                     {
-                        while (this.bufferReleaseQueue.Count == 0)
+                        while (this.bufferReleaseQueue.Count == 0 && this.bufferQueueCount > 0)
                         {
-                            Monitor.Wait(this.bufferingLock, 1000);
+                            Monitor.Wait(this.bufferingLock);
+                        }
+                        if (this.bufferReleaseQueue.Count == 0)
+                        {
+                            break;
                         }
                     }
-                    while (this.bufferReleaseQueue.Count > 0)
-                    {
-                        this.ProcessDone();
-                    }
+
+                    this.ProcessDone();
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                DCControlPanel.exept_flag = true;
-                // ⛔ ПОСРЕДИ НАБОРА, и бросок тут запрещён дважды (остаток `S100`).
-                //    Во-первых, это ТЕЛО ОТДЕЛЬНОГО ПОТОКА (`bufferMaintainerThread`,
-                //    заводится на :167): непойманное исключение на нём кладёт ВЕСЬ
-                //    процесс вместе с несохранённым спектром, а не возвращает код.
-                //    Во-вторых, отсчёты уже набраны, и признак беды с читателем тут
-                //    как раз есть — `DCControlPanel.exept_flag` строкой выше.
-                //    Значит без окон — строка в поток ошибок, и поток буферов
-                //    доходит до конца сам.
-                //    ⚠ `A12`: и текст, и заголовок были литералами. Заголовок
-                //    во всём дереве берут из `Resources.ErrorDialogTitle`.
-                AppUi.Report(Resources.ERRAudioDeviceDisconnected, Resources.ErrorDialogTitle, MessageBoxIcon.Hand);
-                Thread.Sleep(500);
+                TraceBufferFailure("WaveIn buffer processing failed", ex);
+                // The owner handles the failure and joins the worker through normal cleanup.
+                Interlocked.Exchange(ref this.bufferWorkerFailed, 1);
+                if (!AppUi.HasWindows)
+                {
+                    AppUi.Report(Resources.ERRAudioDeviceDisconnected, Resources.ErrorDialogTitle, MessageBoxIcon.Hand);
+                }
             }
         }
 
         // Token: 0x060015A2 RID: 5538 RVA: 0x0006CC58 File Offset: 0x0006AE58
         void AddBuffer()
         {
-            int num = this.bufferSize * (int)this.recordingFormat.BlockAlign;
-            IntPtr lpData = Marshal.AllocHGlobal(num);
-            NativeMethods.WAVEHDR wavehdr = new NativeMethods.WAVEHDR
+            lock (this.bufferSubmissionLock)
             {
-                dwBufferLength = (uint)num,
-                dwFlags = (NativeMethods.WAVEHDRFLAGS)0,
-                lpData = lpData,
-                dwUser = new IntPtr(12345)
-            };
-            IntPtr intPtr = Marshal.AllocHGlobal(Marshal.SizeOf(wavehdr));
-            Marshal.StructureToPtr(wavehdr, intPtr, false);
-            NativeMethods.Throw(NativeMethods.waveInPrepareHeader(this.handle, intPtr, (uint)Marshal.SizeOf(typeof(NativeMethods.WAVEHDR))), NativeMethods.ErrorSource.WaveOut);
-            NativeMethods.Throw(NativeMethods.waveInAddBuffer(this.handle, intPtr, (uint)Marshal.SizeOf(typeof(NativeMethods.WAVEHDR))), NativeMethods.ErrorSource.WaveOut);
-            lock (this.bufferingLock)
-            {
-                this.bufferQueueCount++;
-                Monitor.Pulse(this.bufferingLock);
+                if (!this.buffering)
+                {
+                    return;
+                }
+
+                IntPtr data = IntPtr.Zero;
+                IntPtr header = IntPtr.Zero;
+                bool prepared = false;
+                try
+                {
+                    int length = this.bufferSize * (int)this.recordingFormat.BlockAlign;
+                    data = Marshal.AllocHGlobal(length);
+                    header = Marshal.AllocHGlobal((int)WaveHeaderSize);
+                    var waveHeader = new NativeMethods.WAVEHDR
+                    {
+                        dwBufferLength = (uint)length,
+                        dwFlags = (NativeMethods.WAVEHDRFLAGS)0,
+                        lpData = data,
+                        dwUser = new IntPtr(12345)
+                    };
+                    Marshal.StructureToPtr(waveHeader, header, false);
+                    this.preparedBuffers.Add(header, data);
+                    NativeMethods.Throw(NativeMethods.waveInPrepareHeader(this.handle, header, WaveHeaderSize), NativeMethods.ErrorSource.WaveOut);
+                    prepared = true;
+                    NativeMethods.Throw(NativeMethods.waveInAddBuffer(this.handle, header, WaveHeaderSize), NativeMethods.ErrorSource.WaveOut);
+                }
+                catch
+                {
+                    if (prepared)
+                    {
+                        this.ReleaseBufferAfterFailure(header);
+                    }
+                    else
+                    {
+                        this.preparedBuffers.Remove(header);
+                        Marshal.FreeHGlobal(data);
+                        Marshal.FreeHGlobal(header);
+                    }
+                    throw;
+                }
+
+                lock (this.bufferingLock)
+                {
+                    this.bufferQueueCount++;
+                    Monitor.Pulse(this.bufferingLock);
+                }
             }
         }
 
@@ -362,17 +448,96 @@ namespace WinMM
                 intPtr = this.bufferReleaseQueue.Dequeue();
                 Monitor.Pulse(this.bufferingLock);
             }
-            NativeMethods.WAVEHDR wavehdr = (NativeMethods.WAVEHDR)Marshal.PtrToStructure(intPtr, typeof(NativeMethods.WAVEHDR));
-            IntPtr lpData = wavehdr.lpData;
-            if (wavehdr.dwBytesRecorded > 0u && this.DataReady != null)
+            try
             {
-                byte[] array = new byte[wavehdr.dwBytesRecorded];
-                Marshal.Copy(lpData, array, 0, (int)wavehdr.dwBytesRecorded);
-                this.DataReady(this, new DataReadyEventArgs(array));
+                var waveHeader = (NativeMethods.WAVEHDR)Marshal.PtrToStructure(intPtr, typeof(NativeMethods.WAVEHDR));
+                var dataReady = this.DataReady;
+                if (waveHeader.dwBytesRecorded > 0u && dataReady != null)
+                {
+                    byte[] data = new byte[waveHeader.dwBytesRecorded];
+                    Marshal.Copy(waveHeader.lpData, data, 0, (int)waveHeader.dwBytesRecorded);
+                    dataReady(this, new DataReadyEventArgs(data));
+                }
             }
-            NativeMethods.Throw(NativeMethods.waveInUnprepareHeader(this.handle, intPtr, (uint)Marshal.SizeOf(typeof(NativeMethods.WAVEHDR))), NativeMethods.ErrorSource.WaveIn);
-            Marshal.FreeHGlobal(lpData);
-            Marshal.FreeHGlobal(intPtr);
+            catch
+            {
+                this.ReleaseBufferAfterFailure(intPtr);
+                throw;
+            }
+
+            this.ReleaseBuffer(intPtr);
+        }
+
+        void ReleaseBuffer(IntPtr header)
+        {
+            IntPtr data = this.preparedBuffers[header];
+            NativeMethods.Throw(NativeMethods.waveInUnprepareHeader(this.handle, header, WaveHeaderSize), NativeMethods.ErrorSource.WaveIn);
+            this.preparedBuffers.Remove(header);
+            Marshal.FreeHGlobal(data);
+            Marshal.FreeHGlobal(header);
+        }
+
+        void ReleaseBufferAfterFailure(IntPtr header)
+        {
+            try
+            {
+                this.ReleaseBuffer(header);
+            }
+            catch (Exception ex)
+            {
+                // Keep the original failure and retry Unprepare after Reset.
+                TraceBufferFailure("WaveIn buffer cleanup pending", ex);
+            }
+        }
+
+        static void TraceBufferFailure(string message, Exception error)
+        {
+            try
+            {
+                Trace.WriteLine(message + ": " + error);
+            }
+            catch (Exception)
+            {
+                // Logging must not replace the original driver error or interrupt cleanup.
+            }
+        }
+
+        void ReleaseStoppedBuffers(Stopwatch wait)
+        {
+            lock (this.bufferingLock)
+            {
+                // After a worker fault, Reset callbacks can arrive with no consumer.
+                while (this.bufferQueueCount > 0)
+                {
+                    long remaining = BufferStopTimeoutMs - wait.ElapsedMilliseconds;
+                    if (remaining <= 0)
+                    {
+                        throw new TimeoutException("The audio input driver did not return all buffers.");
+                    }
+                    Monitor.Wait(this.bufferingLock, (int)remaining);
+                }
+                this.bufferReleaseQueue.Clear();
+            }
+
+            Exception firstFailure = null;
+            foreach (IntPtr header in new List<IntPtr>(this.preparedBuffers.Keys))
+            {
+                try
+                {
+                    this.ReleaseBuffer(header);
+                }
+                catch (Exception ex)
+                {
+                    if (firstFailure == null)
+                    {
+                        firstFailure = ex;
+                    }
+                }
+            }
+            if (firstFailure != null)
+            {
+                ExceptionDispatchInfo.Capture(firstFailure).Throw();
+            }
         }
 
         // Token: 0x060015A4 RID: 5540 RVA: 0x0006CE38 File Offset: 0x0006B038
@@ -410,11 +575,17 @@ namespace WinMM
         // Token: 0x04000C77 RID: 3191
         object bufferingLock = new object();
 
+        readonly object bufferSubmissionLock = new object();
+        // Accessed by the buffer thread, or by Stop after that thread has joined.
+        readonly Dictionary<IntPtr, IntPtr> preparedBuffers = new Dictionary<IntPtr, IntPtr>();
+        static readonly uint WaveHeaderSize = (uint)Marshal.SizeOf(typeof(NativeMethods.WAVEHDR));
+        const int BufferStopTimeoutMs = 5000;
+
         // Token: 0x04000C78 RID: 3192
         WaveFormat recordingFormat;
 
         // Token: 0x04000C79 RID: 3193
-        bool buffering;
+        volatile bool buffering;
 
         // Token: 0x04000C7A RID: 3194
         int bufferSize = 200;
@@ -430,6 +601,7 @@ namespace WinMM
 
         // Token: 0x04000C7E RID: 3198
         Thread bufferMaintainerThread;
+        int bufferWorkerFailed;
 
         // Token: 0x04000C7F RID: 3199
         int deviceId;

@@ -65,9 +65,18 @@ namespace FsaComptonEdgeProbeP281
                 else if (a.StartsWith("--timeout=", StringComparison.Ordinal)) timeoutS = int.Parse(a.Substring(10), CultureInfo.InvariantCulture);
                 else if (a.StartsWith("--arms=", StringComparison.Ordinal))
                 {
-                    string arms = a.Substring(7);
-                    armNone = arms.Contains("none");
-                    armMatrix = arms.Contains("matrix");
+                    armNone = armMatrix = false;
+                    foreach (string arm in a.Substring(7).Split(','))
+                    {
+                        switch (arm.Trim())
+                        {
+                            case "none": armNone = true; break;
+                            case "matrix": armMatrix = true; break;
+                            default:
+                                Console.Error.WriteLine("Допустимые плечи для --arms: none, matrix. Получено " + a);
+                                return 2;
+                        }
+                    }
                 }
                 else if (a == "--synthetic") synthetic = true;
                 else { Console.Error.WriteLine("неизвестный ключ: " + a); return 2; }

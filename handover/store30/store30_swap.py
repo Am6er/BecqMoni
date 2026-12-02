@@ -22,6 +22,10 @@ r"""store30 (AMBER274, физика 30) — перенос склада матр
 """
 import hashlib, io, os, shutil, sys
 
+# The archive is also launched with python -I from outside the repository.
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'tools', 'CORPUS', 'scripts')))
+from matrix_install import install_with_diagnostics  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, os.pardir, os.pardir))
 LIVE = os.path.join(ROOT, 'tools', 'CORPUS', 'corpus', 'geometries')
@@ -114,23 +118,23 @@ def main():
         if len(st) != EXPECT or len(sr) != EXPECT:
             print(u'⛔ склад полосы неполон: %d .rmx, %d response' % (len(st), len(sr)))
             return 2
-        for f in st:
-            shutil.copyfile(os.path.join(STORE, f), os.path.join(LIVE, f))
-        for f in sr:
-            shutil.copyfile(os.path.join(STORE_RESP, f), os.path.join(LIVE_RESP, f))
+        pairs = [(os.path.join(STORE, f), os.path.join(LIVE, f)) for f in st]
+        pairs += [(os.path.join(STORE_RESP, f), os.path.join(LIVE_RESP, f)) for f in sr]
+        if not install_with_diagnostics(pairs, copy=shutil.copyfile,
+                                        verify=lambda: verify(STORE, STORE_RESP, u'склад полосы')):
+            return 1
         print(u'перенесено: %d по ключу, %d response' % (len(st), len(sr)))
-        return 0 if verify(STORE, STORE_RESP, u'склад полосы') else 1
+        return 0
     if mode == 'verify':
         return 0 if verify(STORE, STORE_RESP, u'склад полосы') else 1
     if mode == 'restore':
         if not os.path.isdir(BACKUP):
             print(u'⛔ снимка %s нет' % BACKUP)
             return 2
-        for f in rmx(BACKUP):
-            shutil.copyfile(os.path.join(BACKUP, f), os.path.join(LIVE, f))
-        for f in rmx(BACKUP_RESP):
-            shutil.copyfile(os.path.join(BACKUP_RESP, f), os.path.join(LIVE_RESP, f))
-        return 0 if verify(BACKUP, BACKUP_RESP, u'снимок') else 1
+        pairs = [(os.path.join(BACKUP, f), os.path.join(LIVE, f)) for f in rmx(BACKUP)]
+        pairs += [(os.path.join(BACKUP_RESP, f), os.path.join(LIVE_RESP, f)) for f in rmx(BACKUP_RESP)]
+        return 0 if install_with_diagnostics(pairs, copy=shutil.copyfile,
+                                              verify=lambda: verify(BACKUP, BACKUP_RESP, u'снимок')) else 1
     print(__doc__)
     return 2
 

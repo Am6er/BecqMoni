@@ -49,6 +49,7 @@ foreach ($r in $runs) {
     "{0,-28} код {1}  {2}" -f $k, $code, $chi
 }
 Pop-Location
+if ($codes.Count -eq 0) { "Нет совпадений для -Only '$Only'."; exit 2 }
 "коды: " + ($codes -join ' ')
 $bad = @($codes | Where-Object { $_ -notlike '*=0' })
 if ($bad.Count -gt 0) { "⛔ НЕ НУЛЕВЫЕ: $($bad -join ' ')"; exit 1 }

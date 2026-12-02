@@ -19,6 +19,7 @@ namespace BecquerelMonitor
         private string ComPort = "-------";
         private int BaudRate = 600000;
         bool formLoading = false;
+        bool refreshingPorts;
         private double deadTime = 0;
 
         public AtomSpectraVCPDeviceForm()
@@ -29,8 +30,23 @@ namespace BecquerelMonitor
 
         private void Button1_Click(object sender, EventArgs e)
         {
-            fillPorts();
-            TestConnection((string)comPortsBox.SelectedItem, int.Parse((string)baudratesBox.SelectedItem, CultureInfo.InvariantCulture));
+            this.refreshingPorts = true;
+            try
+            {
+                fillPorts();
+            }
+            finally
+            {
+                this.refreshingPorts = false;
+            }
+            TestConnection((string)comPortsBox.SelectedItem, this.GetEffectiveBaudRate());
+        }
+
+        int GetEffectiveBaudRate()
+        {
+            return baudratesBox.SelectedItem is string selectedBaudRate
+                ? int.Parse(selectedBaudRate, CultureInfo.InvariantCulture)
+                : this.BaudRate;
         }
 
         /// <summary>
@@ -57,7 +73,7 @@ namespace BecquerelMonitor
             string why = null;
             try
             {
-                int baudRate = int.Parse(baudratesBox.SelectedItem.ToString(), CultureInfo.InvariantCulture);
+                int baudRate = this.GetEffectiveBaudRate();
                 AtomSpectraVCPIn device = AtomSpectraVCPIn.findByPort(comPort);
                 if (device == null)
                 {
@@ -94,13 +110,8 @@ namespace BecquerelMonitor
 
         private void fillPorts()
         {
-            string savedComPort = null;
-            string savedBaudRate = null;
-            if (comPortsBox.SelectedIndex != -1)
-            {
-                savedComPort = (string)comPortsBox.Items[comPortsBox.SelectedIndex];
-                savedBaudRate = (string)baudratesBox.Items[baudratesBox.SelectedIndex];
-            }
+            string savedComPort = comPortsBox.SelectedItem as string;
+            string savedBaudRate = baudratesBox.SelectedItem as string;
             comPortsBox.Items.Clear();
             try
             {
@@ -116,7 +127,7 @@ namespace BecquerelMonitor
                 if (savedComPort != null && !this.formLoading)
                 {
                     comPortsBox.SelectedIndex = comPortsBox.Items.IndexOf(savedComPort);
-                    baudratesBox.SelectedIndex = baudratesBox.Items.IndexOf(savedBaudRate);
+                    baudratesBox.SelectedIndex = savedBaudRate == null ? -1 : baudratesBox.Items.IndexOf(savedBaudRate);
                 }
                 else
                 {
@@ -146,18 +157,19 @@ namespace BecquerelMonitor
 
         private void ComPortsBox_SelectedIndexChanged(object sender, EventArgs e)
         {
-            if (comPortsBox.SelectedItem != null && baudratesBox.SelectedItem != null && !this.formLoading)
+            if (comPortsBox.SelectedItem is string comPort && !this.formLoading && !this.refreshingPorts)
             {
-                TestConnection((string)comPortsBox.SelectedItem, int.Parse((string)baudratesBox.SelectedItem, CultureInfo.InvariantCulture));
+                TestConnection(comPort, this.GetEffectiveBaudRate());
                 SetActiveDeviceConfigDirty();
             }
         }
 
         private void BaudratesBox_SelectedIndexChanged(object sender, EventArgs e)
         {
-            if (comPortsBox.SelectedItem != null && baudratesBox.SelectedItem != null && !this.formLoading)
+            if (comPortsBox.SelectedItem is string comPort && baudratesBox.SelectedItem != null
+                && !this.formLoading && !this.refreshingPorts)
             {
-                TestConnection((string)comPortsBox.SelectedItem, int.Parse((string)baudratesBox.SelectedItem, CultureInfo.InvariantCulture));
+                TestConnection(comPort, this.GetEffectiveBaudRate());
                 SetActiveDeviceConfigDirty();
             }
         }
@@ -220,8 +232,10 @@ namespace BecquerelMonitor
                 AtomSpectraDeviceConfig atomSpectraVCPInputDevice = (AtomSpectraDeviceConfig)inputConfig;
                 if (comPortsBox.Items.Count > 0 && comPortsBox.SelectedItem != null)
                 {
-                    atomSpectraVCPInputDevice.ComPortName = comPortsBox.SelectedItem.ToString();
-                    atomSpectraVCPInputDevice.BaudRate = int.Parse(baudratesBox.SelectedItem.ToString(), CultureInfo.InvariantCulture);
+                    string comPort = comPortsBox.SelectedItem.ToString();
+                    int baudRate = this.GetEffectiveBaudRate();
+                    atomSpectraVCPInputDevice.ComPortName = comPort;
+                    atomSpectraVCPInputDevice.BaudRate = baudRate;
                     atomSpectraVCPInputDevice.DeadTimeValue = deadTime;
                 }
                 else
@@ -252,7 +266,7 @@ namespace BecquerelMonitor
                     AtomSpectraVCPIn device = null;
                     string temporaryGuid = null;
                     string comPort = comPortsBox.SelectedItem.ToString();
-                    int baudRate = int.Parse(baudratesBox.SelectedItem.ToString(), CultureInfo.InvariantCulture);
+                    int baudRate = this.GetEffectiveBaudRate();
 
                     device = AtomSpectraVCPIn.findByPort(comPort);
                     if (device == null)

@@ -41,7 +41,12 @@ for n in os.listdir(MEM):
     if n.endswith('.md'):
         sources.append(('live', 'memory/' + n, read(os.path.join(MEM, n))))
 
-tracked = subprocess.run(['git', '-C', ROOT, 'ls-files', '-z'], capture_output=True).stdout.decode('utf-8').split('\0')
+index = subprocess.run(['git', '-C', ROOT, 'ls-files', '-z'], capture_output=True)
+if index.returncode:
+    detail = index.stderr.decode('utf-8', errors='replace').strip()
+    print('git ls-files завершился с кодом %d — %s' % (index.returncode, detail), file=sys.stderr)
+    sys.exit(index.returncode)
+tracked = index.stdout.decode('utf-8').split('\0')
 TEXT_EXT = {'.md', '.py', '.ps1', '.cs', '.cmd', '.bat', '.txt', '.json', '.csv', '.sql', '.xml', '.resx', '.csproj', '.yml', '.yaml', '.ini', '.cfg', '.toml', '.sh', '.html', '.js', '.in'}
 for t in tracked:
     if not t:
@@ -130,17 +135,13 @@ def classify():
             cls[key] = 'orphan'
         else:
             cls[key] = 'closed?'
-    # второй проход: только журналы/артефакты — живой ли кто-то из ссылающихся
+    # Живые журналы и артефакты сохраняют все свои зависимости.
     changed = True
     while changed:
         changed = False
         for key, hits in refs.items():
             if cls[key] != 'closed?':
                 continue
-            kinds = {k for k, _ in hits}
-            if kinds & {'done', 'struck'}:
-                continue
-            # только журналы
             src_live = False
             for k, lab in hits:
                 if k in ('journal', 'artefact'):
@@ -177,6 +178,7 @@ rows = []
 for key, c in cls.items():
     s, n = size_of(key)
     rows.append({'kind': key[0], 'name': key[1], 'class': c, 'bytes': s, 'files': n,
+                 'has_struck_ref': any(k == 'struck' for k, _ in refs[key]),
                  'refs': ['%s:%s' % (k, lab) for k, lab in refs[key]][:12]})
 with io.open(OUT, 'w', encoding='utf-8') as f:
     json.dump(rows, f, ensure_ascii=False, indent=1)

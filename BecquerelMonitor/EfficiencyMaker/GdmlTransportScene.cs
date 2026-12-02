@@ -75,7 +75,7 @@ namespace BecquerelMonitor.EfficiencyMaker
             }
         }
 
-        internal static GdmlTransportScene Restore(GdmlImportInfo info, GeometryModel model)
+        internal static GdmlTransportScene Restore(GdmlImportInfo info, GeometryMaterial savedSource)
         {
             string copy = GdmlCopyStore.Find(info.Sha256);
             if (copy != null)
@@ -86,13 +86,10 @@ namespace BecquerelMonitor.EfficiencyMaker
                     var overview = GdmlOverview.Of(file);
                     var initial = GdmlFieldMap.Build(file,overview);
                     var missing = new List<string>();
-                    var choice = GdmlChoice.FromInfo(info,file,initial,missing,model.Source,missing);
+                    var choice = GdmlChoice.FromInfo(info,file,initial,missing,savedSource,missing);
                     var map = choice.Build(file,overview);
                     if (missing.Count == 0 && (map.Found & choice.Parts) == choice.Parts)
-                    {
-                        map.Apply(model, choice.Parts);
-                        return model.TransportScene;
-                    }
+                        return map.Transport(choice.Parts);
                 }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }

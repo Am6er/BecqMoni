@@ -1,4 +1,5 @@
-﻿using System;
+﻿using CoreAudioApi;
+using System;
 using WinMM;
 
 namespace BecquerelMonitor
@@ -131,35 +132,11 @@ namespace BecquerelMonitor
             }
         }
 
-        // Token: 0x17000303 RID: 771
-        // (get) Token: 0x06000B4D RID: 2893 RVA: 0x00046218 File Offset: 0x00044418
-        // (set) Token: 0x06000B4E RID: 2894 RVA: 0x00046220 File Offset: 0x00044420
-        public bool AudioVolumeChanged
-        {
-            get
-            {
-                return this.audioVolumeChanged;
-            }
-            set
-            {
-                this.audioVolumeChanged = value;
-            }
-        }
-
-        // Token: 0x17000304 RID: 772
-        // (get) Token: 0x06000B4F RID: 2895 RVA: 0x0004622C File Offset: 0x0004442C
-        // (set) Token: 0x06000B50 RID: 2896 RVA: 0x00046234 File Offset: 0x00044434
-        public float PreviousVolume
-        {
-            get
-            {
-                return this.previousVolume;
-            }
-            set
-            {
-                this.previousVolume = value;
-            }
-        }
+        internal AudioEndpointVolume AudioVolumeEndpoint { get; set; }
+        internal float PreviousAudioVolume { get; set; }
+        internal DateTime? AudioStopRequestedAt { get; set; }
+        internal bool AudioStartCleanupPending { get; set; }
+        internal bool NeedsDeviceStop => this.Recording || this.AudioStartCleanupPending;
 
         public ResultDataStatus Clone()
         {
@@ -167,8 +144,6 @@ namespace BecquerelMonitor
             newStatus.PresetTime = this.PresetTime;
             newStatus.TotalTime = this.TotalTime;
             newStatus.ElapsedTime = this.ElapsedTime;
-            newStatus.AudioVolumeChanged = this.AudioVolumeChanged;
-            newStatus.PreviousVolume = this.PreviousVolume;
             newStatus.TimeInSamples = this.TimeInSamples;
             return newStatus;
         }
@@ -196,11 +171,5 @@ namespace BecquerelMonitor
 
         // Token: 0x04000761 RID: 1889
         WaveIn waveIn;
-
-        // Token: 0x04000762 RID: 1890
-        bool audioVolumeChanged;
-
-        // Token: 0x04000763 RID: 1891
-        float previousVolume;
     }
 }

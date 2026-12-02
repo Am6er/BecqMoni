@@ -97,7 +97,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             return null;
         }
 
-        /// <summary>Все строки таблицы (пусто — таблицы нет или отказ). Кэш на процесс и файл.</summary>
+        /// <summary>Все строки таблицы. Успешное чтение кэшируется по пути, после отказа чтение повторяется.</summary>
         public static IList<Law> All()
         {
             string path = overridePath ?? EfficiencyMaker.MaterialDatabase.DatabasePath();
@@ -116,7 +116,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 catch (Exception ex)
                 {
                     FsaDatabaseFailures.Note("matdb.sqlite", "гашение альф " + Table, ex);
-                    list = new List<Law>();
+                    return Array.Empty<Law>();
                 }
 
                 rows = list;

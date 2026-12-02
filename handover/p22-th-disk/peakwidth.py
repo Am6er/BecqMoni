@@ -35,10 +35,14 @@ def fwhm(x, y):
     i = imax
     while i > 0 and z[i] > half:
         i -= 1
+    if z[i] > half:
+        return None
     xl = x[i] + (x[i + 1] - x[i]) * (half - z[i]) / (z[i + 1] - z[i]) if z[i + 1] != z[i] else x[i]
     j = imax
     while j < n - 1 and z[j] > half:
         j += 1
+    if z[j] > half:
+        return None
     xr = x[j - 1] + (x[j] - x[j - 1]) * (z[j - 1] - half) / (z[j - 1] - z[j]) if z[j - 1] != z[j] else x[j]
     lo, hi = i, j
     area = sum(z[lo:hi + 1])

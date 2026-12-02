@@ -1,4 +1,4 @@
-# Сборка приложения в Debug_F4 и ReasonProbe вручную тем же csc, что build_all.ps1,
+﻿# Сборка приложения в Debug_F4 и ReasonProbe вручную тем же csc, что build_all.ps1,
 # в build_f4 (каталог обставлен планом при первом прогоне build_all.ps1).
 param([string]$Tag = 'run')
 $ErrorActionPreference = 'Continue'
@@ -25,12 +25,28 @@ if ($LASTEXITCODE -ne 0) { "CSC EXIT=$LASTEXITCODE"; exit 12 }
 "CSC EXIT=0"
 
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-$out = & $exe 2>&1
+$out = @(& $exe 2>&1)
 $code = $LASTEXITCODE
 $out | Set-Content -Encoding utf8 "$s\$Tag`_full.txt"
-$i = [array]::IndexOf(@($out), ($out | Where-Object { $_ -like 'ПЛЕЧО петля через ветвь*' } | Select-Object -First 1))
-$arm = $out[$i..($i+9)] | Where-Object { $_ -notlike 'ПЛЕЧО предел по дереву*' }
-$arm = @($out[$i..($i+7)])
+if ($code -ne 0) {
+    "PROBE EXIT=$code"
+    exit $code
+}
+$heading = $out | Where-Object { $_ -like 'ПЛЕЧО петля через ветвь*' } | Select-Object -First 1
+if ($null -eq $heading) {
+    Write-Error 'ПЛЕЧО петля через ветвь: маркер в выводе ReasonProbe отсутствует.'
+    "PROBE EXIT=$code"
+    exit 13
+}
+$i = [array]::IndexOf($out,$heading)
+$end = $i + 1
+while ($end -lt $out.Count -and $out[$end] -notlike 'ПЛЕЧО *') { $end++ }
+if ($end -eq $out.Count -or $end - $i -lt 6) {
+    Write-Error 'ПЛЕЧО петля через ветвь: вывод ReasonProbe оборван.'
+    "PROBE EXIT=$code"
+    exit 13
+}
+$arm = @($out[$i..([Math]::Min($end, $i + 8) - 1)])
 $arm | Set-Content -Encoding utf8 "$s\$Tag.txt"
 $arm
 ""

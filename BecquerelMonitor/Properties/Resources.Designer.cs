@@ -6605,6 +6605,15 @@ namespace BecquerelMonitor.Properties {
                 return ResourceManager.GetString("ERRAudioDeviceDisconnected", resourceCulture);
             }
         }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Audio input has not finished stopping. Try Stop again before restarting or saving the spectrum.
+        /// </summary>
+        public static string ERRAudioStopPending {
+            get {
+                return ResourceManager.GetString("ERRAudioStopPending", resourceCulture);
+            }
+        }
         
         /// <summary>
         ///   Looks up a localized string similar to Link "{0}" couldn't be opened. ({1}).
@@ -6636,6 +6645,24 @@ namespace BecquerelMonitor.Properties {
         public static string VCPDeviceStatusReason {
             get {
                 return ResourceManager.GetString("VCPDeviceStatusReason", resourceCulture);
+            }
+        }
+
+        public static string ERRRadiaCodeCalibrationAddress {
+            get {
+                return ResourceManager.GetString("ERRRadiaCodeCalibrationAddress", resourceCulture);
+            }
+        }
+
+        public static string ERRRadiaCodeCalibrationAddressChanged {
+            get {
+                return ResourceManager.GetString("ERRRadiaCodeCalibrationAddressChanged", resourceCulture);
+            }
+        }
+
+        public static string ERRRadiaCodeOperationBusy {
+            get {
+                return ResourceManager.GetString("ERRRadiaCodeOperationBusy", resourceCulture);
             }
         }
 

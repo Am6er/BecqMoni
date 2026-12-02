@@ -8,6 +8,7 @@ import glob
 import io
 import math
 import re
+import statistics
 import sys
 import xml.etree.ElementTree as ET
 from datetime import date
@@ -71,9 +72,10 @@ def main():
         rows.append((k, nuc, a, m28, m29, m28 / a, m29 / a))
         print('%-18s %-7s %10.1f %10.1f %10.1f %8.3f %8.3f' % (k, nuc, a, m28, m29, m28 / a, m29 / a))
     for suf in ('_P5', '_P25'):
-        r28 = sorted(r[5] for r in rows if r[0].endswith(suf)); r29 = sorted(r[6] for r in rows if r[0].endswith(suf))
+        r28 = [r[5] for r in rows if r[0].endswith(suf)]
+        r29 = [r[6] for r in rows if r[0].endswith(suf)]
         if r28:
-            print('медиана %-4s rev32 %.3f -> rev33 %.3f (n=%d)' % (suf, r28[len(r28) // 2], r29[len(r29) // 2], len(r28)))
+            print('медиана %-4s rev32 %.3f -> rev33 %.3f (n=%d)' % (suf, statistics.median(r28), statistics.median(r29), len(r28)))
     print()
     print('%-18s %-7s %10s %10s %10s %8s %8s' % ('спектр', 'нуклид', 'паспорт', 'rev32', 'rev33', 'r32', 'r33'))
     for k, nuc, a in CS:

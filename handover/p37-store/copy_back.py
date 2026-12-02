@@ -7,11 +7,13 @@
 переносятся вовсе — это П38. Переводы строк: у каждого файла сохраняется соглашение
 ОСНОВНОГО дерева (там часть файлов лежит LF-целиком, worktree — CRLF), сверка — байтами.
 
+Пакет переносится целиком. Изменённое назначение или ошибка проверки отменяют весь перенос.
+
   python copy_back.py [--apply]      (без --apply — только проверка и печать)
 """
 import hashlib
-import io
-import os
+from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -51,33 +53,63 @@ def endings(b):
 def main(argv):
     apply = '--apply' in argv
     rows = []
+    pending = []
     for rel in FILES:
-        src = os.path.join(WT, *rel.split('/'))
-        dst = os.path.join(ROOT, *rel.split('/'))
-        clean = subprocess.call(['git', 'diff', '--quiet', BASE, '--', rel], cwd=ROOT) == 0
-        changed_wt = subprocess.call(['git', 'diff', '--quiet', BASE, '--', rel], cwd=WT) != 0
-        sb = open(src, 'rb').read()
-        db = open(dst, 'rb').read()
+        src = Path(WT, *rel.split('/'))
+        dst = Path(ROOT, *rel.split('/'))
+        cmd = ['git', 'diff', '--quiet', BASE, '--', rel]
+        try:
+            local = subprocess.call(cmd, cwd=ROOT)
+            if local not in (0, 1):
+                raise ValueError('git diff в основном дереве: код %s' % local)
+            worktree = subprocess.call(cmd, cwd=WT)
+            if worktree not in (0, 1):
+                raise ValueError('git diff в worktree: код %s' % worktree)
+            if local == 1 and worktree == 1:
+                raise ValueError('ОТЛИЧАЕТСЯ ОТ %s — НЕ КОПИРУЮ' % BASE)
+            sb = src.read_bytes()
+            db = dst.read_bytes()
+        except (OSError, ValueError) as error:
+            print(f'ОТКАЗ {rel}: {error}', file=sys.stderr)
+            return 1
+
         crlf_d, lf_d = endings(db)
         crlf_s, lf_s = endings(sb)
-        # соглашение основного дерева
         if crlf_d == 0 and lf_d > 0:
             out = sb.replace(b'\r\n', b'\n')
             conv = 'CRLF->LF'
         else:
             out = sb
             conv = 'как есть'
-        status = 'ЧИСТ' if clean else 'ОТЛИЧАЕТСЯ ОТ %s — НЕ КОПИРУЮ' % BASE
-        action = 'нет'
-        if clean and changed_wt:
-            if apply:
-                io.open(dst, 'wb').write(out)
-                action = 'скопирован'
-            else:
-                action = 'скопировался бы'
-        elif clean and not changed_wt:
-            action = 'в worktree не менялся'
+        status = 'ЧИСТ' if local == 0 else 'ОТЛИЧАЕТСЯ ОТ %s — НЕ КОПИРУЮ' % BASE
+        if worktree == 0:
+            action = 'в worktree не менялся' if local == 0 else 'нет'
+        elif apply:
+            pending.append(((dst, out), dst))
+            action = 'скопирован'
+        else:
+            action = 'скопировался бы'
         rows.append((rel, status, action, conv, sha(out)[:16], (crlf_s, lf_s), (crlf_d, lf_d)))
+
+    if pending:
+        scripts = Path(__file__).resolve().parents[2] / 'tools' / 'CORPUS' / 'scripts'
+        sys.path.insert(0, str(scripts))
+        from matrix_install import install_matrices
+
+        def copy_payload(source, stage):
+            target, data = source
+            Path(stage).write_bytes(data)
+            shutil.copymode(target, stage)
+
+        try:
+            install_matrices(pending, copy=copy_payload,
+                             verify=lambda: all(target.read_bytes() == data for (_, data), target in pending))
+        except OSError as error:
+            path = error.filename2 or error.filename
+            location = f' {path}' if path else ''
+            print(f'ОТКАЗ переноса{location}: {error.strerror or error}', file=sys.stderr)
+            return 1
+
     for r in rows:
         print('%-58s %-40s %-22s %-9s sha16 %s  wt(CRLF,LF)=%s  main(CRLF,LF)=%s' % r)
     return 0

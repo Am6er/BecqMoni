@@ -1,5 +1,6 @@
 ﻿using BecquerelMonitor.Properties;
 using System;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -83,6 +84,7 @@ namespace BecquerelMonitor
         // Token: 0x06000EE8 RID: 3816 RVA: 0x00056198 File Offset: 0x00054398
         public bool StartRecording(WaveInDeviceCaps device, WaveFormat waveFormat, bool negativePolarity)
         {
+            this.RetryPendingCleanup();
             this.waveFormat = waveFormat;
             this.negativePolarity = negativePolarity;
             try
@@ -125,22 +127,80 @@ namespace BecquerelMonitor
                 return false;
             }
             this.startTime = DateTime.Now;
-            this.recording = true;
             this.waveIn.DataReady += this.waveIn_DataReady;
-            this.waveIn.Start();
+            try
+            {
+                this.waveIn.Start();
+            }
+            catch
+            {
+                this.recording = false;
+                this.waveIn.DataReady -= this.waveIn_DataReady;
+                this.cleanupPending = true;
+                try
+                {
+                    this.RetryPendingCleanup();
+                }
+                catch (Exception cleanupError)
+                {
+                    try
+                    {
+                        Trace.WriteLine("WaveIn cleanup after a refused pulse recording start failed: " + cleanupError);
+                    }
+                    catch (Exception)
+                    {
+                        // Preserve the original Start error even if logging fails.
+                    }
+                }
+                throw;
+            }
+
+            this.recording = true;
             return true;
+        }
+
+        internal bool CleanupPending => this.cleanupPending;
+
+        internal bool TakeBufferWorkerFailure()
+        {
+            return this.recording && this.waveIn?.TakeBufferWorkerFailure() == true;
+        }
+
+        internal void RetryPendingCleanup()
+        {
+            if (this.cleanupPending)
+            {
+                // Keep the input until Dispose has stopped the worker and closed the device.
+                this.waveIn.Dispose();
+                this.waveIn = null;
+                this.cleanupPending = false;
+            }
         }
 
         // Token: 0x06000EE9 RID: 3817 RVA: 0x000562B8 File Offset: 0x000544B8
         public void StopRecording()
         {
+            if (!this.recording)
+            {
+                this.RetryPendingCleanup();
+                return;
+            }
+
             this.measurementTime = DateTime.Now - this.startTime;
             this.recording = false;
-            this.waveIn.Stop();
-            this.waveIn.Close();
-            this.waveIn.DataReady -= this.waveIn_DataReady;
+            this.cleanupPending = true;
+            try
+            {
+                this.waveIn.Stop();
+                this.waveIn.Close();
+            }
+            finally
+            {
+                // Stop delivers the last buffers on success. Do not deliver any on a cleanup retry.
+                this.waveIn.DataReady -= this.waveIn_DataReady;
+            }
             Thread.Sleep(200);
-            this.waveIn.Dispose();
+            this.RetryPendingCleanup();
         }
 
         // Token: 0x06000EEA RID: 3818 RVA: 0x00056328 File Offset: 0x00054528
@@ -339,6 +399,7 @@ namespace BecquerelMonitor
 
         // Token: 0x0400088A RID: 2186
         bool recording;
+        bool cleanupPending;
 
         // Token: 0x0400088B RID: 2187
         DateTime startTime;

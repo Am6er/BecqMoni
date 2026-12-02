@@ -9,7 +9,8 @@
 (конец прокачки = старт спектра 1; вариант с паузой Δ между ними — ключом);
 в воздухе аэрозольные дочерние Po-218 : Pb-214 : Bi-214 с активностями 1 : f_B : f_C
 (равновесие в комнате неизвестно) и Pb-212 : Bi-212 = 1 : r0; газов (Rn-222, Rn-220) на
-фильтре нет. Осаждение атомов d_X = Q·n_X = Q·c_X/λ_X; на фильтре dN/dt = d + λ_пред·N_пред − λ·N.
+фильтре нет. Осаждение атомов d_X = Q·n_X = Q·c_X/λ_X; на фильтре dN/dt = d + b_пред·λ_пред·N_пред − λ·N,
+где b_пред — доля распадов предшественника, ведущих к данному нуклиду.
 После t = 0 — только распад/подпитка по ряду (Бейтман через матричную экспоненту,
 здесь — численно, шаг 1 с, для проверки — аналитика Pb-212).
 
@@ -55,30 +56,33 @@ def lam(hl):
     return math.log(2.0) / hl
 
 
-def integrate_chain(lams, deposit, n0, dt, steps):
+def integrate_chain(lams, deposit, n0, dt, steps, branches=None):
     """Явная схема по ряду A→B→C (…): lams — λ по порядку, deposit — скорость осаждения
-    атомов, n0 — начальные атомы. Возвращает атомы после steps шагов и накопленные
+    атомов, n0 — начальные атомы, branches — доли переходов по индексу предшественника
+    (по умолчанию 1). Возвращает атомы после steps шагов и накопленные
     интегралы активностей (распадов) за это время. Шаг мал (1 с) против 3 мин."""
+    branches = branches or {}
     n = list(n0)
     decays = [0.0] * len(n)
     for _ in range(steps):
         prev = 0.0
         newn = []
         for i, l in enumerate(lams):
-            dn = deposit[i] + prev - l * n[i]
-            decays[i] += l * n[i] * dt
-            prev = l * n[i]
+            activity = l * n[i]
+            dn = deposit[i] + prev - activity
+            decays[i] += activity * dt
+            prev = branches.get(i, 1.0) * activity
             newn.append(n[i] + dn * dt)
         n = newn
     return n, decays
 
 
-def mean_activity_window(lams, n_at_zero, t_from, t_to, dt=1.0):
+def mean_activity_window(lams, n_at_zero, t_from, t_to, dt=1.0, branches=None):
     """Средняя активность каждого члена по окну [t_from; t_to] при свободном распаде
     от состояния n_at_zero в момент 0 (осаждения нет)."""
     zero = [0.0] * len(lams)
-    n, _ = integrate_chain(lams, zero, n_at_zero, dt, int(round(t_from / dt)))
-    n, decays = integrate_chain(lams, zero, n, dt, int(round((t_to - t_from) / dt)))
+    n, _ = integrate_chain(lams, zero, n_at_zero, dt, int(round(t_from / dt)), branches=branches)
+    _, decays = integrate_chain(lams, zero, n, dt, int(round((t_to - t_from) / dt)), branches=branches)
     return [d / (t_to - t_from) for d in decays]
 
 
@@ -117,12 +121,13 @@ def main():
     # ---- (1) спектр 2: Bi-212/Pb-212 и Tl-208/Bi-212 ----------------------------
     lB = lam(hl['212BI'])
     lT = lam(hl['208TL'])
+    branches = {1: br_tl}
     say('EXPECT,Bi212_over_Pb212_transient,%.4f,λB/(λB−λP) — переходное равновесие' % (lB / (lB - lP)))
     for r0 in (0.0, 0.5, 1.0):
         # атомы при t=0: Pb-212 A=1 Бк → N = 1/λ; Bi-212 r0 Бк; Tl-208 по вековому r0·br
         n0 = [1.0 / lP, r0 / lB, r0 * br_tl / lT]
-        a1 = mean_activity_window([lP, lB, lT], n0, 0.0, T1)
-        a2 = mean_activity_window([lP, lB, lT], n0, t2, t2 + T2)
+        a1 = mean_activity_window([lP, lB, lT], n0, 0.0, T1, branches=branches)
+        a2 = mean_activity_window([lP, lB, lT], n0, t2, t2 + T2, branches=branches)
         say('EXPECT,spec2_Bi212_over_Pb212_r0=%.1f,%.4f,средние по окну 2' % (r0, a2[1] / a2[0]))
         say('EXPECT,spec2_Tl208_over_Bi212_r0=%.1f,%.4f,физическое отношение (в единицах FSA-ряда ×1/%.4f = %.4f)'
             % (r0, a2[2] / a2[1], br_tl, a2[2] / a2[1] / br_tl))

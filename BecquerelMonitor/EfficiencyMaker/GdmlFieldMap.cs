@@ -405,8 +405,9 @@ namespace BecquerelMonitor.EfficiencyMaker
                     {
                         all.Add(GeometryMaterialLibrary.Make(entry, entry.Density));
                     }
-                    catch (Exception)
+                    catch (Exception error)
                     {
+                        AppLog.TryTraceError("GDML material library entry " + entry.Name, error);
                     }
                 }
 

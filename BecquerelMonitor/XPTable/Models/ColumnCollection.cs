@@ -261,6 +261,7 @@ namespace XPTable.Models
             this.totalColumnWidth = total;
             this.visibleColumnsWidth = visibleWidth;
             this.visibleColumnCount = visibleCount;
+            this.lastVisibleColumn = lastVisible;
         }
         #endregion
 

@@ -22,14 +22,19 @@ $runs = @(
     @{ g = 'ASN16_lu_side'; e = 59.541;   n = 8000000;  v = @('def','lowcut','killesc') },
     @{ g = 'RC103_point0';  e = 2614.511; n = 40000000; v = @('def','nofluct','nodelta','killesc') }
 )
+$status = 0
 foreach ($r in $runs) {
     foreach ($v in $r.v) {
         $tag = "$($r.g)_$($r.e)_$v"
         $flags = @()
         if ($v -ne 'def') { $flags += $v }
         $t0 = Get-Date
+        $global:LASTEXITCODE = 1
         & $g4 @flags vacuum scene "$sc\$($r.g).scene" hist $r.e $r.n 1 2>&1 | Out-File -Encoding utf8 "$out\g4_$tag.log"
-        "g4 $tag code=$LASTEXITCODE n=$($r.n) $(Get-Date -Format 'HH:mm:ss') dt=$([int]((Get-Date)-$t0).TotalSeconds)s" | Out-File -Append $codes
+        $code = $global:LASTEXITCODE
+        if ($status -eq 0 -and $code -ne 0) { $status = $code }
+        "g4 $tag code=$code n=$($r.n) $(Get-Date -Format 'HH:mm:ss') dt=$([int]((Get-Date)-$t0).TotalSeconds)s" | Out-File -Append $codes
     }
 }
 "done g4 $(Get-Date -Format 'HH:mm:ss')" | Out-File -Append $codes
+exit $status

@@ -41,6 +41,8 @@ namespace BecquerelMonitor
         private Thread readerThread;
         private Thread discoveryThread;
         private volatile bool thread_alive = true;
+        private readonly CancellationToken troubleshootCancellation;
+        private bool StopRequested => !thread_alive || troubleshootCancellation.IsCancellationRequested;
         private readonly int[] hystogram_buffered = new int[SpectrumChannels];
         private readonly object packetLock = new object();
         private readonly object connectionLock = new object();
@@ -90,9 +92,15 @@ namespace BecquerelMonitor
         private static List<ObsidianIn> instances = new List<ObsidianIn>();
 
         public ObsidianIn(string guid, bool troubleshoot = false)
+            : this(guid, troubleshoot, CancellationToken.None)
+        {
+        }
+
+        internal ObsidianIn(string guid, bool troubleshoot, CancellationToken cancellationToken)
         {
             this.guid = guid;
             trshoot = troubleshoot;
+            troubleshootCancellation = cancellationToken;
             Trace.WriteLine("ObsidianIn instance created " + guid);
 
             readerThread = new Thread(run);
@@ -183,7 +191,16 @@ namespace BecquerelMonitor
 
         public static void cleanUp(string guid)
         {
-            ObsidianIn instanceToDispose = null;
+            ObsidianIn instance = RemoveInstance(guid);
+            if (instance != null)
+            {
+                instance.Dispose();
+                Trace.WriteLine("Instance " + guid + " removed!");
+            }
+        }
+
+        private static ObsidianIn RemoveInstance(string guid)
+        {
             lock (instancesLock)
             {
                 for (int i = 0; i < instances.Count; i++)
@@ -192,15 +209,10 @@ namespace BecquerelMonitor
                     if (instance != null && instance.GUID.Equals(guid))
                     {
                         instances.RemoveAt(i);
-                        instanceToDispose = instance;
-                        break;
+                        return instance;
                     }
                 }
-            }
-            if (instanceToDispose != null)
-            {
-                instanceToDispose.Dispose();
-                Trace.WriteLine("Instance " + guid + " removed!");
+                return null;
             }
         }
 
@@ -223,9 +235,9 @@ namespace BecquerelMonitor
 
         private void sendTroubleShoot(string text)
         {
-            if (TroubleShoot != null && trshoot)
+            if (trshoot)
             {
-                TroubleShoot(this, new ObsidianTroubleShootArgs(text));
+                TroubleShoot?.Invoke(this, new ObsidianTroubleShootArgs(text));
             }
         }
 
@@ -284,33 +296,35 @@ namespace BecquerelMonitor
         }
 
         /// <summary>
-        /// Захватить прибор под разбор («Troubleshoot») — и ОТКАЗАТЬ, если он
-        /// ЗАНЯТ измерением. Близнец <c>RadiaCodeIn.TryClaimForTroubleshoot</c>,
-        /// разбор беды там же (строка `A17`).
+        /// Захватить прибор под разбор («Troubleshoot») и вынуть прежний экземпляр из реестра.
+        /// Вызывающий закрывает прежнее соединение в фоне и освобождает аренду
+        /// после очистки диагностического экземпляра (строка `A17`).
         /// </summary>
-        public static bool TryClaimForTroubleshoot(string guid, string deviceName, out string refusal, out bool wasRunning)
+        internal static bool TryClaimForTroubleshoot(string guid, string deviceName, out string refusal, out ObsidianIn previous)
         {
             refusal = null;
-            wasRunning = false;
-            if (MeasurementController.IsDeviceBusy(guid))
+            previous = null;
+            if (!MeasurementController.TryAcquireTroubleshootLease(guid))
             {
                 refusal = string.Format(BecquerelMonitor.Properties.Resources.ERRTroubleshootDeviceBusy,
                     string.IsNullOrEmpty(deviceName) ? guid : deviceName);
                 return false;
             }
-            foreach (ObsidianIn instance in getAllInstances())
+            try
             {
-                if (instance != null && instance.GUID == guid)
+                previous = RemoveInstance(guid);
+                if (previous != null)
                 {
-                    wasRunning = true;
-                    break;
+                    // Stop admitting BLE work before the form schedules the background join.
+                    previous.thread_alive = false;
                 }
+                return true;
             }
-            if (wasRunning)
+            catch
             {
-                cleanUp(guid);
+                MeasurementController.ReleaseTroubleshootLease(guid);
+                throw;
             }
-            return true;
         }
 
         // --- Troubleshoot diagnostic helpers (used only on the troubleshoot path) ---
@@ -470,7 +484,9 @@ namespace BecquerelMonitor
             {
                 Trace.WriteLine("Check BT status");
                 sendTroubleShoot("Check BT status...");
+                ThrowIfStopping();
                 RadioAccessStatus access = Radio.RequestAccessAsync().AsTask().GetAwaiter().GetResult();
+                ThrowIfStopping();
                 if (access != RadioAccessStatus.Allowed)
                 {
                     sendTroubleShoot("Error! current user isn't allowed to use radio module.");
@@ -490,15 +506,20 @@ namespace BecquerelMonitor
                                              BecquerelMonitor.Properties.Resources.ERRBTNotAllowed));
                     return;
                 }
+                ThrowIfStopping();
                 BluetoothAdapter adapter = BluetoothAdapter.GetDefaultAsync().AsTask().GetAwaiter().GetResult();
+                ThrowIfStopping();
                 if (adapter != null)
                 {
                     sendTroubleShoot(FormattableString.Invariant($"BT adapter: address={adapter.BluetoothAddress:X12}, lowEnergySupported={adapter.IsLowEnergySupported}, centralRoleSupported={adapter.IsCentralRoleSupported}"));
+                    ThrowIfStopping();
                     Radio btRadio = adapter.GetRadioAsync().AsTask().GetAwaiter().GetResult();
+                    ThrowIfStopping();
                     if (btRadio.State != RadioState.On)
                     {
                         Trace.WriteLine("BT was disabled, enabling it");
                         sendTroubleShoot($"BT radio '{btRadio.Name}' was {btRadio.State}, enabling it.");
+                        ThrowIfStopping();
                         RadioAccessStatus setResult = btRadio.SetStateAsync(RadioState.On).AsTask().GetAwaiter().GetResult();
                         sendTroubleShoot($"BT radio enable result: {setResult}");
                     }
@@ -516,6 +537,10 @@ namespace BecquerelMonitor
                                              BecquerelMonitor.Properties.Resources.ERRBTNoAdapter));
                 }
             }
+            catch (OperationCanceledException) when (StopRequested)
+            {
+                // Cancellation ends discovery without reporting a radio failure.
+            }
             catch (Exception ex)
             {
                 Trace.WriteLine($"Exception while enabling BT: {ex.Message} {ex.StackTrace}");
@@ -527,6 +552,10 @@ namespace BecquerelMonitor
 
         private void doDiscovery()
         {
+            if (StopRequested)
+            {
+                return;
+            }
             TestBT();
             Trace.WriteLine("Run discovery, to awake device");
             // Serialize the whole discovery session under watcherLock: doDiscovery runs from
@@ -535,6 +564,10 @@ namespace BecquerelMonitor
             // watcher, so two sessions could Start/Stop the same instance concurrently.
             lock (watcherLock)
             {
+                if (StopRequested)
+                {
+                    return;
+                }
                 if (watcher == null)
                 {
                     watcher = new BluetoothLEAdvertisementWatcher();
@@ -544,11 +577,24 @@ namespace BecquerelMonitor
                 watcher.Received += Watcher_Recived;
                 discoveryAdvCount = 0;
                 discoveryLastRssi = 0;
-                sendTroubleShoot($"Discovery: 5s active scan to wake device (target addr={addressble})...");
+                bool startRequested = false;
                 try
                 {
+                    sendTroubleShoot($"Discovery: 5s active scan to wake device (target addr={addressble})...");
+                    if (StopRequested)
+                    {
+                        return;
+                    }
+                    startRequested = true;
                     watcher.Start();
-                    Thread.Sleep(5000);
+                    if (troubleshootCancellation.CanBeCanceled)
+                    {
+                        troubleshootCancellation.WaitHandle.WaitOne(5000);
+                    }
+                    else
+                    {
+                        Thread.Sleep(5000);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -559,8 +605,17 @@ namespace BecquerelMonitor
                 }
                 finally
                 {
-                    watcher.Stop();
-                    watcher.Received -= Watcher_Recived;
+                    try
+                    {
+                        if (startRequested)
+                        {
+                            watcher.Stop();
+                        }
+                    }
+                    finally
+                    {
+                        watcher.Received -= Watcher_Recived;
+                    }
                     sendTroubleShoot(FormattableString.Invariant($"Discovery finished (watcher status={watcher.Status}): {discoveryAdvCount} advertisement(s) from target seen") +
                         (discoveryAdvCount > 0 ? FormattableString.Invariant($", last RSSI={discoveryLastRssi} dBm.") : " — device did not advertise in this window."));
                 }
@@ -589,12 +644,21 @@ namespace BecquerelMonitor
             }
         }
 
+        private void ThrowIfStopping()
+        {
+            if (StopRequested)
+            {
+                throw new OperationCanceledException();
+            }
+        }
+
         private bool ConnectBLE(string addrBLE)
         {
             BluetoothLEDevice localDevice = null;
             GattDeviceService localService = null;
             GattCharacteristic localWriteCharacteristic = null;
             GattCharacteristic localNotifyCharacteristic = null;
+            bool published = false;
             try
             {
                 lock (connectionLock)
@@ -602,7 +666,10 @@ namespace BecquerelMonitor
                     Stopwatch sw = trshoot ? Stopwatch.StartNew() : null;
                     Trace.WriteLine($"Try to connect BLE at addr: {addrBLE}");
                     sendTroubleShoot($"Try to connect BLE at addr: {addrBLE}");
-                    localDevice = BluetoothLEDevice.FromBluetoothAddressAsync(Convert.ToUInt64(addrBLE, CultureInfo.InvariantCulture)).AsTask().GetAwaiter().GetResult();
+                    ulong address = Convert.ToUInt64(addrBLE, CultureInfo.InvariantCulture);
+                    ThrowIfStopping();
+                    localDevice = BluetoothLEDevice.FromBluetoothAddressAsync(address).AsTask().GetAwaiter().GetResult();
+                    ThrowIfStopping();
                     if (localDevice == null)
                     {
                         sendTroubleShoot(FormattableString.Invariant($"Failed to create BLE device from address (FromBluetoothAddressAsync returned null after {ElapsedMs(sw)} ms)."));
@@ -619,6 +686,7 @@ namespace BecquerelMonitor
                         sendTroubleShoot(FormattableString.Invariant($"BLE device resolved in {ElapsedMs(sw)} ms: name='{localDevice.Name}', connStatus={preConnStatus}"));
                     }
 
+                    ThrowIfStopping();
                     GattDeviceServicesResult servicesResult = localDevice.GetGattServicesForUuidAsync(Guid.Parse(OBS_HISTORY_SERVICE)).AsTask().GetAwaiter().GetResult();
                     if (servicesResult == null || servicesResult.Status != GattCommunicationStatus.Success || servicesResult.Services.Count == 0)
                     {
@@ -628,6 +696,7 @@ namespace BecquerelMonitor
                     sendTroubleShoot(FormattableString.Invariant($"GATT history service acquired after {ElapsedMs(sw)} ms."));
 
                     localService = servicesResult.Services[0];
+                    ThrowIfStopping();
                     GattCharacteristicsResult writeResult = localService.GetCharacteristicsForUuidAsync(Guid.Parse(OBS_COMMAND_CHARACTERISTIC)).AsTask().GetAwaiter().GetResult();
                     if (writeResult == null || writeResult.Status != GattCommunicationStatus.Success || writeResult.Characteristics.Count == 0)
                     {
@@ -642,6 +711,7 @@ namespace BecquerelMonitor
                         return false;
                     }
 
+                    ThrowIfStopping();
                     GattCharacteristicsResult notifyResult = localService.GetCharacteristicsForUuidAsync(Guid.Parse(OBS_NOTIFY_CHARACTERISTIC)).AsTask().GetAwaiter().GetResult();
                     if (notifyResult == null || notifyResult.Status != GattCommunicationStatus.Success || notifyResult.Characteristics.Count == 0)
                     {
@@ -657,6 +727,7 @@ namespace BecquerelMonitor
                     }
 
                     localNotifyCharacteristic.ValueChanged += Characteristic_ValueChanged;
+                    ThrowIfStopping();
                     GattCommunicationStatus cccdStatus =
                         localNotifyCharacteristic.WriteClientCharacteristicConfigurationDescriptorAsync(
                             GattClientCharacteristicConfigurationDescriptorValue.Notify).AsTask().GetAwaiter().GetResult();
@@ -668,13 +739,19 @@ namespace BecquerelMonitor
                     }
                     sendTroubleShoot(FormattableString.Invariant($"BLE connected: notifications enabled after {ElapsedMs(sw)} ms total."));
 
+                    ThrowIfStopping();
                     localDevice.ConnectionStatusChanged += Dev_ConnectionStatusChanged;
                     dev = localDevice;
                     service = localService;
                     characteristic = localWriteCharacteristic;
                     characteristicNotify = localNotifyCharacteristic;
+                    published = true;
                     return true;
                 }
+            }
+            catch (OperationCanceledException) when (StopRequested)
+            {
+                return false;
             }
             catch (Exception ex)
             {
@@ -684,15 +761,7 @@ namespace BecquerelMonitor
             }
             finally
             {
-                bool success;
-                lock (connectionLock)
-                {
-                    success = ReferenceEquals(dev, localDevice) &&
-                        ReferenceEquals(service, localService) &&
-                        ReferenceEquals(characteristic, localWriteCharacteristic) &&
-                        ReferenceEquals(characteristicNotify, localNotifyCharacteristic);
-                }
-                if (!success)
+                if (!published)
                 {
                     DisposeConnectionResources(localDevice, localService, localNotifyCharacteristic, detachDeviceEvent: true);
                 }
@@ -798,7 +867,9 @@ namespace BecquerelMonitor
 
                 DataWriter writer = new DataWriter();
                 writer.WriteBytes(packetBytes);
-                GattCommunicationStatus writeStatus = characteristic.WriteValueAsync(writer.DetachBuffer()).AsTask().GetAwaiter().GetResult();
+                IBuffer buffer = writer.DetachBuffer();
+                ThrowIfStopping();
+                GattCommunicationStatus writeStatus = characteristic.WriteValueAsync(buffer).AsTask().GetAwaiter().GetResult();
                 if (writeStatus != GattCommunicationStatus.Success)
                 {
                     throw new InvalidOperationException($"BLE write failed with status {writeStatus}.");
@@ -877,12 +948,18 @@ namespace BecquerelMonitor
             }
             if (bluetoothLeDevice != null)
             {
-                try
+                if (detachDeviceEvent)
                 {
-                    if (detachDeviceEvent)
+                    try
                     {
                         bluetoothLeDevice.ConnectionStatusChanged -= Dev_ConnectionStatusChanged;
                     }
+                    catch (Exception)
+                    {
+                    }
+                }
+                try
+                {
                     bluetoothLeDevice.Dispose();
                 }
                 catch (Exception)
@@ -893,7 +970,7 @@ namespace BecquerelMonitor
 
         public void run()
         {
-            while (thread_alive)
+            while (!StopRequested)
             {
                 if (device_serial_changed)
                 {
@@ -935,16 +1012,32 @@ namespace BecquerelMonitor
                                     {
                                         sendTroubleShoot("Waiting for initial discovery scan to finish before first connect...");
                                         discovery.Join(7000);
+                                        if (StopRequested)
+                                        {
+                                            break;
+                                        }
                                         sendTroubleShoot("Initial discovery scan done; proceeding to first connect.");
                                     }
                                 }
                                 sendTroubleShoot(FormattableString.Invariant($"Connect cycle: entryState={GetStateString(currentState)}, attempt={(trshoot ? trshootCount + 1 : 0)}"));
-                                if (currentState != State.Reconnecting)
+                                if (StopRequested || (currentState != State.Reconnecting && !setStatusAuto(State.Connecting)))
                                 {
-                                    setStatusAuto(State.Connecting);
+                                    break;
                                 }
                                 DisconnectBLE();
+                                if (StopRequested)
+                                {
+                                    break;
+                                }
                                 bool connected = ConnectBLE(addressble);
+                                if (StopRequested)
+                                {
+                                    if (connected)
+                                    {
+                                        DisconnectBLE();
+                                    }
+                                    break;
+                                }
                                 if (connected)
                                 {
                                     if (trshoot)
@@ -1002,7 +1095,7 @@ namespace BecquerelMonitor
                     case State.Resetting:
                         try
                         {
-                            if (!thread_alive)
+                            if (StopRequested)
                             {
                                 break;
                             }
@@ -1017,6 +1110,9 @@ namespace BecquerelMonitor
                             Thread.Sleep(500);
                             setStatusAuto(State.Connected);
                         }
+                        catch (OperationCanceledException) when (StopRequested)
+                        {
+                        }
                         catch (Exception ex)
                         {
                             Trace.WriteLine($"Exception: {ex.Message} {ex.StackTrace}");
@@ -1029,7 +1125,7 @@ namespace BecquerelMonitor
                     case State.Recording:
                         try
                         {
-                            if (!thread_alive)
+                            if (StopRequested)
                             {
                                 break;
                             }
@@ -1056,7 +1152,7 @@ namespace BecquerelMonitor
                                 {
                                     pollingState = state;
                                 }
-                                if (complete || broken || !thread_alive || (pollingState != State.Connected && pollingState != State.Recording))
+                                if (complete || broken || StopRequested || (pollingState != State.Connected && pollingState != State.Recording))
                                 {
                                     break;
                                 }
@@ -1072,7 +1168,7 @@ namespace BecquerelMonitor
                                     setStatusAuto(State.Reconnecting);
                                 }
                             }
-                            if (!thread_alive)
+                            if (StopRequested)
                             {
                                 break;
                             }
@@ -1124,6 +1220,9 @@ namespace BecquerelMonitor
                             }
                             RaiseDataReady(new ObsidianInDataReadyArgs(hystogram_buffered, elapsedTime, (int)sum, received));
                         }
+                        catch (OperationCanceledException) when (StopRequested)
+                        {
+                        }
                         catch (Exception ex)
                         {
                             Trace.WriteLine($"Spectrum polling exception: {ex.Message} {ex.StackTrace}");
@@ -1166,46 +1265,71 @@ namespace BecquerelMonitor
             }
         }
 
+        // The form calls this on a worker and owns the GUID lease until it returns.
+        internal void StopAndWaitForTroubleshoot()
+        {
+            thread_alive = false;
+            try
+            {
+                setStatus(State.Stopped);
+            }
+            finally
+            {
+                // A WinRT call already in progress can outlast a timed Join.
+                readerThread?.Join();
+                discoveryThread?.Join();
+                DisconnectBLE();
+            }
+        }
+
         private void DisconnectBLE()
         {
-            // Diagnostics (troubleshoot form): the reader thread always calls DisconnectBLE before
-            // each ConnectBLE, so on the very first Start this "reset" tears down nothing. Report
-            // whether an actual connection existed and its last status, so a real drop is told
-            // apart from the routine pre-connect cleanup.
-            if (trshoot)
+            try
             {
-                bool hadDevice, hadService, hadWrite, hadNotify;
-                string connStatus = "n/a";
-                State reasonState;
-                lock (connectionLock)
+                // Diagnostics (troubleshoot form): the reader thread always calls DisconnectBLE before
+                // each ConnectBLE, so on the very first Start this "reset" tears down nothing. Report
+                // whether an actual connection existed and its last status, so a real drop is told
+                // apart from the routine pre-connect cleanup.
+                if (trshoot)
                 {
-                    hadDevice = dev != null;
-                    hadService = service != null;
-                    hadWrite = characteristic != null;
-                    hadNotify = characteristicNotify != null;
-                    if (dev != null)
+                    bool hadDevice, hadService, hadWrite, hadNotify;
+                    string connStatus = "n/a";
+                    State reasonState;
+                    lock (connectionLock)
                     {
-                        try { connStatus = dev.ConnectionStatus.ToString(); } catch (Exception) { connStatus = "unavailable"; }
+                        hadDevice = dev != null;
+                        hadService = service != null;
+                        hadWrite = characteristic != null;
+                        hadNotify = characteristicNotify != null;
+                        if (dev != null)
+                        {
+                            try { connStatus = dev.ConnectionStatus.ToString(); } catch (Exception) { connStatus = "unavailable"; }
+                        }
                     }
-                }
-                lock (stateLock)
-                {
-                    reasonState = state;
-                }
-                if (hadDevice)
-                {
-                    sendTroubleShoot($"Disconnect BLE service: tearing down existing connection (state={GetStateString(reasonState)}, connStatus={connStatus}, service={hadService}, write={hadWrite}, notify={hadNotify})");
+                    lock (stateLock)
+                    {
+                        reasonState = state;
+                    }
+                    if (hadDevice)
+                    {
+                        sendTroubleShoot($"Disconnect BLE service: tearing down existing connection (state={GetStateString(reasonState)}, connStatus={connStatus}, service={hadService}, write={hadWrite}, notify={hadNotify})");
+                    }
+                    else
+                    {
+                        sendTroubleShoot($"Disconnect BLE service: no active connection (routine cleanup before connect, state={GetStateString(reasonState)})");
+                    }
                 }
                 else
                 {
-                    sendTroubleShoot($"Disconnect BLE service: no active connection (routine cleanup before connect, state={GetStateString(reasonState)})");
+                    sendTroubleShoot("Disconnect BLE service");
                 }
+                Trace.WriteLine("Disconnect BLE service");
             }
-            else
+            catch (Exception)
             {
-                sendTroubleShoot("Disconnect BLE service");
+                // A failed log or notification must not prevent disconnecting.
             }
-            Trace.WriteLine("Disconnect BLE service");
+
             BluetoothLEDevice deviceToDispose = null;
             GattDeviceService serviceToDispose = null;
             GattCharacteristic notifyToDetach = null;

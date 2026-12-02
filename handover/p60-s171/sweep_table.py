@@ -44,8 +44,6 @@ def read_log(path):
 
 def read_rates(path):
     comp, lim = {}, {}
-    if not os.path.exists(path):
-        return comp, lim
     with io.open(path, encoding='utf-8', newline='') as fh:
         for r in csv.DictReader(fh):
             if r['section'] == 'component':
@@ -63,6 +61,7 @@ def main():
             out = a[6:]
     lines = ['spectrum,arm,member,gate_share,gate_pair,gate_partner,gate_verdict,rate,x_eq,z,share_pct,tied_to,screen']
     logs = sorted(glob.glob(os.path.join(d, '*.log')))
+    missing_rates = False
     for log in logs:
         key = os.path.basename(log)[:-4]
         if key.startswith('rates_') or '_' not in key:
@@ -71,7 +70,13 @@ def main():
         if spectrum not in ('as80', 'radon1', 'radon2', 'uglass'):
             continue
         ties, rows, screen, chi = read_log(log)
-        comp, lim = read_rates(os.path.join(d, 'rates_%s.csv' % key))
+        rates_path = os.path.join(d, 'rates_%s.csv' % key)
+        try:
+            comp, lim = read_rates(rates_path)
+        except FileNotFoundError:
+            print('Нет CSV результатов для %s: %s' % (key, rates_path), file=sys.stderr)
+            missing_rates = True
+            comp, lim = {}, {}
         for m in MEMBERS:
             if m not in ties and m not in comp and m not in lim:
                 continue
@@ -100,7 +105,8 @@ def main():
     if out:
         with io.open(out, 'w', encoding='utf-8', newline='') as fh:
             fh.write(text)
+    return 1 if missing_rates else 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

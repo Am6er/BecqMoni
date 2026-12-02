@@ -46,14 +46,20 @@ def main():
     rows = []
     print('%-20s ' % 'спектр' + ' '.join('%7.0f' % x for x in LINES) + '   среднее по узлам 30…3000')
     for k in keys:
-        old = subprocess.run(['git', 'show', '%s:tools/CORPUS/corpus/spectra/%s.xml' % (rev, k)], cwd=ROOT, stdout=subprocess.PIPE).stdout.decode('utf-8-sig')
+        ref = '%s:tools/CORPUS/corpus/spectra/%s.xml' % (rev, k)
+        result = subprocess.run(['git', 'show', ref], cwd=ROOT, capture_output=True)
+        if result.returncode:
+            detail = result.stderr.decode('utf-8', errors='replace').strip()
+            print('git show %s: код %d%s' % (ref, result.returncode, ': ' + detail if detail else ''), file=sys.stderr)
+            return result.returncode
+        old = result.stdout.decode('utf-8-sig')
         new = io.open(os.path.join(SPECTRA, k + '.xml'), encoding='utf-8-sig').read()
         co, cn = curve_of(old), curve_of(new)
         if co is None or cn is None:
             print('%-20s нет узла (до %s, после %s)' % (k, co is not None, cn is not None)); continue
         ratios = [interp(cn[0], cn[1], x) / interp(co[0], co[1], x) for x in LINES]
         mask = co[0] >= 30
-        node_ratio = np.mean(cn[1][mask] / co[1][mask]) if len(cn[0]) == len(co[0]) else float('nan')
+        node_ratio = np.mean(cn[1][mask] / co[1][mask]) if np.array_equal(cn[0], co[0]) else float('nan')
         print('%-20s ' % k + ' '.join('%7.3f' % r for r in ratios) + '   %.3f' % node_ratio)
         rows.append([k] + ['%.4f' % r for r in ratios] + ['%.4f' % node_ratio, co[2], cn[2]])
     if rows:

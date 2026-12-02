@@ -35,7 +35,7 @@ for ln in io.open(LOG, encoding='utf-8'):
         if m.group(4) == 'model':
             pairs[k]['model'].append(d)
         rows.append((d, m.group(1), m.group(2), m.group(3), m.group(4), m.group(5), m.group(6), m.group(7)))
-print(u'| спектр | режим | расхождений | напечатано | медиана |Δ| | макс |Δ| | `model`, медиана |Δ| |')
+print(r'| спектр | режим | расхождений | напечатано | медиана \|Δ\| | макс \|Δ\| | `model`, медиана \|Δ\| |')
 print(u'|---|---|---|---|---|---|---|')
 tot = 0
 for k in order:

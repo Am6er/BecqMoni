@@ -24,6 +24,10 @@ geometries\<ключ>.rmx (sha256), и это соответствие обяз�
 """
 import hashlib, io, os, shutil, sys
 
+# The archive is also launched with python -I from outside the repository.
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'tools', 'CORPUS', 'scripts')))
+from matrix_install import install_with_diagnostics  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, os.pardir, os.pardir))
 STORE = r'D:\BqMoni_Claude\a315u\store\uc_full'
@@ -148,24 +152,26 @@ def main():
         if len(st) != EXPECT or set(gm.values()) != set(st):
             print(u'⛔ склад полосы неполон или ключи не те: %d .rmx' % len(st))
             return 2
-        for f in st:
-            shutil.copyfile(os.path.join(STORE, f), os.path.join(live, f))
-        for g, k in gm.items():
-            shutil.copyfile(os.path.join(STORE, k), os.path.join(live_resp, g))
+        pairs = [(os.path.join(STORE, f), os.path.join(live, f)) for f in st]
+        pairs += [(os.path.join(STORE, k), os.path.join(live_resp, g)) for g, k in gm.items()]
+        if not install_with_diagnostics(pairs, copy=shutil.copyfile, verify=lambda: verify(live, live_resp)):
+            return 1
         print(u'перенесено: %d по ключу, %d response' % (len(st), len(gm)))
-        return 0 if verify(live, live_resp) else 1
+        return 0
     if mode == 'verify':
         return 0 if verify(live, live_resp) else 1
     if mode == 'restore':
         if not os.path.isdir(BACKUP):
             print(u'⛔ снимка %s нет' % BACKUP)
             return 2
-        for f in rmx(BACKUP):
-            shutil.copyfile(os.path.join(BACKUP, f), os.path.join(live, f))
-        for f in rmx(b_resp):
-            shutil.copyfile(os.path.join(b_resp, f), os.path.join(live_resp, f))
-        ok = compare(table(live), table(BACKUP), u'живой = снимок, по ключу') & compare(table(live_resp), table(b_resp), u'живой = снимок, response')
-        return 0 if ok else 1
+        pairs = [(os.path.join(BACKUP, f), os.path.join(live, f)) for f in rmx(BACKUP)]
+        pairs += [(os.path.join(b_resp, f), os.path.join(live_resp, f)) for f in rmx(b_resp)]
+        def restored_matches():
+            keys_ok = compare(table(live), table(BACKUP), u'живой = снимок, по ключу')
+            response_ok = compare(table(live_resp), table(b_resp), u'живой = снимок, response')
+            return keys_ok and response_ok
+
+        return 0 if install_with_diagnostics(pairs, copy=shutil.copyfile, verify=restored_matches) else 1
     print(__doc__)
     return 2
 

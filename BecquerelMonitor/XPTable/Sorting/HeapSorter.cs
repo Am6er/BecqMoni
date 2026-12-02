@@ -74,13 +74,12 @@ namespace XPTable.Sorting
                 this.DownHeap(i, n);
             }
 
-            do
+            while (n > 1)
             {
                 this.Swap(0, n - 1);
                 n = n - 1;
                 this.DownHeap(1, n);
             }
-            while (n > 1);
         }
 
         /// <summary>

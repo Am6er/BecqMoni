@@ -3449,14 +3449,41 @@ namespace BecquerelMonitor
         // Token: 0x06000272 RID: 626 RVA: 0x00009FD4 File Offset: 0x000081D4
         public void CloseDocument(DocEnergySpectrum doc)
         {
+            foreach (ResultData result in doc.ResultDataFile.ResultDataList)
+            {
+                if (result.ResultDataStatus.AudioStartCleanupPending && !result.MeasurementController.TryStopRecording(true))
+                {
+                    return;
+                }
+            }
             this.documentList.Remove(doc);
             doc.Close();
             doc.Dispose();
         }
 
+        static bool CanSaveAfterAudioStop(DocEnergySpectrum doc)
+        {
+            if (!doc.ResultDataFile.ResultDataList.Any(r => r.ResultDataStatus.AudioStopRequestedAt.HasValue))
+            {
+                return true;
+            }
+            if (!AppUi.HasWindows)
+            {
+                throw new InvalidOperationException(Resources.ERRAudioStopPending);
+            }
+
+            AppUi.Report(Resources.ERRAudioStopPending, Resources.ErrorDialogTitle, MessageBoxIcon.Error);
+            return false;
+        }
+
         // Token: 0x06000273 RID: 627 RVA: 0x00009FF4 File Offset: 0x000081F4
         public bool SaveDocument(DocEnergySpectrum doc)
         {
+            if (!CanSaveAfterAudioStop(doc))
+            {
+                return false;
+            }
+
             ResultDataFile resultDataFile = doc.ResultDataFile;
             Cursor.Current = Cursors.WaitCursor;
             try
@@ -3517,6 +3544,11 @@ namespace BecquerelMonitor
         // Token: 0x06000274 RID: 628 RVA: 0x0000A0A4 File Offset: 0x000082A4
         public bool SaveDocumentWithName(DocEnergySpectrum doc)
         {
+            if (!CanSaveAfterAudioStop(doc))
+            {
+                return false;
+            }
+
             SaveFileDialog saveFileDialog = new SaveFileDialog();
             saveFileDialog.Title = Resources.SaveFileDialogTitle;
             saveFileDialog.Filter = Resources.SpectrumFileFilter;

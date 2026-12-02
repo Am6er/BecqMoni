@@ -19,14 +19,23 @@ u"""Designer-метаданные `>>X.Parent` / `>>X.ZOrder` против desig
 
 ## Что именно проверяется
 
-Для каждого КОНТЕЙНЕРА (`this.X.Controls.Add(this.Y)`; сама форма зовётся
-`$this`, её дети — `this.Controls.Add(this.Y)`) в `Foo.Designer.cs`:
+Сверка читает `Controls.Add` в `Foo.Designer.cs`, включая вложенные панели
+и вызовы `base.Controls.Add(this.Y)` для детей самой формы (`$this`).
+Для каждого контейнера проверяются четыре условия.
 
 1. число детей в коде = число записей `>>X.Parent = <контейнер>` в `Foo.resx`;
 2. у каждого ребёнка есть все ЧЕТЫРЕ метаданные — `Name`, `Type`, `Parent`,
    `ZOrder`;
 3. `ZOrder` идёт 0..N−1 без пропусков и повторов;
 4. порядок по `ZOrder` совпадает с порядком `Controls.Add`.
+
+Полное исчезновение метаданных считается ошибкой, если designer-код добавляет
+контролы. Исключения по точному пути предусмотрены для двух ресурсов форм,
+у которых раскладка задана кодом. Если в этих ресурсах появятся
+designer-метаданные, они также будут проверяться.
+
+Общий прогон также сообщает об отсутствии нейтрального `.resx`, если он
+объявлен в проекте или designer-код загружает ресурсы самой формы.
 
 Пункт 4 — не догадка о WinForms, а ИЗМЕРЕННЫЙ закон, и мерен он дважды:
 * в самом дереве (`A87`) — в `NucBase.resx` у `groupBox1` (14 детей) и
@@ -171,6 +180,13 @@ args = ap.parse_args()
 
 PROPS = ("Name", "Type", "Parent", "ZOrder")
 
+# Раскладка этих форм целиком задана кодом. У EfficiencyMakerForm
+# в resx хранятся только подписи. При переходе на метаданные путь убирается из списка.
+CODE_LAYOUT_RESX = {
+    "ColorComboBox/ColorComboBox.resx",
+    "EfficiencyMakerForm.resx",
+}
+
 
 def read_meta(resx):
     meta = {}
@@ -192,9 +208,31 @@ def read_meta(resx):
 def read_kids(designer):
     src = io.open(designer, encoding="utf-8-sig", newline="").read()
     kids = {}
-    for m in re.finditer(r"(?<![\w.])this\.(?:(\w+)\.)?Controls\.Add\(this\.(\w+)\)", src):
+    pattern = r"(?<![\w.])(?:this\.(?:(\w+(?:\.\w+)*)\.)?|base\.)Controls\.Add\(this\.(\w+)\)"
+    for m in re.finditer(pattern, src):
         kids.setdefault(m.group(1) or "$this", []).append(m.group(2))
     return kids
+
+
+def embedded_resources(project):
+    for item in ET.parse(project).getroot().iter():
+        if item.tag.rsplit("}", 1)[-1] != "EmbeddedResource":
+            continue
+        include = item.get("Include", "")
+        if include.lower().endswith(".resx"):
+            path = os.path.join(os.path.dirname(project), include.replace("\\", os.sep))
+            yield os.path.normcase(os.path.abspath(path))
+
+
+def designer_uses_own_resources(designer, stem):
+    with io.open(designer, encoding="utf-8-sig", errors="replace") as fh:
+        src = fh.read()
+    # A commented-out lookup or a diagnostic string does not require a resource.
+    src = re.sub(r'/\*.*?\*/|//[^\n]*|@"(?:[^"]|"")*"|"(?:\\.|[^"\\])*"',
+                 " ", src, flags=re.S)
+    pattern = (r"\bnew\s+(?:\w+[.:]+)*ComponentResourceManager\s*\("
+               r"\s*typeof\s*\(\s*(?:\w+[.:]+)*" + re.escape(stem) + r"\s*\)")
+    return re.search(pattern, src) is not None
 
 
 def empty_root(root, needed=NEEDED):
@@ -231,32 +269,48 @@ if why is not None:
     sys.exit(1)
 
 pairs = []
+unpaired = []
+declared = set()
 for dirpath, dirnames, filenames in os.walk(args.root):
     parts = dirpath.split(os.sep)
     if "bin" in parts or "obj" in parts:
         continue
     for fn in filenames:
+        if not args.form and fn.lower().endswith(".csproj"):
+            project = os.path.join(dirpath, fn)
+            try:
+                declared.update(embedded_resources(project))
+            except (OSError, ET.ParseError) as exc:
+                emit(u"НЕ ПРОЧИТАН ПРОЕКТ  %s: %s\n" % (project, exc))
+                sys.exit(1)
         if not fn.endswith(".Designer.cs"):
             continue
         stem = fn[:-len(".Designer.cs")]
         if args.form and stem != args.form:
             continue
+        designer = os.path.join(dirpath, fn)
         resx = os.path.join(dirpath, stem + ".resx")
         if os.path.exists(resx):
-            pairs.append((os.path.join(dirpath, fn), resx))
+            pairs.append((designer, resx))
+        elif not args.form:
+            unpaired.append((designer, resx, stem))
 pairs.sort()
+
+missing = sorted(resx for designer, resx, stem in unpaired
+                 if os.path.normcase(os.path.abspath(resx)) in declared
+                 or designer_uses_own_resources(designer, stem))
 
 buf = io.StringIO()
 buf.write(u"пар Foo.Designer.cs / Foo.resx: %d\n" % len(pairs))
 n_cont = 0
 n_bad = 0
-report = []
+report = [u"НЕТ RESX  %s" % os.path.relpath(resx, args.root) for resx in missing]
 for des, resx in pairs:
     meta = read_meta(resx)
-    if not meta:
-        continue                       # форма без designer-метаданных вовсе
-    kids = read_kids(des)
     rel = os.path.relpath(resx, args.root)
+    if not meta and rel.replace(os.sep, "/") in CODE_LAYOUT_RESX:
+        continue
+    kids = read_kids(des)
     for cont, code_kids in sorted(kids.items()):
         n_cont += 1
         resx_kids = [c for c, mm in meta.items() if mm.get("Parent") == cont]
@@ -304,8 +358,10 @@ fmt = [] if args.no_format else resx_format.problems(
 report.extend(fmt)
 buf.write(u"контейнеров проверено: %d, с расхождением: %d\n" % (n_cont, n_bad))
 buf.write(u"файлов чужого формата (не BOM+CRLF): %d\n" % len(fmt))
+if missing:
+    buf.write(u"отсутствующих обязательных файлов resx: %d\n" % len(missing))
 buf.write(u"=" * 74 + u"\n")
 buf.write(u"\n".join(report) if report else u"расхождений нет")
 buf.write(u"\n")
 emit(buf.getvalue())
-sys.exit(1 if n_bad or fmt else 0)
+sys.exit(1 if n_bad or missing or fmt else 0)

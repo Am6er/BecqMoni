@@ -23,18 +23,55 @@ foreach ($it in $items) {
     foreach ($ang in 0, 1) {
       $sfx = if ($it.r -gt 1) { "_r$rep" } else { '' }
       $wd = "D:\BqMoni_Claude\p85\tccf_${n}_ang${ang}$sfx"
-      if (-not (Test-Path "$wd\tccfcalc.dll")) {
-        New-Item -ItemType Directory -Force $wd | Out-Null
-        Copy-Item "$base\tccfcalc.dll", "$base\TccfProbe2.exe" $wd
-        cmd /c mklink /J "$wd\Lib" "$base\Lib" | Out-Null   # библиотека общая, только чтение
-      }
-      $a = $nuc[$n][0]; $z = $nuc[$n][1]; $seedHere = $Seed + $rep
       $runTag = "${Tag}_${n}_ang${ang}$sfx"
-      $argList = @($py, '--workdir', $wd, '--geometry', $geom, '--a', $a, '--z', $z, '--decays', $it.d, '--angular', $ang, '--seed', $seedHere, '--tag', $runTag)
-      $p = Start-Process -FilePath 'python' -ArgumentList $argList -NoNewWindow -PassThru -RedirectStandardOutput "$wd\stdout_$Tag.txt" -RedirectStandardError "$wd\stderr_$Tag.txt"
-      $procs += @{ p = $p; tag = $runTag; wd = $wd }
+      $p = $null
+      $startError = $null
+      try {
+        if (-not $n -or -not $nuc.ContainsKey($n)) { throw "Неизвестный нуклид '$n'" }
+        if (-not (Test-Path -LiteralPath $wd -PathType Container)) {
+          New-Item -ItemType Directory -Force $wd | Out-Null
+        }
+        foreach ($file in 'tccfcalc.dll', 'TccfProbe2.exe') {
+          $destination = Join-Path $wd $file
+          if (Test-Path -LiteralPath $destination -PathType Leaf) { continue }
+          if (Test-Path -LiteralPath $destination) { throw "Ожидался файл $destination" }
+          Copy-Item -LiteralPath (Join-Path $base $file) -Destination $destination
+          if (-not (Test-Path -LiteralPath $destination -PathType Leaf)) { throw "Нет файла $destination" }
+        }
+        if (-not (Test-Path -LiteralPath "$wd\Lib" -PathType Container)) {
+          if (Test-Path -LiteralPath "$wd\Lib") { throw "Ожидался каталог $wd\Lib" }
+          $global:LASTEXITCODE = 1
+          cmd /c mklink /J "$wd\Lib" "$base\Lib" | Out-Null   # библиотека общая, только чтение
+          if ($global:LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath "$wd\Lib" -PathType Container)) {
+            throw "Не удалось подключить библиотеку, код $global:LASTEXITCODE"
+          }
+        }
+        $a = $nuc[$n][0]; $z = $nuc[$n][1]; $seedHere = $Seed + $rep
+        $argList = @($py, '--workdir', $wd, '--geometry', $geom, '--a', $a, '--z', $z, '--decays', $it.d, '--angular', $ang, '--seed', $seedHere, '--tag', $runTag)
+        $p = Start-Process -FilePath 'python' -ArgumentList $argList -NoNewWindow -PassThru -RedirectStandardOutput "$wd\stdout_$Tag.txt" -RedirectStandardError "$wd\stderr_$Tag.txt"
+      } catch {
+        $startError = $_.Exception.Message
+      }
+      $procs += @{ p = $p; tag = $runTag; wd = $wd; error = $startError }
     }
   }
 }
-"запущено процессов: $($procs.Count), зерно $Seed, план: $(if ($Plan) { $Plan } else { "$Nuclides x $Decays" })"
-foreach ($x in $procs) { $x.p.WaitForExit(); "  $($x.tag): rc=$($x.p.ExitCode) $((Get-Content "$($x.wd)\stdout_$Tag.txt" -Raw -ErrorAction SilentlyContinue))" }
+if ($procs.Count -eq 0) { Write-Output 'План TCCF не содержит запусков'; exit 2 }
+"запущено процессов: $(@($procs | Where-Object { $null -ne $_.p }).Count), зерно $Seed, план: $(if ($Plan) { $Plan } else { "$Nuclides x $Decays" })"
+$status = 0
+foreach ($x in $procs) {
+  $code = 1
+  $detail = $x.error
+  if ($null -ne $x.p) {
+    try {
+      $x.p.WaitForExit()
+      if ($null -ne $x.p.ExitCode) { $code = $x.p.ExitCode }
+      $detail = Get-Content "$($x.wd)\stdout_$Tag.txt" -Raw -ErrorAction SilentlyContinue
+    } catch {
+      $detail = $_.Exception.Message
+    }
+  }
+  if ($status -eq 0 -and $code -ne 0) { $status = $code }
+  "  $($x.tag): rc=$code $detail"
+}
+exit $status

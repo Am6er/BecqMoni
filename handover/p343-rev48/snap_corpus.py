@@ -3,10 +3,12 @@
 
   python snap_corpus.py snap <корень дерева> <имя>        -> snap/<имя>.json, snap/<имя>.tar
   python snap_corpus.py diff <корень дерева> <имя-до>     -> сверка дерева со снимком
+  python snap_corpus.py restore <корень дерева> <имя-до> <header|eol>
 """
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -55,6 +57,14 @@ def strip_header(data):
     return data
 
 
+def change_kind(old, new):
+    if strip_header(old) == strip_header(new):
+        return 'header'
+    if old.replace(b'\r\n', b'\n') == new.replace(b'\r\n', b'\n'):
+        return 'eol'
+    return 'content'
+
+
 def diff(root, name):
     before = json.load(open(os.path.join(SNAP, name + '.json'), encoding='utf-8'))
     tar = tarfile.open(os.path.join(SNAP, name + '.tar'))
@@ -64,8 +74,14 @@ def diff(root, name):
     eol = []
     content = []
     gone = []
+    appeared = []
+    categories = {'header': header, 'eol': eol, 'content': content}
     for rel in sorted(before):
         full = os.path.join(root, rel)
+        if before[rel] is None:
+            if os.path.isfile(full):
+                appeared.append(rel)
+            continue
         if not os.path.isfile(full):
             gone.append(rel)
             continue
@@ -75,12 +91,7 @@ def diff(root, name):
             continue
         old = tar.extractfile(rel).read()
         new = open(full, 'rb').read()
-        if strip_header(old) == strip_header(new):
-            header.append(rel)
-        elif old.replace(b'\r\n', b'\n') == new.replace(b'\r\n', b'\n'):
-            eol.append(rel)
-        else:
-            content.append(rel)
+        categories[change_kind(old, new)].append(rel)
     new_files = sorted(set(now) - set(before))
     print('побайтно те же: %d' % same)
     print('только XML-заголовок/BOM: %d' % len(header))
@@ -93,23 +104,70 @@ def diff(root, name):
     print('пропало: %d' % len(gone))
     for rel in gone:
         print('    ' + rel)
+    print('появилось из отсутствовавших в снимке: %d' % len(appeared))
+    for rel in appeared:
+        print('    ' + rel)
     print('новых отслеживаемых: %d' % len(new_files))
     with open(os.path.join(SNAP, name + '.diff.json'), 'w', encoding='utf-8') as fh:
-        json.dump(dict(header=header, eol=eol, content=content, gone=gone, new=new_files), fh,
+        json.dump(dict(header=header, eol=eol, content=content, gone=gone, new=new_files, appeared=appeared), fh,
                   ensure_ascii=False, indent=1)
 
 
 def restore(root, name, kind):
     """Вернуть побайтно из снимка файлы указанного рода (header / eol)."""
-    d = json.load(open(os.path.join(SNAP, name + '.diff.json'), encoding='utf-8'))
-    tar = tarfile.open(os.path.join(SNAP, name + '.tar'))
-    n = 0
-    for rel in d[kind]:
-        data = tar.extractfile(rel).read()
-        with open(os.path.join(root, rel), 'wb') as fh:
-            fh.write(data)
-        n += 1
-    print('возвращено из снимка (%s): %d' % (kind, n))
+    scripts = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'tools', 'CORPUS', 'scripts')
+    sys.path.insert(0, scripts)
+    from matrix_install import install_matrices
+
+    pairs = []
+    expected = {}
+    try:
+        if kind not in ('header', 'eol'):
+            raise ValueError('принимается только header или eol')
+        with open(os.path.join(SNAP, name + '.diff.json'), encoding='utf-8') as fh:
+            entries = json.load(fh)[kind]
+        with open(os.path.join(SNAP, name + '.json'), encoding='utf-8') as fh:
+            before = json.load(fh)
+        allowed = set(tracked(root))
+        corpus = os.path.realpath(os.path.join(root, 'tools', 'CORPUS'))
+        with tarfile.open(os.path.join(SNAP, name + '.tar')) as tar:
+            for rel in entries:
+                if rel not in allowed or not before.get(rel):
+                    raise ValueError(f'нет сохранённого отслеживаемого файла: {rel}')
+                target = os.path.join(root, rel)
+                resolved = os.path.realpath(target)
+                if (os.path.commonpath([corpus, resolved]) != corpus or os.path.islink(target)
+                        or not os.path.isfile(target)):
+                    raise ValueError(f'не найден обычный файл корпуса: {rel}')
+                member = tar.getmember(rel)
+                if not member.isfile():
+                    raise ValueError(f'необычный элемент в снимке: {rel}')
+                with tar.extractfile(member) as fh:
+                    old = fh.read()
+                if hashlib.sha256(old).hexdigest() != before[rel]:
+                    raise ValueError(f'данные снимка не совпали с хешем: {rel}')
+                with open(target, 'rb') as fh:
+                    current = fh.read()
+                if current == old:
+                    continue
+                if change_kind(old, current) != kind:
+                    raise ValueError(f'файл изменён после сверки: {rel}; повторите diff')
+                pairs.append(((member, target), target))
+                expected[target] = before[rel]
+
+            def copy_member(source, stage):
+                member, target = source
+                with tar.extractfile(member) as data, open(stage, 'wb') as dst:
+                    shutil.copyfileobj(data, dst)
+                shutil.copymode(target, stage)
+
+            install_matrices(pairs, copy=copy_member,
+                             verify=lambda: all(sha(path) == digest for path, digest in expected.items()))
+    except (KeyError, OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
+        print(f'ОТКАЗ восстановления {name}: {error}', file=sys.stderr)
+        return 1
+    print('возвращено из снимка (%s): %d' % (kind, len(pairs)))
+    return 0
 
 
 if __name__ == '__main__':
@@ -124,4 +182,4 @@ if __name__ == '__main__':
     elif cmd == 'diff':
         diff(root, name)
     elif cmd == 'restore':
-        restore(root, name, sys.argv[4])
+        sys.exit(restore(root, name, sys.argv[4]))

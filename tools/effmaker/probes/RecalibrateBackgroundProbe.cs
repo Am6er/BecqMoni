@@ -182,12 +182,24 @@ static class RecalibrateBackgroundProbe
             else if (a.StartsWith("--bg=")) bgPath = a.Substring(5);
             else if (a.StartsWith("--copy=")) copies.Add(a.Substring(7));
             else if (a.StartsWith("--backup=")) backup = a.Substring(9);
-            else if (a.StartsWith("--order=")) order = int.Parse(a.Substring(8), CultureInfo.InvariantCulture);
+            else if (a.StartsWith("--order="))
+            {
+                if (!int.TryParse(a.Substring(8), NumberStyles.Integer, CultureInfo.InvariantCulture, out order))
+                {
+                    Console.WriteLine("--order: нужна целая степень полинома");
+                    return 3;
+                }
+            }
             else if (a.StartsWith("--window=")) window = double.Parse(a.Substring(9), CultureInfo.InvariantCulture);
             else if (a == "--write") write = true;
             else if (a == "--check-copies") checkCopies = true;
             else if (a == "--no-transfer") transfer = false;
             else { Console.WriteLine("неизвестный ключ: " + a); return 3; }
+        }
+        if (order < 1)
+        {
+            Console.WriteLine("--order: степень полинома должна быть не меньше 1");
+            return 3;
         }
         if (write && backup == null) { Console.WriteLine("--write без --backup= не делается: копии до правки обязательны (решение Amber 17.09.2026)"); return 3; }
         if (samples.Count > 0)

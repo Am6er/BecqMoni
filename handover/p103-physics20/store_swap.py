@@ -2,8 +2,8 @@
 r"""П103 (физика 20) — перенос склада полосы в живой склад. Образец — П97 store_swap.py.
 
   python store_swap.py verify_before  -- живой склад = снимок D:\BqMoni_Claude\p103\store_backup (49 .rmx, 49 .in, response/ 49)
-  python store_swap.py swap           -- D:\BqMoni_Claude\p103\store\*.rmx (49, phys=20, блок Q_k) -> живой склад по ключам,
-                                         затем mx_swap.py --store (response/<guid>.rmx)
+  python store_swap.py swap           -- D:\BqMoni_Claude\p103\store\*.rmx (49, phys=20, блок Q_k) -> живой склад по ключам
+                                         и response/<guid>.rmx в одной установке с откатом
   python store_swap.py verify_after   -- 49 живых .rmx = склад полосы по sha256; множество sha256 response/ = множеству
                                          по ключам; формат 9 и phys=20 у всех; блок Q_k у всех
 
@@ -13,11 +13,14 @@ import hashlib
 import io
 import os
 import shutil
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import rmx_qk  # noqa: E402
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'tools', 'CORPUS', 'scripts')))
+import mx_swap  # noqa: E402
+from matrix_install import install_with_diagnostics  # noqa: E402
 
 for _s in (sys.stdout, sys.stderr):
     try:
@@ -85,25 +88,33 @@ def swap():
             print(u'⛔ %s: формат %d, клеймо %s, узлов Q_k %d из %d — не переношу'
                   % (f, m['format'], m['stamp'][:12], len(m['qk'] or []), m['nodes']))
             return 1
-    write_list(live_before, os.path.join(ART, 'live_store_before_swap_sha256.txt'))
-    write_list(listing(os.path.join(LIVE, 'response'), '.rmx'), os.path.join(ART, 'live_response_before_swap_sha256.txt'))
-    n = 0
-    for f in sorted(src):
-        shutil.copy2(os.path.join(STORE, f), os.path.join(LIVE, f))
-        n += 1
-    print(u'скопировано по ключам: %d' % n)
-    after = listing(LIVE, '.rmx')
-    diff = [f for f in src if after.get(f) != src[f]]
-    print(u'sha256 после копии против склада полосы: расхождений %d' % len(diff))
-    cmd = [sys.executable, os.path.join(ROOT, 'tools', 'CORPUS', 'scripts', 'mx_swap.py'), '--from=' + STORE, '--store']
-    print(u'mx_swap: %s' % ' '.join(cmd[1:]))
-    env = dict(os.environ)
-    env['PYTHONIOENCODING'] = 'utf-8'
-    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, env=env)
-    print(r.stdout.decode('utf-8', 'replace')[-2000:])
-    print(r.stderr.decode('utf-8', 'replace')[-1000:])
-    print(u'mx_swap code=%d' % r.returncode)
-    return 0 if (len(diff) == 0 and r.returncode == 0) else 1
+    corpus = os.path.dirname(LIVE)
+    response = os.path.join(LIVE, 'response')
+    try:
+        rows = mx_swap.read_scene_index(corpus)
+        expected = {row['geometry'] for row in rows}
+        if {os.path.normcase(key) for key in expected} != {os.path.normcase(name[:-4]) for name in src}:
+            raise OSError(u'ключи склада полосы и index.csv не совпадают')
+        response_pairs = mx_swap.plan_response(STORE, response, expected, mx_swap.key_to_guid(rows, corpus))
+        write_list(live_before, os.path.join(ART, 'live_store_before_swap_sha256.txt'))
+        write_list(listing(response, '.rmx'), os.path.join(ART, 'live_response_before_swap_sha256.txt'))
+        os.makedirs(response, exist_ok=True)
+    except OSError as error:
+        print(u'⛔ %s' % error, file=sys.stderr)
+        return 1
+
+    key_pairs = [(os.path.join(STORE, name), os.path.join(LIVE, name), shutil.copy2) for name in sorted(src)]
+    pairs = key_pairs + response_pairs
+    hashes = {os.path.normcase(name): digest for name, digest in src.items()}
+
+    def installed_matches():
+        return all(sha(target) == hashes[os.path.normcase(os.path.basename(source))]
+                   for source, target, *_ in pairs)
+
+    if not install_with_diagnostics(pairs, verify=installed_matches):
+        return 1
+    print(u'перенесено: %d по ключам, %d response' % (len(key_pairs), len(response_pairs)))
+    return 0
 
 
 def verify_after():

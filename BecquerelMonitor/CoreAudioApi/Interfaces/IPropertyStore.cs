@@ -18,11 +18,11 @@ namespace CoreAudioApi.Interfaces
 
         // Token: 0x060015C2 RID: 5570
         [PreserveSig]
-        int GetValue(ref PropertyKey key, out PropVariant pv);
+        int GetValue(ref PropertyKey key, out NativePropVariant pv);
 
         // Token: 0x060015C3 RID: 5571
         [PreserveSig]
-        int SetValue(ref PropertyKey key, ref PropVariant propvar);
+        int SetValue(ref PropertyKey key, ref NativePropVariant propvar);
 
         // Token: 0x060015C4 RID: 5572
         [PreserveSig]

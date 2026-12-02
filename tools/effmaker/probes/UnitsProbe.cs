@@ -260,10 +260,14 @@ namespace UnitsProbe
         {
             Console.WriteLine();
             Console.WriteLine("=== 3. Кривая по геометрии против кривой из файла");
-            EfficiencyConfigData config = FindConfig(path);
+            string readFailure;
+            EfficiencyConfigData config = FindConfig(path, out readFailure);
             if (config == null)
             {
-                Fail("в " + Path.GetFileName(path) + " нет конфигурации эффективности");
+                string name = Path.GetFileName(path);
+                Fail(readFailure == null
+                    ? "в " + name + " нет конфигурации эффективности"
+                    : "не удалось прочитать " + name + " — " + readFailure);
                 return;
             }
 
@@ -341,8 +345,10 @@ namespace UnitsProbe
         /// Конфигурация эффективности из файла спектра или из конфигурации
         /// прибора — что дали, то и читаем.
         /// </summary>
-        static EfficiencyConfigData FindConfig(string path)
+        static EfficiencyConfigData FindConfig(string path, out string readFailure)
         {
+            readFailure = null;
+            Exception spectrumFailure = null;
             try
             {
                 XmlSerializer serializer = new XmlSerializer(typeof(ResultDataFile));
@@ -358,8 +364,9 @@ namespace UnitsProbe
                     }
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                spectrumFailure = ex;
             }
 
             try
@@ -377,8 +384,13 @@ namespace UnitsProbe
                     }
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                if (spectrumFailure != null)
+                {
+                    readFailure = "как спектр: " + spectrumFailure.GetBaseException().Message
+                        + "; как настройки прибора: " + ex.GetBaseException().Message;
+                }
             }
 
             return null;

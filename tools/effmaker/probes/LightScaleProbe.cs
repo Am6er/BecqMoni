@@ -116,7 +116,14 @@ namespace LightScaleProbe
                     energies.Clear();
                     foreach (string part in a.Substring(11).Split(','))
                     {
-                        energies.Add(double.Parse(part.Trim(), CultureInfo.InvariantCulture));
+                        if (!double.TryParse(part.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double energy) ||
+                            double.IsNaN(energy) || double.IsInfinity(energy))
+                        {
+                            Console.Error.WriteLine("--energies= ждёт конечные числа через запятую: " + a);
+                            return 2;
+                        }
+
+                        energies.Add(energy);
                     }
                 }
                 else

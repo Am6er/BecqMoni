@@ -17,10 +17,37 @@ $jobs = @(
   @('csi_e', $csi, 4000000, '38,39,40,50,60'),
   @('csi_f', $csi, 4000000, '81,100,122,200,356,661.657,1000,1332.5')
 )
+if ($K -le 0) {
+    Write-Error 'K must be greater than zero.'
+    exit 2
+}
+
 $run = @()
+$status = 0
+$active = @()
 foreach ($j in $jobs) {
+    while ($active.Count -ge $K) {
+        $active = @($active | Where-Object { !$_.HasExited })
+        if ($active.Count -ge $K) { Start-Sleep -Milliseconds 250 }
+    }
     $out = "D:\BqMoni_Claude\p180\ls\shoot_$($j[0]).txt"
-    $run += Start-Process -FilePath $exe -ArgumentList @("--geometry=$($j[1])", "--n=$($j[2])", "--energies=$($j[3])") -RedirectStandardOutput $out -RedirectStandardError "$out.err" -NoNewWindow -PassThru
+    try {
+        $process = Start-Process -FilePath $exe -ArgumentList @("--geometry=$($j[1])", "--n=$($j[2])", "--energies=$($j[3])") -RedirectStandardOutput $out -RedirectStandardError "$out.err" -NoNewWindow -PassThru -ErrorAction Stop
+    } catch {
+        Write-Error "shoot $($j[0]): $_" -ErrorAction Continue
+        if ($status -eq 0) { $status = 1 }
+        continue
+    }
+    if ($null -ne $process) {
+        $run += $process
+        $active += $process
+    }
 }
 $run | Wait-Process
-foreach ($p in $run) { "code=$($p.ExitCode)" }
+foreach ($p in $run) {
+    $p.WaitForExit()
+    $code = $p.ExitCode
+    "code=$code"
+    if ($status -eq 0 -and $code -ne 0) { $status = $code }
+}
+exit $status

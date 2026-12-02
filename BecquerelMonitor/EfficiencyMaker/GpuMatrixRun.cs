@@ -171,6 +171,25 @@ namespace BecquerelMonitor.EfficiencyMaker
                 throw new FileNotFoundException("GPU-путь: нет нативной библиотеки (собрать tools\\effmaker\\gpu\\build_gpu.cmd)", this.Path);
             }
 
+            // Раскрой запуска для замеров: `BQ_GPU_LAUNCH=<блоков>,<нитей>`. `1,1` — одна нить
+            // идёт по историям ПОДРЯД, как CPU: так отделяется состояние, переходящее из
+            // истории в историю (кэш луча, кэши μ), от развилок на последнем разряде.
+            string launch = Environment.GetEnvironmentVariable("BQ_GPU_LAUNCH");
+            if (!string.IsNullOrEmpty(launch))
+            {
+                string[] parts = launch.Split(',');
+                var culture = System.Globalization.CultureInfo.InvariantCulture;
+                var numberStyle = System.Globalization.NumberStyles.Integer;
+                if (parts.Length != 2
+                    || !int.TryParse(parts[0], numberStyle, culture, out int blocks)
+                    || !int.TryParse(parts[1], numberStyle, culture, out int threads))
+                {
+                    throw new FormatException("BQ_GPU_LAUNCH: ожидались два целых числа <блоков>,<нитей>.");
+                }
+                this.Blocks = blocks;
+                this.Threads = threads;
+            }
+
             IntPtr h = LoadLibrary(this.Path);
             if (h == IntPtr.Zero)
             {
@@ -217,16 +236,6 @@ namespace BecquerelMonitor.EfficiencyMaker
                 this.dumpLog.WriteLine("init " + stackBytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
 
-            // Раскрой запуска для замеров: `BQ_GPU_LAUNCH=<блоков>,<нитей>`. `1,1` — одна нить
-            // идёт по историям ПОДРЯД, как CPU: так отделяется состояние, переходящее из
-            // истории в историю (кэш луча, кэши μ), от развилок на последнем разряде.
-            string launch = Environment.GetEnvironmentVariable("BQ_GPU_LAUNCH");
-            if (!string.IsNullOrEmpty(launch))
-            {
-                string[] parts = launch.Split(',');
-                this.Blocks = int.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture);
-                this.Threads = int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture);
-            }
         }
 
         static T Get<T>(IntPtr module, string name) where T : class

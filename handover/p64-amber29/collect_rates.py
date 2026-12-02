@@ -24,6 +24,7 @@ import math
 import os
 import sys
 from datetime import datetime
+from pathlib import Path
 
 T0 = datetime(2025, 11, 1, 12, 52, 52)
 NUCLIDES = ['Pb-214', 'Bi-214', 'Ra-226', 'Rn-222', 'Pb-210', 'Pb-212', 'Bi-212', 'Tl-208', 'Ac-228',
@@ -105,11 +106,14 @@ def main():
         for r in table:
             fh.write(','.join(r) + '\n')
     for n in NUCLIDES:
-        if len(series[n]) >= 3:
-            with io.open(os.path.join(out, 'series_%s_%s.csv' % (n, arm)), 'w', encoding='utf-8', newline='') as fh:
-                fh.write('t_mid_h,value,err\n')
-                for t, v, e in series[n]:
-                    fh.write('%.5f,%.6g,%.4g\n' % (t, v, e))
+        series_path = Path(out) / ('series_%s_%s.csv' % (n, arm))
+        if len(series[n]) < 3:
+            series_path.unlink(missing_ok=True)
+            continue
+        with series_path.open('w', encoding='utf-8', newline='') as fh:
+            fh.write('t_mid_h,value,err\n')
+            for t, v, e in series[n]:
+                fh.write('%.5f,%.6g,%.4g\n' % (t, v, e))
     print('плечо %s: съёмок %d; обнаружено (из 33): %s' % (
         arm, len(table), ', '.join('%s %d' % (n, sum(1 for r in table if r[5 + 6 * i + 4] == '1')) for i, n in enumerate(NUCLIDES))))
     print('Bi-214/Pb-214 по съёмкам:')
@@ -118,17 +122,20 @@ def main():
         print('  %-9s %.4f ± %.4f' % (k, q, sq))
         if k.startswith('coal_e'):
             eq.append((q, sq))
+    ratio_path = Path(out) / ('ratio_BiPb_%s.csv' % arm)
     if eq:
         w = [1.0 / s ** 2 for _, s in eq]
         m = sum(q * wi for (q, _), wi in zip(eq, w)) / sum(w)
         sm = math.sqrt(1.0 / sum(w))
         chi2 = sum(((q - m) / s) ** 2 for q, s in eq)
         print('средневзвешенное по %d равновесным: Bi-214/Pb-214 = %.4f ± %.4f (χ²/ndf разброса %.2f/%d)' % (len(eq), m, sm, chi2, len(eq) - 1))
-        with io.open(os.path.join(out, 'ratio_BiPb_%s.csv' % arm), 'w', encoding='utf-8', newline='') as fh:
+        with ratio_path.open('w', encoding='utf-8', newline='') as fh:
             fh.write('key,ratio,err\n')
             for k, q, sq in ratios:
                 fh.write('%s,%.5f,%.5f\n' % (k, q, sq))
             fh.write('#weighted_mean_eq,%.5f,%.5f\n#chi2,%.3f,%d\n' % (m, sm, chi2, len(eq) - 1))
+    else:
+        ratio_path.unlink(missing_ok=True)
 
 
 if __name__ == '__main__':

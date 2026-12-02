@@ -43,7 +43,7 @@ for key, xml in (('berry', 'GS2020_berry_482g.xml'), ('th232', 'GS2020_Th232_ois
         cells = []
         for v, _, _ in VAR:
             e, net, model, data = res[v]; m = (e >= a) & (e < b)
-            cells.append(f'{(model[m].sum() + data[m].sum() - net[m].sum()) / data[m].sum():6.3f} [{int((net[m] <= 0).sum()):2d}/{m.sum():2d}]')
+            cells.append(f'{(model[m].sum() + data[m].sum() - net[m].sum()) / data[m].sum():6.3f} [{int((net[m] == 0).sum()):2d}/{m.sum():2d}]')
         print(f'   {a:4d}-{b:<4d}  | ' + ' | '.join(cells))
     for v, tag, _ in VAR:
         r = rates(f'{L}fsa/{key}.{tag}.rates.csv')

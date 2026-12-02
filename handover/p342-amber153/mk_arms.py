@@ -15,6 +15,7 @@ u"""П342 (AMBER153, остаток): копии корпуса для плеч 
         r = f·2E₃(μ(E)·t) + (1 − f), μ — XCOM из `matdb` (только чтение), t и f — по сосуду (см. `R_MODEL`);
   E0  — ряд Ra-226 БЕЗ Pb-210: `chains` Ra-226 → Rn-222 (подряд до Pb-210, T259), Ra-226 отдельным нуклидом;
   E1  — то же, плюс Pb-210 отдельным нуклидом со СВОЕЙ амплитудой (сколько Pb-210 в эталоне — скажет фит).
+  P2  — положительный контроль чувствительности, фон удвоен.
 
     python handover/p342-amber153/mk_arms.py <плечо> [<плечо> …]
 """
@@ -275,7 +276,12 @@ def arm_e(dst, with_pb):
 
 
 def main():
-    for arm in sys.argv[1:]:
+    arms = sys.argv[1:]
+    unknown = [name for name in arms if name not in ('A', 'Be', 'Bw', 'Ce', 'D', 'E0', 'E1', 'P2')]
+    if unknown:
+        raise SystemExit('неизвестное плечо: ' + ', '.join(unknown))
+
+    for arm in arms:
         dst = os.path.join(LANE, 'corpus_' + arm)
         print('== плечо %s → %s' % (arm, dst))
         copy_corpus(dst)
@@ -287,18 +293,13 @@ def main():
             rows = arm_ce(dst)
         elif arm == 'D':
             rows = arm_d(dst)
-        elif arm == 'E0':
-            rows = arm_e(dst, False)
-        elif arm == 'E1':
-            rows = arm_e(dst, True)
+        elif arm in ('E0', 'E1'):
+            rows = arm_e(dst, arm == 'E1')
         else:
-            raise SystemExit('неизвестное плечо ' + arm)
+            rows = arm_p2(dst)
         with io.open(os.path.join(HERE, 'arm_%s.csv' % arm), 'w', encoding='utf-8-sig', newline='') as fh:
             csv.writer(fh).writerows(rows)
 
-
-if __name__ == '__main__' and not (len(sys.argv) > 1 and sys.argv[1] == 'P2'):
-    main()
 
 
 def arm_p2(dst):
@@ -315,9 +316,5 @@ def arm_p2(dst):
     return rows
 
 
-if __name__ == '__main__' and len(sys.argv) > 1 and sys.argv[1] == 'P2':
-    dst = os.path.join(LANE, 'corpus_P2')
-    copy_corpus(dst)
-    rows = arm_p2(dst)
-    with io.open(os.path.join(HERE, 'arm_P2.csv'), 'w', encoding='utf-8-sig', newline='') as fh:
-        csv.writer(fh).writerows(rows)
+if __name__ == '__main__':
+    main()

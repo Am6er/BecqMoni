@@ -80,6 +80,12 @@ static class MatrixEdgeProbeA95
         else
         {
             hi = ~hi;
+            if (hi == 0 || hi == m.Energies.Length)
+            {
+                Console.Error.WriteLine("энергия " + e.ToString(CultureInfo.InvariantCulture)
+                    + " кэВ вне сетки матрицы");
+                return 2;
+            }
             int lo = hi - 1;
             double t = (e - m.Energies[lo]) / (m.Energies[hi] - m.Energies[lo]);
             mixed = (1.0 - t) * PeakSum(m, lo) + t * PeakSum(m, hi);

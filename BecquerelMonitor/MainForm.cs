@@ -388,6 +388,21 @@ namespace BecquerelMonitor
         // Token: 0x06000A4A RID: 2634 RVA: 0x0003CB48 File Offset: 0x0003AD48
         void MainForm_FormClosing(object sender, FormClosingEventArgs e)
         {
+            if (this.initialized && !e.Cancel)
+            {
+                foreach (ResultData result in this.documentManager.DocumentList.ToList().SelectMany(d => d.ResultDataFile.ResultDataList))
+                {
+                    ResultDataStatus status = result.ResultDataStatus;
+                    if ((status.AudioStartCleanupPending || (status.Recording
+                        && result.MeasurementController?.DeviceController is AudioInputDeviceController))
+                        && !result.MeasurementController.TryStopRecording(true))
+                    {
+                        e.Cancel = true;
+                        break;
+                    }
+                }
+            }
+
             // (`AMBER178`) Документы, ответившие «Нет» на вопрос о сохранении
             // (см. DocEnergySpectrum_FormClosing), потеряли пометку Dirty. Если
             // закрытие отменено «Отменой» на соседнем документе, пометка
@@ -621,6 +636,8 @@ namespace BecquerelMonitor
                 return;
             }
             this.timerBusy = true;
+            List<Func<bool>> audioFailures = null;
+            bool reportAudioFailure = false;
             try
             {
                 List<DocEnergySpectrum> documents = this.documentManager.DocumentList.ToList();
@@ -631,6 +648,17 @@ namespace BecquerelMonitor
                     {
                         if (!resultData.ResultDataStatus.Recording)
                         {
+                            continue;
+                        }
+                        global::WinMM.WaveIn input = resultData.ResultDataStatus.WaveIn;
+                        if (input?.BufferWorkerFailed == true
+                            && !resultData.ResultDataStatus.AudioStopRequestedAt.HasValue)
+                        {
+                            if (audioFailures == null)
+                            {
+                                audioFailures = new List<Func<bool>>();
+                            }
+                            audioFailures.Add(() => this.StopFailedAudioInput(docEnergySpectrum, resultData, input));
                             continue;
                         }
                         resultData.MeasurementController.OnTimer(sender, e);
@@ -649,6 +677,7 @@ namespace BecquerelMonitor
                         // Первый пакет ставит начало и конец разом
                         // (`MeasurementController.StartSetByFirstPacket`), дальше — как было.
                         if (resultData.ResultDataStatus.Recording
+                            && !resultData.ResultDataStatus.AudioStopRequestedAt.HasValue
                             && !resultData.MeasurementController.StartAwaitsFirstPacket)
                         {
                             resultData.EndTime = DateTime.Now;
@@ -754,7 +783,9 @@ namespace BecquerelMonitor
                     this.countAutoSave = 0;
                     foreach (DocEnergySpectrum docEnergySpectrum in documents)
                     {
-                        if ((docEnergySpectrum.Dirty || docEnergySpectrum.UpdateSpectrum) && docEnergySpectrum.AutoSave)
+                        if ((docEnergySpectrum.Dirty || docEnergySpectrum.UpdateSpectrum) && docEnergySpectrum.AutoSave
+                            && !docEnergySpectrum.ResultDataFile.ResultDataList.Any(r =>
+                                r.ResultDataStatus.AudioStopRequestedAt.HasValue || r.ResultDataStatus.WaveIn?.BufferWorkerFailed == true))
                         {
                             foreach (ResultData resultData in docEnergySpectrum.ResultDataFile.ResultDataList)
                             {
@@ -806,11 +837,37 @@ namespace BecquerelMonitor
                         this.dcPulseView.NGPulseView.Invalidate();
                     }
                 }
+                // Stopping can show a dialog or save the document. Finish enumerating results first.
+                if (audioFailures != null)
+                {
+                    foreach (Func<bool> stop in audioFailures)
+                    {
+                        reportAudioFailure |= stop();
+                    }
+                }
             }
             finally
             {
                 this.timerBusy = false;
             }
+            if (reportAudioFailure && !ApplicationClosing)
+            {
+                AppUi.Report(Resources.ERRAudioDeviceDisconnected, Resources.ErrorDialogTitle, MessageBoxIcon.Hand);
+            }
+        }
+
+        private bool StopFailedAudioInput(DocEnergySpectrum document, ResultData resultData, global::WinMM.WaveIn input)
+        {
+            ResultDataStatus status = resultData.ResultDataStatus;
+            if (ApplicationClosing || !this.documentManager.DocumentList.Contains(document)
+                || !document.ResultDataFile.ResultDataList.Contains(resultData)
+                || !status.Recording || status.AudioStopRequestedAt.HasValue
+                || !ReferenceEquals(status.WaveIn, input) || !input.TakeBufferWorkerFailure())
+            {
+                return false;
+            }
+            this.dcControlPanel.StopMeasurement(document, resultData, manual: false);
+            return true;
         }
 
         // Token: 0x06000A4D RID: 2637 RVA: 0x0003D32C File Offset: 0x0003B52C
@@ -1848,6 +1905,15 @@ namespace BecquerelMonitor
         bool ConfirmSaveDocument(DocEnergySpectrum doc, out bool discarded)
         {
             discarded = false;
+            foreach (ResultData result in doc.ResultDataFile.ResultDataList)
+            {
+                ResultDataStatus status = result.ResultDataStatus;
+                if ((status.AudioStartCleanupPending || status.AudioStopRequestedAt.HasValue)
+                    && !result.MeasurementController.TryStopRecording(true))
+                {
+                    return false;
+                }
+            }
             if (doc.Dirty)
             {
                 DialogResult dialogResult = MessageBox.Show(string.Format(BecquerelMonitor.Properties.Resources.MSGFileOverwriteConfirmation, Path.GetFileName(doc.Filename)), BecquerelMonitor.Properties.Resources.ConfirmationDialogTitle, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Exclamation);
@@ -1925,9 +1991,12 @@ namespace BecquerelMonitor
             // ResultData), but stop/close/delete only handled ActiveResultData.
             foreach (ResultData resultData in doc.ResultDataFile.ResultDataList)
             {
-                if (resultData.ResultDataStatus.Recording && resultData.MeasurementController != null)
+                if (resultData.ResultDataStatus.NeedsDeviceStop && resultData.MeasurementController != null)
                 {
-                    resultData.MeasurementController.StopRecording(manual);
+                    if (!resultData.MeasurementController.TryStopRecording(manual))
+                    {
+                        return false;
+                    }
                     if (MainForm.ApplicationClosing && !closing)
                     {
                         return false;
@@ -2052,7 +2121,7 @@ namespace BecquerelMonitor
             this.exportBgToolStripMenuItem.Enabled = this.activeDocument.ActiveResultData.BackgroundEnergySpectrum != null;
             this.hardSubtractToolStripMenuItem.Enabled = this.activeDocument.ActiveResultData.BackgroundEnergySpectrum != null;
             this.startMeasurementSToolStripMenuItem.Enabled = !this.activeDocument.ActiveResultData.ResultDataStatus.Recording;
-            this.stopMeasurementTToolStripMenuItem.Enabled = this.activeDocument.ActiveResultData.ResultDataStatus.Recording;
+            this.stopMeasurementTToolStripMenuItem.Enabled = this.activeDocument.ActiveResultData.ResultDataStatus.NeedsDeviceStop;
         }
 
         // Token: 0x06000A80 RID: 2688 RVA: 0x0003E7E4 File Offset: 0x0003C9E4
@@ -2560,7 +2629,12 @@ namespace BecquerelMonitor
             }
             if (!this.StopRecordingOrTesting(docEnergySpectrum, true))   // the user closes the document window (the MdiFormClosing branch above returned earlier)
             {
-                return;   // the program began to close during that Stop: it tears everything down itself
+                if (docEnergySpectrum.ResultDataFile.ResultDataList.Any(r =>
+                    r.ResultDataStatus.AudioStartCleanupPending || r.ResultDataStatus.AudioStopRequestedAt.HasValue))
+                {
+                    e.Cancel = true;
+                }
+                return;
             }
             this.DestroyVCPThreads(docEnergySpectrum);
             this.DestroyRCThreads(docEnergySpectrum);
@@ -2783,10 +2857,13 @@ namespace BecquerelMonitor
             }
             // Stop the recording before removing the spectrum: deleting it used to leave
             // the device controller running with no owner.
-            if (activeResultData.ResultDataStatus.Recording && activeResultData.MeasurementController != null)
+            if (activeResultData.ResultDataStatus.NeedsDeviceStop && activeResultData.MeasurementController != null)
             {
                 bool closing = MainForm.ApplicationClosing;
-                activeResultData.MeasurementController.StopRecording(true);   // the user deletes the spectrum: a joined acquisition may ask
+                if (!activeResultData.MeasurementController.TryStopRecording(true))   // the user deletes the spectrum: a joined acquisition may ask
+                {
+                    return;
+                }
                 if (MainForm.ApplicationClosing && !closing)
                 {
                     return;   // the program began to close while that question was open: its forms are being torn down

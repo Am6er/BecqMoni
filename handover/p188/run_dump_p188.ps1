@@ -6,6 +6,7 @@
 param([Parameter(Mandatory)][string]$Arm, [string]$Tag = '')
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'Continue'
+$PSNativeCommandUseErrorActionPreference = $false
 $env:PYTHONIOENCODING = 'utf-8'
 $env:TEMP = 'D:\BqMoni_Claude\p188\tmp'; $env:TMP = $env:TEMP
 if (-not $env:OS) { $env:OS = 'Windows_NT' }
@@ -22,12 +23,26 @@ switch ($Arm) {
 }
 $nm = if ($Tag) { $Tag } else { $Arm }; $out = "D:\BqMoni_Claude\p188\out\full_${nm}dump"; $curves = "D:\BqMoni_Claude\p188\curves\full_$nm"
 New-Item -ItemType Directory -Force $curves | Out-Null
-Set-Location $root
-if ($Arm -eq 'r36') {
-    # -Force: сборка rev36 из ДРУГОГО набора исходников, чем worktree (осознанно, плечо диагностическое, как r35 у П181)
-    & "$root\tools\CORPUS\scripts\mk_appwd.ps1" -Bin $bin -ProbeBuild $pb -Wd $wd -Store $store -Force *> "$art\mk_appwd_dump_$Arm.log"
-    "dump $Arm mk_appwd code=$LASTEXITCODE" | Out-File -Append $log
+$code = 0
+try {
+    Set-Location -LiteralPath $root -ErrorAction Stop
+    if ($Arm -eq 'r36') {
+        # -Force: сборка rev36 из ДРУГОГО набора исходников, чем worktree (осознанно, плечо диагностическое, как r35 у П181)
+        $global:LASTEXITCODE = 1
+        & "$root\tools\CORPUS\scripts\mk_appwd.ps1" -Bin $bin -ProbeBuild $pb -Wd $wd -Store $store -Force *> "$art\mk_appwd_dump_$Arm.log"
+        $code = $global:LASTEXITCODE
+        "dump $Arm mk_appwd code=$code" | Out-File -Append $log -ErrorAction Stop
+        if ($code -ne 0) { exit $code }
+    }
+    $global:LASTEXITCODE = 1
+    & "$root\tools\CORPUS\scripts\run_appwd.ps1" -Out $out -Corpus $corpus -Wd $wd -Bin $bin -ProbeBuild $pb -Store $store -Extra @("--dump-curves=$curves") -Force:($Arm -eq 'r36') *> "$art\run_dump_$Arm.log"
+    $code = $global:LASTEXITCODE
+    "dump $Arm full code=$code" | Out-File -Append $log -ErrorAction Stop
+    if ($code -ne 0) { exit $code }
+    Get-Content $log | Select-String "dump $Arm " | ForEach-Object { $_.Line }
+} catch {
+    Write-Error -ErrorRecord $_
+    if ($code -ne 0) { exit $code }
+    exit 1
 }
-& "$root\tools\CORPUS\scripts\run_appwd.ps1" -Out $out -Corpus $corpus -Wd $wd -Bin $bin -ProbeBuild $pb -Store $store -Extra @("--dump-curves=$curves") -Force:($Arm -eq 'r36') *> "$art\run_dump_$Arm.log"
-"dump $Arm full code=$LASTEXITCODE" | Out-File -Append $log
-Get-Content $log | Select-String "dump $Arm " | ForEach-Object { $_.Line }
+exit 0

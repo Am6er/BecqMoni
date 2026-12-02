@@ -1,11 +1,17 @@
 # -*- coding: utf-8 -*-
 # П55: markdown-таблицы §3.2 журнала из логов арбитра и CSV нашей стороны (тот же разбор, что cmp55.py).
-import io, os, re, sys, math
+import argparse, os, sys, math
 sys.stdout.reconfigure(encoding='utf-8')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cmp55 import read_ours, read_g4, measures
 
-g4dir, oursdir = sys.argv[1], sys.argv[2]
+parser = argparse.ArgumentParser(description='П55: таблица сравнения сырых откликов')
+parser.add_argument('g4dir')
+parser.add_argument('oursdir')
+parser.add_argument('--allow-partial', action='store_true', help='разрешить неполный набор с диагностикой пропусков')
+args = parser.parse_args()
+g4dir, oursdir = args.g4dir, args.oursdir
+issues = []
 sets = [('RC103_point0', '1460.82'), ('ASN16_lu_side', '1460.82'), ('AS80_point0', '1460.82'),
         ('AS80_th_disk', '2614.511'), ('RC103_point0', '2614.511'),
         ('RC103_point0', '661.657'), ('ASN16_lu_side', '661.657'), ('AS80_point0', '661.657'),
@@ -22,10 +28,16 @@ def fmt(v, b, nb, nv):
 
 for scene, e in sets:
     path = os.path.join(g4dir, 'g4_%s_%s_def.log' % (scene, e))
-    if not os.path.exists(path):
+    ref = os.path.join(oursdir, 'ours_%s_%s_ref.csv' % (scene, e))
+    if not os.path.isfile(ref):
+        issues.append('нет обязательного CSV %s' % ref)
+    try:
+        base, basec, based = read_g4(path)
+    except (OSError, ValueError) as error:
+        issues.append('не прочитан обязательный журнал %s (%s)' % (path, error))
         continue
-    base, basec, based = read_g4(path)
-    if base is None:
+    if not base:
+        issues.append('нет гистограммы в обязательном журнале %s' % path)
         continue
     p = max(base)
     mb = measures(base, p)
@@ -53,8 +65,22 @@ for scene, e in sets:
         op = os.path.join(oursdir, 'ours_%s_%s_%s.csv' % (scene, e, tag))
         if not os.path.exists(op):
             continue
-        h = read_ours(op)
+        try:
+            h = read_ours(op)
+        except (OSError, ValueError) as error:
+            issues.append('не прочитан CSV %s (%s)' % (op, error))
+            continue
+        if not h:
+            issues.append('нет отклика в CSV %s' % op)
+            continue
         m = measures(h, p)
         # шум нашей стороны — не биномиальный (взвешенная ветка); ставим только биномиальный по G4 def
         cells = ['%+.2f' % (100.0 * (m[c] / mb[c] - 1.0)) if mb[c] > 0 else '—' for c in cols]
         print('| %s / G4 def | %s |' % (label, ' | '.join(cells)))
+
+if issues:
+    print('П55: неполные результаты (%d)' % len(issues), file=sys.stderr)
+    for issue in issues:
+        print('  ' + issue, file=sys.stderr)
+    if not args.allow_partial:
+        sys.exit(1)

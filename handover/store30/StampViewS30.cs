@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
@@ -16,18 +17,58 @@ static class StampViewS30
     {
         Console.OutputEncoding = Encoding.UTF8;
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        GlobalConfigManager.GetInstance();
+        var pairs = new List<(string Scene, string Matrix)>();
         string scene = null;
+        bool sceneHasMatrix = false;
+        foreach (string arg in args)
+        {
+            if (arg.StartsWith("--scene=", StringComparison.Ordinal))
+            {
+                if (scene != null && !sceneHasMatrix)
+                {
+                    Console.Error.WriteLine("нет --matrix= для сцены " + scene);
+                    return 2;
+                }
+                scene = arg.Substring(8);
+                if (string.IsNullOrWhiteSpace(scene))
+                {
+                    Console.Error.WriteLine("пустой путь --scene=");
+                    return 2;
+                }
+                sceneHasMatrix = false;
+            }
+            else if (arg.StartsWith("--matrix=", StringComparison.Ordinal))
+            {
+                string matrix = arg.Substring(9);
+                if (scene == null || string.IsNullOrWhiteSpace(matrix))
+                {
+                    Console.Error.WriteLine("после --scene= нужен непустой --matrix=");
+                    return 2;
+                }
+                pairs.Add((scene, matrix));
+                sceneHasMatrix = true;
+            }
+            else
+            {
+                Console.Error.WriteLine("ключ? " + arg);
+                return 2;
+            }
+        }
+        if (!sceneHasMatrix)
+        {
+            Console.Error.WriteLine("нужны --scene= и --matrix=");
+            return 2;
+        }
+
+        GlobalConfigManager.GetInstance();
         int bad = 0;
         Console.WriteLine("phys кода {0}; mdb базы {1}", ResponseMatrix.PhysicsVersion, MaterialDatabase.SimulatorDataFingerprint());
-        foreach (string a in args)
+        foreach (var pair in pairs)
         {
-            if (a.StartsWith("--scene=", StringComparison.Ordinal)) { scene = a.Substring(8); continue; }
-            if (!a.StartsWith("--matrix=", StringComparison.Ordinal)) { Console.Error.WriteLine("ключ? " + a); return 2; }
-            string path = a.Substring(9);
+            string path = pair.Matrix;
             MatrixRefusal refusal; int format;
             ResponseMatrix m = ResponseMatrix.Load(path, out refusal, out format);
-            GeometryModel g = GeometryModel.Load(scene);
+            GeometryModel g = GeometryModel.Load(pair.Scene);
             if (m == null || g == null) { Console.WriteLine("{0}: не прочитана ({1})", Path.GetFileName(path), refusal); bad++; continue; }
             ResponseMatrixOptions o = m.Options;
             string own = ResponseMatrix.ComputeStamp(g, o);

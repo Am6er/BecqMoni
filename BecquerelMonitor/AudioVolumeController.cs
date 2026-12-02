@@ -1,4 +1,5 @@
-﻿using CoreAudioApi;
+﻿using BecquerelMonitor.Properties;
+using CoreAudioApi;
 using System;
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -9,52 +10,61 @@ namespace BecquerelMonitor
     // Token: 0x02000132 RID: 306
     public class AudioVolumeController
     {
-        // Token: 0x06000FDF RID: 4063
-        [DllImport("winmm.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        public static extern uint waveInMessage(UIntPtr deviceID, uint uMsg, ref uint dwParam1, ref uint dwParam2);
+        [DllImport("winmm.dll", ExactSpelling = true)]
+        private static extern uint waveInMessage(UIntPtr deviceId, uint message, ref UIntPtr bufferSize, UIntPtr reserved);
 
-        // Token: 0x06000FE0 RID: 4064
-        [DllImport("winmm.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        public static extern uint waveInMessage(UIntPtr deviceID, uint uMsg, StringBuilder dwParam1, ref uint dwParam2);
+        [DllImport("winmm.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern uint waveInMessage(UIntPtr deviceId, uint message, StringBuilder buffer, UIntPtr bufferSize);
 
         // Token: 0x06000FE2 RID: 4066 RVA: 0x00057900 File Offset: 0x00055B00
         public void SetVolume(int deviceid, float value)
         {
-            MMDevice mmdevice = this.FindDevice(deviceid);
-            mmdevice.AudioEndpointVolume.MasterVolumeLevelScalar = value;
+            this.GetEndpointVolume(deviceid).MasterVolumeLevelScalar = value;
         }
 
         // Token: 0x06000FE3 RID: 4067 RVA: 0x00057928 File Offset: 0x00055B28
         public float GetVolume(int deviceid)
         {
-            MMDevice mmdevice = this.FindDevice(deviceid);
-            return mmdevice.AudioEndpointVolume.MasterVolumeLevelScalar;
+            return this.GetEndpointVolume(deviceid).MasterVolumeLevelScalar;
+        }
+
+        private AudioEndpointVolume GetEndpointVolume(int deviceId)
+        {
+            MMDevice device = this.FindDevice(deviceId);
+            if (device == null)
+            {
+                throw new InvalidOperationException(Resources.ERRAudioDeviceNotFound);
+            }
+
+            return device.AudioEndpointVolume;
         }
 
         // Token: 0x06000FE4 RID: 4068 RVA: 0x0005794C File Offset: 0x00055B4C
         public MMDevice FindDevice(int deviceId)
         {
-            uint capacity = 0u;
-            uint num = 0u;
-            AudioVolumeController.waveInMessage(new UIntPtr((uint)deviceId), 2066u, ref capacity, ref num);
-            StringBuilder stringBuilder = new StringBuilder((int)capacity);
-            AudioVolumeController.waveInMessage(new UIntPtr((uint)deviceId), 2065u, stringBuilder, ref capacity);
-            string a = stringBuilder.ToString();
-            MMDeviceEnumerator mmdeviceEnumerator = new MMDeviceEnumerator();
-            MMDeviceCollection mmdeviceCollection = mmdeviceEnumerator.EnumerateAudioEndPoints(EDataFlow.eCapture, EDeviceState.DEVICE_STATEMASK_ALL);
-            MMDevice result = null;
-            for (int i = 0; i < mmdeviceCollection.Count; i++)
+            UIntPtr waveDevice = new UIntPtr(unchecked((uint)deviceId));
+            UIntPtr bufferSize = UIntPtr.Zero;
+            if (waveInMessage(waveDevice, DRV_QUERYFUNCTIONINSTANCEIDSIZE, ref bufferSize, UIntPtr.Zero) != 0)
             {
-                MMDevice mmdevice = mmdeviceCollection[i];
-                string friendlyName = mmdevice.FriendlyName;
-                PropertyStore properties = mmdevice.Properties;
-                if (a == mmdevice.ID)
-                {
-                    result = mmdevice;
-                    break;
-                }
+                return null;
             }
-            return result;
+
+            // WinMM reports the UTF-16 buffer size in bytes, including the terminator.
+            ulong bytes = bufferSize.ToUInt64();
+            if (bytes <= sizeof(char) || bytes > int.MaxValue || bytes % sizeof(char) != 0)
+            {
+                return null;
+            }
+
+            StringBuilder endpointId = new StringBuilder((int)(bytes / sizeof(char)));
+            if (waveInMessage(waveDevice, DRV_QUERYFUNCTIONINSTANCEID, endpointId, bufferSize) != 0 || endpointId.Length == 0)
+            {
+                return null;
+            }
+
+            MMDeviceEnumerator enumerator = new MMDeviceEnumerator();
+            MMDeviceCollection devices = enumerator.EnumerateAudioEndPoints(EDataFlow.eCapture, EDeviceState.DEVICE_STATEMASK_ALL);
+            return devices.FindById(endpointId.ToString());
         }
 
         // Token: 0x06000FE5 RID: 4069 RVA: 0x00057A00 File Offset: 0x00055C00

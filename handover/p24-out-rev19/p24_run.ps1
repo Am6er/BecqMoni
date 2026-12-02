@@ -1,9 +1,9 @@
 # П24 12.09.2026: одно плечо прогона в СТЕНДЕ (worktree C:\Users\moroz\bqp24); выход — <root>\tools\pie\<Arm>.
-#   pwsh -NoProfile -Command "& 'C:\Users\moroz\bqp24\handover\p24-out-rev19\p24_run.ps1' -Arm out_p24_ctrl -Extra '--refit-z-rel=0','--sum-light=electron'"
+#   pwsh -NoProfile -Command "& 'C:\Users\moroz\bqp24\handover\p24-out-rev19\p24_run.ps1' -Arm out_p24_ctrl -Extra '--refit-z-rel=0','--sum-light=electron'; exit \$LASTEXITCODE"
 #   … -Mini                                  — штатная малая база (run_mini.ps1, список corpus\mini.csv)
 #   … -List <файл.csv>                       — свой список (третья выборка)
 # Полное плечо: run_appwd.ps1 + score.py --part=known/unknown --members -> <here>\<Arm>_score.txt.
-# ⛔ Массив -Extra доезжает целым только через `&` (T84): из Bash — pwsh -NoProfile -Command "& '<файл>' …".
+# Команда выше для Bash. Вызов через `&` передаёт массив -Extra целиком (T84) и сохраняет код через exit.
 param(
     [Parameter(Mandatory)][string]$Arm,
     [string[]]$Extra = @(),
@@ -33,6 +33,7 @@ $extra = @() + $Extra
 if (-not $ScoreOnly) {
 $pass = @{ Out = $out; Wd = $wd; Bin = $bin; ProbeBuild = $prb; Store = $store; Extra = $extra }
 if ($Force) { $pass['Force'] = $true }
+$global:LASTEXITCODE = 1
 if ($List) {
     $pass['List'] = $List
     & "$root\tools\CORPUS\scripts\run_mini.ps1" @pass *> $logf
@@ -41,7 +42,7 @@ if ($List) {
 } else {
     & "$root\tools\CORPUS\scripts\run_appwd.ps1" @pass *> $logf
 }
-$rc = $LASTEXITCODE
+$rc = $global:LASTEXITCODE
 }
 $line = "run {0} exit={1} ({2} s), ключи: {3}{4}{5}" -f $Arm, $rc, [int]((Get-Date)-$t0).TotalSeconds, ($Extra -join ' '), $(if ($List) { " [список $List]" } elseif ($Mini) { ' [малая база]' } else { ' [полный корпус]' }), $(if ($Force) { ' [-Force]' } else { '' })
 Write-Output $line
@@ -53,8 +54,12 @@ if (-not $Mini -and -not $List -and $rc -eq 0) {
     if (Test-Path $sc) { Remove-Item $sc }
     foreach ($part in @('known', 'unknown')) {
         "=== score.py --part=$part ===" | Out-File -Append -Encoding utf8 $sc
+        $global:LASTEXITCODE = 1
         & python "$root\tools\pie\score.py" --mode=spline "--out-dir=$out" "--part=$part" --members 2>&1 | Out-File -Append -Encoding utf8 $sc
+        $scoreExit = $global:LASTEXITCODE
+        if ($rc -eq 0 -and $scoreExit -ne 0) { $rc = $scoreExit }
     }
     $sc2 = Get-Content $sc | Select-String -Pattern '^\s*итого\s|sum chi2' | ForEach-Object { $_.Line.Trim() }
     $sc2 | ForEach-Object { Write-Output $_ }
 }
+exit $rc

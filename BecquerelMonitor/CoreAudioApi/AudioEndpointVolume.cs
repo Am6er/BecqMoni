@@ -10,7 +10,36 @@ namespace CoreAudioApi
         // Token: 0x14000068 RID: 104
         // (add) Token: 0x06001626 RID: 5670 RVA: 0x0006D944 File Offset: 0x0006BB44
         // (remove) Token: 0x06001627 RID: 5671 RVA: 0x0006D980 File Offset: 0x0006BB80
-        public event AudioEndpointVolumeNotificationDelegate OnVolumeNotification;
+        // Volume reads and writes do not need native notifications.
+        // After the first subscription, the registration belongs to this wrapper.
+        public event AudioEndpointVolumeNotificationDelegate OnVolumeNotification
+        {
+            add
+            {
+                if (value == null)
+                {
+                    return;
+                }
+                lock (this.notificationLock)
+                {
+                    if (this.notificationsDisposed)
+                    {
+                        throw new ObjectDisposedException(nameof(AudioEndpointVolume));
+                    }
+                    if (this._CallBack == null)
+                    {
+                        var callback = new AudioEndpointVolumeCallback(this);
+                        Marshal.ThrowExceptionForHR(this._AudioEndPointVolume.RegisterControlChangeNotify(callback));
+                        this._CallBack = callback;
+                    }
+                    this.volumeNotification += value;
+                }
+            }
+            remove
+            {
+                this.volumeNotification -= value;
+            }
+        }
 
         // Token: 0x170006AD RID: 1709
         // (get) Token: 0x06001628 RID: 5672 RVA: 0x0006D9BC File Offset: 0x0006BBBC
@@ -125,14 +154,12 @@ namespace CoreAudioApi
             Marshal.ThrowExceptionForHR(this._AudioEndPointVolume.QueryHardwareSupport(out hardwareSupport));
             this._HardwareSupport = (EEndpointHardwareSupport)hardwareSupport;
             this._VolumeRange = new AudioEndPointVolumeVolumeRange(this._AudioEndPointVolume);
-            this._CallBack = new AudioEndpointVolumeCallback(this);
-            Marshal.ThrowExceptionForHR(this._AudioEndPointVolume.RegisterControlChangeNotify(this._CallBack));
         }
 
         // Token: 0x06001635 RID: 5685 RVA: 0x0006DB4C File Offset: 0x0006BD4C
         internal void FireNotification(AudioVolumeNotificationData NotificationData)
         {
-            AudioEndpointVolumeNotificationDelegate onVolumeNotification = this.OnVolumeNotification;
+            AudioEndpointVolumeNotificationDelegate onVolumeNotification = this.volumeNotification;
             if (onVolumeNotification != null)
             {
                 onVolumeNotification(NotificationData);
@@ -140,19 +167,50 @@ namespace CoreAudioApi
         }
 
         // Token: 0x06001636 RID: 5686 RVA: 0x0006DB74 File Offset: 0x0006BD74
+        // The native API requires disposal outside the notification callback.
         public void Dispose()
         {
-            if (this._CallBack != null)
+            AudioEndpointVolumeCallback callback;
+            lock (this.notificationLock)
             {
-                Marshal.ThrowExceptionForHR(this._AudioEndPointVolume.UnregisterControlChangeNotify(this._CallBack));
-                this._CallBack = null;
+                if (this.notificationsDisposed)
+                {
+                    return;
+                }
+                this.notificationsDisposed = true;
+                callback = this._CallBack;
             }
+
+            try
+            {
+                if (callback != null)
+                {
+                    Marshal.ThrowExceptionForHR(this._AudioEndPointVolume.UnregisterControlChangeNotify(callback));
+                    this._CallBack = null;
+                }
+            }
+            catch
+            {
+                lock (this.notificationLock)
+                {
+                    this.notificationsDisposed = false;
+                }
+                throw;
+            }
+            this.volumeNotification = null;
+            GC.SuppressFinalize(this);
         }
 
-        // Token: 0x06001637 RID: 5687 RVA: 0x0006DBA0 File Offset: 0x0006BDA0
         ~AudioEndpointVolume()
         {
-            this.Dispose();
+            try
+            {
+                this.Dispose();
+            }
+            catch (Exception)
+            {
+                // An endpoint can reject unregistration during finalization.
+            }
         }
 
         // Token: 0x04000CB1 RID: 3249
@@ -172,5 +230,8 @@ namespace CoreAudioApi
 
         // Token: 0x04000CB6 RID: 3254
         AudioEndpointVolumeCallback _CallBack;
+        readonly object notificationLock = new object();
+        event AudioEndpointVolumeNotificationDelegate volumeNotification;
+        bool notificationsDisposed;
     }
 }

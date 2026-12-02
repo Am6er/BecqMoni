@@ -290,28 +290,27 @@ def _one_family(cc, bc, calibrate, state, log, fam, fit_peak, FWHM_SIGMA):
         for a in state[key]['pairs']:
             table.append(dict(a, src=key))
     cd = [k for k in fam if 'Cd109' in k]
-    ag = None
     if cd:
-        e_ag, purity, rows = ag_k_line(bc, calibrate, lambda e: res_a * np.sqrt(max(e, 5.0)))
         csp = state[cd[0]]['sp']
-        ch_pred = stored.channel(e_ag)
-        # Искать пик там, где он ЕСТЬ, а не там, куда его кладёт поставочная:
-        # у G1S она промахивается на 3 канала (`B25`), и фит в предсказанном
-        # окне садится на склон (ширина 0.9 канала, значимость 8). Вершина —
-        # самый высокий канал ниже 40 кэВ по поставочной, выше порога отсечки.
-        lo, hi = 5, int(stored.channel(40.0))
-        ch0 = float(lo + int(np.argmax(csp.counts[lo:hi])))
-        fwhm_ch = res_a * np.sqrt(e_ag) / max(abs(stored.dEdch(ch0)), 1e-9)
-        r = fit_peak(csp.counts, ch0, fwhm_ch / FWHM_SIGMA, window=2.2)
-        log(u'K-серия Ag (%s): центроид %.3f кэВ (чистота %.2f), поставочная кладёт в '
-            u'канал %.2f, вершина в канале %.0f, фит: %s' % (cd[0], e_ag, purity, ch_pred, ch0,
-                                     'mu=%.2f fwhm=%.2f sig=%.1f' % (r['mu'], r['fwhm'], r['sig'])
-                                     if r else u'ОТКАЗ'))
-        if r:
-            ag = dict(ch=r['mu'], e_ref=e_ag, label='Ag K', purity=purity, fwhm=r['fwhm'],
-                      sig=r['sig'], area=r['area'], sig_fit=float(r.get('sig_fit', 0.0)),
-                      src=cd[0])
-            table.append(ag)
+        # Искать вершину выше порога отсечки и ниже 40 кэВ по поставочной.
+        # У G1S поставочная промахивается на 3 канала (B25), и фит по предсказанию садится на склон.
+        lo, hi = 5, min(len(csp.counts), int(stored.channel(40.0)))
+        if hi <= lo:
+            log(u'K-серия Ag (%s): пустое окно каналов [%d, %d), опора пропущена' % (cd[0], lo, hi))
+        else:
+            e_ag, purity, _ = ag_k_line(bc, calibrate, lambda e: res_a * np.sqrt(max(e, 5.0)))
+            ch_pred = stored.channel(e_ag)
+            ch0 = float(lo + int(np.argmax(csp.counts[lo:hi])))
+            fwhm_ch = res_a * np.sqrt(e_ag) / max(abs(stored.dEdch(ch0)), 1e-9)
+            r = fit_peak(csp.counts, ch0, fwhm_ch / FWHM_SIGMA, window=2.2)
+            log(u'K-серия Ag (%s): центроид %.3f кэВ (чистота %.2f), поставочная кладёт в '
+                u'канал %.2f, вершина в канале %.0f, фит: %s' % (cd[0], e_ag, purity, ch_pred, ch0,
+                                         'mu=%.2f fwhm=%.2f sig=%.1f' % (r['mu'], r['fwhm'], r['sig'])
+                                         if r else u'ОТКАЗ'))
+            if r:
+                table.append(dict(ch=r['mu'], e_ref=e_ag, label='Ag K', purity=purity, fwhm=r['fwhm'],
+                                  sig=r['sig'], area=r['area'], sig_fit=float(r.get('sig_fit', 0.0)),
+                                  src=cd[0]))
     table.sort(key=lambda a: a['ch'])
     merged = []
     for a in table:
@@ -321,6 +320,9 @@ def _one_family(cc, bc, calibrate, state, log, fam, fit_peak, FWHM_SIGMA):
             continue
         merged.append(a)
     table = merged
+    if not table:
+        log(u'  нет опор для расчёта семьи, семья пропущена')
+        return []
     log(u'сводная таблица: %d опор, %.1f…%.1f кэВ' % (len(table), table[0]['e_ref'],
                                                       table[-1]['e_ref']))
     out = []
@@ -355,10 +357,15 @@ def _one_family(cc, bc, calibrate, state, log, fam, fit_peak, FWHM_SIGMA):
     if 2 in cals and 3 in cals:
         ss2, ss3 = cc.residual_ss(cals[2], table, res_a), cc.residual_ss(cals[3], table, res_a)
         nu = len(table) - 4
-        F = (ss2 - ss3) / (ss3 / nu)
-        log(u'  F(poly3 против poly2) = %.2f при ν = %d; порог α=0.05: %.2f, α=0.10: %.2f, '
-            u'α=0.25: %.2f' % (F, nu, cc.f_crit(1, nu, 0.05), cc.f_crit(1, nu, 0.10),
-                              cc.f_crit(1, nu, 0.25)))
+        if nu <= 0:
+            log(u'  F(poly3 против poly2): недостаточно опор (ν = %d)' % nu)
+        elif ss3 <= 0 or not np.isfinite(ss3) or not np.isfinite(ss2):
+            log(u'  F(poly3 против poly2): нужны конечные суммы квадратов и положительный остаток poly3')
+        else:
+            F = (ss2 - ss3) / (ss3 / nu)
+            log(u'  F(poly3 против poly2) = %.2f при ν = %d; порог α=0.05: %.2f, α=0.10: %.2f, '
+                u'α=0.25: %.2f' % (F, nu, cc.f_crit(1, nu, 0.05), cc.f_crit(1, nu, 0.10),
+                                  cc.f_crit(1, nu, 0.25)))
     tag_b, cal_b, rows = choose_arms(cc, stored, table, res_a, sp.n, False, 'family')
     trace = choose_arms.last_trace          # след БАЗОВОГО выбора, не последнего опыта
     report('choose:' + tag_b, cal_b, table)
@@ -391,11 +398,13 @@ def working_ranges():
     path = os.path.join(os.path.dirname(HERE), 'corpus', 'detectors.csv')
     if os.path.isfile(path):
         with io.open(path, encoding='utf-8-sig') as f:
-            for r in csv.DictReader(f):
+            rows = csv.DictReader(f)
+            for r in rows:
                 try:
                     out[r['det']] = (float(r['e_lo']), float(r['e_hi']))
-                except (KeyError, ValueError):
-                    pass
+                except (KeyError, TypeError, ValueError) as error:
+                    print(u'%s:%d: диапазон детектора %s пропущен: %s'
+                          % (path, rows.line_num, r.get('det') or '?', error), file=sys.stderr)
     return out
 
 
@@ -840,7 +849,8 @@ def main(argv):
         fam_rows, _ = family_table(cc, bc, calibrate, state, log)
         with io.open(os.path.join(a['out'], 'family_%s.csv' % tag), 'w', encoding='utf-8',
                      newline='') as f:
-            w = csv.DictWriter(f, fieldnames=list(fam_rows[0].keys()))
+            columns = ['family', 'fit', 'n', 'line', 'src', 'e_ref', 'ch', 'miss_kev', 'miss_fwhm']
+            w = csv.DictWriter(f, fieldnames=columns)
             w.writeheader()
             w.writerows(fam_rows)
     log_f.close()

@@ -20,9 +20,14 @@ def coal_entries(path):
 
 
 def main():
-    rows = list(csv.DictReader(io.open(os.path.join(HERE, 'manifest_coal_rn222.csv'), encoding='utf-8-sig', newline='')))
-    ok = True
-    for e, r in zip(coal_entries(os.path.join(TEST, 'corpus_def.py')), rows):
+    with io.open(os.path.join(HERE, 'manifest_coal_rn222.csv'), encoding='utf-8-sig', newline='') as stream:
+        rows = list(csv.DictReader(stream))
+    entries = coal_entries(os.path.join(TEST, 'corpus_def.py'))
+    ok = bool(rows) and len(entries) == len(rows)
+    if not ok:
+        print('ОТКАЗ: записей угля в определениях %d, в манифесте %d; ожидается одинаковое ненулевое число'
+              % (len(entries), len(rows)))
+    for e, r in zip(entries, rows):
         same = e['key'] == r['key'] and ';'.join(e['chains']) == r['chains'] and e['why'] == r['why']
         print('%-26s chains %-14s why %s' % (e['key'], ';'.join(e['chains']), 'СОШЛОСЬ' if same else 'РАЗОШЛОСЬ'))
         if not same:
@@ -35,12 +40,16 @@ def main():
     import calibrate                                              # noqa: E402 (копия)
     lines = calibrate.sample_lines({'chains': ['Rn-222'], 'extra': ''})
     names = sorted(set(n for _, _, n in lines if '(' in n))
-    has_pb210 = any('Pb-210' in n for n in names)
+    has_pb210 = any('Pb-210' in n for _, _, n in lines)
     print('calibrate.sample_lines(Rn-222): %d линий, члены: %s; Pb-210 %s' % (
         len(lines), ', '.join(names), 'ЕСТЬ — ОШИБКА' if has_pb210 else 'нет — верно'))
-    ok = ok and not has_pb210
     lines_ra = calibrate.sample_lines({'chains': ['Ra-226'], 'extra': ''})
     print('calibrate.sample_lines(Ra-226): %d линий (прежний путь через CHAINS)' % len(lines_ra))
+    ambient = set(calibrate.AMBIENT)
+    if not (set(lines) - ambient) or not (set(lines_ra) - ambient):
+        print('ОТКАЗ: нет линий Rn-222 или контрольного Ra-226 поверх фона')
+        ok = False
+    ok = ok and not has_pb210
     print('ИТОГ', 'сошлось' if ok else 'РАЗОШЛОСЬ')
     return 0 if ok else 1
 

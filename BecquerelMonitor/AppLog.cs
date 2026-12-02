@@ -56,6 +56,18 @@ namespace BecquerelMonitor
             get { return path ?? string.Empty; }
         }
 
+        internal static void TryTraceError(string operation, Exception error)
+        {
+            try
+            {
+                Trace.TraceError("{0}: {1}", operation, error);
+            }
+            catch (Exception)
+            {
+                // A diagnostic listener must not interrupt the operation being unwound.
+            }
+        }
+
         /// <summary>
         /// Завести слушателя. Зовётся ОДИН раз, из <see cref="Program.Main"/>,
         /// до создания главного окна.

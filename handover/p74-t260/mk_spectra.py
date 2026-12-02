@@ -25,11 +25,11 @@ u"""П74 (`T260`): сборка КОПИЙ спектров витрины FSA �
   python handover/p74-t260/mk_spectra.py
 """
 import hashlib
-import io
 import os
 import re
-import shutil
 import sys
+from pathlib import Path
+from xml.parsers import expat
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, os.pardir, os.pardir))
@@ -43,53 +43,86 @@ SRC = {
 CORPUS_TH = os.path.join(REPO, 'tools', 'CORPUS', 'corpus', 'spectra', 'AS80_Th232Medal.xml')
 
 
-def sha(path):
-    h = hashlib.sha256()
-    with open(path, 'rb') as fh:
-        h.update(fh.read())
-    return h.hexdigest()[:16]
+def sha(data):
+    return hashlib.sha256(data).hexdigest()[:16]
 
 
-def efficiency_node(text):
-    u"""Границы узла `<Efficiency>` уровня ResultData (тот, что начинается с `<Guid>`):
-    закрывающий тег — первый `</Efficiency>` после `<UseResponseMatrix>`."""
-    m = re.search(r'<Efficiency>\s*<Guid>', text)
-    if not m:
+def efficiency_node(document, label):
+    u"""Байтовые границы первого узла Efficiency с прямым первым элементом Guid."""
+    parser = expat.ParserCreate(encoding='UTF-8', namespace_separator=' ')
+    stack = []
+    start = end = depth = None
+    has_response = False
+
+    def open_element(name, attributes):
+        nonlocal start, depth, has_response
+        if stack:
+            parent, parent_start, has_children = stack[-1]
+            stack[-1] = (parent, parent_start, True)
+            if start is None and parent == 'Efficiency' and name == 'Guid' and not has_children:
+                start = parent_start
+                depth = len(stack)
+        if end is None and len(stack) == depth and name == 'UseResponseMatrix':
+            has_response = True
+        stack.append((name, parser.CurrentByteIndex, False))
+
+    def close_element(name):
+        nonlocal end
+        if end is None and len(stack) == depth and name == 'Efficiency':
+            end = document.index(b'>', parser.CurrentByteIndex) + 1
+        stack.pop()
+
+    parser.StartElementHandler = open_element
+    parser.EndElementHandler = close_element
+    try:
+        parser.Parse(document, True)
+    except expat.ExpatError as error:
+        raise ValueError('%s — неверный XML %s' % (label, error)) from error
+    if start is None:
         return None
-    s = m.start()
-    u = text.find('<UseResponseMatrix>', s)
-    if u < 0:
-        raise SystemExit(u'узел Efficiency без UseResponseMatrix')
-    e = text.find('</Efficiency>', u)
-    return s, e + len('</Efficiency>')
+    if not has_response:
+        raise ValueError(u'%s — узел Efficiency без UseResponseMatrix' % label)
+    return start, end
 
 
 def main():
-    if not os.path.isdir(OUT):
-        os.makedirs(OUT)
-    for name, src in SRC.items():
-        if not os.path.isfile(src):
-            raise SystemExit(u'нет исходника: ' + src)
-        dst = os.path.join(OUT, name)
-        shutil.copyfile(src, dst)
-        print(u'%s <- %s  sha %s' % (name, src, sha(dst)))
+    th = u'AS80_Th232_disk.xml'
+    try:
+        documents = {name: Path(src).read_bytes() for name, src in SRC.items()}
+        messages = [u'%s <- %s  sha %s' % (name, src, sha(documents[name])) for name, src in SRC.items()]
 
-    # Th-232: узел Efficiency — корпусный (сцена AS80_th_disk).
-    th = os.path.join(OUT, u'AS80_Th232_disk.xml')
-    text = io.open(th, encoding='utf-8', newline='').read()
-    corpus = io.open(CORPUS_TH, encoding='utf-8', newline='').read()
-    mine = efficiency_node(text)
-    theirs = efficiency_node(corpus)
-    if mine is None or theirs is None:
-        raise SystemExit(u'узел Efficiency не найден: свой %r, корпусный %r' % (mine, theirs))
-    node = corpus[theirs[0]:theirs[1]]
-    guid = re.search(r'<Guid>([^<]+)</Guid>', node).group(1)
-    gname = re.search(r'<Name>([^<]+)</Name>', node).group(1)
-    old = re.search(r'<Guid>([^<]+)</Guid>', text[mine[0]:mine[1]]).group(1)
-    text = text[:mine[0]] + node + text[mine[1]:]
-    io.open(th, 'w', encoding='utf-8', newline='').write(text)
+        # Th-232: узел Efficiency из корпусной сцены AS80_th_disk.
+        original = documents[th]
+        corpus = Path(CORPUS_TH).read_bytes()
+        mine = efficiency_node(original, SRC[th])
+        theirs = efficiency_node(corpus, CORPUS_TH)
+        if mine is None or theirs is None:
+            raise ValueError(u'узел Efficiency не найден: свой %r, корпусный %r' % (mine, theirs))
+        donor = corpus[theirs[0]:theirs[1]]
+        node = donor.decode('utf-8')
+        guid = re.search(r'<Guid>([^<]+)</Guid>', node)
+        gname = re.search(r'<Name>([^<]+)</Name>', node)
+        old = re.search(r'<Guid>([^<]+)</Guid>', original[mine[0]:mine[1]].decode('utf-8'))
+        if not guid or not gname or not old:
+            raise ValueError(u'в узле Efficiency не хватает Guid или Name')
+        documents[th] = original[:mine[0]] + donor + original[mine[1]:]
+        # Префикс донора может быть объявлен за пределами узла.
+        efficiency_node(documents[th], th)
+
+        sys.path.insert(0, os.path.join(REPO, 'tools', 'CORPUS', 'scripts'))
+        from matrix_install import install_matrices
+
+        Path(OUT).mkdir(parents=True, exist_ok=True)
+        install_matrices([(data, Path(OUT) / name) for name, data in documents.items()],
+                         copy=lambda data, path: Path(path).write_bytes(data))
+    except (OSError, ValueError) as error:
+        print(u'Не удалось собрать копии витрины — %s' % error, file=sys.stderr)
+        return 1
+
+    for message in messages:
+        print(message)
     print(u'AS80_Th232_disk.xml: узел Efficiency %s (%s) заменён корпусным %s (%s); sha %s'
-          % (old, u'Amber', guid, gname, sha(th)))
+          % (old.group(1), u'Amber', guid.group(1), gname.group(1), sha(documents[th])))
     return 0
 
 

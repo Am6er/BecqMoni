@@ -17,11 +17,17 @@ total_our = sum(v for _, v in rows)
 
 g4 = {}
 nbins = binkev = decays = None
+g4_any = g4_total = g4_win05 = None
+hist_ended = False
 with open(g4_path, encoding='utf-8', errors='replace') as fh:
     for line in fh:
         m = re.match(r'HISTBEGIN bins=(\d+) bin_kev=([\d.]+) decays=(\d+)', line)
         if m:
             nbins, binkev, decays = int(m.group(1)), float(m.group(2)), int(m.group(3))
+            hist_ended = False
+            continue
+        if line.strip() == 'HISTEND':
+            hist_ended = True
             continue
         m = re.match(r'HIST\s+(\d+)\s+(\S+)', line)
         if m:
@@ -34,6 +40,17 @@ with open(g4_path, encoding='utf-8', errors='replace') as fh:
             g4_win05 = (int(m.group(2)), float(m.group(3)))
 if decays is None:
     sys.exit('в логе g4cf нет HISTBEGIN')
+missing = []
+if g4_total is None:
+    missing.append('RESULT any')
+if g4_win05 is None:
+    missing.append('RESULT window')
+if missing:
+    sys.exit('неполный лог g4cf: отсутствует ' + ', '.join(missing))
+if not hist_ended:
+    sys.exit('неполный лог g4cf: отсутствует HISTEND')
+if not g4:
+    sys.exit('неполный лог g4cf: отсутствуют отсчёты HIST')
 vals = list(g4.values())
 is_counts = all(abs(v - round(v)) < 1e-9 for v in vals[:50])
 

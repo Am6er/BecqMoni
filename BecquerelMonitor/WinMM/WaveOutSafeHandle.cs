@@ -20,12 +20,8 @@ namespace WinMM
         // Token: 0x060014FA RID: 5370 RVA: 0x0006B6A4 File Offset: 0x000698A4
         protected override bool ReleaseHandle()
         {
-            if (!base.IsClosed)
-            {
-                NativeMethods.MMSYSERROR mmsyserror = NativeMethods.waveOutClose(this);
-                return mmsyserror == NativeMethods.MMSYSERROR.MMSYSERR_NOERROR;
-            }
-            return true;
+            // SafeHandle marks the wrapper closed before ReleaseHandle runs.
+            return NativeMethods.waveOutClose(this.handle) == NativeMethods.MMSYSERROR.MMSYSERR_NOERROR;
         }
     }
 }

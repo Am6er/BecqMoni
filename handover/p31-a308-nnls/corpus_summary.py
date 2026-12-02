@@ -10,8 +10,10 @@ chi2ndf_pois (порог 0.5 %), худшие сдвиги. Плюс диск AS
 """
 import csv
 import glob
+import math
 import os
 import sys
+from statistics import median
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -34,7 +36,7 @@ def runs(arm):
 def f(r, k):
     try:
         return float(r[k])
-    except (KeyError, ValueError):
+    except (KeyError, TypeError, ValueError):
         return float('nan')
 
 
@@ -50,15 +52,19 @@ def main(arms):
             n = len(sel)
             s_solv = sum(f(rr[s], 'chi2ndf') for s in sel)
             s_pois = sum(f(rr[s], 'chi2ndf_pois') for s in sel)
-            res = sorted(f(rr[s], 'model_residual_pct') for s in sel)
-            med = res[len(res) // 2] if res else float('nan')
+            residuals = (f(rr[s], 'model_residual_pct') for s in sel)
+            res = [value for value in residuals if math.isfinite(value)]
+            med = median(res) if res else float('nan')
             better = worse = same = 0
             deltas = []
             for s in sel:
-                if s not in base:
+                control = base.get(s)
+                if control is None or control.get('error', ''):
                     continue
-                a, b = f(base[s], 'chi2ndf_pois'), f(rr[s], 'chi2ndf_pois')
-                d = (b - a) / a if a else 0.0
+                a, b = f(control, 'chi2ndf_pois'), f(rr[s], 'chi2ndf_pois')
+                if not math.isfinite(a) or not math.isfinite(b) or a <= 0 or b < 0:
+                    continue
+                d = (b - a) / a
                 if d < -0.005:
                     better += 1
                 elif d > 0.005:

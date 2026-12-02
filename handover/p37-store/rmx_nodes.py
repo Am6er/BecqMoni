@@ -8,7 +8,7 @@
 (`BQRM`, формат, клеймо, бин, истории, время, секунды), блок параметров
 (`WriteOptions`: 2 double, int32, double, int32, 8 bool, int32), затем узлы,
 энергии, число каналов и строки `[канал][узел]` как int32 длина + float32.
-Разделитель дробной части — точка.
+Разделитель дробной части — точка. Для сравнения требуется одинаковая непустая сетка энергий.
 
   python rmx_nodes.py <A.rmx> <B.rmx> [кэВ,кэВ,...]   (умолчание 32,59.5,662,1461,2614)
 """
@@ -69,6 +69,16 @@ def main(argv):
     want = [float(x) for x in (argv[3].split(',') if len(argv) > 3 else ['32', '59.5', '662', '1461', '2614'])]
     sa, ea, ta = load(a)
     sb, eb, tb = load(bpath)
+    if ea != eb or not ea:
+        if len(ea) != len(eb):
+            detail = f'число узлов {len(ea)} и {len(eb)}'
+        elif not ea:
+            detail = 'нет узлов'
+        else:
+            index = next(i for i, (e1, e2) in enumerate(zip(ea, eb)) if e1 != e2)
+            detail = f'узел {index}: {ea[index]!r} и {eb[index]!r} кэВ'
+        print(f'ОТКАЗ: сетка энергий {a} и {bpath}, {detail}', file=sys.stderr)
+        return 1
     print('A: %s  %s' % (a, sa))
     print('B: %s  %s' % (bpath, sb))
     print('%9s %5s %12s %12s %8s %12s %12s %8s %8s %8s' % (

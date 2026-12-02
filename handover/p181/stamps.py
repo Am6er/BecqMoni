@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-r"""П181 (29.09.2026): клейма склада — формат, phys=, mdb=, hist=, узлы, Q_k. Только чтение.
+r"""П181 (29.09.2026): клейма склада — формат, phys=, хеш клейма, hist=, узлы, Q_k. Только чтение.
 
-  python D:\BqMoni_Claude\p181\stamps.py <каталог склада> [--expect-mdb=<16 знаков>]
+  python D:\BqMoni_Claude\p181\stamps.py <каталог склада>
+mdb входит в полный хеш клейма; для проверки нужна сцена и MatrixStampProbe.
 Разделитель дробной части — точка.
 """
 import collections
@@ -21,12 +22,17 @@ for _s in (sys.stdout, sys.stderr):
 
 
 def main():
+    if any(arg == '--expect-mdb' or arg.startswith('--expect-mdb=') for arg in sys.argv[1:]):
+        print('ОТКАЗ: отдельный mdb нельзя получить из хеша клейма RMX. '
+              'Запустите MatrixStampProbe с исходной сценой, матрицей и ожидаемой matdb.sqlite рядом с пробой. '
+              'В выводе сравните клеймо по настройкам файла с клеймом в файле.',
+              file=sys.stderr)
+        return 2
     d = sys.argv[1]
-    expect = None
-    for a in sys.argv[2:]:
-        if a.startswith('--expect-mdb='):
-            expect = a.split('=', 1)[1]
     files = sorted(f for f in os.listdir(d) if f.lower().endswith('.rmx'))
+    if not files:
+        print('ОТКАЗ: в каталоге нет RMX: %s' % d, file=sys.stderr)
+        return 1
     phys = collections.Counter()
     mdb = collections.Counter()
     fmt = collections.Counter()

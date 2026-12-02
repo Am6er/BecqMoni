@@ -417,8 +417,9 @@ namespace BecquerelMonitor
                     keepEndWithoutData = false;     // P309: the old end no longer belongs to the document
                 }
             }
-            catch (Exception)
+            catch (Exception error)
             {
+                AppLog.TryTraceError("Amplituda USB ClearMeasurementResult failed", error);
             }
         }
 

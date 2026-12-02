@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """П90: A/B малой базы по спектрам — χ²/ndf, состав (доли компонентов), кто сдвинулся."""
-import csv, glob, os, sys
+import csv, glob, math, os, sys
 REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 for _s in (sys.stdout,): _s.reconfigure(encoding='utf-8', errors='replace')
 root = os.path.join(REPO, 'tools', 'pie')
@@ -26,12 +26,29 @@ def comps(d):
 ra, rb = runs(A), runs(B)
 ca, cb = comps(A), comps(B)
 moved = []; same = 0
+missing = invalid = 0
 print('%-22s %-8s %9s %9s %8s  %s' % ('спектр', 'часть', 'χ²/ndf до', 'после', 'Δ%', 'состав (доля %, до → после; только сдвинувшиеся > 0.05 %)'))
-for k in sorted(ra):
-    if k not in rb: continue
+for k in sorted(ra.keys() | rb.keys()):
+    if k not in ra or k not in rb:
+        print('%s: нет результата в %s' % (k, 'A' if k not in ra else 'B'))
+        missing += 1
+        continue
     x, y = ra[k], rb[k]
-    try: ca_, cb_ = float(x['chi2ndf']), float(y['chi2ndf'])
-    except ValueError: continue
+    unavailable = []
+    values = []
+    for arm, row in (('A', x), ('B', y)):
+        try:
+            value = float(row.get('chi2ndf', ''))
+        except (ValueError, TypeError):
+            value = math.nan
+        if not math.isfinite(value):
+            unavailable.append(arm)
+        values.append(value)
+    if unavailable:
+        print('%s: χ²/ndf недоступно в %s' % (k, ', '.join(unavailable)))
+        invalid += 1
+        continue
+    ca_, cb_ = values
     ch = []
     for comp in sorted(set(ca.get(k, {})) | set(cb.get(k, {}))):
         sa = float(ca.get(k, {}).get(comp, {}).get('share_pct', 0) or 0)
@@ -45,3 +62,6 @@ for k in sorted(ra):
     d = (cb_ / ca_ - 1) * 100 if ca_ else float('nan')
     print('%-22s %-8s %9.3f %9.3f %+7.2f%%  %s' % (k, x['part'], ca_, cb_, d, '; '.join(ch)))
 print('\nсдвинулось %d, без изменений (χ², состав, gain) %d' % (len(moved), same))
+if missing or invalid:
+    print('односторонних спектров %d, пар без числового χ²/ndf %d' % (missing, invalid))
+sys.exit(int(bool(missing or not (moved or same))))

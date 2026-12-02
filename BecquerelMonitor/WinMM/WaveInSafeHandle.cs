@@ -17,15 +17,23 @@ namespace WinMM
             this.handle = tempHandle;
         }
 
+        // Called under WaveIn's start/stop lock after the worker and buffers have drained.
+        internal void CloseDevice()
+        {
+            var result = NativeMethods.waveInClose(this.handle);
+            // An invalid native handle is already gone. Other errors leave it owned for retry.
+            if (result != NativeMethods.MMSYSERROR.MMSYSERR_INVALHANDLE)
+            {
+                NativeMethods.Throw(result, NativeMethods.ErrorSource.WaveIn);
+            }
+            this.SetHandleAsInvalid();
+        }
+
         // Token: 0x060014FF RID: 5375 RVA: 0x0006B704 File Offset: 0x00069904
         protected override bool ReleaseHandle()
         {
-            if (!base.IsClosed)
-            {
-                NativeMethods.MMSYSERROR mmsyserror = NativeMethods.waveInClose(this);
-                return mmsyserror == NativeMethods.MMSYSERROR.MMSYSERR_NOERROR;
-            }
-            return true;
+            // SafeHandle is already marked closed here, so pass the native handle directly.
+            return NativeMethods.waveInClose(this.handle) == NativeMethods.MMSYSERROR.MMSYSERR_NOERROR;
         }
     }
 }

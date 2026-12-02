@@ -87,6 +87,10 @@ keys = sorted(k for k in set.intersection(*(set(R[a]) for a in ARMS)) if R[BASE]
 print(u'=== плечи %s; понятная часть, общих спектров %d (в плечах: %s) ===' % (
     ', '.join(ARMS), len(keys), ', '.join('%s %d' % (a, sum(1 for k in R[a] if R[a][k]['part'] == 'known')) for a in ARMS)))
 
+if not keys:
+    print('Нет общих известных спектров для сравнения всех плеч.', file=sys.stderr)
+    sys.exit(1)
+
 print(u'\n%-16s %8s %7s %8s %7s %6s %8s %6s %6s %6s %8s %8s' % (u'плечо', u'Σχ²/ndf', u'Δ', u'Δ%', u'мед.', u'n', u'recall', u'фант', u'подав', u'β=1', u'л/х/р', u'adc'))
 for a in ARMS:
     v = [chi(a, k) for k in keys]

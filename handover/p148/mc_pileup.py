@@ -76,6 +76,8 @@ def simulate(rng, R, T, tau_p, tau_d, paralyzable, pdf):
 
 def pile_column(h, m):
     N = h.sum()
+    if not np.isfinite(N) or N <= 0:
+        raise ValueError('для расчёта наложений нужна положительная конечная сумма спектра')
     idx = np.nonzero(h)[0]
     col = np.zeros(NB)
     for a in idx:

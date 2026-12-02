@@ -1,6 +1,7 @@
 // store54: сравнение двух .rmx — клейма, тело фото (Rows и ChannelRows), строки обратного рассеяния (BSCR),
 // κ пар, раздел электрона (все роды строк). StoreCmp a.rmx b.rmx  → код 0 побитно, 1 различаются, 2 ошибка чтения.
 using System; using System.Collections.Generic; using System.Globalization; using System.Linq;
+using System.IO;
 using BecquerelMonitor.EfficiencyMaker;
 static class P {
   static readonly CultureInfo I = CultureInfo.InvariantCulture;
@@ -19,10 +20,29 @@ static class P {
     Console.WriteLine("  {0}: строк {1}, разных {2}; бинов {3}, разных {4}; Σ|Δ|/Σ|x| {5:E2}; худшая отн. {6:E2} ({7})",
       what, d.rows, d.rowsDiff, d.bins, d.binsDiff, d.sumAbs>0? d.sumDiff/d.sumAbs:0.0, d.worstRel, d.worstAt??"—");
   }
+  static bool SameBytes(string a, string b)
+  {
+    using (var left = new BinaryReader(File.OpenRead(a)))
+    using (var right = new BinaryReader(File.OpenRead(b)))
+    {
+      long remaining = left.BaseStream.Length;
+      if (remaining != right.BaseStream.Length) return false;
+      while (remaining > 0)
+      {
+        int count = (int)Math.Min(remaining, 65536);
+        byte[] x = left.ReadBytes(count);
+        byte[] y = right.ReadBytes(count);
+        if (x.Length != count || y.Length != count || !x.SequenceEqual(y)) return false;
+        remaining -= count;
+      }
+      return true;
+    }
+  }
   static int Main(string[] a){
     System.Threading.Thread.CurrentThread.CurrentCulture = I;
     try {
-      var A=L(a[0]); var B=L(a[1]); bool same=true;
+      var A=L(a[0]); var B=L(a[1]); bool same=SameBytes(a[0],a[1]);
+      Console.WriteLine("  файлы побайтно равны: {0}", same);
       Console.WriteLine("  клеймо фото равно: {0}", A.Stamp==B.Stamp); same&=A.Stamp==B.Stamp;
       Console.WriteLine("  тело: {0} | {1}", A.BodyFingerprint, B.BodyFingerprint);
       Console.WriteLine("  узлов: {0} | {1}", A.NodeCount, B.NodeCount); same&=A.NodeCount==B.NodeCount;
@@ -39,6 +59,11 @@ static class P {
       else same&=A.HasBackscatter==B.HasBackscatter;
       if(A.JointKappa!=null&&B.JointKappa!=null){ int kd=0,kt=0; for(int i=0;i<Math.Min(A.JointKappa.Length,B.JointKappa.Length);i++) for(int j=0;j<Math.Min(A.JointKappa[i].Length,B.JointKappa[i].Length);j++){ kt++; if(BitConverter.DoubleToInt64Bits(A.JointKappa[i][j])!=BitConverter.DoubleToInt64Bits(B.JointKappa[i][j])) kd++; }
         Console.WriteLine("  κ пар: клеток {0}, разных {1}", kt, kd); same&=kd==0; }
+      else if ((A.JointKappa == null) != (B.JointKappa == null))
+      {
+        Console.WriteLine("  κ пар: таблица есть только в одном файле");
+        same = false;
+      }
       var sa=A.ElectronSection; var sb=B.ElectronSection;
       if(sa!=null&&sb!=null){
         Console.WriteLine("  клеймо раздела равно: {0}", sa.Stamp==sb.Stamp); same&=sa.Stamp==sb.Stamp;

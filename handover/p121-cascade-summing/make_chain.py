@@ -30,11 +30,32 @@ mono("mono_1274.5_p5_pe", "G1S_point5_pe", "1274.5", 5000000)
 mono("mono_511.0_p5_pe", "G1S_point5_pe", "511.0", 2000000)
 
 lines = ["@echo off", "rem P121 22.09.2026: Geant4 arbiter for AMBER60 (Na-22 511 back-to-back) and AMBER61 (Ba-133 K-series).",
-         "cd /d %s" % g4, "echo start %%date%% %%time%% > %s\\chain_start.txt" % g4]
+         "setlocal EnableExtensions", 'set "ERRORLEVEL="', 'set "chainCode=0"',
+         'set "statusPath=%s\\chain_status.txt"' % g4, 'set "donePath=%s\\chain_done.txt"' % g4,
+         'cd /d "%s" || goto setupFailed' % g4, 'set "journalLine="', 'set "journalWritten="',
+         'call :writeJournal >> "%statusPath%"', 'if not defined journalWritten goto setupFailed',
+         'if exist "%donePath%\\" goto setupFailed', 'if exist "%donePath%" del /q "%donePath%"',
+         'if exist "%donePath%" goto setupFailed',
+         'set "journalLine=start %date% %time%"', 'set "journalWritten="',
+         'call :writeJournal > "%s\\chain_start.txt"' % g4, 'if not defined journalWritten goto setupFailed']
 for tag, args in runs:
-    lines.append('call "%s" %s > %s\\%s.log 2> %s\\%s.err' % (bat, args, g4, tag, g4, tag))
-    lines.append("echo %s exit %%errorlevel%% %%date%% %%time%% >> %s\\chain_status.txt" % (tag, g4))
-lines.append("echo exit %%errorlevel%% %%date%% %%time%% > %s\\chain_done.txt" % g4)
+    lines.extend(('set "runTag=%s"' % tag, 'call :runOne %s' % args))
+lines.extend([
+    'set "journalLine=exit %chainCode% %date% %time%"', 'set "journalWritten="',
+    'call :writeJournal > "%donePath%"',
+    'if not defined journalWritten if "%chainCode%"=="0" set "chainCode=2"',
+    'exit /b %chainCode%', '',
+    ':setupFailed', '1>&2 echo Chain directory, status log, or completion markers are unavailable.', 'exit /b 2', '',
+    ':runOne', 'set "stageCode="',
+    'call :launch %%* > "%s\\%%runTag%%.log" 2> "%s\\%%runTag%%.err"' % (g4, g4),
+    'if not defined stageCode set "stageCode=2"',
+    'if "%chainCode%"=="0" if not "%stageCode%"=="0" set "chainCode=%stageCode%"',
+    'set "journalLine=%runTag% exit %stageCode% %date% %time%"', 'set "journalWritten="',
+    'call :writeJournal >> "%statusPath%"',
+    'if not defined journalWritten if "%chainCode%"=="0" set "chainCode=2"', 'exit /b 0', '',
+    ':writeJournal', 'if defined journalLine echo(%journalLine%', 'set "journalWritten=1"', 'exit /b 0', '',
+    ':launch', 'call "%s" %%*' % bat, 'set "stageCode=%ERRORLEVEL%"', 'exit /b %stageCode%',
+])
 text = "\r\n".join(lines) + "\r\n"
 text.encode("ascii")
 open(r"D:\BqMoni_Claude\p121\g4_chain.cmd", "wb").write(text.encode("ascii"))

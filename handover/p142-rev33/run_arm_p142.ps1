@@ -12,6 +12,7 @@ param([Parameter(Mandatory)][string]$Arm,
       [string[]]$Extra = @())
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'Continue'
+$PSNativeCommandUseErrorActionPreference = $false
 $env:PYTHONIOENCODING = 'utf-8'
 if (-not $env:OS) { $env:OS = 'Windows_NT' }
 $root = 'C:\Users\moroz\source\repos\BQ Eng res .NET 4.8'
@@ -29,36 +30,69 @@ switch ($Arm) {
 if (-not $Store) { $Store = "$root\tools\CORPUS\corpus\geometries" }
 $score = "$root\tools\pie\score.py"
 $minicsv = "$root\tools\CORPUS\corpus\mini.csv"
-Set-Location $root
+Set-Location -LiteralPath $root -ErrorAction Stop
 "arm $Arm$Tag start $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') store=$Store bin=$bin" | Out-File -Append $log
 if (-not $SkipWd) {
+    $global:LASTEXITCODE = 1
     & "$root\tools\CORPUS\scripts\mk_appwd.ps1" -Bin $bin -ProbeBuild $pb -Wd $wd -Store $Store *> "$art\mk_appwd_$Arm$Tag.log"
-    "arm $Arm$Tag mk_appwd code=$LASTEXITCODE" | Out-File -Append $log
+    $code = $global:LASTEXITCODE
+    "arm $Arm$Tag mk_appwd code=$code" | Out-File -Append $log
+    if ($code -ne 0) { exit $code }
+    $global:LASTEXITCODE = 1
     & "$root\tools\CORPUS\scripts\check_appwd.ps1" -Wd $wd -Bin $bin -ProbeBuild $pb -Store $Store *> "$art\check_appwd_$Arm$Tag.log"
-    "arm $Arm$Tag check_appwd code=$LASTEXITCODE" | Out-File -Append $log
+    $code = $global:LASTEXITCODE
+    "arm $Arm$Tag check_appwd code=$code" | Out-File -Append $log
+    if ($code -ne 0) { exit $code }
     "  response: rmx=" + (Get-ChildItem "$wd\config\device\response\*.rmx" -ErrorAction SilentlyContinue).Count | Out-File -Append $log
 }
 if (-not $MiniOnly) {
     $t0 = Get-Date
+    $global:LASTEXITCODE = 1
     & "$root\tools\CORPUS\scripts\run_appwd.ps1" -Out $full -Wd $wd -Bin $bin -ProbeBuild $pb -Store $Store *> "$art\run_full_$Arm$Tag.log"
-    "arm $Arm$Tag full code=$LASTEXITCODE $(Get-Date -Format 'HH:mm:ss') ($([int]((Get-Date)-$t0).TotalSeconds) s) out=$full" | Out-File -Append $log
+    $code = $global:LASTEXITCODE
+    "arm $Arm$Tag full code=$code $(Get-Date -Format 'HH:mm:ss') ($([int]((Get-Date)-$t0).TotalSeconds) s) out=$full" | Out-File -Append $log
+    if ($code -ne 0) { exit $code }
 }
 $t0 = Get-Date
+$global:LASTEXITCODE = 1
 if ($Extra.Count -gt 0) {
     & "$root\tools\CORPUS\scripts\run_mini.ps1" -Out $mini -Wd $wd -Bin $bin -ProbeBuild $pb -Store $Store -Extra $Extra *> "$art\run_mini_$Arm$Tag.log"
 } else {
     & "$root\tools\CORPUS\scripts\run_mini.ps1" -Out $mini -Wd $wd -Bin $bin -ProbeBuild $pb -Store $Store *> "$art\run_mini_$Arm$Tag.log"
 }
-"arm $Arm$Tag mini code=$LASTEXITCODE $(Get-Date -Format 'HH:mm:ss') ($([int]((Get-Date)-$t0).TotalSeconds) s) out=$mini" | Out-File -Append $log
+$code = $global:LASTEXITCODE
+"arm $Arm$Tag mini code=$code $(Get-Date -Format 'HH:mm:ss') ($([int]((Get-Date)-$t0).TotalSeconds) s) out=$mini" | Out-File -Append $log
+if ($code -ne 0) { exit $code }
 foreach ($part in @('known', 'unknown')) {
     if (-not $MiniOnly) {
+        $global:LASTEXITCODE = 1
         & python $score --mode=spline "--out-dir=$full" "--part=$part" --members *> "$art\score_full_$Arm${Tag}_$part.txt"
-        "arm $Arm$Tag score full $part code=$LASTEXITCODE" | Out-File -Append $log
+        $code = $global:LASTEXITCODE
+        "arm $Arm$Tag score full $part code=$code" | Out-File -Append $log
+        if ($code -ne 0) { exit $code }
     }
+    $global:LASTEXITCODE = 1
     & python $score --mode=spline "--out-dir=$mini" "--part=$part" --members "--only=$minicsv" *> "$art\score_mini_$Arm${Tag}_$part.txt"
-    "arm $Arm$Tag score mini $part code=$LASTEXITCODE" | Out-File -Append $log
+    $code = $global:LASTEXITCODE
+    "arm $Arm$Tag score mini $part code=$code" | Out-File -Append $log
+    if ($code -ne 0) { exit $code }
 }
-Copy-Item "$mini\.run.json" "$art\run_out_$Arm${Tag}_mini.json" -ErrorAction SilentlyContinue
-if (-not $MiniOnly) { Copy-Item "$full\.run.json" "$art\run_out_$Arm${Tag}_full.json" -ErrorAction SilentlyContinue }
+$stamps = @(@{ Source = "$mini\.run.json"; Destination = "$art\run_out_$Arm${Tag}_mini.json" })
+if (-not $MiniOnly) {
+    $stamps += @{ Source = "$full\.run.json"; Destination = "$art\run_out_$Arm${Tag}_full.json" }
+}
+try {
+    foreach ($stamp in $stamps) {
+        if (-not (Test-Path -LiteralPath $stamp.Source -PathType Leaf)) { throw "нет клейма $($stamp.Source)" }
+        if (Test-Path -LiteralPath $stamp.Destination -PathType Container) { throw "для клейма ожидается файл $($stamp.Destination)" }
+    }
+    foreach ($stamp in $stamps) {
+        [System.IO.File]::Copy($stamp.Source, $stamp.Destination, $true)
+    }
+} catch {
+    Write-Error $_ -ErrorAction Continue
+    exit 1
+}
 "arm $Arm$Tag end $(Get-Date -Format 'HH:mm:ss')" | Out-File -Append $log
 Get-Content $log | Select-String "arm $Arm$Tag " | ForEach-Object { $_.Line }
+exit 0
