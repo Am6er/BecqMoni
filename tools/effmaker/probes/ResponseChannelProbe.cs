@@ -93,6 +93,7 @@ namespace ResponseChannelProbe
         /// пункта, и плато (12 %) от него отстоит на пять σ.
         /// </summary>
         const int MinWindowHistories = 100;
+        const double ComptonEdgeGuardKev = 16.0;
 
         /// <summary>Односторонние 3σ нормального закона — порог хвоста.</summary>
         const double ThreeSigmaTail = 1.35E-3;
@@ -379,16 +380,16 @@ namespace ResponseChannelProbe
                 // то есть E минус энергия рассеянного кванта. 662 -> 478,
                 // 2614 -> 2381.
                 double edge = energy - energy / (1.0 + 2.0 * energy / 511.0);
-                int edgeBin = EfficiencySimulator.PeakBin(edge, binKev);
+                int firstAboveEdge = (int)Math.Ceiling((edge + ComptonEdgeGuardKev) / binKev);
                 double[] comptonRow = channels[(int)EfficiencySimulator.ResponseChannel.Compton];
-                double aboveEdge = Window(comptonRow, edgeBin + 8, comptonRow.Length - 1);
+                double aboveEdge = Window(comptonRow, firstAboveEdge, comptonRow.Length - 1);
                 if (energy >= 200.0)
                 {
                     // Не ноль: многократное рассеяние законно заводит выше края.
                     // Но основная масса обязана лежать ПОД ним.
                     bad += Report(aboveEdge < 0.35 * compton,
-                                  "комптон в основном ниже края {0:F0} кэВ: выше него {1:F1} %",
-                                  edge, compton > 0.0 ? 100.0 * aboveEdge / compton : 0.0);
+                                  "комптон в основном ниже края {0:F0} кэВ: выше края + {1:F0} кэВ {2:F1} %",
+                                  edge, ComptonEdgeGuardKev, compton > 0.0 ? 100.0 * aboveEdge / compton : 0.0);
                 }
                 else
                 {

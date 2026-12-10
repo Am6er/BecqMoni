@@ -127,6 +127,7 @@ Th-232/Ra-226/K-40 считаются «мягкими» фантомами: ф�
 import argparse
 import csv
 import io
+import math
 import os
 import sys
 from collections import defaultdict
@@ -328,9 +329,13 @@ def load_resolutions():
             if len(row) < 2 or not row[0] or row[0].startswith('#'):
                 continue
             try:
-                res[row[0]] = float(row[-1])
+                resolution = float(row[-1])
             except ValueError:
-                continue          # строка заголовка
+                resolution = math.nan
+            if math.isfinite(resolution) and resolution > 0.0:
+                res[row[0]] = resolution
+            else:
+                res.pop(row[0], None)
     return res
 
 
@@ -367,7 +372,19 @@ def load_truth(manifest=None):
     return truth
 
 
-def load_results(mode, out_dir):
+def component_number(row, field, path, line):
+    value = row.get(field)
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = math.nan
+    if not math.isfinite(number):
+        sys.exit(f'{path}:{line}: конец записи. Спектр {row.get("spectrum")}, компонент '
+                 f'{row.get("component")}, колонка {field}: ожидалось конечное число, получено {value!r}')
+    return number
+
+
+def load_results(mode, out_dir, validate_for=None):
     """(spectrum -> строки components.csv, группы из имён файлов,
     спектры с ERROR в парном *_runs.csv, chi2/ndf, невязка, ОТКАЗЫ ФОНА)."""
     suffix = '_%s_components.csv' % mode
@@ -384,8 +401,13 @@ def load_results(mode, out_dir):
         group = name[:-len(suffix)]
         groups.add(group)
         with open(os.path.join(out_dir, name), encoding='utf-8-sig') as fh:
-            for row in csv.DictReader(fh):
+            reader = csv.DictReader(fh)
+            for row in reader:
                 spec = row['spectrum']
+                if validate_for is not None and spec in validate_for:
+                    row['share_pct'] = component_number(row, 'share_pct', fh.name, reader.reader.line_num)
+                    if row['kind'] != 'nuisance':
+                        row['z'] = component_number(row, 'z', fh.name, reader.reader.line_num)
                 if spec in source and source[spec] != name:
                     print('ВНИМАНИЕ: %s есть и в %s, и в %s — строки смешаны'
                           % (spec, source[spec], name), file=sys.stderr)
@@ -504,6 +526,8 @@ def main():
                     help='манифест истины (умолчание — corpus/manifest.csv); '
                          'копия с изменённой истиной для плеча')
     args = ap.parse_args()
+    if not math.isfinite(args.min_fwhm):
+        ap.error("--min-fwhm: порог должен быть конечным числом")
 
     if args.members:
         enable_members()
@@ -544,19 +568,22 @@ def main():
                      % args.part)
         print('подмножество: объявлено %d, в части «%s» судится %d'
               % (len(declared), args.part, len(truth)))
-    results, _, errors, chi2, eps, bg_rej = load_results(args.mode, args.out_dir)
-    if not results:
-        sys.exit('нет результатов режима %s в %s' % (args.mode, args.out_dir))
-
-    warn_members(results, args.members)
-
     resolution = load_resolutions()
     if args.min_fwhm > 0.0:
+        unknown = sorted((key, t['det']) for key, t in truth.items() if t['det'] not in resolution)
+        if unknown:
+            names = ', '.join(f'{key} ({det or "пустой прибор"})' for key, det in unknown)
+            sys.exit(f'--min-fwhm: нет разрешения прибора для {len(unknown)} спектров: {names}')
         dropped = sorted(d for d, f in resolution.items() if f < args.min_fwhm)
         truth = {k: t for k, t in truth.items()
-                 if resolution.get(t['det'], 0.0) >= args.min_fwhm}
+                 if resolution[t['det']] >= args.min_fwhm}
         print('исключены по разрешению < %.1f %%: %s'
               % (args.min_fwhm, ', '.join(dropped) or '-'))
+
+    results, _, errors, chi2, eps, bg_rej = load_results(args.mode, args.out_dir, validate_for=truth)
+    if not results:
+        sys.exit('нет результатов режима %s в %s' % (args.mode, args.out_dir))
+    warn_members(results, args.members)
 
     for s in sorted(results):
         if s not in in_manifest:
@@ -617,7 +644,7 @@ def main():
         # решение принимается один раз на цепочку, а не на каждого её члена.
         fam_rows = defaultdict(list)      # семейство -> [(компонент, доля, z)]
         for row in results[spectrum]:
-            share = float(row['share_pct'])
+            share = row['share_pct']
             if row['kind'] == 'nuisance':
                 if (row['component'] not in SUPPRESS_EXEMPT
                         and share > nuisance_top[1]):
@@ -625,7 +652,7 @@ def main():
                 continue
             nuclide_sum += share
             fam_rows[family(row['component'])].append(
-                (row['component'], share, float(row['z'])))
+                (row['component'], share, row['z']))
 
         for fam, members in fam_rows.items():
             if args.per_member:

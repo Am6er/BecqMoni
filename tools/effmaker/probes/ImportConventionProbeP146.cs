@@ -32,11 +32,8 @@ namespace ImportConventionProbeP146
     ///   расхождение на канале около 662 кэВ вместе с h/2 там же.
     /// `--differ=<файл>@<дверь>,<файл>@<дверь>,<кэВ>` — наоборот, обязано быть
     ///   НЕ МЕНЬШЕ порога (так пишется ожидаемый сдвиг, положительный контроль).
-    /// `--ecsv=<xml>,<csv>` — пишет ECSV тем же форматом, что
-    ///   `DocumentManager.ExportDocumentToECSV` (там строка «Channel,Energy,
-    ///   Counts (TotalTime=…)» и `{0},{1},{2}` с `cal.ChannelToEnergy(i)`;
-    ///   сам метод зовёт окно выбора файла, поэтому формат повторён здесь
-    ///   дословно).
+    /// `--ecsv=<xml>,<csv>` — пишет исходные отсчёты через штатный
+    ///   `DocumentManager.WriteEnergyCsvFile`, без вычитания фона и сглаживания.
     /// `--dump=<файл.tsv>` — все снятые шкалы строкой «файл, дверь,
     ///   коэффициенты R» для побитовой сверки двух сборок.
     ///
@@ -213,19 +210,23 @@ namespace ImportConventionProbeP146
         static void Ecsv(string spec)
         {
             string[] p = spec.Split(',');
+            if (p.Length != 2 || string.IsNullOrWhiteSpace(p[0]) || string.IsNullOrWhiteSpace(p[1]))
+            {
+                Console.Error.WriteLine("--ecsv требует входной XML и выходной CSV через запятую");
+                bad++;
+                return;
+            }
             string src = Path.Combine(dir, p[0]);
             string dst = Path.Combine(dir, p[1]);
-            Console.WriteLine("=== ECSV " + p[0] + " → " + p[1] + " (формат ExportDocumentToECSV) ===");
+            Console.WriteLine("=== ECSV " + p[0] + " → " + p[1] + " (экспорт исходных отсчётов) ===");
             ResultData rd;
             using (FileStream fs = new FileStream(src, FileMode.Open, FileAccess.Read))
                 rd = ((ResultDataFile)new XmlSerializer(typeof(ResultDataFile)).Deserialize(fs)).ResultDataList[0];
             EnergySpectrum es = rd.EnergySpectrum;
-            PolynomialEnergyCalibration cal = (PolynomialEnergyCalibration)es.EnergyCalibration;
-            using (StreamWriter w = new StreamWriter(dst, false, Encoding.GetEncoding(65001)))
+            using (var doc = new DocEnergySpectrum())
             {
-                w.WriteLine(String.Format(CultureInfo.InvariantCulture, "Channel,Energy,Counts (TotalTime={0:0.0}s)", es.MeasurementTime));
-                for (int i = 0; i < es.NumberOfChannels; i++)
-                    w.WriteLine(String.Format(CultureInfo.InvariantCulture, "{0},{1},{2}", i, cal.ChannelToEnergy(i), (double)es.Spectrum[i]));
+                doc.ActiveResultData.EnergySpectrum = es;
+                DocumentManager.GetInstance().WriteEnergyCsvFile(doc, dst, BackgroundMode.Invisible, SmoothingMethod.None);
             }
             Console.WriteLine("  записан, каналов " + es.NumberOfChannels.ToString(CultureInfo.InvariantCulture));
             Console.WriteLine();

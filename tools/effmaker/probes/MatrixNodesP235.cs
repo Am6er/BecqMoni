@@ -93,7 +93,7 @@ static class MatrixNodesP235
         {
             sum += row[k];
             if (k == last) continue;
-            double x = (k + 0.5) * bin;
+            double x = k * bin;
             if (x < 100.0) lo += row[k];
             else if (x < 300.0) mid += row[k];
             else if (x < 0.9 * e) hi += row[k];

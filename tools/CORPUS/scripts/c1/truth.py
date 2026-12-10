@@ -10,6 +10,7 @@
 подписях корпуса.
 """
 import csv, os
+import re
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _CORPUS = os.path.normpath(os.path.join(_HERE, '..', '..', 'corpus'))
@@ -36,24 +37,32 @@ CHAIN = {
 # «встроенный» природный фон: калий и оба природных ряда
 BACKGROUND = (CHAIN['Th-232'] | CHAIN['U-238u'] | CHAIN['U-235'] | {'K-40'})
 
-# NUCID манифеста -> имя нуклида
+ELEMENTS = frozenset("""
+    H HE LI BE B C N O F NE NA MG AL SI P S CL AR K CA SC TI V CR MN FE CO NI CU ZN
+    GA GE AS SE BR KR RB SR Y ZR NB MO TC RU RH PD AG CD IN SN SB TE I XE CS BA LA CE
+    PR ND PM SM EU GD TB DY HO ER TM YB LU HF TA W RE OS IR PT AU HG TL PB BI PO AT RN
+    FR RA AC TH PA U NP PU AM CM BK CF ES FM MD NO LR RF DB SG BH HS MT DS RG CN NH
+    FL MC LV TS OG
+""".split())
+NUCID = re.compile(r'([0-9]+)([A-Za-z]{1,3})([0-9]*)')
+
+
 def nucid_to_name(t):
-    t = t.strip()
-    if not t:
+    match = NUCID.fullmatch(t.strip())
+    if not match:
         return None
-    i = 0
-    while i < len(t) and t[i].isdigit():
-        i += 1
-    a, el = t[:i], t[i:]
-    if not a or not el:
-        return None
-    meta = ''
-    if el and el[-1] in 'Mm' and len(el) > 1 and el[:-1].isalpha():
-        # 234MPA / 108MAG — метка изомера
-        pass
-    if el[0] in 'Mm' and len(el) > 1:
-        meta, el = 'm', el[1:]
-    return el.capitalize() + '-' + a + meta
+
+    mass, element, state = match.groups()
+    element = element.upper()
+    if element in ELEMENTS and not state:
+        return element.capitalize() + '-' + mass
+
+    # Исторический приоритет префикса сохраняется, если допустимы обе записи.
+    if element.startswith('M') and element[1:] in ELEMENTS:
+        return element[1:].capitalize() + '-' + mass + 'm' + state
+    if element.endswith('M') and element[:-1] in ELEMENTS:
+        return element[:-1].capitalize() + '-' + mass + 'm' + state
+    return None
 
 
 # дочерние, дающие линии вместо родителя

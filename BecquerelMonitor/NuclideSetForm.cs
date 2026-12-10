@@ -253,18 +253,17 @@ namespace BecquerelMonitor
             NuclideDefinitionForm.ShowLibraryChangeInOpen();
         }
 
-        private void tableNuclides_CellClick(object sender, XPTable.Events.CellMouseEventArgs e)
+        private void tableNuclides_CellCheckChanged(object sender, XPTable.Events.CellCheckBoxEventArgs e)
         {
-            if (this.selectedSet == null)
+            if (this.selectedSet == null || e.Cell.Index != NuclideCheckboxColumnIndex
+                || !(this.tableModelNuclides.Rows[e.Row]?.Tag is NuclideDefinition definition))
             {
                 return;
             }
 
-            if (e.Cell.Index == NuclideCheckboxColumnIndex)
-            {
-                bool include = !e.Cell.Checked;
-                this.UpdateNuclideDefinition(this.tableModelNuclides.Rows[e.Row].Tag as NuclideDefinition, include);
-            }
+            bool changed = e.Cell.Checked ? definition.Sets.Add(this.selectedSet.Id) : definition.Sets.Remove(this.selectedSet.Id);
+            if (changed)
+                this.MarkAsDirty();
         }
 
         private void ToggleNuclideSelection()
@@ -295,24 +294,9 @@ namespace BecquerelMonitor
                 }
 
                 row.Cells[NuclideCheckboxColumnIndex].Checked = includeAll;
-                this.UpdateNuclideDefinition(nuclideDefinition, includeAll);
             }
 
             this.tableNuclides.ResumeLayout();
-        }
-
-        private void UpdateNuclideDefinition(NuclideDefinition def, bool include)
-        {
-            if (include)
-            {
-                def.Sets.Add(this.selectedSet.Id);
-            }
-            else
-            {
-                def.Sets.Remove(this.selectedSet.Id);
-            }
-
-            this.MarkAsDirty();
         }
 
         private void tableNuclides_HeaderClick(object sender, XPTable.Events.HeaderMouseEventArgs e)

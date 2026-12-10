@@ -135,7 +135,7 @@ namespace BecquerelMonitor
         internal delegate List<AmplitudaUsbDeviceInfo> FindHook();
         internal delegate SafeFileHandle OpenHook(string path, out int error);
 
-        const int SilenceTimeoutMs = 3000;      // the device sends ~91 frames per second, always
+        const int SilenceTimeoutMs = 3000;      // the stream continues when idle (~91 frames/s); the frame rate varies with load
         const int ReconnectWindowMs = 10000;
         const int ReconnectPollMs = 500;
 

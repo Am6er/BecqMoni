@@ -103,7 +103,7 @@ static class MagneticShieldUiProbeA323
                 bool cyr = false;
                 foreach (char c in caption ?? "") cyr |= c >= 'А' && c <= 'я';
                 Label label = FindLabel(panel, caption);
-                bool visible = label != null && Visible(label);
+                bool visible = label != null && Shown(label) && Visible(label);
                 Console.WriteLine("  подпись {0}: «{1}», видна целиком: {2}", key, caption, visible);
                 Check(!string.IsNullOrEmpty(caption) && cyr == (culture == "ru"), key + ": строка на языке окна");
                 Check(visible, key + ": подпись на панели и не обрезана");
@@ -160,12 +160,12 @@ static class MagneticShieldUiProbeA323
         return null;
     }
 
-    /// <summary>Контрол показан и целиком внутри родителя (панель детей обрезает молча).</summary>
+    /// <summary>Границы контрола целиком внутри клиентской области родителя.</summary>
     static bool Visible(Control c)
     {
         // Флаг Visible здесь не годится: он ложен у всего на невыбранной вкладке.
         Control p = c.Parent;
-        return p == null || (c.Bottom <= p.ClientSize.Height && c.Right <= p.ClientSize.Width + 400);
+        return p != null && p.ClientRectangle.Contains(c.Bounds);
     }
 
     /// <summary>Свой флаг показа (без родителей): строку снимают `ShowRow` через Visible самого контрола.</summary>

@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Globalization;
 
 namespace XPTable.Models
 {
@@ -57,8 +58,8 @@ namespace XPTable.Models
                     var fieldMax = propertyType.GetField("MaxValue");
                     column = new DoubleColumn(prop.Name)
                     {
-                        Minimum = (double)fieldMin.GetValue(propertyType),
-                        Maximum = (double)fieldMax.GetValue(propertyType),
+                        Minimum = Convert.ToDouble(fieldMin.GetValue(null), CultureInfo.InvariantCulture),
+                        Maximum = Convert.ToDouble(fieldMax.GetValue(null), CultureInfo.InvariantCulture),
                     };
                     break;
                 case "DateTime":

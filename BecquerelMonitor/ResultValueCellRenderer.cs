@@ -18,6 +18,15 @@ namespace BecquerelMonitor
             this.ndBitmap.MakeTransparent(Color.White);
         }
 
+        public override void Dispose()
+        {
+            this.markFont?.Dispose();
+            this.markFont = null;
+            this.ndBitmap?.Dispose();
+            this.ndBitmap = null;
+            base.Dispose();
+        }
+
         // Token: 0x060000C1 RID: 193 RVA: 0x00003CF4 File Offset: 0x00001EF4
         protected override void OnPaint(PaintCellEventArgs e)
         {
@@ -28,10 +37,6 @@ namespace BecquerelMonitor
                 return;
             }
             Graphics graphics = e.Graphics;
-            if (this.font == null)
-            {
-                this.font = new Font(base.Font.FontFamily, 8f);
-            }
             if (cell.Tag != null && !(bool)cell.Tag)
             {
                 // (`fixFsa2`, 07.11.2026) Значок «не обнаружен» — ПОДПИСЬ КУЛЬТУРЫ ИНТЕРФЕЙСА, а не
@@ -161,9 +166,6 @@ namespace BecquerelMonitor
         int markRoomHeight = -1;
         int markRoomWidth = -1;
         string markLaidFor;
-
-        // Token: 0x04000036 RID: 54
-        Font font;
 
         // Token: 0x04000037 RID: 55
         Bitmap ndBitmap;

@@ -191,14 +191,13 @@ namespace BecquerelMonitor.Probes
 
                 bool isRule = string.Equals(Path.GetFileName(file), "DecayParentRule.cs",
                                             StringComparison.OrdinalIgnoreCase);
-                string[] lines = File.ReadAllLines(file);
+                string[] lines = SourceLinesWithoutComments(File.ReadAllText(file));
                 for (int i = 0; i < lines.Length; i++)
                 {
-                    string line = lines[i];
                     // Комментарии в счёт не идут: разбор `T78` про SQL, а не про
                     // разговоры о нём — иначе объяснение, почему копий больше
                     // нет, само считалось бы копией.
-                    string code = StripComment(line);
+                    string code = lines[i];
                     if (Declare.IsMatch(code)) { declarations++; continue; }
 
                     if (UseRule.IsMatch(code)) uses++;
@@ -248,7 +247,7 @@ namespace BecquerelMonitor.Probes
         {
             for (int k = Math.Max(0, i - 3); k < Math.Min(lines.Length, i + 6); k++)
             {
-                if (UseRule.IsMatch(StripComment(lines[k])))
+                if (UseRule.IsMatch(lines[k]))
                 {
                     return true;
                 }
@@ -266,7 +265,7 @@ namespace BecquerelMonitor.Probes
         {
             for (int k = Math.Max(0, i - 3); k < Math.Min(lines.Length, i + 6); k++)
             {
-                string code = StripComment(lines[k]);
+                string code = lines[k];
                 if (UseRule.IsMatch(code) || CopyMin.IsMatch(code) || CopyZero.IsMatch(code))
                 {
                     return true;
@@ -276,11 +275,83 @@ namespace BecquerelMonitor.Probes
             return false;
         }
 
-        static string StripComment(string line)
+        // SQL пробы живёт в строковых литералах, поэтому сохраняем их содержимое.
+        static string[] SourceLinesWithoutComments(string text)
         {
-            int at = line.IndexOf("//", StringComparison.Ordinal);
-            string code = at >= 0 ? line.Substring(0, at) : line;
-            return code.TrimStart().StartsWith("///", StringComparison.Ordinal) ? "" : code;
+            char[] clean = text.ToCharArray();
+            int position = 0;
+            ScanCode(text, clean, ref position, false);
+            return Regex.Split(new string(clean), "\r\n|\n|\r");
+        }
+
+        static readonly Regex CommentOrOpeningQuote = new Regex(
+            @"\G(?://[^\r\n]*|/\*[\s\S]*?(?:\*/|\z)|\$@?""|@\$?""|[""'])");
+
+        static void ScanCode(string text, char[] clean, ref int position, bool interpolation)
+        {
+            int depth = 0;
+            while (position < text.Length)
+            {
+                char ch = text[position];
+                if (ch == '/' || ch == '"' || ch == '\'' || ch == '$' || ch == '@')
+                {
+                    Match token = CommentOrOpeningQuote.Match(text, position);
+                    if (token.Success)
+                    {
+                        position += token.Length;
+                        if (ch == '/')
+                        {
+                            for (int i = token.Index; i < position; i++)
+                                if (clean[i] != '\r' && clean[i] != '\n') clean[i] = ' ';
+                        }
+                        else
+                        {
+                            ScanLiteral(text, clean, ref position, token.Value);
+                        }
+                        continue;
+                    }
+                }
+
+                position++;
+                if (!interpolation) continue;
+                if (depth == 0 && ch == '}') return;
+                if (depth == 0 && ch == ':')
+                {
+                    if (position < text.Length && text[position] == ':')
+                    {
+                        position++;
+                        continue;
+                    }
+                    while (position < text.Length && text[position++] != '}') { }
+                    return;
+                }
+                if (ch == '(' || ch == '[' || ch == '{') depth++;
+                if (ch == ')' || ch == ']' || ch == '}') depth--;
+            }
+        }
+
+        static void ScanLiteral(string text, char[] clean, ref int position, string opening)
+        {
+            bool verbatim = opening.Contains("@");
+            bool interpolated = opening.Contains("$");
+            char quote = opening[opening.Length - 1];
+            while (position < text.Length)
+            {
+                char ch = text[position++];
+                char next = position < text.Length ? text[position] : '\0';
+                if (!verbatim && ch == '\\' && position < text.Length)
+                    position++;
+                else if (ch == quote)
+                {
+                    if (verbatim && next == quote) position++;
+                    else return;
+                }
+                else if (interpolated && ch == '{')
+                {
+                    if (next == '{') position++;
+                    else ScanCode(text, clean, ref position, true);
+                }
+            }
         }
 
         // ====================================================================

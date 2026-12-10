@@ -29,8 +29,6 @@ using System;
 using System.ComponentModel;
 using System.ComponentModel.Design;
 
-using XPTable.Events;
-
 
 namespace XPTable.Models.Design
 {
@@ -106,8 +104,6 @@ namespace XPTable.Models.Design
 
             this.columnCollection.Add(column);
 
-            column.PropertyChanged += new ColumnEventHandler(this.column_PropertyChanged);
-
             return column;
         }
 
@@ -122,7 +118,6 @@ namespace XPTable.Models.Design
                 Column column = (Column)instance;
 
                 this.columnCollection.Remove(column);
-                column.PropertyChanged -= new ColumnEventHandler(this.column_PropertyChanged);
                 column.Dispose();
             }
             base.DestroyInstance(instance);
@@ -138,34 +133,21 @@ namespace XPTable.Models.Design
         /// <returns>The new value of the object. If the value is not changed, this should return the original value</returns>
         public override object EditValue(ITypeDescriptorContext context, IServiceProvider isp, object value)
         {
+            ColumnCollection previousCollection = this.columnCollection;
             this.columnCollection = (ColumnCollection)value;
 
-            foreach (Column column in this.columnCollection)
+            try
             {
-                column.PropertyChanged += new ColumnEventHandler(this.column_PropertyChanged);
+                object newCollection = base.EditValue(context, isp, value);
+                var columns = context?.Instance as ColumnModel;
+                columns?.Table?.PerformLayout();
+                columns?.Table?.Refresh();
+                return newCollection;
             }
-
-            object newCollection = base.EditValue(context, isp, value);
-
-            ColumnModel columns = (ColumnModel)context.Instance;
-
-            if (columns.Table != null)
+            finally
             {
-                columns.Table.PerformLayout();
-                columns.Table.Refresh();
+                this.columnCollection = previousCollection;
             }
-
-            return newCollection;
-        }
-
-        /// <summary>
-        /// Handler for a Column's PropertyChanged event
-        /// </summary>
-        /// <param name="sender">The object that raised the event</param>
-        /// <param name="e">A ColumnEventArgs that contains the event data</param>
-        private void column_PropertyChanged(object sender, ColumnEventArgs e)
-        {
-            this.columnCollection.ColumnModel.OnColumnPropertyChanged(e);
         }
     }
 }

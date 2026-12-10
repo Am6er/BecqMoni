@@ -368,6 +368,7 @@ namespace FwhmReaderProbeF62
                       onCreate.Contains("40.5") && onCreate.Contains("1.25"));
 
                 string bad = Write(doc, "f62-door-bad.xml");
+                if (bad == null) return;
 
                 // ⛔ НАХОДКА F62, ИЗМЕРЕННАЯ ЗДЕСЬ, А НЕ ВЫВЕДЕННАЯ. Открытие
                 //    сохранённого документа БЕЗ кривой строит её не по
@@ -414,6 +415,7 @@ namespace FwhmReaderProbeF62
                     rd.FwhmCalibration = own;
                 }
                 string markPath = Write(marked, "f62-door-mark.xml");
+                if (markPath == null) return;
                 DocEnergySpectrum openedMark = Silently(() =>
                     DocumentManager.GetInstance().OpenDocument(markPath));
                 Console.WriteLine("    контроль: запись СО СВОЕЙ кривой открылась как " + Points(openedMark));
@@ -433,6 +435,7 @@ namespace FwhmReaderProbeF62
                     if (c != null) c.FwhmCalibration = null;
                 }
                 string okFile = Write(good, "f62-door-good.xml");
+                if (okFile == null) return;
                 DocEnergySpectrum openedOk = null;
                 string quiet = Voices(() =>
                     openedOk = DocumentManager.GetInstance().OpenDocument(okFile));
@@ -471,6 +474,7 @@ namespace FwhmReaderProbeF62
                     rd.FwhmCalibration = null;
                 }
                 string path = Write(doc, "f62-eff.xml");
+                if (path == null) return;
 
                 // ПЛЕЧО «ОТКАЗ»: у конфигурации прибора кривой нет и умолчание
                 // по трём её числам не строится.
@@ -539,10 +543,24 @@ namespace FwhmReaderProbeF62
         static string Write(DocEnergySpectrum doc, string name)
         {
             string path = Path.Combine(outDir, name);
+            string previous = doc.Filename;
             doc.Filename = path;
-            Silently<bool>(() => DocumentManager.GetInstance().SaveDocument(doc));
+            bool saved = false;
+            string messages = Voices(() => saved = DocumentManager.GetInstance().SaveDocument(doc));
+            if (!saved || !File.Exists(path))
+            {
+                doc.Filename = previous;
+                Check("не сохранён " + path + (messages.Length > 0 ? " — " + messages : ""), false);
+                return null;
+            }
+
             string copy = Path.Combine(outDir, "open-" + name);
-            File.Copy(path, copy, true);
+            try { File.Copy(path, copy, true); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Check("не создана копия " + copy + " — " + ex.Message, false);
+                return null;
+            }
             return copy;
         }
 

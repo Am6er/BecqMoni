@@ -60,6 +60,14 @@ public static class IrlsBiasP194
             }
         }
 
+        if (!(peakArea > 0.0) || double.IsInfinity(peakArea) || !(cont >= 0.0) || double.IsInfinity(cont)
+            || !(bg >= 0.0) || double.IsInfinity(bg))
+        {
+            Console.Error.WriteLine("нужны конечные значения: --area > 0, --cont и --bg ≥ 0");
+            Environment.ExitCode = 2;
+            return;
+        }
+
         // образ пика единичной площади
         double[] peak = new double[channels];
         for (int i = 0; i < channels; i++)
@@ -106,9 +114,15 @@ public static class IrlsBiasP194
             typeof(FsaAnalyzer).GetField("continuumColumns", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(analyzer, hats.Count);
             // граница — та же функция приложения: ContinuumFloorOf(шапки, дисперсия канала = ожидание сырого + шум фона, как в Analyze)
             double[] bgVar = truth.Select(v => Math.Max(v + bg, 1.0) + bg).ToArray();
-            object floor = typeof(FsaAnalyzer).GetMethod("ContinuumFloorOf", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new object[] { hats, bgVar, 0, channels - 1 });
+            var floor = (double[])typeof(FsaAnalyzer).GetMethod("ContinuumFloorOf", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new object[] { hats, bgVar, 0, channels - 1 });
+            if (floor == null || floor.Length != hats.Count)
+            {
+                Console.Error.WriteLine("плечо --floor: границы шапок не рассчитаны");
+                Environment.ExitCode = 1;
+                return;
+            }
             typeof(FsaAnalyzer).GetField("continuumFloor", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(analyzer, floor);
-            Console.WriteLine("плечо --floor: граница шапки {0:F2} (3σ шума данных)", ((double[])floor)[hats.Count / 2]);
+            Console.WriteLine("плечо --floor: граница шапки {0:F2} (3σ шума данных)", floor[hats.Count / 2]);
         }
         var rng = new Random(20260930);
         double[] sumAmp = new double[maxPasses + 1];

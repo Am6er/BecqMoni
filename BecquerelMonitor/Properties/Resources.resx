@@ -3746,6 +3746,12 @@ Cancel - do not import.</value>
   <data name="ChartHeaderNetCounts" xml:space="preserve">
     <value>Net Counts:</value>
   </data>
+  <data name="ERRUnsupportedDeviceConfigVersion" xml:space="preserve">
+    <value>Unsupported device configuration version: {0}.</value>
+  </data>
+  <data name="ERRInvalidLegacyDeviceConfig" xml:space="preserve">
+    <value>The file cannot be read as a device configuration in format 0.97b.</value>
+  </data>
   <data name="ERRLoadingDeviceConfigFailed" xml:space="preserve">
     <value>Failed to load device configuration file(s).</value>
   </data>
@@ -8385,6 +8391,9 @@ http://xptable.sourceforge.net/</value>
     <value>The configuration was not renamed and not saved: the previous file "{0}" could not be deleted.
 It is probably open in another program or write-protected. Nothing on disk has been changed and the configuration is still in the list - free the file and save again.</value>
   </data>
+  <data name="ERRDeviceConfigNotInList" xml:space="preserve">
+    <value>The device configuration is no longer in the list.</value>
+  </data>
   <data name="ERRConfigFileDeleteFailed" xml:space="preserve">
     <value>The configuration file "{0}" could not be deleted, so the configuration has not been removed and is still in the list.
 It is probably open in another program or write-protected.</value>
@@ -8397,6 +8406,9 @@ It is probably open in another program or write-protected.</value>
   </data>
   <data name="ERRNotSupportedWavFormat" xml:space="preserve">
     <value>Specified WAV format is not supported by the audio device.</value>
+  </data>
+  <data name="ERRPulseAudioBitDepth" xml:space="preserve">
+    <value>Pulse processing requires 16, 24 or 32 bits per audio sample. The profile specifies {0} bits.</value>
   </data>
   <data name="NoSmooth" type="System.Drawing.Bitmap, System.Drawing" mimetype="application/x-microsoft.net.object.bytearray.base64">
     <value>
@@ -8543,6 +8555,9 @@ Increase the preset time or press Clear to start over.</value>
   <data name="FSALegendContinuum" xml:space="preserve">
     <value>continuum</value>
   </data>
+  <data name="FSALegendOther" xml:space="preserve">
+    <value>Other nuclides</value>
+  </data>
   <data name="FSANoEfficiencyMark" xml:space="preserve">
     <value> (no eff)</value>
   </data>
@@ -8576,6 +8591,9 @@ Recompute it: device configuration → Efficiency → “Response matrix...”.
   </data>
   <data name="FSABackgroundNoLiveTime" xml:space="preserve">
     <value>the background has no measurement time</value>
+  </data>
+  <data name="FSABackgroundNoEnergyCalibration" xml:space="preserve">
+    <value>the background has no energy calibration for rebinning</value>
   </data>
   <data name="FSACascadeMark" xml:space="preserve">
     <value> · summing</value>
@@ -42037,6 +42055,24 @@ A file re-imported into a NEW document therefore has no activity of the selectio
   <data name="ERRTooFewCalibrationPointsN42" xml:space="preserve">
     <value>The N42 file has fewer than five calibration points, so no polynomial is fitted. Using the default calibration y=x: the channel number is taken as the energy.</value>
   </data>
+  <data name="ERRN42ShiftNonFinite" xml:space="preserve">
+    <value>The N42 energy calibration contains a non-finite coefficient after converting between channel edges and centres.</value>
+  </data>
+  <data name="ERRN42MissingField2006" xml:space="preserve">
+    <value>N42-2006: missing required field {0}.</value>
+  </data>
+  <data name="ERRN42MissingDuration2006" xml:space="preserve">
+    <value>N42-2006: measurement duration not specified for {0}.</value>
+  </data>
+  <data name="ERRN42ExpandedChannelCount" xml:space="preserve">
+    <value>The N42 counted-zero spectrum contains an invalid run or exceeds {0} channels.</value>
+  </data>
+  <data name="ERRSkippedNoSpectrumN42" xml:space="preserve">
+    <value>N42 measurements skipped because they have no spectrum with channel data: {0}. Spectra imported: {1}.</value>
+  </data>
+  <data name="ERRSpecUtilsSpectrumEntryLimit" xml:space="preserve">
+    <value>{0}: {1} measurements were skipped because of the limit of {2} spectrum entries.</value>
+  </data>
   <data name="ERRSkippedMeasurementClassN42" xml:space="preserve">
     <value>The N42 file contains measurements of class {0}; they are skipped, because the application imports foreground and background spectra only. Spectra imported: {1}.</value>
   </data>
@@ -42215,6 +42251,9 @@ Device channels: {0}, spectrum files channels: {1}</value>
   <data name="VCPDeviceStatusBusy" xml:space="preserve">
     <value>Busy</value>
   </data>
+  <data name="VCPCommandPortBusy" xml:space="preserve">
+    <value>Device is busy.</value>
+  </data>
   <data name="Uncertain" xml:space="preserve">
     <value>Uncertainty</value>
   </data>
@@ -42245,6 +42284,9 @@ Device channels: {0}, spectrum files channels: {1}</value>
   </data>
   <data name="CalcRepairCalibrationLine" xml:space="preserve">
     <value>{0}: energy calibration {1} → {2}</value>
+  </data>
+  <data name="CalcRepairUnsupportedCalibration" xml:space="preserve">
+    <value>unsupported calibration type</value>
   </data>
   <data name="CalcRepairNoCalibration" xml:space="preserve">
     <value>none</value>
@@ -42627,6 +42669,18 @@ Device channels: {0}, spectrum files channels: {1}</value>
   <data name="EfficiencyMakerGrid" xml:space="preserve">
     <value>Grid:</value>
   </data>
+  <data name="BremDataIncomplete" xml:space="preserve">
+    <value>Tabulated bremsstrahlung for "{0}" omits elements with missing cross sections or atomic masses (Z = {1}).</value>
+  </data>
+  <data name="BremDataUnavailable" xml:space="preserve">
+    <value>No tabulated bremsstrahlung spectrum for "{0}". Cross sections or atomic masses are missing for all elements (Z = {1}).</value>
+  </data>
+  <data name="EfficiencyMakerGridCalculated" xml:space="preserve">
+    <value>calculated curve: {0} points, {1:G8}–{2:G8} keV</value>
+  </data>
+  <data name="EfficiencyMakerGridSkipped" xml:space="preserve">
+    <value>    {0:G8} keV omitted (efficiency {1:G8}, expected a positive value)</value>
+  </data>
   <data name="EfficiencyMakerGridStandard" xml:space="preserve">
     <value>Standard</value>
   </data>
@@ -42634,7 +42688,7 @@ Device channels: {0}, spectrum files channels: {1}</value>
     <value>Logarithmic</value>
   </data>
   <data name="EfficiencyMakerGridSummary" xml:space="preserve">
-    <value>grid: {0} points, {1:F0}-{2:F0} keV ({3}); threads: {4}</value>
+    <value>planned grid: {0} points, {1:G8}–{2:G8} keV ({3}), threads {4}</value>
   </data>
   <data name="EfficiencyMakerGridWidened" xml:space="preserve">
     <value>range widened: the upper bound {0:F1} keV is not above the lower one, computed up to {2:F1} keV ({1:F1} + 1 keV)</value>
@@ -43025,6 +43079,21 @@ Use {1} % from the device calibration?</value>
   <data name="EfficiencySketchIso" xml:space="preserve">
     <value>Isotropic field, sphere radius</value>
   </data>
+  <data name="ResultDecayTimeUnknown" xml:space="preserve">
+    <value>Decay correction requires known sampling and measurement start times.</value>
+  </data>
+  <data name="ResultDecayOutsideRange" xml:space="preserve">
+    <value>The decay-corrected result is outside the numerical range.</value>
+  </data>
+  <data name="FwhmDiagnosticNoAnchors" xml:space="preserve">
+    <value>The spectrum does not cover both reference channels for the FWHM export.</value>
+  </data>
+  <data name="FwhmDiagnosticNonFinite" xml:space="preserve">
+    <value>The FWHM export produced a count rate outside the numerical range.</value>
+  </data>
+  <data name="ResultNoCountingTime" xml:space="preserve">
+    <value>Valid measurement time is required.</value>
+  </data>
   <data name="ResultNoCoefficient" xml:space="preserve">
     <value>no K</value>
   </data>
@@ -43051,6 +43120,9 @@ Use {1} % from the device calibration?</value>
   </data>
   <data name="ActivityNoEpsilonRefused" xml:space="preserve">
     <value>the efficiency curve gives no value at {0:0.##} keV: activity not shown</value>
+  </data>
+  <data name="ChartBackgroundWithoutCalibration" xml:space="preserve">
+    <value>The background spectrum has no energy calibration and cannot be used in the chart.</value>
   </data>
   <data name="ActivityNoBackgroundRefused" xml:space="preserve">
     <value>no background spectrum: activity not shown</value>
@@ -43238,8 +43310,11 @@ Use {1} % from the device calibration?</value>
   <data name="ResponseMatrixStateOldFormat" xml:space="preserve">
     <value>Out of date: computed with file format {0}, while this build reads format {1}. Recompute it.</value>
   </data>
+  <data name="ResponseMatrixIncompleteBody" xml:space="preserve">
+    <value>The response matrix is missing its energy grid or response rows.</value>
+  </data>
   <data name="ResponseMatrixStateUnreadable" xml:space="preserve">
-    <value>The file is ours and of the current format, but reading it broke off — the file is truncated. Recompute it.</value>
+    <value>The response matrix file is damaged or incomplete. Recompute the matrix.</value>
   </data>
   <data name="ResponseMatrixStateNotOurs" xml:space="preserve">
     <value>There is a file where the matrix is kept, but it is not a response matrix. Computing will replace it.</value>
@@ -43894,6 +43969,12 @@ Turn it on in Windows settings and search again.</value>
   <data name="DoseRateNoScale" xml:space="preserve">
     <value>Dose rate: neither the device configuration nor the spectrum has an energy scale — there is nothing to build the ranges on.</value>
   </data>
+  <data name="DoseRateInvalidResponseStep" xml:space="preserve">
+    <value>Dose rate: the response matrix must have a finite, positive energy step.</value>
+  </data>
+  <data name="DoseRateResponseRowLimit" xml:space="preserve">
+    <value>Dose rate: the response row exceeds the supported size of {0} bins.</value>
+  </data>
   <data name="DoseRateNoSpectrum" xml:space="preserve">
     <value>Dose rate: no reference spectrum is selected.</value>
   </data>
@@ -44180,10 +44261,16 @@ Close the window and discard it?</value>
     <value>AtomSpectra TCP: the board {0}:{1} is already used by another measurement of this program. The board serves one client - stop that measurement first.</value>
   </data>
   <data name="ERRAtomSpectraTcpStopDeferred" xml:space="preserve">
-    <value>AtomSpectra TCP: no connection to {0}:{1}, the stop command could not be sent. The analyzer may keep counting; BecqMoni will send the stop command as soon as the board answers. Check the spectrum before continuing this measurement.</value>
+    <value>AtomSpectra TCP: no connection to {0}:{1}. The analyzer may still be counting. BecqMoni will retry the stop when the connection returns. A successful Start cancels the retry. If Start does not complete, the stop stays queued.</value>
   </data>
   <data name="MSGAtomSpectraTcpLinkLost" xml:space="preserve">
     <value>AtomSpectra TCP: the connection to {0}:{1} is lost. The measurement is not stopped; the spectrum and the time do not change until BecqMoni reconnects (it retries every 60 s).</value>
+  </data>
+  <data name="ERRDeviceCalibrationUnsupported" xml:space="preserve">
+    <value>This device profile requires a polynomial energy calibration for these operations.</value>
+  </data>
+  <data name="ERRAtomSpectraCalibrationFormat" xml:space="preserve">
+    <value>The device returned an invalid calibration response.</value>
   </data>
   <data name="ERRAtomSpectraTcpCalGap" xml:space="preserve">
     <value>AtomSpectra TCP: the device calibration has an empty coefficient followed by a filled one; the coefficients would shift to wrong powers, so they were not applied.</value>
@@ -44195,7 +44282,10 @@ Close the window and discard it?</value>
     <value>AtomSpectra REST: the board did not confirm the stop command. BecqMoni repeats it while the program is open (up to 30 min) and only for this measurement; if the program is closed, stop the board yourself.</value>
   </data>
   <data name="ERRAtomSpectraTcpStopUnanswered" xml:space="preserve">
-    <value>AtomSpectra TCP: the analyzer behind {0}:{1} did not answer the stop command. It may keep counting; BecqMoni sends the stop command again as soon as the board accepts a new connection. Check the spectrum before continuing this measurement.</value>
+    <value>AtomSpectra TCP: the analyzer behind {0}:{1} did not answer the stop command. It may keep counting; BecqMoni will retry the stop when the board accepts a new connection. A successful Start cancels the retry. If Start does not complete, the stop stays queued. Check the spectrum before continuing this measurement.</value>
+  </data>
+  <data name="ERRAtomSpectraTcpStopUnconfirmed" xml:space="preserve">
+    <value>AtomSpectra TCP: the analyzer behind {0}:{1} did not confirm the stop after reconnecting. Check whether it is still counting before continuing.</value>
   </data>
   <data name="MSGAtomSpectraTcpBoardReset" xml:space="preserve">
     <value>AtomSpectra TCP: the counters of the analyzer behind {0}:{1} went down (time {2} s → {3} s, counts {4} → {5}): it was reset or restarted from outside. The document was not overwritten and the recording is stopped; nothing was sent to the board.</value>
@@ -44214,6 +44304,9 @@ Close the window and discard it?</value>
   </data>
   <data name="ERRAtomSpectraTcpHeadlessClearPending" xml:space="preserve">
     <value>AtomSpectra TCP: a Clear left the reset of the analyzer for this Start, but the analyzer holds an acquisition that Clear did not see (it has counted since, or was reset by someone else), and a run without windows cannot ask whether to erase it. Nothing was sent to the board.</value>
+  </data>
+  <data name="ERRAtomSpectraTcpClearUnconfirmed" xml:space="preserve">
+    <value>AtomSpectra TCP did not confirm the reset. The document was not cleared.</value>
   </data>
   <data name="MSGAtomSpectraTcpNotReset" xml:space="preserve">
     <value>The analyzer was NOT reset; its spectrum is intact. While the measurement goes on, the document is filled from the analyzer again.</value>
@@ -44478,6 +44571,12 @@ Close the window and discard it?</value>
   </data>
   <data name="ERRAmplitudaSerialBlockBusy" xml:space="preserve">
     <value>The block at address {1} on {0} is already being measured in another document (another device configuration names the same port and address). Stop that measurement first.</value>
+  </data>
+  <data name="AmplitudaSerialStopping" xml:space="preserve">
+    <value>Stopping…</value>
+  </data>
+  <data name="ERRAmplitudaSerialSaveWhileStopping" xml:space="preserve">
+    <value>The device is still stopping. Save after stopping is complete.</value>
   </data>
   <data name="ERRAmplitudaSerialStopIncomplete" xml:space="preserve">
     <value>The block at address {1} on {0} did not deliver its final reading when the measurement was stopped. The spectrum holds the data up to the last successful poll; what the block counted after it (one polling period, or more if the polls were already failing) is missing.</value>
@@ -44886,6 +44985,9 @@ The setting is saved on the board and applies to all its clients. If other progr
   <data name="ERRAtomSpectraRestStopUnconfirmed" xml:space="preserve">
     <value>AtomSpectra REST: the stop command reached {0}:{1}, but no clear answer came back. BecqMoni does not repeat it, so as not to stop someone else's acquisition. Check on the board whether the analyzer has stopped.</value>
   </data>
+  <data name="ERRAtomSpectraVcpChannels" xml:space="preserve">
+    <value>AtomSpectra USB: the profile has {0} channels and the spectrum has {1}. Both must have the same number of channels and divide 8192 without a remainder. Set the channel count in the device profile and apply it to an empty spectrum.</value>
+  </data>
   <data name="ERRAtomSpectraRestChannels" xml:space="preserve">
     <value>AtomSpectra REST: the profile has {0} channels, but the board gives 8192 channels and folds them only by a whole factor (8192, 4096, 2048, 1024, 512 ...). Set a number of channels that divides 8192 and press Start again. Nothing was sent to the board.</value>
   </data>
@@ -45267,6 +45369,12 @@ Entered: {0}</value>
   <data name="GeometryEditorErrorShieldLow" xml:space="preserve">
     <value>The shield cavity is lower than the scene inside it together with the bottom gap: {0:F1} mm against {1:F1} mm.</value>
   </data>
+  <data name="GeometryInvalidShieldLayerCount" xml:space="preserve">
+    <value>{0}: invalid shield layer count (DS_nShieldLayers = {1}).</value>
+  </data>
+  <data name="GeometryMissingShieldLayer" xml:space="preserve">
+    <value>{0}: shield layer {1} declared by DS_nShieldLayers is missing.</value>
+  </data>
   <data name="GeometryEditorShieldLayerCaption" xml:space="preserve">
     <value>Shield layer {0}</value>
   </data>
@@ -45590,6 +45698,9 @@ Entered: {0}</value>
   </data>
   <data name="GdmlWarnSymbolClash" xml:space="preserve">
     <value>reference {0} is both an element symbol and a material; the element is read, as in Geant4</value>
+  </data>
+  <data name="GdmlWarnTessInlineLunit" xml:space="preserve">
+    <value>tessellated {0}: body lunit="{1}" applies to inline vertices only; Geant4 does not read inline vertices</value>
   </data>
   <data name="GdmlWarnTessLunit" xml:space="preserve">
     <value>tessellated {0}: lunit="{1}" on the body is ignored, as in Geant4; only a face carries a unit</value>
@@ -46498,4 +46609,13 @@ The file and its previous copy will not change.</value>
   <data name="GdmlTransportActive" xml:space="preserve"><value>Simulation uses the original GDML volumes and materials.</value></data>
   <data name="GdmlTransportMissing" xml:space="preserve"><value>The original GDML scene is missing. Import the file again.</value></data>
   <data name="GdmlMeshMissing" xml:space="preserve"><value>Choose a closed sample in the GDML import dialog.</value></data>
+  <data name="PeakSpectrumChannelMismatch" xml:space="preserve"><value>Peak search failed because the spectrum data length does not match the declared channel count.</value></data>
+  <data name="PulseRecordTruncated" xml:space="preserve"><value>The raw pulse data ends with an incomplete pulse record.</value></data>
+  <data name="ObsCalReadRejected" xml:space="preserve"><value>The device rejected the calibration read. Bluetooth status: {0}.</value></data>
+  <data name="ObsCalReadTooShort" xml:space="preserve"><value>The device returned an incomplete calibration coefficient.</value></data>
+  <data name="ObsCalReadFailed" xml:space="preserve"><value>Could not read the Obsidian calibration</value></data>
+  <data name="ObsCalReadTransportError" xml:space="preserve"><value>Bluetooth could not read the calibration. Error 0x{0:X8}.</value></data>
+  <data name="RadiaCodeNoMeasurementContext" xml:space="preserve"><value>RadiaCode measurement requires an active window context to receive spectrum data.</value></data>
+  <data name="RadiaCodeNoRadio" xml:space="preserve"><value>Windows did not provide access to the Bluetooth radio.</value></data>
+  <data name="FwhmDiagnosticNoRows" xml:space="preserve"><value>The spectrum has no channel centres in the FWHM export range (627–780 keV).</value></data>
 </root>

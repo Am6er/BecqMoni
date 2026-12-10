@@ -41,6 +41,7 @@
             return new RadiaCodeDeviceConfig(this);
         }
 
+        // Estimate used for live counting. It is not a measured value for each instrument.
         public override double DeadTime()
         {
             return 5.0E-06;

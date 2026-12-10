@@ -83,16 +83,11 @@ import re
 import sqlite3
 import sys
 
-# Зажим по уровню родителя в `decay_chain` — ОДНО правило на проект, и живёт
-# оно у приложения (`T78`). До 05.09.2026 здесь стояла своя копия `l_seqno = 0`,
-# и она была НЕ косметикой: изомер `234PAm1` лежит не на нулевом уровне, и
-# обход ряда U-238 обрывался на нём — 3 члена вместо 19 (`234U`, `230TH` и всё
-# ниже не достигались). На поставку это не влияло только потому, что записей
-# `U-234`/`Th-230` в `NuclideDefinition.xml` нет. Выражение читается через
-# `chains.py` корпуса, который берёт его из исходника приложения.
+# Правило уровней и суммирование долей общие с генератором корпуса и FSA.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "..", "CORPUS", "scripts"))
-from chains import CHAIN_LEVEL_CLAUSE, LEVEL_PARAM  # noqa: E402
+from chains import chain_branches  # noqa: E402
+from corpus_paths import atomic_output  # noqa: E402
 
 
 # Родители рядов: в каком порядке пробовать и как подписывать `Chain`.
@@ -136,33 +131,7 @@ def nucid_candidates(token):
 
 def chain_factors(db, root):
     """Доля распадов нуклида на один распад `root` — по всем путям ряда."""
-    reach = {root: 1.0}
-    order = [root]
-    guard = 0
-    while order and guard < 10000:
-        guard += 1
-        node = order.pop()
-        share = reach[node]
-        for daughter, perc in db.execute(
-                "select daughter_nucid, perc from decay_chain d"
-                " where nucid = $n and perc not null" + CHAIN_LEVEL_CLAUSE,
-                {LEVEL_PARAM: node}):
-            if daughter is None or perc is None or daughter == node:
-                continue
-            try:
-                part = share * float(perc) / 100.0
-            except (TypeError, ValueError):
-                continue
-            if part <= 1e-9:
-                continue
-            # Ряд конечен, но в таблице встречаются петли через изомеры —
-            # дальше идём, только если доля выросла заметно.
-            if daughter in reach and part <= reach[daughter] * 1.000001:
-                continue
-            reach[daughter] = reach.get(daughter, 0.0) + part
-            order.append(daughter)
-
-    return reach
+    return chain_branches(root, db, min_fraction=1e-9)
 
 
 def main():
@@ -171,8 +140,14 @@ def main():
     db = sqlite3.connect(sys.argv[1])
     path = sys.argv[2]
 
-    with io.open(path, encoding="utf-8-sig") as f:
-        text = f.read()
+    with io.open(path, "rb") as f:
+        original = f.read()
+    text = original.decode("utf-8-sig")
+    match = re.search(r"\r\n|\n|\r", text)
+    newline = match.group(0) if match is not None else "\n"
+
+    def format_lines(fragment):
+        return fragment.replace("\n", newline)
     # (`AMBER309`, 05.11.2026) Поставка с этого дня — сеты конфига Amber, а не `SETS` ниже. На такой библиотеке
     # скрипт дописывает 35 скрытых линий и размечает записи старыми правилами (замер на копии: 74 → 109), поэтому
     # файл со своими наборами он не трогает.
@@ -277,8 +252,8 @@ def main():
         filled.append((label, e, best[0], best[1], chain, yield_percent))
         return block.replace(
             "</Visible>",
-            "</Visible>\n      <Intencity>%g</Intencity>" % round(yield_percent, 4)
-            + (("\n      <Chain>%s</Chain>" % chain) if chain else ""),
+            format_lines("</Visible>\n      <Intencity>%g</Intencity>" % round(yield_percent, 4)
+                         + (("\n      <Chain>%s</Chain>" % chain) if chain else "")),
             1)
 
     text = re.sub(r"<Nuclide>.*?</Nuclide>", patch, text, flags=re.S)
@@ -352,7 +327,7 @@ def main():
 
     if blocks:
         text = text.replace("</NuclideDefinitions>",
-                            "".join(blocks) + "  </NuclideDefinitions>", 1)
+                            format_lines("".join(blocks)) + "  </NuclideDefinitions>", 1)
 
     # --- наборы ----------------------------------------------------------
     # Порядок элементов внутри записи задан объявлением полей
@@ -390,14 +365,13 @@ def main():
         body = "".join("        <guid>%s</guid>\n" % g for g in guids)
         marked[0] += 1
         # Sets стоит ПОСЛЕ Intencity и ПЕРЕД Chain.
+        sets = format_lines("      <Sets>\n%s      </Sets>" % body)
         if "<Chain>" in block:
-            return block.replace("      <Chain>",
-                                 "      <Sets>\n%s      </Sets>\n      <Chain>" % body, 1)
+            return block.replace("      <Chain>", sets + newline + "      <Chain>", 1)
         if "<Intencity>" in block:
-            return re.sub(r"(<Intencity>[^<]*</Intencity>\n)",
-                          r"\1      <Sets>\n%s      </Sets>\n" % body, block, count=1)
-        return block.replace("</Visible>",
-                             "</Visible>\n      <Sets>\n%s      </Sets>" % body, 1)
+            return re.sub(r"(<Intencity>[^<]*</Intencity>)(\r\n|\n|\r|(?=\s*<))",
+                          lambda m: m[1] + (m[2] or newline) + sets + newline, block, count=1)
+        return block.replace("</Visible>", "</Visible>" + newline + sets, 1)
 
     text = re.sub(r"<Nuclide>.*?</Nuclide>", mark, text, flags=re.S)
 
@@ -410,10 +384,14 @@ def main():
             "    </NuclideSet>\n" % (guid, name)
             for name, guid, _, _ in SETS) + "  </NuclideSets>\n"
         text = text.replace("</NuclideDefinitionFile>",
-                            declared + "</NuclideDefinitionFile>", 1)
+                            format_lines(declared) + "</NuclideDefinitionFile>", 1)
 
-    with io.open(path, "w", encoding="utf-8", newline="") as f:
-        f.write(text)
+    encoding = "utf-8-sig" if original.startswith(b"\xef\xbb\xbf") else "utf-8"
+    encoded = text.encode(encoding)
+    if encoded != original:
+        with atomic_output(path) as staged:
+            with io.open(staged, "wb") as f:
+                f.write(encoded)
 
     out = io.open(1, "w", encoding="utf-8", closefd=False)
     out.write("проставлено %d:\n" % len(filled))

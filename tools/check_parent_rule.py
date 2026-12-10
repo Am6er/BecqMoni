@@ -205,14 +205,15 @@ def judge_copies(root):
         if got < n_exp:
             print(u'    ⚠ вхождений МЕНЬШЕ ожидаемого — правило или диагностика переписаны; '
                   u'ожидание в `ALLOWED` пересмотреть')
+    overflows = len(bad)
     for f_rel in sorted(by_file):
         if f_rel in {k.replace('\\', '/') for k in ALLOWED}:
             continue
         for no, line in by_file[f_rel]:
             print(u'⛔ %s:%d  %s' % (f_rel, no, line[:120]))
             bad.append((f_rel, u':%d рукописный зажим по уровню родителя' % no))
-    print(u'  файлов просмотрено: %d; копий вне правила: %d'
-          % (sum(1 for _ in walk(root)), len(bad)))
+    print(u'  файлов просмотрено: %d; копий вне правила: %d; переполнений в разрешённых файлах: %d'
+          % (sum(1 for _ in walk(root)), len(bad) - overflows, overflows))
     return bad
 
 
@@ -353,12 +354,7 @@ SELECTS_MORE = re.compile(r'select\s+(?:distinct\s+)?daughter_nucid\s*,', re.I)
 SELECTS_ANY = re.compile(r'select\s+(?:distinct\s+)?daughter_nucid\b', re.I)
 
 #: Читатели рядов, которым голый `perc` разрешён поимённо: файл -> (число, причина).
-ALLOWED_BARE = {
-    os.path.join('tools', 'nucdb', 'fill_intensity.py'):
-        (1, u'пишет поставочный NuclideDefinition.xml — по приказу Amber 05.09.2026 такое не '
-            u'трогаем; его четыре корня (232TH, 226RA, 238U, 235U) родителей канала «β⁺» не '
-            u'проходят, доля ветви там одна и та же (замер П158)'),
-}
+ALLOWED_BARE = {}
 
 
 def bare_perc_readers(lines):
@@ -685,7 +681,7 @@ def main(argv=None):
 
     print(u'')
     print(u'=== сводка ===')
-    print(u'  копий правила вне DecayParentRule: %d' % len(bad1))
+    print(u'  находок по копиям правила и лимитам: %d' % len(bad1))
     print(u'  расхождений между носителями: %d' % len(bad2))
     print(u'  находок по ветвям рядов (S190, S191): %d' % len(bad3))
     if bad1 or bad2 or bad3:

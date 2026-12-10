@@ -206,7 +206,17 @@ namespace FsaAnnihilationGateProbe
             double fwhmChannels = rd.FwhmCalibration.ChannelToFwhm(channel511);
             double windowKev = 0.7 * Math.Abs(calibration.ChannelToEnergy(channel511 + fwhmChannels)
                                               - calibration.ChannelToEnergy(channel511));
-            Console.WriteLine("  окно гейта: ±{0} кэВ у 511", F(windowKev, "F2"));
+            int first = 0, last = channels - 1;
+            if (analyzer.Band == FsaBandMode.FitToLibrary)
+            {
+                first = FitChannel(calibration, analyzer.MinEnergy, channels);
+                last = FitChannel(calibration, analyzer.MaxEnergy, channels);
+                if (first > last) { int swap = first; first = last; last = swap; }
+            }
+            if (first == 0 && OverflowChannel.IsOverflow(rd.EnergySpectrum.Spectrum, first)) first++;
+            if (last == channels - 1 && OverflowChannel.IsOverflow(rd.EnergySpectrum.Spectrum, last)) last--;
+            double fitLo = calibration.ChannelToEnergy(first), fitHi = calibration.ChannelToEnergy(last);
+            Console.WriteLine("  окно гейта: ±{0} кэВ у 511; полоса фита {1}…{2} кэВ", F(windowKev, "F2"), F(fitLo, "F2"), F(fitHi, "F2"));
 
             // Независимая мерка: своим счётом по библиотеке и базе.
             Verdict predicted = Verdict.Silent;
@@ -222,7 +232,7 @@ namespace FsaAnnihilationGateProbe
                         gammaAt511 += line.Intensity - line.AnnihilationIntensity;
                         annAt511 += line.AnnihilationIntensity;
                     }
-                    else
+                    else if (line.Energy >= fitLo && line.Energy <= fitHi)
                     {
                         anchor += line.Intensity - line.AnnihilationIntensity;
                     }
@@ -235,7 +245,7 @@ namespace FsaAnnihilationGateProbe
                     betaPlus += SumBetaPlus(nucid);
                 }
 
-                Console.WriteLine("  MEAS\t{0}\tβ⁺ базы {1} %\t511 в образе: аннигиляция {2} %, гамма {3} %\tякорь вне окна {4} %",
+                Console.WriteLine("  MEAS\t{0}\tβ⁺ базы {1} %\t511 в образе: аннигиляция {2} %, гамма {3} %\tякорь в полосе фита вне окна 511 {4} %",
                                   component.Name, F(betaPlus, "0.####"), F(annAt511, "0.####"),
                                   F(gammaAt511, "0.####"), F(anchor, "0.###"));
                 // У одиночного нуклида линии лежат весом 1: аннигиляция в образе
@@ -261,12 +271,8 @@ namespace FsaAnnihilationGateProbe
                 }
             }
 
-            if (!inLibrary)
-            {
-                predicted = Verdict.Silent;
-                predictedName = null;
-            }
-
+            // Повод для гейта определяется по линиям состава даже тогда, когда
+            // библиотека уже не построила свободный образ Ann-511.
             FsaTuningReport.Print(analyzer);
             FsaResult result = analyzer.Analyze(rd.EnergySpectrum.Clone(),
                 rd.BackgroundEnergySpectrum != null ? rd.BackgroundEnergySpectrum.Clone() : null,
@@ -358,6 +364,23 @@ namespace FsaAnnihilationGateProbe
             Console.WriteLine("  {0} {1,-64} {2}{3}", ok ? "ok  " : "⛔ ", what,
                               got ?? "(null)", ok ? string.Empty : "  вместо " + (expected ?? "(null)"));
             if (!ok) bad++;
+        }
+
+        static int FitChannel(EnergyCalibration calibration, double energy, int channels)
+        {
+            double channel;
+            try
+            {
+                channel = calibration.EnergyToChannel(energy, channels);
+            }
+            catch (Exception)
+            {
+                return 0;
+            }
+
+            if (double.IsNaN(channel) || double.IsInfinity(channel)) return 0;
+            double clamped = Math.Max(0.0, Math.Min(channels - 1, channel));
+            return (int)Math.Round(clamped);
         }
 
         static string F(double value, string format)

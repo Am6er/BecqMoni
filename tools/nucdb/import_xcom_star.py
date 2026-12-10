@@ -50,8 +50,11 @@ M1..M4.
 из них берутся FALPH и FPROT (тормозная способность, пробег и извилистость для
 альфа-частиц и протонов, 74 вещества).
 
-    python import_xcom_star.py <matdb.sqlite> <каталог XCOM> <FCOMP> [каталог ICC]
-    python import_xcom_star.py --kb-only <matdb.sqlite>   (П180: один столбец xray_fluorescence.kb_ev)
+    python import_xcom_star.py <matdb.sqlite> <каталог XCOM> <FCOMP> [каталог ICC] [--apply]
+    python import_xcom_star.py --kb-only <matdb.sqlite> [--apply]
+
+Без --apply команды проверяют результат на копии в памяти. Режим --kb-only
+обновляет только xray_fluorescence.kb_ev (П180).
 """
 import io
 import os
@@ -543,7 +546,7 @@ def build_fluorescence(db):
     return len(rows), borrowed
 
 
-def kb_only(db_path):
+def kb_only(db_path, apply):
     """(П180) Переписать в готовой базе ТОЛЬКО столбец `xray_fluorescence.kb_ev`.
 
     Полный импорт требует поставок NIST (MDATX3, FCOMP) и перестраивает таблицу
@@ -556,23 +559,21 @@ def kb_only(db_path):
     пишет только Amber либо полоса по её слову — со снимком файла до записи
     (`database-writes-through-amber`).
     """
-    db = pieces.open_with(db_path, ["nucdb.sqlite"])
-    # build_fluorescence пишет в `xray_fluorescence` без схемы, а SQLite ищет
-    # такое имя сперва во временной схеме: временная копия заслоняет основную.
-    db.executescript(FLUORESCENCE_DDL.replace("create table xray_fluorescence",
-                                              "create temp table xray_fluorescence"))
-    n_fluo, borrowed = build_fluorescence(db)
-    changed = db.execute(
-        "select count(*) from main.xray_fluorescence m join temp.xray_fluorescence t on t.z = m.z"
-        " where t.kb_ev <> m.kb_ev").fetchone()[0]
-    db.execute(
-        "update main.xray_fluorescence set kb_ev ="
-        " (select t.kb_ev from temp.xray_fluorescence t where t.z = main.xray_fluorescence.z)"
-        " where z in (select z from temp.xray_fluorescence)")
-    db.commit()
-    db.close()
-    print("xray_fluorescence.kb_ev: переписано у %d элементов из %d (прочие столбцы не тронуты)"
-          % (changed, n_fluo))
+    with pieces.import_database(db_path, apply, ["nucdb.sqlite"]) as db:
+        # build_fluorescence пишет в `xray_fluorescence` без схемы, а SQLite ищет
+        # такое имя сперва во временной схеме: временная копия заслоняет основную.
+        pieces.apply_schema(db, FLUORESCENCE_DDL.replace("create table xray_fluorescence",
+                                                  "create temp table xray_fluorescence"))
+        n_fluo, borrowed = build_fluorescence(db)
+        changed = db.execute(
+            "select count(*) from main.xray_fluorescence m join temp.xray_fluorescence t on t.z = m.z"
+            " where t.kb_ev <> m.kb_ev").fetchone()[0]
+        db.execute(
+            "update main.xray_fluorescence set kb_ev ="
+            " (select t.kb_ev from temp.xray_fluorescence t where t.z = main.xray_fluorescence.z)"
+            " where z in (select z from temp.xray_fluorescence)")
+    print("xray_fluorescence.kb_ev: %s %d элементов из %d"
+          % ("переписано у" if apply else "к изменению", changed, n_fluo))
 
 
 def read_icc(directory):
@@ -625,12 +626,22 @@ def read_icc(directory):
 
 
 def main():
-    if len(sys.argv) == 3 and sys.argv[1] == "--kb-only":
-        kb_only(sys.argv[2])
+    args = [arg for arg in sys.argv[1:] if arg != "--apply"]
+    apply = "--apply" in sys.argv[1:]
+    if len(args) == 2 and args[0] == "--kb-only" and not args[1].startswith("--"):
+        kb_only(args[1], apply)
         return
-    db_path, xcom_dir, fcomp_path = sys.argv[1], sys.argv[2], sys.argv[3]
-    icc_dir = sys.argv[4] if len(sys.argv) > 4 else None
+    if len(args) not in (3, 4) or any(arg.startswith("--") for arg in args):
+        sys.exit(__doc__)
+    db_path, xcom_dir, fcomp_path = args[:3]
+    icc_dir = args[3] if len(args) == 4 else None
+    with pieces.import_database(db_path, apply, ["nucdb.sqlite"], create=True) as db:
+        import_data(db, xcom_dir, fcomp_path, icc_dir)
+    if not apply:
+        print("Проверена копия в памяти. Для записи требуется --apply.")
 
+
+def import_data(db, xcom_dir, fcomp_path, icc_dir):
     estar_dir = os.path.dirname(fcomp_path)
     star_root = os.path.dirname(estar_dir)
     estar_f_path = os.path.join(estar_dir, "ESTAR.f")
@@ -640,8 +651,7 @@ def main():
     # линиям рентгена из `decay_radiations`, а те с 08.08.2026 лежат в
     # `nucdb.sqlite`. Присоединяем — запросы от этого не меняются, SQLite
     # находит таблицу в присоединённом файле сам.
-    db = pieces.open_with(db_path, ["nucdb.sqlite"])
-    db.executescript("""
+    pieces.apply_schema(db, """
         drop table if exists xcom_elements;
         drop table if exists xcom_cross_sections;
         drop table if exists xcom_edges;
@@ -869,13 +879,11 @@ def main():
               " нет данных для Z %s"
               % (n_icc, n_second, len(icc_z), min(icc_z), max(icc_z), missing))
 
-    db.commit()
     print("XCOM: элементов %d, точек сечений %d, краёв поглощения %d" % (n_el, n_pt, n_edge))
     print("STAR: веществ %d, строк состава %d, оболочек %d, точек тормозной %d"
           % (len(materials), sum(len(m["composition"]) for m in materials), n_shell, n_stop))
     print("ESTAR: энергий возбуждения элементов %d" % n_pot)
     print("ASTAR/PSTAR: точек тормозной для тяжёлых частиц %d" % n_stop_hi)
-    db.close()
 
 
 if __name__ == "__main__":

@@ -164,7 +164,18 @@ namespace BecquerelMonitor
                     return null;
                 }
 
-                int declared = o.ContainsKey("channels") ? (int)AtomSpectraJson.GetNumber(o, "channels", -1) : -1;
+                int declared = -1;
+                if (o.TryGetValue("channels", out object declaredValue))
+                {
+                    if (!(declaredValue is double count) || !Finite(count) || count < 1
+                        || count > int.MaxValue || count != Math.Truncate(count))
+                    {
+                        error = "\"channels\" is not a positive whole number";
+                        userError = AnswerText("channels");
+                        return null;
+                    }
+                    declared = (int)count;
+                }
                 string lengthUser = null;
                 string lengthError = LengthError(bins.Count, declared, requested, out lengthUser);
                 if (lengthError != null)
@@ -606,8 +617,17 @@ namespace BecquerelMonitor
                 if (r.Status > 0) MarkAnswered();
                 if (r.Status > 0) answeredStatus = r.Status;
                 Judge(r, out data, out error);
-                if (!Repeatable(r, error) || n >= attempts || spent.ElapsedMilliseconds + RetryPauseMs + attemptMs > period)
+                bool repeatable = Repeatable(r, error);
+                long elapsed = spent.ElapsedMilliseconds;
+                bool budgetExhausted = elapsed + RetryPauseMs + attemptMs > period;
+                if (!repeatable || n >= attempts || budgetExhausted)
                 {
+                    if (repeatable && n < attempts && budgetExhausted)
+                    {
+                        AtomSpectraTcpLog.Info("REST", AtomSpectraTcpLog.Format(
+                            "poll retry skipped: {0} ms elapsed, pause {1} ms and deadline {2} ms exceed period {3} ms",
+                            elapsed, RetryPauseMs, attemptMs, period));
+                    }
                     if (error != null) { _client.CloseConnections(""); }   // the connection of the LAST failed attempt is closed as well
                     return;
                 }
@@ -624,7 +644,7 @@ namespace BecquerelMonitor
             int before = _period.EffectiveMs;
             if (full ? _period.Full() : _period.Skip())
             {
-                AtomSpectraTcpLog.StaleAfterSeconds = 2 * _period.EffectiveMs / 1000 + 5;   // the freshness mark of the log window follows the period in force
+                AtomSpectraTcpLog.SetRestLogStaleAfter(_client, 2 * _period.EffectiveMs / 1000 + 5);
                 AtomSpectraTcpLog.Info("REST", AtomSpectraTcpLog.Format("poll period {0} s -> {1} s, deadline {2} ms", before / 1000.0, _period.EffectiveMs / 1000.0, DeadlineMs) +
                     (full ? AtomSpectraTcpLog.Format(" ({0} full polls in a row)", AtomSpectraRestPeriod.FullToHalve) : " (skipped poll: " + _lastError + ")"));
             }

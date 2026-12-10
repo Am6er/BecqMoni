@@ -251,7 +251,8 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 return byWeight != 0 ? byWeight : b.Line.Energy.CompareTo(a.Line.Energy);
             });
 
-            var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var taken = new HashSet<double>();
+            var tags = new HashSet<string>(StringComparer.Ordinal);
             int used = 0;
             foreach (EscapeParent parent in parents)
             {
@@ -260,13 +261,17 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                     break;
                 }
 
-                // Имя строится из энергии родителя — по нему видно, ОТ ЧЕГО
-                // вылет, и второго списка имён в проекте не заводится.
-                string tag = Math.Round(parent.Line.Energy)
-                    .ToString(CultureInfo.InvariantCulture);
-                if (!taken.Add(tag))
+                if (!taken.Add(parent.Line.Energy))
                 {
                     continue;
+                }
+
+                // У разных линий может совпасть округлённая подпись.
+                string tag = Math.Round(parent.Line.Energy)
+                    .ToString(CultureInfo.InvariantCulture);
+                if (!tags.Add(tag))
+                {
+                    tag += " [" + parent.Line.Energy.ToString("R", CultureInfo.InvariantCulture) + "]";
                 }
 
                 used++;

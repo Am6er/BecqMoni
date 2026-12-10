@@ -130,14 +130,32 @@ namespace BecquerelMonitor.Utils
 
         public static double[] SolveWeighted (List<CalibrationPoint> points, int PolynomialOrder)
         {
+            double max_count = points.Max(point => point.Count);
+            if (max_count == 0 && points.All(point => point.Count == 0))
+            {
+                if (PolynomialOrder < 0 || PolynomialOrder >= points.Count ||
+                    points.Select(point => point.Channel).Distinct().Take(PolynomialOrder + 1).Count() <= PolynomialOrder)
+                {
+                    return null;
+                }
+
+                try
+                {
+                    double[] fallback = Solve(points, PolynomialOrder);
+                    return AllFinite(fallback) ? fallback : null;
+                }
+                catch (Exception)
+                {
+                    return null;
+                }
+            }
+
             Matrix<double> matrix;
             Vector<double> vector;
             Matrix<double> weight;
             double[,] dense_matrix = new double[points.Count, PolynomialOrder + 1];
             double[] dense_vector = new double[points.Count];
             double[,] dense_weight = new double[points.Count, points.Count];
-
-            double max_count = points.Max(point => point.Count);
 
             for (int i = 0; i < points.Count; i++)
             {
@@ -379,6 +397,11 @@ namespace BecquerelMonitor.Utils
             {
                 double retvalue = 0.0;
                 double max_count = points.Max(point => point.Count);
+                if (max_count == 0 && points.All(point => point.Count == 0))
+                {
+                    return MSE(coefficients, points);
+                }
+
                 double weight_sum = 0.0;
                 for (int i = 0; i < points.Count; i++)
                 {

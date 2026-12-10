@@ -73,7 +73,7 @@
         // Token: 0x06001533 RID: 5427 RVA: 0x0006B980 File Offset: 0x00069B80
         public override int GetHashCode()
         {
-            return 0;
+            return unchecked((this.Left.GetHashCode() * 397) ^ this.Right.GetHashCode());
         }
 
         // Token: 0x04000C39 RID: 3129

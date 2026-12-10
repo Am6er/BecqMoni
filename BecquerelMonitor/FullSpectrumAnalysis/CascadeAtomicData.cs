@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 
@@ -1191,6 +1192,9 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             var kBetaSplit = new List<double[]>();
             var kBetaTotal = new List<double[]>();
             var kBetaSplitSeries = new HashSet<string>(StringComparer.Ordinal);
+            var kLineChannels = new Dictionary<double[], string>();
+            var kBetaKmChannels = new Dictionary<double[], string>();
+            var kAlphaByChannel = new Dictionary<string, List<double>>(StringComparer.Ordinal);
 
             using (SqliteConnection connection = OpenRead(NuclideDatabasePath()))
             using (SqliteCommand command = connection.CreateCommand())
@@ -1222,10 +1226,10 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         string kind = reader.IsDBNull(0) ? "" : reader.GetString(0);
-                        string series = reader.IsDBNull(1) ? "" : reader.GetString(1);
+                        string series = reader.IsDBNull(1) ? "" : reader.GetString(1).Trim();
                         double energy = reader.IsDBNull(2) ? 0.0 : reader.GetDouble(2);
                         double intensity = reader.IsDBNull(3) ? 0.0 : reader.GetDouble(3);
-                        string channel = reader.IsDBNull(4) ? "" : reader.GetString(4);
+                        string channel = reader.IsDBNull(4) ? "" : reader.GetString(4).Trim();
                         if (!(intensity > 0.0))
                         {
                             continue;
@@ -1243,6 +1247,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                         else if (kind == "X" && energy > 0.0 && KSeriesRule.IsSeries(series))
                         {
                             var line = new[] { energy, intensity };
+                            kLineChannels.Add(line, channel);
                             if (KSeriesRule.IsBetaTotal(series))
                             {
                                 kBetaTotal.Add(line);
@@ -1251,10 +1256,15 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                             {
                                 kBetaSplit.Add(line);
                                 kBetaSplitSeries.Add(series);
+                                if (series == KSeriesRule.BetaKm)
+                                {
+                                    kBetaKmChannels.Add(line, channel);
+                                }
                             }
                             else
                             {
                                 kAlpha.Add(line);
+                                KSeriesRule.RememberAlphaOne(series, channel, energy, kAlphaByChannel);
                             }
                         }
                         else if (kind == "B+")
@@ -1358,7 +1368,16 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             // K-серия: Kα целиком плюс ОДНО из двух представлений Kβ.
             data.KLines.AddRange(kAlpha);
             // (`AMBER120`) Та же энергия группы K-M, что у библиотеки образов.
-            data.KLines.AddRange(KSeriesRule.BetaAtGroupEnergy(kBetaSplit, kBetaTotal, kBetaSplitSeries.Count, kAlpha));
+            List<double[]> betaSource = KSeriesRule.Beta(kBetaSplit, kBetaTotal, kBetaSplitSeries.Count);
+            List<double[]> betaLines = KSeriesRule.BetaAtGroupEnergy(kBetaSplit, kBetaTotal, kBetaSplitSeries.Count,
+                kBetaKmChannels, kAlphaByChannel,
+                kAlpha.Select(line => line[0]).Concat(gammaIntensity.Select(line => line.EnergyKev)));
+            for (int i = 0; i < betaLines.Count; i++)
+            {
+                double[] line = betaLines[i];
+                kLineChannels.Add(line, kLineChannels[betaSource[i]]);
+                data.KLines.Add(line);
+            }
             data.KLines.Sort((a, b) => a[0].CompareTo(b[0]));
             data.KIntensityPct = 0.0;
             foreach (double[] kLine in data.KLines)
@@ -1417,7 +1436,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             }
 
             BetaPlusByBranch(nucid, data, betaPlusOf, notes);
-            SplitKLines(data, notes);
+            SplitKLines(data, kLineChannels, notes);
 
             // ⛔ ПО ВЕТВЯМ, А НЕ ПО ОДНОЙ (`S145`). У каждой своя схема уровней,
             // свой ω_K, свои K-линии и свой остаток захватных вакансий. Гамма
@@ -1632,15 +1651,13 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// иттербию — баланс вакансий гафния уходил в минус. То есть первая
         /// редакция чинила Eu-152 ценой поломки Lu-176.
         ///
-        /// Годное правило — ДОЛЯ ОТ КРАЯ, и она устойчива по всей таблице:
-        /// Kα2 ≈ 0.844, Kα1 ≈ 0.855, Kβ1 ≈ 0.969 от K-края (мерено по Sm, Gd,
-        /// Hf, Yb — разброс в третьем знаке). Линия достаётся атому, у которого
-        /// она ближе всего к одной из этих трёх опор; линия выше края атому не
-        /// принадлежит в принципе и такой атом не рассматривается.
+        /// Известный канал распада определяет допустимые ветви. Когда
+        /// возможных владельцев несколько или данных о канале нет, близость
+        /// к энергиям K-серии оценивается по долям от K-края.
         ///
-        /// Линия, которой не нашлось хозяина, остаётся у сильнейшей ветви, и
-        /// это НАЗЫВАЕТСЯ в примечании — молча приписывать её было бы тем же
-        /// дефектом в мелком масштабе.
+        /// Без подходящей энергии линия достаётся сильнейшей допустимой
+        /// ветви. Когда допустимой ветви нет, линия остаётся только в общем
+        /// выходе K-серии. Оба случая отмечаются в примечании.
         /// </summary>
         /// <summary>
         /// Доли K-линий от K-края: Kα2, Kα1, Kβ1. Мерены по Sm, Gd, Hf, Yb —
@@ -1654,71 +1671,37 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// </summary>
         const double KLineTieKev = 0.30;
 
-        static void SplitKLines(CascadeAtomicData data, StringBuilder notes)
+        static void SplitKLines(CascadeAtomicData data, Dictionary<double[], string> channels, StringBuilder notes)
         {
             int homeless = 0;
-            Branch strongest = null;
-            foreach (Branch branch in data.Branches)
-            {
-                if (strongest == null || branch.Perc > strongest.Perc)
-                {
-                    strongest = branch;
-                }
-            }
+            int unassigned = 0;
 
             foreach (double[] line in data.KLines)
             {
-                Branch owner = null;
-                double bestAway = double.MaxValue;
+                string channel = channels[line]?.Trim();
+                if (string.IsNullOrEmpty(channel))
+                    channel = null;
+                Branch strongestMatch = null;
+                int matches = 0;
                 foreach (Branch branch in data.Branches)
                 {
-                    // ⛔ ВЕТВЬ НУЛЕВОЙ ВЕРОЯТНОСТИ ХОЗЯИНОМ НЕ БЫВАЕТ, и это
-                    // тоже поймано пробой: у Mn-54 в `decay_chain` числится
-                    // ветвь 54FE с долей 0.00 %, и она забирала 3.05 % K-линий
-                    // хрома — захват падал 0.8913 → 0.7855 на пустом месте.
-                    if (!(branch.Perc > 0.0))
+                    if (branch.Perc > 0.0 && !string.IsNullOrWhiteSpace(channel)
+                        && !string.IsNullOrWhiteSpace(branch.DecType) && SameChannel(channel, branch.DecType))
                     {
-                        continue;
-                    }
-
-                    MaterialDatabase.Fluorescence f = MaterialDatabase.FluorescenceOf(branch.Z);
-                    if (f == null || !(f.KEdgeKev > line[0]))
-                    {
-                        continue;
-                    }
-
-                    foreach (double share in KLineShares)
-                    {
-                        double away = Math.Abs(line[0] - share * f.KEdgeKev);
-
-                        // Соседние Z дают опоры в единицах кэВ друг от друга, и
-                        // при почти равной близости решает ДОЛЯ ВЕТВИ: у Cr Kβ
-                        // (5.95) опоры хрома и железа расходятся на 0.1 кэВ, а
-                        // ветви — на порядки.
-                        bool better = away < bestAway - KLineTieKev
-                                      || (away < bestAway + KLineTieKev
-                                          && owner != null && branch.Perc > owner.Perc)
-                                      || owner == null;
-                        if (better && away < bestAway + KLineTieKev)
-                        {
-                            if (away < bestAway)
-                            {
-                                bestAway = away;
-                            }
-
-                            owner = branch;
-                        }
+                        matches++;
+                        if (strongestMatch == null || branch.Perc > strongestMatch.Perc)
+                            strongestMatch = branch;
                     }
                 }
 
-                if (owner == null)
-                {
-                    owner = strongest;
+                bool noEdge = false;
+                Branch owner = matches == 1 ? strongestMatch
+                    : FindKLineOwner(data, line[0], channel, matches > 0, out noEdge);
+                if (noEdge)
                     homeless++;
-                }
-
                 if (owner == null)
                 {
+                    unassigned++;
                     continue;
                 }
 
@@ -1729,8 +1712,68 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             if (homeless > 0 && data.Branches.Count > 1)
             {
                 notes.AppendFormat(CultureInfo.InvariantCulture,
-                    "K-линий без своего края {0}, отданы сильнейшей ветви; ", homeless);
+                    "K-линий без своего края {0}, отданы сильнейшей допустимой ветви; ", homeless);
             }
+            if (unassigned > 0)
+            {
+                notes.AppendFormat(CultureInfo.InvariantCulture,
+                    "K-линий без допустимой ветви распада {0}; ", unassigned);
+            }
+        }
+
+        static Branch FindKLineOwner(CascadeAtomicData data, double energy, string channel,
+            bool requireKnownChannel, out bool noEdge)
+        {
+            Branch owner = null;
+            Branch strongest = null;
+            double bestAway = double.MaxValue;
+            foreach (Branch branch in data.Branches)
+            {
+                // ⛔ ВЕТВЬ НУЛЕВОЙ ВЕРОЯТНОСТИ ХОЗЯИНОМ НЕ БЫВАЕТ, и это
+                // тоже поймано пробой: у Mn-54 в `decay_chain` числится
+                // ветвь 54FE с долей 0.00 %, и она забирала 3.05 % K-линий
+                // хрома — захват падал 0.8913 → 0.7855 на пустом месте.
+                string branchChannel = branch.DecType?.Trim();
+                if (!(branch.Perc > 0.0) || !SameChannel(channel, branchChannel)
+                    || (requireKnownChannel && string.IsNullOrEmpty(branchChannel)))
+                {
+                    continue;
+                }
+
+                if (strongest == null || branch.Perc > strongest.Perc)
+                    strongest = branch;
+                MaterialDatabase.Fluorescence f = MaterialDatabase.FluorescenceOf(branch.Z);
+                if (f == null || !(f.KEdgeKev > energy))
+                {
+                    continue;
+                }
+
+                foreach (double share in KLineShares)
+                {
+                    double away = Math.Abs(energy - share * f.KEdgeKev);
+
+                    // Соседние Z дают опоры в единицах кэВ друг от друга, и
+                    // при почти равной близости решает ДОЛЯ ВЕТВИ: у Cr Kβ
+                    // (5.95) опоры хрома и железа расходятся на 0.1 кэВ, а
+                    // ветви — на порядки.
+                    bool better = away < bestAway - KLineTieKev
+                                  || (away < bestAway + KLineTieKev
+                                      && owner != null && branch.Perc > owner.Perc)
+                                  || owner == null;
+                    if (better && away < bestAway + KLineTieKev)
+                    {
+                        if (away < bestAway)
+                        {
+                            bestAway = away;
+                        }
+
+                        owner = branch;
+                    }
+                }
+            }
+
+            noEdge = owner == null && strongest != null;
+            return owner ?? strongest;
         }
 
         static readonly Phase[] EmptyLives = new Phase[0];

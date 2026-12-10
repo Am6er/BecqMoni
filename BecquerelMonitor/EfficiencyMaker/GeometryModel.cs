@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Serialization;
@@ -1222,6 +1223,13 @@ namespace BecquerelMonitor.EfficiencyMaker
         [XmlArrayItem("Layer")]
         public List<GeometryShieldLayer> ShieldLayers = new List<GeometryShieldLayer>();
 
+        // A nil XML layer has the same dimensions as an empty layer, and
+        // keeps its position so later layers keep their field keys.
+        internal GeometryShieldLayer ShieldLayerOrEmpty(int index)
+        {
+            return this.ShieldLayers[index] ?? new GeometryShieldLayer();
+        }
+
         bool ShieldToXml
         {
             get { return this.ShieldLayers != null && this.ShieldLayers.Count > 0; }
@@ -1272,7 +1280,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                 {
                     foreach (GeometryShieldLayer layer in this.ShieldLayers)
                     {
-                        d += 2.0 * Math.Max(0.0, layer.SideThickness);
+                        d += 2.0 * Math.Max(0.0, layer?.SideThickness ?? 0.0);
                     }
                 }
 
@@ -1291,7 +1299,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                 {
                     foreach (GeometryShieldLayer layer in this.ShieldLayers)
                     {
-                        h += Math.Max(0.0, layer.FloorThickness) + Math.Max(0.0, layer.LidThickness);
+                        h += Math.Max(0.0, layer?.FloorThickness ?? 0.0) + Math.Max(0.0, layer?.LidThickness ?? 0.0);
                     }
                 }
 
@@ -2035,6 +2043,7 @@ namespace BecquerelMonitor.EfficiencyMaker
 
         public static GeometryModel Load(string path)
         {
+            const string layerCountKey = "DS_nShieldLayers";
             Dictionary<string, string> kv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (string raw in ReadAllLines(path))
             {
@@ -2044,6 +2053,13 @@ namespace BecquerelMonitor.EfficiencyMaker
                 if (m.Success)
                 {
                     kv[m.Groups[1].Value] = m.Groups[2].Value;
+                }
+                else
+                {
+                    int separator = text.IndexOf('=');
+                    if (separator >= 0 && string.Equals(text.Substring(0, separator).Trim(), layerCountKey,
+                        StringComparison.OrdinalIgnoreCase))
+                        kv[layerCountKey] = text.Substring(separator + 1).Trim();
                 }
             }
 
@@ -2095,6 +2111,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                 g.CrystalDiameter = Len(kv, "DS_CrystalDiameter");
                 g.CrystalHeight = Len(kv, "DS_CrystalHeight");
             }
+            g.DropDeadCrystalSize();
 
             g.FrontReflectorThickness = Len(kv, "DS_CrystalFrontReflectorThickness");
             g.SideReflectorThickness = Len(kv, "DS_CrystalSideReflectorThickness");
@@ -2260,22 +2277,54 @@ namespace BecquerelMonitor.EfficiencyMaker
 
             // (`AMBER282`) Слои защиты в расчёте — наше расширение формата; нет ключа — слоёв нет,
             // и признак `DS_Shield` значит прежнее (`AMBER12`).
-            int shieldLayers = (int)Num(kv, "DS_nShieldLayers");
+            string layerCountText;
+            double declaredLayers = 0.0;
+            if (kv.TryGetValue(layerCountKey, out layerCountText)
+                && (!double.TryParse(layerCountText.Replace(',', '.'), NumberStyles.Float,
+                                     CultureInfo.InvariantCulture, out declaredLayers)
+                    || !(declaredLayers >= 0.0 && declaredLayers <= kv.Count)
+                    || declaredLayers != Math.Truncate(declaredLayers)))
+            {
+                throw new InvalidDataException(string.Format(CultureInfo.InvariantCulture,
+                    Res("GeometryInvalidShieldLayerCount",
+                        "{0}: invalid shield layer count (DS_nShieldLayers = {1})."),
+                    path, layerCountText));
+            }
+            int shieldLayers = (int)declaredLayers;
             if (shieldLayers > 0)
             {
                 g.ShieldInnerDiameter = Len(kv, "DS_ShieldInnerDiameter");
                 g.ShieldInnerHeight = Len(kv, "DS_ShieldInnerHeight");
                 g.ShieldFloorGap = Len(kv, "DS_ShieldFloorGap");
+                var atomicKeys = kv.Keys
+                    .Where(key => key.StartsWith("DS_ZShieldLayer", StringComparison.OrdinalIgnoreCase) && key.Contains("["))
+                    .ToLookup(key => key.Substring(0, key.IndexOf('[')), StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < shieldLayers; i++)
                 {
                     string part = ShieldLayerPart(i);
+                    string prefixKey = "DS_" + part;
+                    string materialName = "M_" + prefixKey + ".MName";
+                    string side = prefixKey + "SideThickness";
+                    string floor = prefixKey + "FloorThickness";
+                    string lid = prefixKey + "LidThickness";
+                    string atomicKey = "DS_Z" + part;
+                    var atomicEntries = atomicKeys[atomicKey];
+                    if (!(kv.ContainsKey(side) || kv.ContainsKey(floor) || kv.ContainsKey(lid)
+                        || kv.ContainsKey(materialName) || kv.ContainsKey("DS_Ro" + part)
+                        || MaterialIndices(atomicEntries, atomicKey).Any(index => kv.ContainsKey("DS_Fractions" + part + index))))
+                    {
+                        throw new InvalidDataException(string.Format(CultureInfo.InvariantCulture,
+                            Res("GeometryMissingShieldLayer",
+                                "{0}: shield layer {1} declared by DS_nShieldLayers is missing."),
+                            path, i + 1));
+                    }
                     g.ShieldLayers.Add(new GeometryShieldLayer
                     {
-                        Material = Material(kv, "DS_", part, "M_DS_" + part + ".MName",
-                                            "DS_FractionType" + part, g.ParseWarnings),
-                        SideThickness = Len(kv, "DS_" + part + "SideThickness"),
-                        FloorThickness = Len(kv, "DS_" + part + "FloorThickness"),
-                        LidThickness = Len(kv, "DS_" + part + "LidThickness"),
+                        Material = Material(kv, "DS_", part, materialName, "DS_FractionType" + part,
+                                            g.ParseWarnings, atomicEntries),
+                        SideThickness = Len(kv, side),
+                        FloorThickness = Len(kv, floor),
+                        LidThickness = Len(kv, lid),
                     });
                 }
             }
@@ -2454,10 +2503,10 @@ namespace BecquerelMonitor.EfficiencyMaker
         public string UnknownElementProblem()
         {
             string problem = null;
-            Action<double, GeometryMaterial, string> check = (thickness, material, caption) =>
+            void Check(GeometryMaterial material, string caption)
             {
                 int z;
-                if (problem == null && thickness > 0.0 && material != null && !material.IsKnown(out z))
+                if (problem == null && material != null && !material.IsKnown(out z))
                 {
                     string text = Properties.Resources.ResourceManager.GetString(
                         "GeometryUnknownElementInLayer", Properties.Resources.Culture);
@@ -2469,13 +2518,22 @@ namespace BecquerelMonitor.EfficiencyMaker
 
                     problem = string.Format(CultureInfo.InvariantCulture, text, caption, z);
                 }
-            };
+            }
 
             double crystal = this.Shape == CrystalShape.Box
                 ? Math.Min(this.CrystalBoxX, Math.Min(this.CrystalBoxY, this.CrystalBoxZ))
                 : Math.Min(this.CrystalDiameter, this.CrystalHeight);
-            check(crystal, this.Crystal, Properties.Resources.GeometryEditorCrystalMaterial);
-            this.VisitLayers(check);
+            if (crystal > 0.0)
+                Check(this.Crystal, Properties.Resources.GeometryEditorCrystalMaterial);
+            this.VisitLayers((thickness, material, caption) =>
+            {
+                if (thickness > 0.0)
+                    Check(material, caption);
+            });
+            // Field dimensions depend on attenuation. If the entire composition
+            // is unknown, the sample can already have collapsed to zero height.
+            if (GeometryScenes.IsField(this) && TransportScene?.SampleOrNull == null)
+                Check(this.Source, Properties.Resources.GeometryEditorSourceMaterial);
             return problem;
         }
 
@@ -2559,7 +2617,7 @@ namespace BecquerelMonitor.EfficiencyMaker
             {
                 for (int i = 0; i < this.ShieldLayers.Count; i++)
                 {
-                    GeometryShieldLayer layer = this.ShieldLayers[i];
+                    GeometryShieldLayer layer = this.ShieldLayerOrEmpty(i);
                     double thickness = Math.Max(layer.SideThickness, Math.Max(layer.FloorThickness, layer.LidThickness));
                     check(thickness, layer.Material, ShieldLayerCaption(i));
                 }
@@ -2650,20 +2708,17 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// </summary>
         static GeometryMaterial Material(Dictionary<string, string> kv, string prefix,
                                          string part, string nameKey, string fractionTypeKey,
-                                         List<string> warnings)
+                                         List<string> warnings, IEnumerable<string> atomicKeys = null)
         {
             GeometryMaterial m = new GeometryMaterial();
             m.Name = Get(kv, nameKey).Trim();
             m.Density = Num(kv, prefix + "Ro" + part);
-            for (int i = 0; i < 24; i++)
+            string atomicNumberPart = prefix + "Z" + part;
+            string fractionPart = prefix + "Fractions" + part;
+            foreach (string index in MaterialIndices(atomicKeys ?? kv.Keys, atomicNumberPart))
             {
-                string zKey = prefix + "Z" + part + "[" + i.ToString(CultureInfo.InvariantCulture) + "]";
-                string fKey = prefix + "Fractions" + part + "[" + i.ToString(CultureInfo.InvariantCulture) + "]";
-                if (!kv.ContainsKey(zKey))
-                {
-                    continue;
-                }
-
+                string zKey = atomicNumberPart + index;
+                string fKey = fractionPart + index;
                 int z = (int)Num(kv, zKey);
                 double fraction = Num(kv, fKey);
                 if (z > 0 && fraction > 0.0)
@@ -2699,6 +2754,35 @@ namespace BecquerelMonitor.EfficiencyMaker
             // клейме; довод и число — в <see cref="GeometryMaterial.SortFractions"/>.
             m.SortFractions();
             return m;
+        }
+
+        // Читаем фактически записанные индексы, даже если счётчик отсутствует или
+        // между строками есть пропуски. Складываем повторные Z в порядке индексов.
+        internal static IEnumerable<string> MaterialIndices(IEnumerable<string> keys, string zPart,
+            string fractionsPart = null)
+        {
+            string zPrefix = zPart + "[";
+            string fractionPrefix = fractionsPart == null ? null : fractionsPart + "[";
+            var indices = new SortedSet<int>();
+            foreach (string key in keys)
+            {
+                int start = 0;
+                if (key.StartsWith(zPrefix, StringComparison.OrdinalIgnoreCase))
+                    start = zPrefix.Length;
+                else if (fractionPrefix != null && key.StartsWith(fractionPrefix, StringComparison.OrdinalIgnoreCase))
+                    start = fractionPrefix.Length;
+                if (start == 0 || key.Length < start + 2 || key[key.Length - 1] != ']')
+                    continue;
+
+                string raw = key.Substring(start, key.Length - start - 1);
+                int i;
+                if (int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out i)
+                    && (raw.Length == 1 || raw[0] != '0'))
+                    indices.Add(i);
+            }
+
+            foreach (int i in indices)
+                yield return "[" + i.ToString(CultureInfo.InvariantCulture) + "]";
         }
 
         /// <summary>

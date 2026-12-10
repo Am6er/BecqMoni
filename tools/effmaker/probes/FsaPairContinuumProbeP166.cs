@@ -64,10 +64,18 @@ namespace FsaPairContinuumProbeP166
                 else if (a.StartsWith("--bands=", StringComparison.Ordinal))
                 {
                     bands.Clear();
-                    foreach (string b in a.Substring(8).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                    foreach (string b in a.Substring(8).Split(','))
                     {
                         string[] lh = b.Split(':');
-                        bands.Add(new[] { double.Parse(lh[0], CultureInfo.InvariantCulture), double.Parse(lh[1], CultureInfo.InvariantCulture) });
+                        if (lh.Length != 2
+                            || !double.TryParse(lh[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double lo)
+                            || !double.TryParse(lh[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double hi)
+                            || !(lo < hi) || double.IsInfinity(lo) || double.IsInfinity(hi))
+                        {
+                            Console.Error.WriteLine("--bands требует пары конечных энергий lo:hi с lo < hi: " + b);
+                            return 2;
+                        }
+                        bands.Add(new[] { lo, hi });
                     }
                 }
                 else
@@ -109,6 +117,9 @@ namespace FsaPairContinuumProbeP166
             EnergyCalibration cal = es.EnergyCalibration;
             int channels = es.NumberOfChannels;
             double live = decays / activity;
+            if (hist.Length > 1 && hist[hist.Length - 1] > 0.0)
+                Console.WriteLine("крайний бин Geant4 {0:F3} кэВ: {1:G} событий, включая возможное переполнение входной сетки",
+                                  (hist.Length - 1) * binKev, hist[hist.Length - 1]);
             es.Spectrum = Fold(hist, binKev, cal, rd.FwhmCalibration, channels);
             es.LiveTime = live;
             es.MeasurementTime = live;
@@ -239,14 +250,15 @@ namespace FsaPairContinuumProbeP166
 
         /// <summary>
         /// Свёртка гистограммы Geant4 с ПШПВ спектра-шаблона на его каналы:
-        /// каждый бин (кроме нулевого — «ничего не оставил») — гауссиан с σ =
+        /// каждый ненулевой бин — гауссиан с σ =
         /// ПШПВ(канал)/2.3548, доля в канал — по краям ±½ канала; сумма
-        /// округляется в целые отсчёты.
+        /// округляется в целые отсчёты. Крайний бин сохраняет все события,
+        /// которые Geant4 объединил в нём, на энергии центра этого бина.
         /// </summary>
         static int[] Fold(double[] hist, double binKev, EnergyCalibration cal, FwhmCalibration fwhm, int channels)
         {
             var sum = new double[channels];
-            for (int k = 1; k < hist.Length - 1; k++)
+            for (int k = 1; k < hist.Length; k++)
             {
                 if (!(hist[k] > 0.0))
                 {

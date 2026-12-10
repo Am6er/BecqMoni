@@ -431,10 +431,10 @@ namespace BecquerelMonitor
             // пересчитать.
             if (existing.Options != null)
             {
-                SetClamped(this.minEnergyBox, (decimal)existing.Options.MinEnergyKev);
-                SetClamped(this.maxEnergyBox, (decimal)existing.Options.MaxEnergyKev);
+                SetClampedDouble(this.minEnergyBox, existing.Options.MinEnergyKev);
+                SetClampedDouble(this.maxEnergyBox, existing.Options.MaxEnergyKev);
                 SetClamped(this.nodesBox, existing.Options.NodeCount);
-                SetClamped(this.binBox, (decimal)existing.Options.BinKev);
+                SetClampedDouble(this.binBox, existing.Options.BinKev);
 
                 // ⛔ ИСТОРИЙ — НЕ НИЖЕ ШТАТНОГО. Число историй — УСИЛИЕ, а не
                 // содержание (так и сказано в `ComputeStamp` про цели останова),
@@ -684,6 +684,12 @@ namespace BecquerelMonitor
             box.Value = Math.Min(box.Maximum, Math.Max(box.Minimum, value));
         }
 
+        static void SetClampedDouble(NumericUpDown box, double value)
+        {
+            double bounded = Math.Min((double)box.Maximum, Math.Max((double)box.Minimum, value));
+            SetClamped(box, (decimal)bounded);
+        }
+
         /// <summary>
         /// Края кривой эффективности этой конфигурации, кэВ. Ложь — кривой нет
         /// (<see cref="EfficiencyConfigData.HasCurve"/>) или все точки в одной
@@ -706,7 +712,7 @@ namespace BecquerelMonitor
             bool any = false;
             foreach (ROIEfficiencyData point in this.config.Curve)
             {
-                if (point == null || !(point.Energy > 0.0))
+                if (point == null || !(point.Energy > 0.0) || double.IsInfinity(point.Energy))
                 {
                     continue;
                 }
@@ -740,8 +746,8 @@ namespace BecquerelMonitor
                 return "";
             }
 
-            SetClamped(this.minEnergyBox, (decimal)lo);
-            SetClamped(this.maxEnergyBox, (decimal)hi);
+            SetClampedDouble(this.minEnergyBox, lo);
+            SetClampedDouble(this.maxEnergyBox, hi);
             return string.Format(CultureInfo.InvariantCulture,
                                  Resources.ResponseMatrixRangeFromCurve, lo, hi);
         }

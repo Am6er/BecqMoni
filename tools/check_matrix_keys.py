@@ -95,6 +95,8 @@ import os
 import re
 import sys
 
+from check_corpus_library import strip_csharp
+
 RM = os.path.join(u'BecquerelMonitor', u'EfficiencyMaker', u'ResponseMatrix.cs')
 RMB = os.path.join(u'BecquerelMonitor', u'EfficiencyMaker', u'ResponseMatrixBuilder.cs')
 EC = os.path.join(u'BecquerelMonitor', u'EfficiencyMaker', u'EfficiencyCalculation.cs')
@@ -995,7 +997,7 @@ def judge(src):
     # `probe` остаётся СЫРЫМ нарочно: ключи там -- строковые литералы, и очистка
     # съела бы ровно то, что проверяется.
     rm, rmb, ec, es = strip(src[RM]), strip(src[RMB]), strip(src[EC]), strip(src[ES])
-    rmf, rmfl, emf = strip(src[RMF]), src[RMFL], src[EMF]
+    rmf, rmfl, emf = strip(src[RMF]), src[RMFL], strip_csharp(src[EMF])
     probe = src[PROBE]
 
     # --- правило A: реестр равен исходнику -------------------------------
@@ -1129,17 +1131,16 @@ def judge(src):
     # --- правило F: настройки кривой доходят до Run -----------------------
     curve_opts = block(emf, r'EfficiencyCalculationOptions\s+CurrentCalcOptions')
     cdefaults = dict(class_fields(ec, u'EfficiencyCalculationOptions'))
-    emf_plain = emf
     for name, field, want_default, reason, _ in CURVE:
-        if (name + u' =') not in curve_opts:
+        if name not in assigned_in(curve_opts, (name,)):
             bad.append(u'F: CurrentCalcOptions() не кладёт %s -- поле вкладки до расчёта не '
                        u'доедет.' % name)
-        if field and field not in emf_plain:
+        if field and field not in emf:
             bad.append(u'F: реестр обещает у %s поле «%s», а в EfficiencyMakerForm.cs его нет.'
                        % (name, field))
         if want_default is None:
             continue
-        m = re.search(r'this\.' + field + r'\s*=\s*CalcField\((.*?)\);', emf_plain, re.S)
+        m = re.search(r'this\.' + field + r'\s*=\s*CalcField\((.*?)\);', emf, re.S)
         if not m:
             bad.append(u'F: не нашёл заведения поля %s в EfficiencyMakerForm.cs.' % field)
             continue

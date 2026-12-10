@@ -2351,8 +2351,9 @@ namespace BecquerelMonitor
 
             FsaResult shownSource = this.presentation != null ? this.presentation.Source : null;
             string keep = this.selectedLayer;
-            this.suspendSelection = true;
+            bool wasSuspended = this.suspendSelection;
             this.reportTable.BeginUpdate();
+            this.suspendSelection = true;
             try
             {
                 this.tableModel.Rows.Clear();
@@ -2405,7 +2406,14 @@ namespace BecquerelMonitor
             }
             finally
             {
-                this.reportTable.EndUpdate();
+                try
+                {
+                    this.reportTable.EndUpdate();
+                }
+                finally
+                {
+                    this.suspendSelection = wasSuspended;
+                }
             }
 
             this.RestoreSelection(keep);
@@ -4059,6 +4067,7 @@ namespace BecquerelMonitor
         /// </summary>
         void RestoreSelection(string layerName)
         {
+            bool wasSuspended = this.suspendSelection;
             this.suspendSelection = true;
             try
             {
@@ -4076,7 +4085,7 @@ namespace BecquerelMonitor
             }
             finally
             {
-                this.suspendSelection = false;
+                this.suspendSelection = wasSuspended;
             }
 
             this.PushHighlightIfOwn();
@@ -4397,6 +4406,7 @@ namespace BecquerelMonitor
             this.pileUpCheckBox.Enabled = has;
             this.fitLowerBoundUpDown.Enabled = has;
             this.residualBandCheckBox.Enabled = has;
+            this.spectralDataCheckBox.Enabled = has;
             this.reportTable.Enabled = has;
 
             bool nucBase = has && this.sourceNucBaseRadio.Checked;

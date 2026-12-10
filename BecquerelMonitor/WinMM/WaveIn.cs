@@ -170,7 +170,7 @@ namespace WinMM
                 waveformatex.cbSize = 0;
                 this.recordingFormat = waveFormat.Clone();
                 IntPtr tempHandle = new IntPtr(0);
-                NativeMethods.Throw(NativeMethods.waveInOpen(ref tempHandle, (uint)this.deviceId, ref waveformatex, this.callback, (IntPtr)0, NativeMethods.WAVEOPENFLAGS.CALLBACK_WINDOW | NativeMethods.WAVEOPENFLAGS.CALLBACK_THREAD | NativeMethods.WAVEOPENFLAGS.WAVE_FORMAT_DIRECT), NativeMethods.ErrorSource.WaveOut);
+                NativeMethods.Throw(NativeMethods.waveInOpen(ref tempHandle, (uint)this.deviceId, ref waveformatex, this.callback, (IntPtr)0, NativeMethods.WAVEOPENFLAGS.CALLBACK_WINDOW | NativeMethods.WAVEOPENFLAGS.CALLBACK_THREAD | NativeMethods.WAVEOPENFLAGS.WAVE_FORMAT_DIRECT), NativeMethods.ErrorSource.WaveIn);
                 this.handle = new WaveInSafeHandle(tempHandle);
             }
         }
@@ -412,9 +412,9 @@ namespace WinMM
                     };
                     Marshal.StructureToPtr(waveHeader, header, false);
                     this.preparedBuffers.Add(header, data);
-                    NativeMethods.Throw(NativeMethods.waveInPrepareHeader(this.handle, header, WaveHeaderSize), NativeMethods.ErrorSource.WaveOut);
+                    NativeMethods.Throw(NativeMethods.waveInPrepareHeader(this.handle, header, WaveHeaderSize), NativeMethods.ErrorSource.WaveIn);
                     prepared = true;
-                    NativeMethods.Throw(NativeMethods.waveInAddBuffer(this.handle, header, WaveHeaderSize), NativeMethods.ErrorSource.WaveOut);
+                    NativeMethods.Throw(NativeMethods.waveInAddBuffer(this.handle, header, WaveHeaderSize), NativeMethods.ErrorSource.WaveIn);
                 }
                 catch
                 {

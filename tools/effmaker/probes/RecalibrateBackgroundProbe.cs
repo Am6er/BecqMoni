@@ -671,10 +671,14 @@ static class RecalibrateBackgroundProbe
                 Fit f = FitGroup(y, iLo, iHi, c0, fw, d);
                 f.L = L; f.Seed = c0; f.FwhmCal = fw;
                 f.Ok = true; f.Why = "";
-                if (f.A <= 0 || f.SigA <= 0 || f.A / f.SigA < 5.0) { f.Ok = false; f.Why = "пик не значим (A/σA = " + F(f.SigA > 0 ? f.A / f.SigA : 0, 1) + ")"; }
-                else if (f.SigC > 0.1 * fw) { f.Ok = false; f.Why = "центроид не определён (σc = " + F(f.SigC, 1) + " кан при ПШПВ " + F(fw, 1) + ")"; }
-                else if (Math.Abs(f.C - c0) > 0.55 * fw) { f.Ok = false; f.Why = "упёрся в границу окна"; }
-                else if (f.Fwhm / fw < 0.6 || f.Fwhm / fw > 1.5) { f.Ok = false; f.Why = "ширина не пика (ПШПВ/калибр. = " + F(f.Fwhm / fw, 2) + ")"; }
+                if (!(f.A > 0.0 && f.SigA > 0.0 && f.A / f.SigA >= 5.0) || double.IsInfinity(f.A))
+                { f.Ok = false; f.Why = "пик не значим (A/σA = " + F(f.SigA > 0 ? f.A / f.SigA : 0, 1) + ")"; }
+                else if (!(f.SigC >= 0.0 && f.SigC <= 0.1 * fw) || double.IsInfinity(f.SigC))
+                { f.Ok = false; f.Why = "центроид не определён (σc = " + F(f.SigC, 1) + " кан при ПШПВ " + F(fw, 1) + ")"; }
+                else if (!(Math.Abs(f.C - c0) <= 0.55 * fw) || double.IsInfinity(f.C))
+                { f.Ok = false; f.Why = "центроид вне окна или не определён"; }
+                else if (!(f.Fwhm / fw >= 0.6 && f.Fwhm / fw <= 1.5))
+                { f.Ok = false; f.Why = "ширина не пика (ПШПВ/калибр. = " + F(f.Fwhm / fw, 2) + ")"; }
                 peakFits[L] = f;
             }
             Fit t2614 = peakFits[lines.First(l => l.Kind == Kind.Peak && l.E == E2614)];

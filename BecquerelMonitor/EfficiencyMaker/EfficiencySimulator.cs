@@ -73,9 +73,9 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// <summary>
         /// Доля когерентного (рэлеевского) рассеяния в полном ослаблении
         /// кристалла — для оценки того, во что обходится его отсутствие в
-        /// таблице. Ноль (умолчание) — прежнее поведение: когерентное молча
-        /// сидит внутри фотопоглощения. Величина здесь ставится руками; это
-        /// инструмент измерения чувствительности, а не физическая модель.
+        /// таблице, если отдельный розыгрыш Рэлея выключен. Ноль (умолчание)
+        /// оставляет эту долю в фотопоглощении. Величина задаётся вручную
+        /// для измерения чувствительности.
         /// </summary>
         public double CoherentFractionOfTotal;
 
@@ -1178,8 +1178,11 @@ namespace BecquerelMonitor.EfficiencyMaker
         public double ScatterRouletteWeight;
 
         /// <summary>
-        /// Испускать характеристический квант при фотопоглощении ВНЕ кристалла
-        /// (`F27`); умолчание — да. Ключ АБЛЯЦИОННЫЙ: выключенный возвращает
+        /// Испускать первый характеристический квант при фотопоглощении вне
+        /// кристалла (`F27`); умолчание — да. Второй квант перехода K→L ведётся
+        /// только при фотопоглощении в кристалле. Во внешнем слое его энергия
+        /// остаётся в остатке, используемом для энергии фотоэлектрона.
+        /// Ключ АБЛЯЦИОННЫЙ: выключенный возвращает
         /// прежнее поведение «фотон погиб», и только так можно измерить, что
         /// даёт флуоресценция пробы, не меняя при этом версии физики.
         /// </summary>
@@ -1724,6 +1727,7 @@ namespace BecquerelMonitor.EfficiencyMaker
 
         internal readonly GeometryModel geometry;
         readonly List<Region> regions = new List<Region>();
+        bool sceneBuilt;
 
         // Та же сцена массивом — для горячих проходов (`T43`), см. EnsureBuilt.
         internal Region[] regionArray;
@@ -1953,10 +1957,12 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// </summary>
         internal void EnsureBuilt()
         {
-            if (this.regions.Count > 0)
+            if (this.sceneBuilt)
             {
                 return;
             }
+
+            this.SceneGeometry();
 
             // (`M9`) Уровень 2 ключа требует таблицы поставки; без неё —
             // отказ ЗДЕСЬ, до первой истории, с именем импортёра. Молчаливый
@@ -1976,6 +1982,46 @@ namespace BecquerelMonitor.EfficiencyMaker
                     "LYieldSupply: допустимы 0, 1, 2");
             }
 
+            try
+            {
+                this.BuildScene();
+                this.sceneBuilt = true;
+            }
+            catch
+            {
+                this.ResetFailedScene();
+                throw;
+            }
+        }
+
+        GeometryModel SceneGeometry()
+        {
+            // Material-only sampling probes intentionally construct the simulator without a scene.
+            return this.geometry ?? throw new InvalidOperationException("A geometry model is required for scene calculations.");
+        }
+
+        void ResetFailedScene()
+        {
+            this.regions.Clear();
+            this.regionArray = null;
+            this.regBox = null;
+            this.regShape = null;
+            this.regZMinE = this.regZMaxE = this.regROutE = this.regRInE = this.regAXE = this.regAYE = null;
+            this.source = null;
+            this.crystal = null;
+            this.unboundedAir = null;
+            this.hasAmbientAir = false;
+            this.sceneRMax = this.sphereZ = this.sphereR = this.pathSceneZ = this.pathSceneR = this.pointAirCm = 0.0;
+            this.sceneZMin = double.MaxValue;
+            this.sceneZMax = double.MinValue;
+            this.crystalHasPartials = false;
+            this.electron = null;
+            this.lightYield = null;
+            this.bremTable = null;
+        }
+
+        void BuildScene()
+        {
             this.Build();
             AddAmbientAir();
 
@@ -4435,6 +4481,20 @@ namespace BecquerelMonitor.EfficiencyMaker
                 get { return this.volume; }
             }
 
+            internal double TunedFor => this.tunedFor;
+
+            internal void RestoreTuning(EfficiencySimulator s, double energyKev)
+            {
+                if (double.IsNaN(energyKev))
+                {
+                    this.tunedFor = double.NaN;
+                }
+                else
+                {
+                    this.Retune(s, energyKev);
+                }
+            }
+
             public override void Retune(EfficiencySimulator s, double energyKev)
             {
                 if (energyKev == this.tunedFor)
@@ -4679,18 +4739,16 @@ namespace BecquerelMonitor.EfficiencyMaker
             }
 
             double total = m.LinearAttenuation(energyKev);
-            compton = KleinNishinaTotal(energyKev) * m.ElectronDensity();
-            if (compton > total)
+            // The total already includes Rayleigh scattering. Leave its unscaled
+            // rate out of the absorption budget before transport adds the separate channel.
+            if (this.RayleighScatter)
             {
-                compton = total;
+                total = Math.Max(0.0, total - this.crystal.Coherent(energyKev));
             }
 
-            // Когерентное рассеяние энергии не оставляет: если его выделить,
-            // оно уходит из канала поглощения совсем. Сейчас оно неотделимо и
-            // молча числится фотопоглощением — а фотопоглощение в середине
-            // шкалы само мало, и потому такая добавка искажает ветвление
-            // сильнее всего именно там.
-            double rest = Math.Max(0.0, total - compton - this.CoherentFractionOfTotal * total);
+            compton = Math.Min(total, KleinNishinaTotal(energyKev) * m.ElectronDensity());
+            double omitted = this.RayleighScatter ? 0.0 : this.CoherentFractionOfTotal * total;
+            double rest = Math.Max(0.0, total - compton - omitted);
             double ramp = 0.0;
             if (energyKev > 2.0 * ElectronMassKev)
             {
@@ -7447,11 +7505,11 @@ namespace BecquerelMonitor.EfficiencyMaker
             this.lastAbsorbZ = f0.Z[k];
 
             // Доля K-оболочки: по энергии из EPICS2017, если данные есть;
-            // иначе — константа со скачка на крае, как раньше. Число случайных
-            // чисел от выбора не меняется — меняется только порог сравнения.
+            // иначе используется константа скачка, только при открытой K-оболочке.
+            // Ниже края элемент всё равно мог пройти отбор по L-оболочке.
             double kFraction = f0.Shells[k] != null
                 ? f0.Shells[k].KFraction(energyKev)
-                : f.KFraction;
+                : (energyKev > f.KEdgeKev ? f.KFraction : 0.0);
 
             // Выход флуоресценции: измеренный, если он есть и ключ включён,
             // иначе расчётный EADL. Число случайных чисел от выбора не
@@ -8988,9 +9046,14 @@ namespace BecquerelMonitor.EfficiencyMaker
         public double[] ElectronSourceResponse(double te, bool positron, double binKev, double lightPerKev,
                                                out ElectronSourceStats stats)
         {
-            if (!(te > 0.0) || !(binKev > 0.0))
+            if (!(te > 0.0) || double.IsInfinity(te))
             {
-                throw new ArgumentOutOfRangeException("te");
+                throw new ArgumentOutOfRangeException(nameof(te));
+            }
+
+            if (!(binKev > 0.0) || double.IsInfinity(binKev))
+            {
+                throw new ArgumentOutOfRangeException(nameof(binKev));
             }
 
             if (this.geometry != null && this.geometry.Scene == GeometrySceneKind.Iso)
@@ -9399,9 +9462,14 @@ namespace BecquerelMonitor.EfficiencyMaker
         public double[][] BranchEventResponse(ElectronBranchSpec spec, double binKev, double lightPerKev,
                                               out BranchEventStats stats)
         {
-            if (spec == null || !(binKev > 0.0))
+            if (spec == null)
             {
-                throw new ArgumentNullException("spec");
+                throw new ArgumentNullException(nameof(spec));
+            }
+
+            if (!(binKev > 0.0) || double.IsInfinity(binKev))
+            {
+                throw new ArgumentOutOfRangeException(nameof(binKev));
             }
 
             string problem = spec.Problem();
@@ -10638,7 +10706,7 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// </summary>
         internal double SmearedContinuumError(double[] hist, double[] hist2, int peak, double binKev, double energyKev)
         {
-            double fwhmKev = 2.0 * this.geometry.PeakHalfWidthKev(energyKev);
+            double fwhmKev = 2.0 * this.SceneGeometry().PeakHalfWidthKev(energyKev);
             if (!(fwhmKev > 0.0) || !(binKev > 0.0) || peak < 8)
             {
                 return this.LastContinuumIntegralError;
@@ -10721,9 +10789,9 @@ namespace BecquerelMonitor.EfficiencyMaker
 
         /// <summary>
         /// (`AMBER201`, Р4, мелочь G.6) Опрос отмены изнутри прогона: зовётся раз
-        /// в <see cref="PollCancellationEvery"/> историй основного цикла и цикла
-        /// аналогового континуума и бросает <c>OperationCanceledException</c>,
-        /// если счёт отменён. null — не опрашивать (кривая, пробы). Случайных
+        /// в <see cref="PollCancellationEvery"/> историй взвешенного и
+        /// аналоговых прогонов и бросает <c>OperationCanceledException</c>,
+        /// если счёт отменён. null — не опрашивать. Случайных
         /// чисел не тянет: при неотменённом счёте поток розыгрышей и все суммы
         /// побитово прежние.
         /// </summary>
@@ -10927,6 +10995,7 @@ namespace BecquerelMonitor.EfficiencyMaker
             this.source.Retune(this, energyKev);
             for (int i = 0; i < n; i++)
             {
+                this.PollCancel(i);
                 double x, y, z;
                 double weight = this.source.NextWeighted(this, out x, out y, out z);
                 sum += this.AnalogOutsidePeak(energyKev, x, y, z, ref weight);
@@ -10963,6 +11032,7 @@ namespace BecquerelMonitor.EfficiencyMaker
             this.source.Retune(this, energyKev);
             for (int i = 0; i < n; i++)
             {
+                this.PollCancel(i);
                 double x, y, z;
                 double weight = this.source.NextWeighted(this, out x, out y, out z);
                 double dz = this.sphereZ - z;
@@ -11145,7 +11215,28 @@ namespace BecquerelMonitor.EfficiencyMaker
                 return null;
             }
 
+            if (peakHalfWidths != null && peakHalfWidths.Length != energies.Length)
+            {
+                throw new ArgumentException("Each energy requires one peak half-width.", nameof(peakHalfWidths));
+            }
+
             this.EnsureBuilt();
+            double savedWidth = this.PeakHalfWidthKev;
+            var importance = this.source as ImportanceSampler;
+            double savedEnergy = importance?.TunedFor ?? double.NaN;
+            try
+            {
+                return this.JointPeakSumsCore(energies, points, peakHalfWidths, perPoint);
+            }
+            finally
+            {
+                this.PeakHalfWidthKev = savedWidth;
+                importance?.RestoreTuning(this, savedEnergy);
+            }
+        }
+
+        JointSums JointPeakSumsCore(double[] energies, int points, double[] peakHalfWidths, int perPoint)
+        {
             int per = Math.Max(1, perPoint);
             int n = Math.Max(1, points);
             int m = energies.Length;
@@ -11183,10 +11274,10 @@ namespace BecquerelMonitor.EfficiencyMaker
                 double pointWeight = this.source.NextWeighted(this, out x, out y, out z);
 
                 // ⛔ ВСЕ кванты — из ОДНОЙ точки: в этом весь смысл замера.
-                // Направления разыгрываются независимо, как и в природе.
+                // Угловую корреляцию каскада учитывает сумматор отдельно.
                 for (int e = 0; e < m; e++)
                 {
-                    if (peakHalfWidths != null && peakHalfWidths.Length == m)
+                    if (peakHalfWidths != null)
                     {
                         this.PeakHalfWidthKev = peakHalfWidths[e];
                     }
@@ -11204,7 +11295,7 @@ namespace BecquerelMonitor.EfficiencyMaker
 
                 for (int e = 0; e < m; e++)
                 {
-                    if (peakHalfWidths != null && peakHalfWidths.Length == m)
+                    if (peakHalfWidths != null)
                     {
                         this.PeakHalfWidthKev = peakHalfWidths[e];
                     }
@@ -12250,9 +12341,9 @@ namespace BecquerelMonitor.EfficiencyMaker
 
                 // Следующий отложенный квант истории: аннигиляционный от пары
                 // вне кристалла (`A52`) или вылетевший из кристалла (`A55`).
-                // Обход у него ТОТ ЖЕ; свой путь и своё ограничение считаются
-                // заново, а `deposited` истории общий — это одно событие
-                // прибора.
+                // Для него пройденный путь считается с нуля. В конечной
+                // контрольной сцене предел пути общий для квантов истории,
+                // как и накопленный занос `deposited`.
                 if (this.pendCount > 0)
                 {
                     int k = --this.pendCount;
@@ -12857,7 +12948,11 @@ namespace BecquerelMonitor.EfficiencyMaker
         }
 
         /// <summary>
-        /// Машинный дамп сцены для внешнего арбитра (`tools/g4cf --scene`):
+        /// Машинный дамп сцены. `tools/g4cf scene` читает параметрические
+        /// области и источники, перечисленные ниже. Дамп GDML, сетки и
+        /// изотропного поля сохраняет геометрию для диагностики, но g4cf
+        /// эти виды не поддерживает.
+        ///
         /// материалы составом (Z:массовая доля) и плотностью, области в
         /// порядке поиска (первая победившая — как в <see cref="At"/>) и
         /// источник. Всё в сантиметрах, ось — ось сцены. Формат построчный:

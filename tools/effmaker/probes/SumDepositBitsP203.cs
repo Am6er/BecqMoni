@@ -51,6 +51,7 @@ namespace SumDepositBitsP203
         static StreamWriter writer;
         static long arrays;
         static long ulpAt;
+        static bool controlPlanted;
 
         [STAThread]
         static int Main(string[] args)
@@ -68,7 +69,14 @@ namespace SumDepositBitsP203
                 else if (a.StartsWith("--out=", StringComparison.Ordinal)) outPath = a.Substring(6);
                 else if (a.StartsWith("--compare=", StringComparison.Ordinal)) compare = a.Substring(10);
                 else if (a.StartsWith("--ulp=", StringComparison.Ordinal))
-                    ulpAt = long.Parse(a.Substring(6), CultureInfo.InvariantCulture);
+                {
+                    if (!long.TryParse(a.Substring(6), NumberStyles.Integer, CultureInfo.InvariantCulture, out ulpAt)
+                        || ulpAt <= 0)
+                    {
+                        Console.Error.WriteLine("--ulp= требует положительный номер массива");
+                        return 2;
+                    }
+                }
                 else if (a.StartsWith("--sample=", StringComparison.Ordinal))
                     nuclides.AddRange(a.Substring(9).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
                 else if (a.StartsWith("--chain=", StringComparison.Ordinal))
@@ -82,6 +90,11 @@ namespace SumDepositBitsP203
 
             if (compare != null)
             {
+                if (ulpAt > 0)
+                {
+                    Console.Error.WriteLine("--ulp= применяется при создании снимка");
+                    return 2;
+                }
                 return Compare(compare);
             }
 
@@ -161,50 +174,72 @@ namespace SumDepositBitsP203
 
             double finalLight = (double)lightField.GetValue(analyzer);
             bool layerBefore = analyzer.SumLayerIncludesContinuum;
-            using (writer = new StreamWriter(outPath, false, new UTF8Encoding(false)))
+            string destination = Path.GetFullPath(outPath);
+            string temporary = Path.Combine(Path.GetDirectoryName(destination), Path.GetFileNameWithoutExtension(Path.GetRandomFileName()));
+            var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            try
             {
-                writer.NewLine = "\n";
-                writer.WriteLine("# компонентов " + components.Count.ToString(CultureInfo.InvariantCulture)
-                                 + ", суммирователь " + (cascadeField.GetValue(analyzer) != null ? "есть" : "НЕТ")
-                                 + ", β разбора " + finalLight.ToString("R", CultureInfo.InvariantCulture)
-                                 + ", chi2ndf " + result.Chi2Ndf.ToString("R", CultureInfo.InvariantCulture));
-                foreach (bool layer in new[] { false, true })
+                using (stream)
+                using (writer = new StreamWriter(stream, new UTF8Encoding(false)))
                 {
-                    analyzer.SumLayerIncludesContinuum = layer;
-                    foreach (double beta in new[] { 0.0, 0.37, 1.0, finalLight })
+                    writer.NewLine = "\n";
+                    writer.WriteLine("# компонентов " + components.Count.ToString(CultureInfo.InvariantCulture)
+                                     + ", суммирователь " + (cascadeField.GetValue(analyzer) != null ? "есть" : "НЕТ")
+                                     + ", β разбора " + finalLight.ToString("R", CultureInfo.InvariantCulture)
+                                     + ", chi2ndf " + result.Chi2Ndf.ToString("R", CultureInfo.InvariantCulture));
+                    foreach (bool layer in new[] { false, true })
                     {
-                        lightField.SetValue(analyzer, beta);
-                        for (int k = 0; k < components.Count; k++)
+                        analyzer.SumLayerIncludesContinuum = layer;
+                        foreach (double beta in new[] { 0.0, 0.37, 1.0, finalLight })
                         {
-                            FsaComponent component = components[k];
-                            object[] call = { component, true, null, null };
-                            double[] values = (double[])build.Invoke(analyzer, call);
-                            string head = string.Format(CultureInfo.InvariantCulture, "layer={0} beta={1:R} [{2}] {3}",
-                                                        layer ? 1 : 0, beta, k, component.Name);
-                            Dump(head + " values", values);
-                            Dump(head + " sumPart", (double[])call[2]);
-                            double[][] parts = (double[][])call[3];
-                            if (parts == null)
+                            lightField.SetValue(analyzer, beta);
+                            for (int k = 0; k < components.Count; k++)
                             {
-                                writer.WriteLine(head + " channels\tnull");
-                            }
-                            else
-                            {
-                                for (int c = 0; c < parts.Length; c++)
+                                FsaComponent component = components[k];
+                                object[] call = { component, true, null, null };
+                                double[] values = (double[])build.Invoke(analyzer, call);
+                                string head = string.Format(CultureInfo.InvariantCulture, "layer={0} beta={1:R} [{2}] {3}",
+                                                            layer ? 1 : 0, beta, k, component.Name);
+                                Dump(head + " values", values);
+                                Dump(head + " sumPart", (double[])call[2]);
+                                double[][] parts = (double[][])call[3];
+                                if (parts == null)
                                 {
-                                    Dump(head + " ch" + c.ToString(CultureInfo.InvariantCulture), parts[c]);
+                                    writer.WriteLine(head + " channels\tnull");
+                                }
+                                else
+                                {
+                                    for (int c = 0; c < parts.Length; c++)
+                                    {
+                                        Dump(head + " ch" + c.ToString(CultureInfo.InvariantCulture), parts[c]);
+                                    }
                                 }
                             }
                         }
                     }
                 }
+
+                if (ulpAt > 0 && !controlPlanted)
+                {
+                    Console.Error.WriteLine("контроль --ulp={0} не поставлен: {1}", ulpAt,
+                        ulpAt > arrays ? "такого массива нет" : "в массиве нет ненулевого конечного значения");
+                    return 2;
+                }
+                if (File.Exists(destination))
+                    File.Replace(temporary, destination, null);
+                else
+                    File.Move(temporary, destination);
+            }
+            finally
+            {
+                analyzer.SumLayerIncludesContinuum = layerBefore;
+                lightField.SetValue(analyzer, finalLight);
+                File.Delete(temporary);
             }
 
-            analyzer.SumLayerIncludesContinuum = layerBefore;
-            lightField.SetValue(analyzer, finalLight);
             Console.WriteLine("снимок: компонентов {0}, массивов {1} за {2:F1} с -> {3}{4}", components.Count, arrays,
                               watch.Elapsed.TotalSeconds, outPath,
-                              ulpAt > 0 ? string.Format(CultureInfo.InvariantCulture,
+                              controlPlanted ? string.Format(CultureInfo.InvariantCulture,
                                                         " (КОНТРОЛЬ: массив №{0} сдвинут на 1 ulp)", ulpAt) : "");
             return 0;
         }
@@ -225,10 +260,11 @@ namespace SumDepositBitsP203
             for (int i = 0; i < values.Length; i++)
             {
                 long bits = BitConverter.DoubleToInt64Bits(values[i]);
-                if (!planted && values[i] != 0.0)
+                if (!planted && values[i] != 0.0 && !double.IsNaN(values[i]) && !double.IsInfinity(values[i]))
                 {
                     bits += 1;
                     planted = true;
+                    controlPlanted = true;
                 }
 
                 sum += BitConverter.Int64BitsToDouble(bits);

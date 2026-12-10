@@ -68,12 +68,16 @@ namespace BecquerelMonitor.Utils
         double maxFWHM;
         List<CalibrationPeak> points, originalpoints;
         FwhmCalibration fwhmCalibration, originalfwhmCalibration;
-        PolynomialEnergyCalibration energyCalibration;
+        EnergyCalibration energyCalibration;
         DialogResult result = DialogResult.No;
 
         public void Init(FwhmCalibration fwhmCalibration, int maxchannel)
         {
-            this.energyCalibration = (PolynomialEnergyCalibration)this.mainForm.ActiveDocument.ActiveResultData.EnergySpectrum.EnergyCalibration.Clone();
+            var calibration = this.mainForm?.ActiveDocument?.ActiveResultData?.EnergySpectrum?.EnergyCalibration;
+            if (calibration == null || calibration.GetType() == typeof(NonlinearEnergyCalibration))
+                throw new InvalidOperationException(Resources.ERRSpectrumCheck);
+
+            this.energyCalibration = calibration.Clone();
 
             this.maxChannels = maxchannel;
             this.fwhmCalibration = fwhmCalibration.Clone();
@@ -333,7 +337,7 @@ namespace BecquerelMonitor.Utils
                     "\n",
                     Resources.ChartHeaderFWHM,
                     " ",
-                    PyToChan(this.height - this.mouseY).ToString(CultureInfo.InvariantCulture),
+                    PyToChan(this.height - this.mouseY).ToString("0.###", CultureInfo.InvariantCulture),
                     " ch\n"
                  );
             g.DrawString(labeltext, this.Font, textbrush, label);
@@ -489,15 +493,15 @@ namespace BecquerelMonitor.Utils
             return this.FWHMToPy(this.fwhmCalibration.ChannelToFwhm(ch));
         }
 
-        int PyToChan(int py)
+        double PyToChan(int py)
         {
             int plotHeight = this.height - this.startheight;
-            if (plotHeight <= 0 || this.maxFWHM <= 0.0)
+            if (plotHeight <= 0 || !IsFinitePositive(this.maxFWHM))
             {
                 return 0;
             }
 
-            return ToInt32((this.maxFWHM * py) / plotHeight);
+            return this.maxFWHM * (py / (double)plotHeight);
         }
 
         int FWHMToPy(double fwhm)
@@ -553,13 +557,6 @@ namespace BecquerelMonitor.Utils
         private static bool IsFinitePositive(double value)
         {
             return value > 0.0 && !double.IsNaN(value) && !double.IsInfinity(value);
-        }
-
-        private static int ToInt32(double value)
-        {
-            if (double.IsNaN(value) || value <= int.MinValue) return int.MinValue;
-            if (double.IsInfinity(value) || value >= int.MaxValue) return int.MaxValue;
-            return (int)value;
         }
     }
 }

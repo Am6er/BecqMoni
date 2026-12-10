@@ -93,7 +93,6 @@ ENSDF — решение Amber «Пересчитать у всех (Реком�
 """
 import argparse
 import hashlib
-import io
 import math
 import os
 import re
@@ -124,11 +123,10 @@ SHELL = {1: "K", 3: "L1", 5: "L2", 6: "L3", 8: "M1", 10: "M2", 11: "M3", 13: "M4
          41: "P1", 43: "P2", 44: "P3", 46: "P4", 47: "P5", 58: "Q1"}
 L_IDS = (3, 5, 6)
 
-OUT = io.open(1, "w", encoding="utf-8", closefd=False)
 
 
 def w(fmt, *args):
-    OUT.write((fmt % args if args else fmt) + u"\n")
+    print(fmt % args if args else fmt)
 
 
 def connect(path, write=False):
@@ -698,4 +696,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

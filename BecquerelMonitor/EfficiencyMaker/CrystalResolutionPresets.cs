@@ -39,6 +39,11 @@ namespace BecquerelMonitor.EfficiencyMaker
             public string Material;
             public double FwhmAt662Percent;
             public string Source;
+
+            internal Entry Copy()
+            {
+                return (Entry)this.MemberwiseClone();
+            }
         }
 
         static readonly Entry[] Table =
@@ -89,7 +94,7 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// <summary>Вся таблица — для пробы и для показа.</summary>
         public static Entry[] Items
         {
-            get { return (Entry[])Table.Clone(); }
+            get { return Array.ConvertAll(Table, entry => entry.Copy()); }
         }
 
         /// <summary>Строка таблицы для вещества кристалла; null — пресета нет.</summary>
@@ -105,7 +110,7 @@ namespace BecquerelMonitor.EfficiencyMaker
             {
                 if (string.Equals(entry.Material, name, StringComparison.OrdinalIgnoreCase))
                 {
-                    return entry;
+                    return entry.Copy();
                 }
             }
 

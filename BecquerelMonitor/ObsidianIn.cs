@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.Advertisement;
@@ -815,9 +816,12 @@ namespace BecquerelMonitor
         {
             try
             {
-                DataReader reader = DataReader.FromBuffer(args.CharacteristicValue);
-                byte[] buffer = new byte[reader.UnconsumedBufferLength];
-                reader.ReadBytes(buffer);
+                byte[] buffer;
+                using (DataReader reader = DataReader.FromBuffer(args.CharacteristicValue))
+                {
+                    buffer = new byte[reader.UnconsumedBufferLength];
+                    reader.ReadBytes(buffer);
+                }
                 lock (packetLock)
                 {
                     if (packet.BROKEN || packet.COMPLETE)
@@ -865,9 +869,12 @@ namespace BecquerelMonitor
                     throw new InvalidOperationException("Write characteristic is not available.");
                 }
 
-                DataWriter writer = new DataWriter();
-                writer.WriteBytes(packetBytes);
-                IBuffer buffer = writer.DetachBuffer();
+                IBuffer buffer;
+                using (var writer = new DataWriter())
+                {
+                    writer.WriteBytes(packetBytes);
+                    buffer = writer.DetachBuffer();
+                }
                 ThrowIfStopping();
                 GattCommunicationStatus writeStatus = characteristic.WriteValueAsync(buffer).AsTask().GetAwaiter().GetResult();
                 if (writeStatus != GattCommunicationStatus.Success)
@@ -1218,7 +1225,7 @@ namespace BecquerelMonitor
                                 thread_alive = false;
                                 break;
                             }
-                            RaiseDataReady(new ObsidianInDataReadyArgs(hystogram_buffered, elapsedTime, (int)sum, received));
+                            RaiseDataReady(new ObsidianInDataReadyArgs(hystogram_buffered, elapsedTime, sum, received));
                         }
                         catch (OperationCanceledException) when (StopRequested)
                         {
@@ -1547,23 +1554,35 @@ namespace BecquerelMonitor
             a1Characteristic = GetCharacteristic(OBS_CALIBRATION_A1);
             a2Characteristic = GetCharacteristic(OBS_CALIBRATION_A2);
 
-            return a0Characteristic != null && a1Characteristic != null && a2Characteristic != null;
+            if (a0Characteristic == null || a1Characteristic == null || a2Characteristic == null)
+            {
+                this.LastFailure = BecquerelMonitor.Properties.Resources.ERRObsCalNoCharacteristics;
+                return false;
+            }
+            return true;
         }
 
         public PolynomialEnergyCalibration ReadCalibration()
         {
+            this.LastFailure = "";
             if (a0Characteristic == null || a1Characteristic == null || a2Characteristic == null)
+            {
+                this.LastFailure = BecquerelMonitor.Properties.Resources.ERRObsCalNoCharacteristics;
+                return null;
+            }
+
+            if (!TryReadFloat(a0Characteristic, out float a0)
+                || !TryReadFloat(a1Characteristic, out float a1)
+                || !TryReadFloat(a2Characteristic, out float a2))
             {
                 return null;
             }
 
-            PolynomialEnergyCalibration calibration = new PolynomialEnergyCalibration();
-            calibration.PolynomialOrder = 2;
-            calibration.Coefficients = new double[3];
-            calibration.Coefficients[0] = ReadFloatCharacteristic(a0Characteristic);
-            calibration.Coefficients[1] = ReadFloatCharacteristic(a1Characteristic);
-            calibration.Coefficients[2] = ReadFloatCharacteristic(a2Characteristic);
-            return calibration;
+            return new PolynomialEnergyCalibration
+            {
+                PolynomialOrder = 2,
+                Coefficients = new double[] { a0, a1, a2 }
+            };
         }
 
         public bool WriteCalibration(PolynomialEnergyCalibration calibration)
@@ -1621,23 +1640,41 @@ namespace BecquerelMonitor
             return result.Characteristics[0];
         }
 
-        private static float ReadFloatCharacteristic(GattCharacteristic characteristic)
+        private bool TryReadFloat(GattCharacteristic characteristic, out float value)
         {
-            GattReadResult result = characteristic.ReadValueAsync(BluetoothCacheMode.Uncached).AsTask().GetAwaiter().GetResult();
+            value = 0;
+            GattReadResult result;
+            try
+            {
+                result = characteristic.ReadValueAsync(BluetoothCacheMode.Uncached).AsTask().GetAwaiter().GetResult();
+            }
+            catch (Exception ex) when (ex is COMException || ex is UnauthorizedAccessException
+                || ex is OperationCanceledException || ex is ObjectDisposedException)
+            {
+                this.LastFailure = string.Format(CultureInfo.InvariantCulture,
+                    BecquerelMonitor.Properties.Resources.ResourceManager.GetString("ObsCalReadTransportError"), ex.HResult);
+                return false;
+            }
             if (result == null || result.Status != GattCommunicationStatus.Success)
             {
-                throw new InvalidOperationException("Failed to read calibration characteristic.");
+                this.LastFailure = string.Format(BecquerelMonitor.Properties.Resources.ResourceManager.GetString("ObsCalReadRejected"),
+                    result?.Status.ToString() ?? BecquerelMonitor.Properties.Resources.ErrorDialogTitle);
+                return false;
             }
 
-            DataReader reader = DataReader.FromBuffer(result.Value);
-            byte[] buffer = new byte[reader.UnconsumedBufferLength];
-            reader.ReadBytes(buffer);
-            if (buffer.Length < 4)
+            if (result.Value == null || result.Value.Length < sizeof(float))
             {
-                throw new InvalidOperationException("Calibration characteristic value is too short.");
+                this.LastFailure = BecquerelMonitor.Properties.Resources.ResourceManager.GetString("ObsCalReadTooShort");
+                return false;
             }
 
-            return BitConverter.ToSingle(buffer, 0);
+            using (DataReader reader = DataReader.FromBuffer(result.Value))
+            {
+                byte[] data = new byte[sizeof(float)];
+                reader.ReadBytes(data);
+                value = BitConverter.ToSingle(data, 0);
+                return true;
+            }
         }
 
         /// <summary>
@@ -1647,9 +1684,13 @@ namespace BecquerelMonitor
         /// </summary>
         private bool WriteFloat(GattCharacteristic characteristic, float value)
         {
-            DataWriter writer = new DataWriter();
-            writer.WriteBytes(BitConverter.GetBytes(value));
-            GattCommunicationStatus status = characteristic.WriteValueAsync(writer.DetachBuffer()).AsTask().GetAwaiter().GetResult();
+            IBuffer buffer;
+            using (var writer = new DataWriter())
+            {
+                writer.WriteBytes(BitConverter.GetBytes(value));
+                buffer = writer.DetachBuffer();
+            }
+            GattCommunicationStatus status = characteristic.WriteValueAsync(buffer).AsTask().GetAwaiter().GetResult();
             if (status != GattCommunicationStatus.Success)
             {
                 this.LastFailure = string.Format(BecquerelMonitor.Properties.Resources.ERRObsCalWriteRejected, status);

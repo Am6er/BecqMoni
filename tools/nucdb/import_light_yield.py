@@ -147,14 +147,17 @@ arXiv:2510.02920v2 (NIM A 1084 (2026) 171206), закон Биркса по ре
 перенос (коэффициенты `LightFitP200 --jac`) к форме Kole рис. 2 и к σ_nPR вместе; строка
 `dbdata2_fit_kole2025_campana2023`, журнал `handover/handover-2026-11-02-amber274-dbdata2.md`.
 
-    python import_light_yield.py <matdb.sqlite>                   # всё, готовые ряды обязательны
-    python import_light_yield.py <matdb.sqlite> --without-ready   # шаг 1 нового вещества
+    python import_light_yield.py <matdb.sqlite> [--apply]                   # всё, готовые ряды обязательны
+    python import_light_yield.py <matdb.sqlite> --without-ready [--apply]   # шаг 1 нового вещества
+Без --apply выполняется проверка на копии базы в памяти.
 """
 import math
 import os
 import re
 import sqlite3
 import sys
+
+import pieces
 
 # T137: cp1251-консоль не роняет печать знаков вне неё (⛔, →, σ): приговор кодом важнее вида.
 for _stream in (sys.stdout, sys.stderr):
@@ -347,10 +350,17 @@ def build_curve(estar_rows, density, eta, trap, birks):
 def main():
     args = sys.argv[1:]
     without_ready = "--without-ready" in args
-    args = [a for a in args if a != "--without-ready"]
-    if len(args) != 1:
+    apply = "--apply" in args
+    paths = [arg for arg in args if arg not in ("--without-ready", "--apply")]
+    if len(paths) != 1 or paths[0].startswith("--"):
         raise SystemExit(__doc__)
-    db = sqlite3.connect(args[0])
+    with pieces.import_database(paths[0], apply) as db:
+        import_data(db, without_ready)
+    if not apply:
+        print("Проверена копия в памяти. Для записи требуется --apply.")
+
+
+def import_data(db, without_ready):
     kept = []
     if without_ready:
         # шаг 1 нового вещества: прежние готовые ряды (если есть) остаются как были
@@ -361,7 +371,7 @@ def main():
             kept = []
     cur = db.cursor()
 
-    cur.executescript("""
+    pieces.apply_schema(db, """
         drop table if exists scint_npsm_params;
         create table scint_npsm_params (
             material           text not null,
@@ -454,12 +464,10 @@ def main():
                   % (mat, fname, len(curve), interp_loglog(xs, ys, 3), interp_loglog(xs, ys, 10),
                      interp_loglog(xs, ys, 60), interp_loglog(xs, ys, 100), interp_loglog(xs, ys, 3000)))
 
-    db.commit()
     for row in cur.execute(
             "select material, count(*), min(energy_kev), max(energy_kev) "
             "from scint_electron_light_yield group by material"):
         print("в базе:", row)
-    db.close()
 
 
 if __name__ == "__main__":

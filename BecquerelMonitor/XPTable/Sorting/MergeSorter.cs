@@ -63,7 +63,8 @@ namespace XPTable.Sorting
         /// </summary>
         public override void Sort()
         {
-            this.Sort(0, this.TableModel.Rows.Count - 1);
+            if (this.TableModel != null)
+                this.Sort(0, this.TableModel.Rows.Count - 1);
         }
 
 

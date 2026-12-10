@@ -553,13 +553,14 @@ namespace BecquerelMonitor.EfficiencyMaker
                     return null;                        // хвост чужой — не наша забота
                 }
 
-                long payloadStart = end - 12 - 32 - payloadLength;
-                if (payloadLength <= 0 || payloadStart - 4 < bodyEnd)
+                if (payloadLength <= 0 || payloadLength > int.MaxValue || payloadLength > end - bodyEnd - Tail)
                 {
                     damage = "CWNA: bad length " + payloadLength.ToString(CultureInfo.InvariantCulture);
                     return null;
                 }
 
+                long payloadEnd = end - 12 - 32;
+                long payloadStart = payloadEnd - payloadLength;
                 stream.Position = payloadStart - 4;
                 if (Encoding.ASCII.GetString(reader.ReadBytes(4)) != Magic)
                 {
@@ -567,31 +568,19 @@ namespace BecquerelMonitor.EfficiencyMaker
                     return null;
                 }
 
-                byte[] payload = reader.ReadBytes((int)payloadLength);
-                byte[] stored = reader.ReadBytes(32);
-                byte[] digest;
-                using (SHA256 sha = SHA256.Create())
-                {
-                    digest = sha.ComputeHash(payload);
-                }
-
-                if (payload.Length != payloadLength || stored.Length != 32 || Hex(stored) != Hex(digest))
+                string digest = ResponseMatrix.HashRange(stream, payloadStart, payloadEnd);
+                if (stream.Position != payloadEnd || Hex(reader.ReadBytes(32)) != digest)
                 {
                     damage = "CWNA: fingerprint mismatch";
                     return null;
                 }
 
-                using (var memory = new MemoryStream(payload, false))
-                using (var inner = new BinaryReader(memory, Encoding.UTF8))
+                stream.Position = payloadStart;
+                using (var payload = new PayloadStream(stream, payloadLength))
+                using (var inner = new BinaryReader(payload, Encoding.UTF8))
                 {
                     ResponseCrystalSection section = Read(inner);
-                    if (section == null)
-                    {
-                        damage = "CWNA: empty";
-                        return null;
-                    }
-
-                    if (memory.Position != memory.Length)
+                    if (payload.Position != payload.Length)
                     {
                         damage = "CWNA: trailing bytes";
                         return null;
@@ -689,6 +678,46 @@ namespace BecquerelMonitor.EfficiencyMaker
             }
         }
 
+        // A string or number can never consume bytes from the digest or the
+        // next trailer. The window does not own the original matrix stream.
+        sealed class PayloadStream : Stream
+        {
+            readonly Stream source;
+            readonly long start;
+
+            internal PayloadStream(Stream source, long length)
+            {
+                this.source = source;
+                this.start = source.Position;
+                this.Length = length;
+            }
+
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length { get; }
+            public override long Position
+            {
+                get { return source.Position - start; }
+                set { throw new NotSupportedException(); }
+            }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                return source.Read(buffer, offset, (int)Math.Min(count, this.Length - this.Position));
+            }
+
+            public override int ReadByte()
+            {
+                return this.Position < this.Length ? source.ReadByte() : -1;
+            }
+
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+            public override void SetLength(long value) { throw new NotSupportedException(); }
+            public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+        }
+
         static ResponseCrystalSection Read(BinaryReader reader)
         {
             int version = reader.ReadInt32();
@@ -722,40 +751,31 @@ namespace BecquerelMonitor.EfficiencyMaker
                     Histories = reader.ReadInt64(),
                 };
 
-                int bins = reader.ReadInt32();
-                if (bins < 0 || bins > 1 << 22)
-                {
-                    throw new InvalidDataException("длина гистограммы " + bins.ToString(CultureInfo.InvariantCulture));
-                }
-
-                entry.PerDecay = new double[bins];
-                for (int k = 0; k < bins; k++)
-                {
-                    entry.PerDecay[k] = reader.ReadDouble();
-                }
-
+                entry.PerDecay = ReadSpectrum(reader, "длина гистограммы");
                 if (version == VersionAlpha)
                 {
-                    int alphaBins = reader.ReadInt32();
-                    if (alphaBins < 0 || alphaBins > 1 << 22)
-                    {
-                        throw new InvalidDataException("длина части альф " + alphaBins.ToString(CultureInfo.InvariantCulture));
-                    }
-
-                    if (alphaBins > 0)
-                    {
-                        entry.AlphaPerDecay = new double[alphaBins];
-                        for (int k = 0; k < alphaBins; k++)
-                        {
-                            entry.AlphaPerDecay[k] = reader.ReadDouble();
-                        }
-                    }
+                    double[] alpha = ReadSpectrum(reader, "длина части альф");
+                    if (alpha.Length > 0)
+                        entry.AlphaPerDecay = alpha;
                 }
 
                 section.Entries.Add(entry);
             }
 
             return section;
+        }
+
+        static double[] ReadSpectrum(BinaryReader reader, string name)
+        {
+            int bins = reader.ReadInt32();
+            long available = reader.BaseStream.Length - reader.BaseStream.Position;
+            if (bins < 0 || bins > 1 << 22 || (long)bins * sizeof(double) > available)
+                throw new InvalidDataException(name + " " + bins.ToString(CultureInfo.InvariantCulture));
+
+            var spectrum = new double[bins];
+            for (int k = 0; k < bins; k++)
+                spectrum[k] = reader.ReadDouble();
+            return spectrum;
         }
 
         static string Hex(byte[] bytes)

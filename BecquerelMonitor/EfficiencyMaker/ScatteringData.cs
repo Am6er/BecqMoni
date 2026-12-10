@@ -90,7 +90,7 @@ namespace BecquerelMonitor.EfficiencyMaker
             internal double[] ffCum;
 
             // Оболочки профилей Комптона.
-            internal double[] shellCum;        // накопленная заселённость / Z
+            internal double[] shellCum;        // накопленная доля заселённости оболочек с профилями
             internal double[] shellBindKev;
             internal double[][] profCum;       // на оболочку: ∫₀^p J dp, нормирован
 
@@ -307,10 +307,15 @@ namespace BecquerelMonitor.EfficiencyMaker
                 return LogLog(this.sfX, this.sfV, xPerCm);
             }
 
-            /// <summary>Атомный форм-фактор F(x,Z); F(0)=Z.</summary>
+            /// <summary>Атомный форм-фактор F(x,Z); F(0)=Z. За границей таблицы возвращает 0.</summary>
             public double FormFactor(double xPerCm)
             {
                 double t = xPerCm * xPerCm;
+                int last = this.ffT.Length - 1;
+                double top = this.ffT[last];
+                if (t >= top)
+                    return t == top ? Math.Sqrt(this.ffF2[last]) : 0.0;
+
                 int i = Segment(this.ffT, t);
                 if (i < 0)
                 {
@@ -422,8 +427,12 @@ namespace BecquerelMonitor.EfficiencyMaker
             }
 
             /// <summary>Оболочка по равномерному числу: вероятность ∝ заселённости.</summary>
+            /// <exception cref="InvalidOperationException">У элемента нет профилей Комптона.</exception>
             public int SelectShell(double u)
             {
+                if (this.ShellCount == 0)
+                    throw new InvalidOperationException("У элемента нет профилей Комптона.");
+
                 double[] c = this.shellCum;
                 for (int i = 0; i < c.Length; i++)
                 {
@@ -437,8 +446,12 @@ namespace BecquerelMonitor.EfficiencyMaker
             }
 
             /// <summary>Энергия связи оболочки, кэВ.</summary>
+            /// <exception cref="InvalidOperationException">У элемента нет профилей Комптона.</exception>
             public double ShellBindingKev(int shell)
             {
+                if (this.ShellCount == 0)
+                    throw new InvalidOperationException("У элемента нет профилей Комптона.");
+
                 return this.shellBindKev[shell];
             }
 
@@ -447,8 +460,12 @@ namespace BecquerelMonitor.EfficiencyMaker
             /// атомные единицы, по профилю Биггса. Возвращается модуль; знак
             /// разыгрывает вызывающий — профиль симметричен.
             /// </summary>
+            /// <exception cref="InvalidOperationException">У элемента нет профилей Комптона.</exception>
             public double SampleMomentumAu(int shell, double u)
             {
+                if (this.ShellCount == 0)
+                    throw new InvalidOperationException("У элемента нет профилей Комптона.");
+
                 double[] cum = this.profCum[shell];
                 double[] p = momentumGrid;
                 int n = cum.Length;
@@ -690,7 +707,8 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// Профили Комптона по оболочкам. Заселённости в сумме дают Z точно
         /// (проверено на всех элементах при импорте), поэтому кумулятивная
         /// таблица оболочек и есть распределение «на каком электроне
-        /// рассеялись».
+        /// рассеялись». Оболочки без ненулевого профиля исключаются, а веса
+        /// оставшихся нормируются повторно.
         /// </summary>
         static void LoadProfiles(SqliteConnection connection, int z, Atom atom)
         {
@@ -741,26 +759,15 @@ namespace BecquerelMonitor.EfficiencyMaker
                 }
             }
 
+            var cumulativeProfiles = new List<double[]>();
+            var shellWeights = new List<double>();
+            var shellBindings = new List<double>();
             double sum = 0.0;
             for (int s = 0; s < shells; s++)
             {
-                sum += occupancy[s];
-            }
-
-            if (!(sum > 0.0))
-            {
-                return;
-            }
-
-            atom.shellCum = new double[shells];
-            atom.shellBindKev = new double[shells];
-            atom.profCum = new double[shells][];
-            double running = 0.0;
-            for (int s = 0; s < shells; s++)
-            {
-                running += occupancy[s] / sum;
-                atom.shellCum[s] = running;
-                atom.shellBindKev[s] = binding[s];
+                double weight = occupancy[s];
+                if (!(weight > 0.0) || double.IsInfinity(weight))
+                    continue;
 
                 double[] cum = new double[momentumGrid.Length];
                 for (int i = 1; i < momentumGrid.Length; i++)
@@ -770,18 +777,35 @@ namespace BecquerelMonitor.EfficiencyMaker
                 }
 
                 double top = cum[cum.Length - 1];
-                if (top > 0.0)
-                {
-                    for (int i = 0; i < cum.Length; i++)
-                    {
-                        cum[i] /= top;
-                    }
-                }
+                // An absent or zero-area profile has no momentum distribution.
+                if (!(top > 0.0) || double.IsInfinity(top))
+                    continue;
 
-                atom.profCum[s] = cum;
+                for (int i = 0; i < cum.Length; i++)
+                    cum[i] /= top;
+
+                cumulativeProfiles.Add(cum);
+                shellWeights.Add(weight);
+                shellBindings.Add(binding[s]);
+                sum += weight;
             }
 
-            atom.shellCum[shells - 1] = 1.0;
+            // With no usable shells the simulator takes its free-electron path.
+            if (cumulativeProfiles.Count == 0 || double.IsInfinity(sum))
+                return;
+
+            var shellCum = new double[cumulativeProfiles.Count];
+            double running = 0.0;
+            for (int s = 0; s < shellCum.Length; s++)
+            {
+                running += shellWeights[s] / sum;
+                shellCum[s] = running;
+            }
+
+            shellCum[shellCum.Length - 1] = 1.0;
+            atom.shellCum = shellCum;
+            atom.shellBindKev = shellBindings.ToArray();
+            atom.profCum = cumulativeProfiles.ToArray();
         }
     }
 }

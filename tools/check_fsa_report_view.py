@@ -131,7 +131,7 @@ P195 не звал никто, и все три были красны на чи�
                     свежесть судится один раз, в (в); `--skip-freshness` снимает и её.
 
 Коды возврата:
-  0 — все пробы прошли: код 0, «ВСЕ СОШЛИСЬ», строк отказа нет (или самопроверка прошла);
+  0 — все пробы прошли: код 0, «ВСЕ СОШЛИСЬ», строк отказа нет, охват достигнут (или самопроверка прошла);
   1 — проба нашла расхождения / упала / вывод не сходится с кодом; самопроверка не прошла;
   2 — стенд: нет спектра, контроля или склада матриц на диске, проба отказала кодом 2
       («мерить нечем»);
@@ -139,6 +139,7 @@ P195 не звал никто, и все три были красны на чи�
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import io
 import json
 import os
@@ -161,6 +162,7 @@ CONTROL_DEFAULT = os.path.join(SPECTRA, u'AS80_Cs137_0cm.xml')
 P195_SPECTRUM = os.path.join(SPECTRA, u'G1S16_K40_Mar.xml')
 STORE_DEFAULT = os.path.join(REPO, u'tools', u'CORPUS', u'corpus', u'geometries', u'response')
 VERDICT_OK = u'ВСЕ СОШЛИСЬ'
+PROBE_TIMEOUT_SECONDS = 600
 # Отказ `FsaReportViewProbe`: «  ⛔» с ДВУМЯ пробелами (`Same`, `Denies`, `Control<T>`,
 # `WaitIdle`); три пробела — печать подброшенного дефекта положительного контроля
 # раздела 12. У P195 `Same` печатает «  ⛔  …»/«  OK  …», у F16/F21 — «  НЕТ  …»/«  ok   …».
@@ -174,39 +176,41 @@ class Probe(object):
     u"""Одна проба окна: имя для `--only`, exe, ключ набора в заверении (`T226`),
     образцы строк отказа и «ok», что судит (для печати)."""
 
-    def __init__(self, name, exe, red, ok, what):
+    def __init__(self, name, exe, red, ok, min_ok, what):
         self.name = name
         self.exe = exe
         self.key = os.path.splitext(exe)[0].lower()
         self.red = red
         self.ok = ok
+        self.min_ok = min_ok
         self.what = what
 
 
+# Нижние границы по полному прогону на штатных входах корпуса.
 PROBES = [
-    Probe(u'report', u'FsaReportViewProbe.exe', RE_RED_SIGN, RE_OK_LOWER,
+    Probe(u'report', u'FsaReportViewProbe.exe', RE_RED_SIGN, RE_OK_LOWER, 680,
           u'блок качества, привязка шкалы (AMBER17), состав строк, родители/дочерние, снимки'),
-    Probe(u'f16', u'FsaSelectionProbeF16.exe', RE_RED_NET, RE_OK_LOWER,
+    Probe(u'f16', u'FsaSelectionProbeF16.exe', RE_RED_NET, RE_OK_LOWER, 49,
           u'выделение компонента на графике (A246), подписи блока целиком (A247/AMBER214)'),
-    Probe(u'f21', u'FsaResidualProbeF21.exe', RE_RED_NET, RE_OK_LOWER,
+    Probe(u'f21', u'FsaResidualProbeF21.exe', RE_RED_NET, RE_OK_LOWER, 54,
           u'галочка ленты невязки (A248): проводка, пиксели, числа, место в «Отрисовке» (A265/AMBER222)'),
-    Probe(u'p195', u'FsaInputCheckProbeP195.exe', RE_RED_SIGN, RE_OK_UPPER,
+    Probe(u'p195', u'FsaInputCheckProbeP195.exe', RE_RED_SIGN, RE_OK_UPPER, 151,
           u'заверение входа: плотность пробы (AMBER159), кривая (AMBER157), без матрицы (AMBER156)'),
     # (`AMBER320`, полоса a320 08.11.2026) строки-потомки свёрнуты под родителем: стрелка, сумма,
     # память раскрытия, клавиши, выбор и подсветка потомка, заголовок кристалла.
-    Probe(u'a320', u'FsaRowGroupsProbeA320.exe', RE_RED_SIGN, RE_OK_LOWER,
+    Probe(u'a320', u'FsaRowGroupsProbeA320.exe', RE_RED_SIGN, RE_OK_LOWER, 45,
           u'строки-потомки свёрнуты (AMBER320): стрелка, сумма и число, память, клавиши, выбор потомка'),
     # (`AMBER327`, полоса a327 11.11.2026) строка-потомок и строка группы выделяют свою часть
     # ленты: выбранное ярко, родитель вдвое слабее невыбранного, прочие — как невыбранные.
-    Probe(u'a327', u'FsaChildHighlightProbeA327.exe', RE_RED_SIGN, RE_OK_LOWER,
+    Probe(u'a327', u'FsaChildHighlightProbeA327.exe', RE_RED_SIGN, RE_OK_LOWER, 65,
           u'выделение строки-потомка на графике (AMBER327): часть ярко, родитель вдвое слабее, прочие приглушены'),
     # (`AMBER328`, полоса a328 12.11.2026) кнопка-флажок FSA рядом с кнопкой пиков: автомат
     # «галочка FSA × пики вкладки» на трёх вкладках разом, конфиг и перенос старого ShowFSA.
     # (`AMBER329`, полоса a329 15.11.2026) кнопка FSA выключает разбор полностью: ворота сеанса
     # документа против графика, окна отчёта и окна результата; причина «кнопка»/«пики» в окнах.
-    Probe(u'a329', u'FsaGateProbeA329.exe', RE_RED_SIGN, RE_OK_LOWER,
+    Probe(u'a329', u'FsaGateProbeA329.exe', RE_RED_SIGN, RE_OK_LOWER, 93,
           u'кнопка FSA выключает разбор (AMBER329): ни один потребитель не заказывает, окна пишут причину, выключение останавливает идущий счёт, повторное включение запускает новый'),
-    Probe(u'a328', u'FsaToggleProbeA328.exe', RE_RED_SIGN, RE_OK_LOWER,
+    Probe(u'a328', u'FsaToggleProbeA328.exe', RE_RED_SIGN, RE_OK_LOWER, 237,
           u'кнопка FSA (AMBER328): галочка и пики на всех вкладках, включение FSA только при пиках, бывший режим, цикл без FSA, конфиг, окно настроек, континуум без FWHM, своя иконка и подсказка в одну строку'),
 ]
 PROBE_NAMES = [p.name for p in PROBES]
@@ -407,12 +411,20 @@ def inputs_of(probe, plan):
             (u'склад матриц корпуса (вне git, tools/CORPUS/README.md §1.5)', plan['store'], True)]
 
 
-def judge(probe, code, text):
-    u"""Приговор по трём признакам разом. Возвращает (код сторожа, причина, строки отказа,
+def same_input(path, default):
+    try:
+        return path == default or os.path.samefile(path, default)
+    except OSError:
+        return False
+
+
+def judge(probe, code, text, min_ok=None):
+    u"""Приговор по коду, итогу, отказам и охвату. Возвращает (код сторожа, причина, строки отказа,
     последняя строка, число ok)."""
     lines = text.splitlines()
     red = [l for l in lines if probe.red.match(l)]
     oks = sum(1 for l in lines if probe.ok.match(l))
+    min_ok = probe.min_ok if min_ok is None else min_ok
     last = u''
     for l in reversed(lines):
         if l.strip():
@@ -421,6 +433,9 @@ def judge(probe, code, text):
     if code == 2:
         return 2, u'проба отказала кодом 2 («мерить нечем»): нет входа, геометрии или матрицы', red, last, oks
     if code == 0 and last == VERDICT_OK and not red:
+        if oks < min_ok:
+            return 1, (u'неполный охват пробы: строк ok %d, требуется не менее %d'
+                       % (oks, min_ok)), red, last, oks
         return 0, u'', red, last, oks
     if code == 0:
         return 1, (u'проба дала код 0, но вывод с ним не сходится: последняя строка «%s», строк отказа %d'
@@ -450,6 +465,22 @@ def make_plan(spectrum=SPECTRUM_DEFAULT, control=CONTROL_DEFAULT, store=STORE_DE
             'a329_spoil': a329_spoil}
 
 
+def run_probe(cmd, directory):
+    # Унаследовавший вывод процесс не должен задерживать возврат по тайм-ауту.
+    with tempfile.TemporaryFile() as output:
+        reason = None
+        try:
+            process = subprocess.run(cmd, cwd=directory, stdout=output,
+                                     stderr=subprocess.STDOUT, timeout=PROBE_TIMEOUT_SECONDS)
+            code = process.returncode
+        except subprocess.TimeoutExpired:
+            code, reason = 2, u'проба не завершилась за %g с' % PROBE_TIMEOUT_SECONDS
+        except OSError as error:
+            code, reason = 2, u'не удалось запустить пробу: %s' % error
+        output.seek(0)
+        return code, output.read().decode('utf-8', 'replace'), reason
+
+
 def run_check(probes, plan, only=None, keep=False, skip_freshness=False, out=None):
     u"""Полный ход сторожа. Возвращает код возврата; печатает через `out`."""
     out = out or Out()
@@ -459,6 +490,9 @@ def run_check(probes, plan, only=None, keep=False, skip_freshness=False, out=Non
     say(u'      каталог проб : %s' % probes)
     for p in chosen:
         say(u'      %-6s : %s — %s' % (p.name, p.exe, p.what))
+    if not chosen:
+        say(u'      ОТКАЗ: выберите хотя бы одну пробу из %s' % u', '.join(PROBE_NAMES))
+        return 2
 
     missing = [p.exe for p in chosen if not os.path.isfile(os.path.join(probes, p.exe))]
     if not os.path.isdir(probes) or missing or not os.path.isfile(os.path.join(probes, u'BecquerelMonitor.exe')):
@@ -493,21 +527,25 @@ def run_check(probes, plan, only=None, keep=False, skip_freshness=False, out=Non
     try:
         # Пробы независимы (каждая пишет только в свой подкаталог временного
         # каталога; каталог проб и дерево не пишутся — замерено П251) — идут разом.
-        t0 = time.time()
+        t0 = time.monotonic()
         running = []
-        for p in chosen:
-            cmd = [os.path.join(probes, p.exe)] + probe_args(p, plan, out_dir)
-            running.append((p, cmd, subprocess.Popen(cmd, cwd=probes, stdout=subprocess.PIPE,
-                                                      stderr=subprocess.STDOUT)))
-        results = []
-        for p, cmd, proc in running:
-            data, _ = proc.communicate()
-            results.append((p, cmd, proc.returncode, data.decode('utf-8', 'replace')))
-        secs = time.time() - t0
+        with ThreadPoolExecutor(max_workers=max(1, len(chosen))) as executor:
+            for p in chosen:
+                cmd = [os.path.join(probes, p.exe)] + probe_args(p, plan, out_dir)
+                running.append((p, executor.submit(run_probe, cmd, probes)))
+            results = [(p, *process.result()) for p, process in running]
+        secs = time.monotonic() - t0
 
         verdicts = []
-        for p, cmd, code, text in results:
-            verdict, why, red, last, oks = judge(p, code, text)
+        for p, code, text, run_error in results:
+            default_inputs = inputs_of(p, make_plan())
+            # У другого спектра и склада может быть иное число строк FSA, групп и опор.
+            same_inputs = all(same_input(path, default) for (_, path, _), (_, default, _)
+                              in zip(inputs_of(p, plan), default_inputs))
+            min_ok = None if same_inputs else 1
+            verdict, why, red, last, oks = judge(p, code, text, min_ok=min_ok)
+            if run_error:
+                verdict, why = 2, run_error
             verdicts.append(verdict)
             say(u'      %-6s: код %d, строк ok %d, строк отказа %d, последняя строка «%s»'
                 % (p.name, code, oks, len(red), last))
@@ -671,8 +709,11 @@ def main(argv=None):
     probes = find_probes(args.probes)
     plan = make_plan(spectrum=args.spectrum, control=args.control, store=args.store)
     only = None
-    if args.only:
+    if args.only is not None:
         only = [s.strip() for s in args.only.split(u',') if s.strip()]
+        if not only:
+            print(u'ОТКАЗ: --only должен содержать хотя бы одно имя пробы')
+            return 2
         unknown = [s for s in only if s not in PROBE_NAMES]
         if unknown:
             print(u'ОТКАЗ: неизвестные пробы в --only: %s (есть: %s)' % (u', '.join(unknown), u', '.join(PROBE_NAMES)))

@@ -70,12 +70,20 @@ namespace BecquerelMonitor.Probes
 
             ResultData plain = Load(path, nuclides);
             if (plain.BackgroundEnergySpectrum == null) { Console.Error.WriteLine("у спектра нет фона"); return 2; }
-            int last = plain.BackgroundEnergySpectrum.Spectrum.Length - 1;
-            Same("(0) в фоне сцены переполнения нет", false, OverflowChannel.IsOverflow(plain.BackgroundEnergySpectrum.Spectrum, last));
+            int[] background = plain.BackgroundEnergySpectrum.Spectrum;
+            int minimum = OverflowChannel.MinNeighbours + 2;
+            if (background == null || background.Length < minimum)
+            {
+                Console.Error.WriteLine("для проверки переполнения нужно не меньше {0} каналов фона", minimum);
+                return 2;
+            }
+
+            int last = background.Length - 1;
+            Same("(0) в фоне сцены переполнения нет", false, OverflowChannel.IsOverflow(background, last));
             Same("(0) в спектре сцены переполнения нет", false, OverflowChannel.IsOverflow(plain.EnergySpectrum.Spectrum, plain.EnergySpectrum.Spectrum.Length - 1));
 
             // порог правила для крайнего канала этого фона
-            int threshold = Threshold(plain.BackgroundEnergySpectrum.Spectrum);
+            int threshold = Threshold(background);
             Console.WriteLine("(0) каналов {0}; порог правила для последнего канала фона — {1} отсч.", last + 1, threshold);
 
             FsaResult off = Run(plain, false);

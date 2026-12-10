@@ -233,7 +233,8 @@ static class CurveGridProbeA95
 
                 if (!Interp(std.Curve, e, out es) || !(ea > 0.0))
                 {
-                    Console.WriteLine("   {0,8} | —", F(e, 2));
+                    Console.WriteLine("   {0,8} | сравнение не выполнено, нужна точка обеих кривых", F(e, 2));
+                    failed++;
                     continue;
                 }
 
@@ -279,7 +280,8 @@ static class CurveGridProbeA95
         double top = 0.0;
         foreach (ROIEfficiencyData p in curve)
         {
-            if (p.Energy > 0.0 && p.Efficiency > 0.0)
+            if (p.Energy > 0.0 && !double.IsInfinity(p.Energy)
+                && p.Efficiency > 0.0 && !double.IsInfinity(p.Efficiency))
             {
                 pts.Add(p);
                 top = Math.Max(top, p.Efficiency);
@@ -287,7 +289,9 @@ static class CurveGridProbeA95
         }
 
         pts.Sort((a, b) => a.Energy.CompareTo(b.Energy));
-        double want = Math.Log(top * fraction), crossing = 0.0;
+        // Сравниваем в логарифмах. Округление произведения на горизонтальном
+        // участке может перенести пересечение с начала участка на его конец.
+        double want = Math.Log(top) + Math.Log(fraction), crossing = 0.0;
         for (int i = 0; i < pts.Count; i++)
         {
             double y = Math.Log(pts[i].Efficiency);

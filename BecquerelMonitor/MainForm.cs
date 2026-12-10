@@ -1,5 +1,6 @@
 ﻿using BecquerelMonitor.Properties;
 using BecquerelMonitor.Utils;
+using Microsoft.Win32.SafeHandles;
 using System;
 using System.Collections.Generic;
 using System.Deployment.Application;
@@ -8,6 +9,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -248,6 +250,7 @@ namespace BecquerelMonitor
             this.timer = new System.Windows.Forms.Timer();
             this.timer.Interval = 100;
             this.timer.Tick += this.OnTimer;
+            this.lastTimerMilliseconds = TimerMilliseconds();
             this.timer.Start();
             foreach (DocEnergySpectrum docEnergySpectrum in this.documentManager.DocumentList)
             {
@@ -629,6 +632,11 @@ namespace BecquerelMonitor
         }
 
         // Token: 0x06000A4C RID: 2636 RVA: 0x0003CFA4 File Offset: 0x0003B1A4
+        static long TimerMilliseconds()
+        {
+            return (long)(Stopwatch.GetTimestamp() * (1000.0 / Stopwatch.Frequency));
+        }
+
         void OnTimer(object sender, EventArgs e)
         {
             if (this.timerBusy)
@@ -636,6 +644,9 @@ namespace BecquerelMonitor
                 return;
             }
             this.timerBusy = true;
+            long now = TimerMilliseconds();
+            long elapsed = this.lastTimerMilliseconds == 0 ? 0 : Math.Max(0, now - this.lastTimerMilliseconds);
+            this.lastTimerMilliseconds = now;
             List<Func<bool>> audioFailures = null;
             bool reportAudioFailure = false;
             try
@@ -684,7 +695,7 @@ namespace BecquerelMonitor
                         }
                     }
                 }
-                this.count2000 += 100;
+                this.count2000 += elapsed;
                 if (this.count2000 >= 2000)
                 {
                     this.count2000 = 0;
@@ -698,7 +709,7 @@ namespace BecquerelMonitor
                         activeDocument.UpdateDetectedPeaks = false;
                     }
                 }
-                this.count1000 += 100;
+                this.count1000 += elapsed;
                 if (this.count1000 >= 1000)
                 {
                     this.count1000 = 0;
@@ -721,7 +732,7 @@ namespace BecquerelMonitor
                         this.ShowDetectorFeature();
                     }
                 }
-                this.count500 += 100;
+                this.count500 += elapsed;
                 if (this.count500 >= 500)
                 {
                     this.count500 = 0;
@@ -737,7 +748,7 @@ namespace BecquerelMonitor
                         activeDocument.UpdateSpectrumList = false;
                     }
                 }
-                this.count200 += 100;
+                this.count200 += elapsed;
                 if (this.count200 >= 200)
                 {
                     this.count200 = 0;
@@ -765,7 +776,7 @@ namespace BecquerelMonitor
                         this.ShowAtomSpectraPortState(activeDocument.ActiveResultData);
                     }
                 }
-                this.countChart += 100;
+                this.countChart += elapsed;
                 if (this.countChart >= this.globalConfigManager.GlobalConfig.ChartViewConfig.ChartRefreshCycle)
                 {
                     if (activeDocument != null && activeDocument.UpdateSpectrum)
@@ -774,7 +785,7 @@ namespace BecquerelMonitor
                     }
                     this.countChart = 0;
                 }
-                this.countAutoSave += 100;
+                this.countAutoSave += elapsed;
                 // (П268) Порог — в long (см. AutosavePeriodMilliseconds): прежнее
                 //   `AutosavePeriod * 60 * 1000` в int при 35792…71582 мин уходило в минус,
                 //   и автосохранение шло на КАЖДОМ такте (100 мс) всё время набора.
@@ -785,7 +796,8 @@ namespace BecquerelMonitor
                     {
                         if ((docEnergySpectrum.Dirty || docEnergySpectrum.UpdateSpectrum) && docEnergySpectrum.AutoSave
                             && !docEnergySpectrum.ResultDataFile.ResultDataList.Any(r =>
-                                r.ResultDataStatus.AudioStopRequestedAt.HasValue || r.ResultDataStatus.WaveIn?.BufferWorkerFailed == true))
+                                r.ResultDataStatus.AudioStopRequestedAt.HasValue || r.ResultDataStatus.WaveIn?.BufferWorkerFailed == true
+                                || r.MeasurementController?.DeferredStopPending == true))
                         {
                             foreach (ResultData resultData in docEnergySpectrum.ResultDataFile.ResultDataList)
                             {
@@ -800,7 +812,7 @@ namespace BecquerelMonitor
                         }
                     }
                 }
-                this.countTemp += 100;
+                this.countTemp += elapsed;
                 if (this.countTemp >= 60 * 1000)
                 {
                     this.countTemp = 0;
@@ -1908,7 +1920,8 @@ namespace BecquerelMonitor
             foreach (ResultData result in doc.ResultDataFile.ResultDataList)
             {
                 ResultDataStatus status = result.ResultDataStatus;
-                if ((status.AudioStartCleanupPending || status.AudioStopRequestedAt.HasValue)
+                if ((status.AudioStartCleanupPending || status.AudioStopRequestedAt.HasValue
+                    || result.MeasurementController?.DeferredStopPending == true)
                     && !result.MeasurementController.TryStopRecording(true))
                 {
                     return false;
@@ -3078,6 +3091,8 @@ namespace BecquerelMonitor
                 return;
             }
             string fileName = saveFileDialog.FileName;
+            if (!this.CanWriteSpectrumExport(fileName, null))
+                return;
             SpectrumAriphmetics sa = new SpectrumAriphmetics(this.activeDocument.ActiveResultData.EnergySpectrum);
             ResultDataFile resultDataFile = new ResultDataFile();
             ResultData resultData = this.activeDocument.ActiveResultData.Clone();
@@ -3090,14 +3105,8 @@ namespace BecquerelMonitor
 
             try
             {
-                Cursor.Current = Cursors.WaitCursor;
-                Utils.AtomicFileWriter.Write(fileName, fileStream =>
-                {
-                    XmlSerializer xmlSerializer = new XmlSerializer(typeof(ResultDataFile));
-                    xmlSerializer.Serialize(fileStream, resultDataFile);
-                });
+                WriteSpectrumExport(fileName, resultDataFile);
                 OpenExistingDocument(fileName);
-                Cursor.Current = Cursors.Default;
             }
             catch (Exception ex)
             {
@@ -3119,15 +3128,18 @@ namespace BecquerelMonitor
             saveFileDialog.Filter = Resources.SpectrumFileFilter;
             saveFileDialog.FilterIndex = 1;
             saveFileDialog.RestoreDirectory = true;
-            if (!string.IsNullOrEmpty(this.activeDocument.ActiveResultData.BackgroundSpectrumFile))
+            string suggestedName = ResultData.BackgroundDialogFileName(this.activeDocument.ActiveResultData.BackgroundSpectrumFile);
+            if (suggestedName != null)
             {
-                saveFileDialog.FileName = this.activeDocument.ActiveResultData.BackgroundSpectrumFile;
+                saveFileDialog.FileName = suggestedName;
             }
             if (saveFileDialog.ShowDialog() != DialogResult.OK)
             {
                 return;
             }
             string fileName = saveFileDialog.FileName;
+            if (!this.CanWriteSpectrumExport(fileName, null))
+                return;
             ResultDataFile resultDataFile = new ResultDataFile();
             ResultData resultData = this.activeDocument.ActiveResultData.Clone();
             resultData.EnergySpectrum = backgroundSpectrum.Clone();
@@ -3139,13 +3151,7 @@ namespace BecquerelMonitor
             
             try
             {
-                Cursor.Current = Cursors.WaitCursor;
-                Utils.AtomicFileWriter.Write(fileName, fileStream =>
-                {
-                    XmlSerializer xmlSerializer = new XmlSerializer(typeof(ResultDataFile));
-                    xmlSerializer.Serialize(fileStream, resultDataFile);
-                });
-                Cursor.Current = Cursors.Default;
+                WriteSpectrumExport(fileName, resultDataFile);
             }
             catch (Exception ex)
             {
@@ -3192,14 +3198,8 @@ namespace BecquerelMonitor
                 return;
             }
             string fileName = saveFileDialog.FileName;
-            foreach (DocEnergySpectrum docEnergySpectrum in this.documentManager.DocumentList)
-            {
-                if (docEnergySpectrum.IsNamed && docEnergySpectrum.Filename == fileName && doc.Filename != fileName)
-                {
-                    MessageBox.Show(Resources.ERRCannotOverwrite, Resources.ErrorDialogTitle, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
-                    return;
-                }
-            }
+            if (!this.CanWriteSpectrumExport(fileName, doc))
+                return;
             ResultDataFile resultDataFile = new ResultDataFile();
             foreach (ResultData resultData in doc.ResultDataFile.ResultDataList)
             {
@@ -3210,17 +3210,83 @@ namespace BecquerelMonitor
             }
             try
             {
-                Cursor.Current = Cursors.WaitCursor;
-                Utils.AtomicFileWriter.Write(fileName, fileStream =>
-                {
-                    XmlSerializer xmlSerializer = new XmlSerializer(typeof(ResultDataFile));
-                    xmlSerializer.Serialize(fileStream, resultDataFile);
-                });
-                Cursor.Current = Cursors.Default;
+                WriteSpectrumExport(fileName, resultDataFile);
             }
             catch (Exception ex)
             {
                 MessageBox.Show(string.Format(Resources.ERRFileSaveFailure, fileName, ex.Message), Resources.ErrorDialogTitle, MessageBoxButtons.OK, MessageBoxIcon.Error); // П319 Н6
+            }
+        }
+
+        static bool IsSpectrumExportDestinationOpen(IEnumerable<DocEnergySpectrum> documents, string fileName,
+                                                    DocEnergySpectrum sourceAllowed)
+        {
+            string target = Path.GetFullPath(fileName);
+            string finalTarget = GetFinalExportPath(target);
+            return documents.Any(other =>
+            {
+                if (ReferenceEquals(other, sourceAllowed) || !other.IsNamed || string.IsNullOrEmpty(other.Filename))
+                    return false;
+
+                string open = Path.GetFullPath(other.Filename);
+                if (string.Equals(open, target, StringComparison.OrdinalIgnoreCase))
+                    return true;
+
+                return finalTarget != null
+                    && string.Equals(GetFinalExportPath(open), finalTarget, StringComparison.OrdinalIgnoreCase);
+            });
+        }
+
+        static string GetFinalExportPath(string path)
+        {
+            // Access 0 resolves an existing file without requesting access to its contents.
+            // Allow readers, writers and replacement while the file name is queried.
+            using (SafeFileHandle handle = OpenExportPath(path, 0, FileShare.ReadWrite | FileShare.Delete,
+                IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero))
+            {
+                if (handle.IsInvalid)
+                    return null;
+
+                var finalPath = new StringBuilder(260);
+                uint length = GetFinalPathNameByHandle(handle, finalPath, (uint)finalPath.Capacity, 0);
+                if (length >= finalPath.Capacity)
+                {
+                    finalPath.EnsureCapacity(checked((int)length + 1));
+                    length = GetFinalPathNameByHandle(handle, finalPath, (uint)finalPath.Capacity, 0);
+                }
+
+                return length > 0 && length < finalPath.Capacity ? finalPath.ToString() : null;
+            }
+        }
+
+        [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern SafeFileHandle OpenExportPath(string path, uint access, FileShare share,
+            IntPtr security, FileMode mode, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder path, uint capacity, uint flags);
+
+        bool CanWriteSpectrumExport(string fileName, DocEnergySpectrum sourceAllowed)
+        {
+            if (!IsSpectrumExportDestinationOpen(this.documentManager.DocumentList, fileName, sourceAllowed))
+                return true;
+
+            AppUi.Report(Resources.ERRCannotOverwrite, Resources.ErrorDialogTitle, MessageBoxIcon.Exclamation);
+            return false;
+        }
+
+        static void WriteSpectrumExport(string fileName, ResultDataFile results)
+        {
+            Cursor previousCursor = Cursor.Current;
+            Cursor.Current = Cursors.WaitCursor;
+            try
+            {
+                var serializer = new XmlSerializer(typeof(ResultDataFile));
+                Utils.AtomicFileWriter.Write(fileName, stream => serializer.Serialize(stream, results));
+            }
+            finally
+            {
+                Cursor.Current = previousCursor;
             }
         }
 
@@ -3930,47 +3996,67 @@ namespace BecquerelMonitor
         // Token: 0x06000AA4 RID: 2724 RVA: 0x0003F7D4 File Offset: 0x0003D9D4
         void forFwhmToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            ResultData activeResultData = this.activeDocument.ActiveResultData;
-            EnergySpectrum energySpectrum = activeResultData.EnergySpectrum;
-            string text = "fwhm.txt";
+            const string path = "fwhm.txt";
             try
             {
-                int num = (int)energySpectrum.EnergyCalibration.EnergyToChannel(530.0, maxChannels: activeResultData.EnergySpectrum.NumberOfChannels);
-                int num2 = (int)energySpectrum.EnergyCalibration.EnergyToChannel(780.0, maxChannels: activeResultData.EnergySpectrum.NumberOfChannels);
-                // (`AMBER35`, 15.09.2026) имп/с — по знаменателю разбора
-                // (`EffectiveLiveTime`: живое, если задано, иначе полное), как
-                // везде в приложении.
-                double countingTime = energySpectrum.EffectiveLiveTime;
-                double num3 = (double)energySpectrum.Spectrum[num] / countingTime;
-                double num4 = (double)energySpectrum.Spectrum[num2] / countingTime;
-                using (StreamWriter streamWriter = new StreamWriter(text, false, Encoding.GetEncoding(932)))
-                {
-                    for (int i = 0; i < energySpectrum.NumberOfChannels; i++)
-                    {
-                        double num5 = energySpectrum.EnergyCalibration.ChannelToEnergy((double)i);
-                        if (num5 >= 627.0 && num5 <= 780.0)
-                        {
-                            double num6 = (double)energySpectrum.Spectrum[i] / countingTime;
-                            num6 -= (double)(num2 - i) / (double)(num2 - num) * (num3 - num4);
-                            // ⛔ В ФАЙЛ — ИНВАРИАНТОМ (`A242`). Оба числа double,
-                            // и склейка со строкой зовёт `ToString()` по культуре
-                            // потока: на русской системе без подмены разделителя
-                            // строка вышла бы «662,3 1,7» — два числа, разделённые
-                            // пробелом, читаются как четыре.
-                            streamWriter.WriteLine(
-                                num5.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                                + " "
-                                + num6.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                        }
-                    }
-                }
+                WriteFwhmDiagnostic(path, this.activeDocument?.ActiveResultData?.EnergySpectrum);
             }
             catch (Exception ex)
             {
-                MessageBox.Show(string.Format(Resources.ERRFileSaveFailure, text, ex.Message), Resources.ErrorDialogTitle, MessageBoxButtons.OK, MessageBoxIcon.Error); // П319 Н6
+                MessageBox.Show(string.Format(Resources.ERRFileSaveFailure, path, ex.Message),
+                                Resources.ErrorDialogTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
+        static void WriteFwhmDiagnostic(string path, EnergySpectrum spectrum)
+        {
+            if (spectrum?.Spectrum == null || spectrum.EnergyCalibration == null)
+                throw new InvalidOperationException(Resources.ResourceManager.GetString("FwhmDiagnosticNoAnchors"));
+
+            double countingTime = spectrum.EffectiveLiveTime;
+            if (!(countingTime > 0.0) || double.IsInfinity(countingTime))
+                throw new InvalidOperationException(Resources.ResultNoCountingTime);
+
+            int channels = Math.Min(spectrum.NumberOfChannels, spectrum.Spectrum.Length);
+            var calibration = spectrum.EnergyCalibration;
+            if (channels < 2 || !(calibration.ChannelToEnergy(0.0) <= 530.0
+                                  && calibration.ChannelToEnergy(channels - 1) >= 780.0))
+                throw new InvalidOperationException(Resources.ResourceManager.GetString("FwhmDiagnosticNoAnchors"));
+
+            double first = calibration.EnergyToChannel(530.0, channels);
+            double last = calibration.EnergyToChannel(780.0, channels);
+            if (!(first >= 0.0 && last >= 0.0 && first < channels && last < channels) || (int)last <= (int)first)
+                throw new InvalidOperationException(Resources.ResourceManager.GetString("FwhmDiagnosticNoAnchors"));
+
+            int low = (int)first, high = (int)last;
+            double lowerRate = spectrum.Spectrum[low] / countingTime;
+            double upperRate = spectrum.Spectrum[high] / countingTime;
+            Utils.AtomicFileWriter.Write(path, stream =>
+            {
+                using (var writer = new StreamWriter(stream, Encoding.GetEncoding(932), 1024, true))
+                {
+                    bool hasRows = false;
+                    for (int i = 0; i < channels; i++)
+                    {
+                        double energy = calibration.ChannelToEnergy(i);
+                        if (!(energy >= 627.0 && energy <= 780.0))
+                            continue;
+
+                        double value = spectrum.Spectrum[i] / countingTime
+                            - (double)(high - i) / (high - low) * (lowerRate - upperRate);
+                        if (double.IsNaN(value) || double.IsInfinity(value))
+                            throw new InvalidOperationException(Resources.ResourceManager.GetString("FwhmDiagnosticNonFinite"));
+
+                        writer.WriteLine(energy.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                            + " " + value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                        hasRows = true;
+                    }
+
+                    if (!hasRows)
+                        throw new InvalidOperationException(Resources.ResourceManager.GetString("FwhmDiagnosticNoRows"));
+                }
+            });
+        }
 
         // Token: 0x06000AA7 RID: 2727 RVA: 0x0003F96C File Offset: 0x0003DB6C
         void dockPanel1_ContentRemoved(object sender, DockContentEventArgs e)
@@ -4515,19 +4601,20 @@ namespace BecquerelMonitor
         GlobalConfigInfo globalConfig;
 
         // Token: 0x040005E6 RID: 1510
-        int count2000;
+        long lastTimerMilliseconds;
+        long count2000;
 
         // Token: 0x040005E7 RID: 1511
-        int count1000;
+        long count1000;
 
         // Token: 0x040005E8 RID: 1512
-        int count500;
+        long count500;
 
         // Token: 0x040005E9 RID: 1513
-        int count200;
+        long count200;
 
         // Token: 0x040005EA RID: 1514
-        int countChart;
+        long countChart;
 
         // (П268) long, как и порог: в int счётчик переполнился бы через 24.8 сут набора
         //   и при периоде длиннее этого не дошёл бы до порога никогда.
@@ -4552,7 +4639,7 @@ namespace BecquerelMonitor
             return Math.Max(1, minutes) * 60L * 1000L;
         }
 
-        int countTemp;
+        long countTemp;
 
         string userDirectory = Package.GetInstance().UserDirectory;
 

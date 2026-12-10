@@ -221,7 +221,11 @@ namespace BecquerelMonitor.EfficiencyMaker
             }
         }
 
-        static readonly Regex PointKey = new Regex(@"^[0-9]+(\.[0-9]+)?$", RegexOptions.CultureInvariant);
+        // A numeric-looking key belongs to a point even when the energy is
+        // malformed. An extension header such as "3D Geometry" remains a header.
+        static readonly Regex PointKey = new Regex(
+            @"^[+-]?(?:NaN$|Infinity$|[.,]$|(?:[0-9]+|[.,][0-9]+)(?:$|[.,\s]|e(?:$|[-+0-9\s])|(?:[kmgt]?eV|[кмгт]?эВ)$))",
+            RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
         static readonly Regex ZoneKey = new Regex(@"^Zone_([0-9]+)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
@@ -446,8 +450,10 @@ namespace BecquerelMonitor.EfficiencyMaker
             point = null;
             string[] cells = value.Split(',');
             double energy, efficiency, error;
-            if (cells.Length < 3 || !TryNumber(name, out energy) || !TryNumber(cells[0], out efficiency)
-                || !TryNumber(cells[1], out error))
+            // The energy is on the left of '=', so a decimal comma here
+            // cannot be confused with the separator on the right.
+            if (cells.Length < 3 || !TryNumber(name.Replace(',', '.'), out energy) || !(energy > 0.0)
+                || !TryNumber(cells[0], out efficiency) || !TryNumber(cells[1], out error))
             {
                 return false;
             }

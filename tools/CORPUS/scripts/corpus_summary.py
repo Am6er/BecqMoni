@@ -33,6 +33,7 @@ import xml.etree.ElementTree as ET
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import corpus_def                                        # noqa: E402
+from geom_names import read_in                            # noqa: E402
 
 CORPUS = os.path.join(os.path.dirname(HERE), 'corpus')
 GEOM = os.path.join(CORPUS, 'geometries')
@@ -126,16 +127,14 @@ def geometry_facts(name):
     path = os.path.join(GEOM, name + '.in')
     if not os.path.isfile(path):
         return {}
-    text = io.open(path, encoding='cp1251', errors='replace').read()
-
-    def one(pattern):
-        m = re.search(pattern, text, re.M)
-        return m.group(1).strip() if m else ''
-
-    kind = one(r'^SourceType\s*=\s*(\S+)')
-    material = one(r'^M_S[A-Z]_Source\.MName\s*=\s*(.*)$')
-    density = one(r'^S[A-Z]_RoSource\s*=\s*(\S+)')
-    crystal = one(r'^M_DS_Crystal\.MName\s*=\s*(.*)$')
+    values = read_in(path)
+    kind = values.get('sourcetype', '').split(maxsplit=1)
+    kind = kind[0] if kind else ''
+    material = next((value.strip() for key, value in values.items()
+                     if re.fullmatch(r'm_s[a-z]_source\.mname', key)), '')
+    density = next((value.split()[0] for key, value in values.items()
+                    if value.strip() and re.fullmatch(r's[a-z]_rosource', key)), '')
+    crystal = values.get('m_ds_crystal.mname', '').strip()
     if kind == 'POINT':
         # У точечного источника пробы нет по построению: «воздух» здесь — среда
         # вокруг, а не незаполненное поле. Разница важна, иначе сводка будет
@@ -278,7 +277,8 @@ def write_md(rows):
                 r['проба'] or '—', r['ρ_пробы'] or '—', r['матрица']))
         out.append(u'')
 
-    io.open(path, 'w', encoding='utf-8', newline='\n').write(u'\n'.join(out))
+    with io.open(path, 'w', encoding='utf-8', newline='\n') as fh:
+        fh.write(u'\n'.join(out))
     print('документ: %s' % path)
     return path
 

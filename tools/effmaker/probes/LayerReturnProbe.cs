@@ -131,8 +131,10 @@ static class LayerReturnProbe
 
         GeometryModel geometry = GeometryModel.Load(geometryPath);
         Console.WriteLine("геометрия: {0}", geometry.Describe());
+        Type coordinate = typeof(double).MakeByRefType();
         MethodInfo walk = typeof(EfficiencySimulator).GetMethod(
-            "TransportInLayers", BindingFlags.NonPublic | BindingFlags.Instance);
+            "TransportInLayers", BindingFlags.NonPublic | BindingFlags.Instance, null,
+            new[] { coordinate, coordinate, coordinate, coordinate, coordinate, coordinate, coordinate, typeof(int), typeof(bool) }, null);
         MethodInfo loss = typeof(EfficiencySimulator).GetMethod(
             "ElectronLoss", BindingFlags.NonPublic | BindingFlags.Instance, null,
             new[] { typeof(double), typeof(double), typeof(double), typeof(double), typeof(int) }, null);
@@ -268,7 +270,7 @@ static class LayerReturnProbe
                             ux = nx * Math.Cos(th); uy = Math.Sin(th) * Math.Cos(phi); uz = Math.Sin(th) * Math.Sin(phi);
                         }
 
-                        object[] arg = { x0 + nx * 1e-7, 0.0, z0 + nz * 1e-7, ux, uy, uz, te, 0 };
+                        object[] arg = { x0 + nx * 1e-7, 0.0, z0 + nz * 1e-7, ux, uy, uz, te, 0, false };
                         saveRay.Invoke(sim, null);
                         bool entered = (bool)walk.Invoke(sim, arg);
                         restoreRay.Invoke(sim, null);

@@ -23,22 +23,47 @@ public static class TemplateWidthP191
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        GlobalConfigManager.GetInstance();
+        if (args.Length == 0 || !File.Exists(args[0]))
+        {
+            Console.Error.WriteLine("Нужен существующий спектр: TemplateWidthP191 <спектр.xml> [rebin] [phase|drift] [gain]");
+            return 2;
+        }
         string path = args[0];
-        int rebin = args.Length > 1 ? int.Parse(args[1], CultureInfo.InvariantCulture) : 1;
+        int rebin = 1;
+        if (args.Length > 1 && (!int.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out rebin) || rebin <= 0))
+        {
+            Console.Error.WriteLine("rebin должен быть положительным целым числом.");
+            return 2;
+        }
+        GlobalConfigManager.GetInstance();
         string mode = args.Length > 2 ? args[2] : "phase";
         double gain = args.Length > 3 ? double.Parse(args[3], CultureInfo.InvariantCulture) : 1.0;
         var serializer = new XmlSerializer(typeof(ResultDataFile));
         ResultDataFile file;
         using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) file = (ResultDataFile)serializer.Deserialize(stream);
-        ResultData rd = file.ResultDataList[0];
+        ResultData rd = file.ResultDataList != null && file.ResultDataList.Count > 0 ? file.ResultDataList[0] : null;
+        var cal0 = rd?.EnergySpectrum?.EnergyCalibration as PolynomialEnergyCalibration;
+        if (cal0 == null)
+        {
+            Console.Error.WriteLine("В первом спектре нужна полиномиальная калибровка энергии.");
+            return 2;
+        }
         // (`AMBER269`, a269fix6) встроенная заглушка FWHM 15/3756/103 в файле — не своя кривая
         // спектра (`DocumentManager.ForgetFileStandInFwhm`), как при открытии файла.
         DocumentManager.ForgetFileStandInFwhm(rd);
-        var cal0 = (PolynomialEnergyCalibration)rd.EnergySpectrum.EnergyCalibration;
         var cfg = rd.PeakDetectionMethodConfig as FWHMPeakDetectionMethodConfig;
-        var pf0 = (PowerFwhmCalibration)(rd.FwhmCalibration ?? (cfg != null ? cfg.FwhmCalibration : null));
+        var pf0 = (rd.FwhmCalibration ?? cfg?.FwhmCalibration) as PowerFwhmCalibration;
+        if (pf0 == null)
+        {
+            Console.Error.WriteLine("В первом спектре нужна степенная калибровка ПШПВ.");
+            return 2;
+        }
         int channels = rd.EnergySpectrum.NumberOfChannels / rebin;
+        if (channels == 0)
+        {
+            Console.Error.WriteLine("После rebin в спектре нет каналов.");
+            return 2;
+        }
         var cal = new PolynomialEnergyCalibration(cal0);
         double[] c = (double[])cal.Coefficients.Clone(); double f = 1.0;
         for (int i = 0; i < c.Length; i++) { c[i] *= f; f *= rebin; }

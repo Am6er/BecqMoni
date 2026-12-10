@@ -12,17 +12,37 @@ namespace BecquerelMonitor.Utils
     {
         public static void Write(string path, Action<Stream> writeAction)
         {
-            string tempPath = path + ".tmp";
+            Write(path, writeAction, false);
+        }
+
+        internal static void Write(string path, Action<Stream> writeAction, bool uniqueTemporaryFile)
+        {
+            Write(path, writeAction, uniqueTemporaryFile, null);
+        }
+
+        internal static void Write(string path, Action<Stream> writeAction, bool uniqueTemporaryFile, string backupPath)
+        {
+            if (uniqueTemporaryFile)
+            {
+                path = Path.GetFullPath(path);
+            }
+
+            string tempPath = uniqueTemporaryFile
+                ? Path.Combine(Path.GetDirectoryName(path), Guid.NewGuid().ToString("N") + ".tmp")
+                : path + ".tmp";
+            bool canCleanUp = !uniqueTemporaryFile;
             try
             {
-                using (FileStream fileStream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                using (FileStream fileStream = new FileStream(tempPath,
+                    uniqueTemporaryFile ? FileMode.CreateNew : FileMode.Create, FileAccess.Write, FileShare.None))
                 {
+                    canCleanUp = true;
                     writeAction(fileStream);
                     fileStream.Flush(true);
                 }
                 if (File.Exists(path))
                 {
-                    File.Replace(tempPath, path, null);
+                    File.Replace(tempPath, path, backupPath);
                 }
                 else
                 {
@@ -38,7 +58,7 @@ namespace BecquerelMonitor.Utils
                 // идёт только после полной записи.
                 try
                 {
-                    if (File.Exists(tempPath))
+                    if (canCleanUp && File.Exists(tempPath))
                     {
                         File.Delete(tempPath);
                     }

@@ -24,18 +24,14 @@ u"""D24: сверка двух моделей фотоэффекта — XCOM п
 каждого края из `xcom_edges` (умолчание ±1 %); сколько узлов выброшено —
 печатается вместе с окном, которым считали.
 
-Окно ±1 % оставлено умолчанием НЕ потому, что оно достаточно: при нём остаются
-ровно два узла с расхождением выше 20 % — у платины (Z = 78) и тулия
-(Z = 69), — и оба стоят в 1–2 % за K-краем, на самом верху диапазона EPICS
-(80.3 и 60.6 кэВ), то есть в последнем интервале её сетки сразу после скачка.
-При ±3 % таких узлов не остаётся ни одного. Умолчание узкое нарочно: пусть
-край виден в отчёте, а не заметается окном.
+Энергии сравниваются, если доступны все открытые оболочки. Ниже порога
+оболочка не вкладывается в сумму. За концом сетки открытой оболочки узел
+засчитывается в отдельный счётчик. В точном табличном узле с однозначным
+значением берётся это значение, в том числе на границах сетки.
 
-ЧЕГО СВЕРКА НЕ ПОКРЫВАЕТ, и это главное ограничение. Поставки перекрываются
-только внизу шкалы: EPICS идёт 3.85 эВ … 219.8 кэВ, XCOM — 1 кэВ … 100 ГэВ.
-**74.6 % узлов XCOM с фотоэффектом лежат ВЫШЕ верхней границы EPICS**, и про
-них сверка не говорит ничего. У тяжёлых элементов потолок ещё ниже — у платины
-80.3 кэВ, у тулия 60.6 кэВ.
+Поставки перекрываются в нижней части шкалы, причём у тяжёлых элементов
+верхняя граница EPICS ниже. Число проверенных узлов и число узлов вне общей
+сетки печатаются отдельно.
 
     python compare_photo.py [--matdb ...] [--elements 1,6,13,53,82]
                             [--edge-window 0.03]
@@ -57,9 +53,15 @@ EDGE_WINDOW = 0.01          # ±1 % по энергии вокруг края п
 
 def interpolate(grid, values, energy):
     u"""log–log интерполяция; None вне сетки."""
-    if energy <= grid[0] or energy >= grid[-1]:
-        return None
     i = bisect.bisect_left(grid, energy)
+    if i == len(grid):
+        return None
+    if energy == grid[i]:
+        if i + 1 < len(grid) and grid[i + 1] == energy:
+            return None
+        return values[i]
+    if i == 0:
+        return None
     e0, e1 = grid[i - 1], grid[i]
     v0, v1 = values[i - 1], values[i]
     if not (v0 > 0.0 and v1 > 0.0) or not (e1 > e0):
@@ -103,8 +105,7 @@ def main():
         for seq, points in by_shell.items():
             grid = [e for e, _ in points]
             values = [c for _, c in points]
-            if len(grid) >= 2:
-                curves.append((grid, values))
+            curves.append((grid, values))
         epics[z] = curves
 
     def epics_total(z, energy):
@@ -114,17 +115,17 @@ def main():
         for grid, values in epics.get(z, ()):
             if energy < grid[0]:
                 continue                      # ниже края оболочки — вклада нет
-            if energy > grid[-1]:
-                continue
             value = interpolate(grid, values, energy)
-            if value is not None:
-                total_cs += value
-                covered = True
+            if value is None or value <= 0.0:
+                return None
+            total_cs += value
+            covered = True
         return total_cs if covered else None
 
     buckets = collections.Counter()
     per_element = {}
     skipped = 0
+    incomplete = 0
     total = 0
     for z in sorted(epics):
         if wanted and z not in wanted:
@@ -137,7 +138,8 @@ def main():
                 skipped += 1
                 continue
             value = epics_total(z, e)
-            if not value:
+            if value is None:
+                incomplete += 1
                 continue
             total += 1
             dev = abs(100.0 * (xcom / value - 1.0))
@@ -154,6 +156,7 @@ def main():
     out.write(u"элементов сверено: %d, узлов XCOM: %d, "
               u"пропущено у краёв поглощения (окно ±%.0f %%): %d\n\n"
               % (len(per_element), total, 100.0 * a.edge_window, skipped))
+    out.write(u"узлов без общей сетки всех открытых оболочек: %d\n\n" % incomplete)
     for key in (u"≤1 %", u"≤5 %", u"≤20 %", u"> 20 %"):
         n = buckets[key]
         out.write(u"  расхождение %-7s %6d  %5.1f %%\n"

@@ -192,7 +192,16 @@ RE_CALL = re.compile(r"([A-Za-z_]\w*)\s*(?:<[^<>]*>)?\s*\(")
 RE_NEW = re.compile(r"\bnew\s+([A-Za-z_]\w*)\s*(?:<[^<>]*>)?\s*\(")
 # Строковый литерал пробы. ⚠ Ищется в СЫРОМ тексте: `blank()` литералы
 # гасит, и по нему их не найти (`T106`).
-RE_STR = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+RE_REFLECTION_NAME = re.compile(
+    r'(?:@?"([A-Za-z_]\w*)"|nameof\s*\(\s*'
+    r'(?:[A-Za-z_]\w*\s*\.\s*)*([A-Za-z_]\w*)\s*\))')
+RE_REFLECTION = re.compile(r'\b(?:GetMethod|InvokeMember)\s*\(')
+RE_CALL_DELIMITER = re.compile(r'[(),{}\[\]<]')
+RE_TYPE_ARGUMENT = re.compile(r'\s*(?:[A-Za-z_]\w*|[<>,.?\[\]:])')
+RE_NAMED_ARGUMENT = re.compile(r'\s*([A-Za-z_]\w*)\s*:(?!:)\s*(.*)', re.S)
+RE_REFLECTION_FORWARDER = re.compile(
+    r'\b([A-Za-z_]\w*)\s*\(\s*[^,(){}]+,\s*string\s+([A-Za-z_]\w*)'
+    r'[^(){}]*\)\s*\{')
 
 BLOCK_KEYWORDS = {
     "if", "for", "foreach", "while", "switch", "using", "lock", "catch",
@@ -210,8 +219,8 @@ def read_source(path):
         return f.read()
 
 
-def blank(src):
-    """Гасит комментарии и литералы пробелами, СОХРАНЯЯ длину и переводы строк.
+def blank(src, keep_literals=False):
+    """Гасит комментарии и, по умолчанию, литералы, сохраняя смещения.
 
     Смещения и номера строк остаются точными, а `//MessageBox.Show(...)` и
     `<c>MessageBox.Show</c>` в docs-комментарии перестают быть вызовом.
@@ -268,28 +277,30 @@ def blank(src):
         if state == "vstr":
             if c == '"':
                 if i + 1 < n and src[i + 1] == '"':
-                    out[i] = out[i + 1] = " "
+                    if not keep_literals:
+                        out[i] = out[i + 1] = " "
                     i += 2
                     continue
                 state = None
                 i += 1
                 continue
-            if c != "\n":
+            if not keep_literals and c != "\n":
                 out[i] = " "
             i += 1
             continue
         # 'str' и 'char' — обычные литералы с экранированием
         if c == "\\":
-            out[i] = " "
-            if i + 1 < n and src[i + 1] != "\n":
-                out[i + 1] = " "
+            if not keep_literals:
+                out[i] = " "
+                if i + 1 < n and src[i + 1] != "\n":
+                    out[i + 1] = " "
             i += 2
             continue
         if (state == "str" and c == '"') or (state == "char" and c == "'"):
             state = None
             i += 1
             continue
-        if c != "\n":
+        if not keep_literals and c != "\n":
             out[i] = " "
         i += 1
     return "".join(out)
@@ -374,6 +385,78 @@ def cs_files(root, skip_designer=True):
     return sorted(out)
 
 
+def type_argument_end(code, opening):
+    prefix = code[:opening].rstrip()
+    if not prefix or not (prefix[-1].isalnum() or prefix[-1] == "_"):
+        return opening
+    depth = 1
+    cursor = opening + 1
+    while (token := RE_TYPE_ARGUMENT.match(code, cursor)) is not None:
+        cursor = token.end()
+        if token[0][-1] == "<":
+            depth += 1
+        elif token[0][-1] == ">":
+            depth -= 1
+            if depth == 0:
+                following = code[cursor:].lstrip()
+                return cursor if following.startswith(("(", ".", "[")) else opening
+    return opening
+
+
+def call_arguments(raw, code, start):
+    """Аргументы верхнего уровня по коду с погашенными литералами и комментариями."""
+    arguments = []
+    depth = 0
+    type_end = start
+    for match in RE_CALL_DELIMITER.finditer(code, start):
+        if match.start() < type_end:
+            continue
+        char = match[0]
+        if depth == 0 and char in ",)":
+            arguments.append(raw[start:match.start()].strip())
+            if char == ")":
+                return arguments
+            start = match.end()
+        elif char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif char == "<" and depth == 0:
+            type_end = type_argument_end(code, match.start())
+    return []
+
+
+def reflected_methods(raw, code):
+    """Имена из вызовов отражения и из аргументов помощников этой пробы."""
+    without_comments = blank(raw, keep_literals=True)
+    searchers = [(RE_REFLECTION, 0, "name")]
+    forwarders = list(RE_REFLECTION_FORWARDER.finditer(code))
+    methods = ({start: (end, name) for start, end, kind, name in scopes(code) if kind == "method"}
+               if forwarders else {})
+    for forwarder in forwarders:
+        body = methods.get(forwarder.end() - 1)
+        if body is None or body[1] != forwarder.group(1):
+            continue
+        argument = forwarder.group(2)
+        content = code[forwarder.end():body[0]]
+        lookup = r'\b(?:GetMethod|InvokeMember)\s*\(\s*' + re.escape(argument) + r'\b'
+        if re.search(lookup, content):
+            call = re.compile(r'\b' + re.escape(body[1]) + r'\s*\(')
+            searchers.append((call, 1, argument))
+
+    names = set()
+    for pattern, index, parameter in searchers:
+        for call in pattern.finditer(code):
+            args = call_arguments(without_comments, code, call.end())
+            named = (RE_NAMED_ARGUMENT.fullmatch(arg) for arg in args)
+            value = next((arg[2].strip() for arg in named if arg and arg[1] == parameter), None)
+            if value is None and index < len(args):
+                value = args[index]
+            match = RE_REFLECTION_NAME.fullmatch(value or "")
+            if match:
+                names.add(match[1] or match[2])
+    return names
+
 def rel(p):
     return os.path.relpath(p, ROOT).replace("\\", "/")
 
@@ -414,25 +497,17 @@ def measure():
     seed = set()
     seed_by = collections.defaultdict(set)
     built_by = collections.defaultdict(set)
-    probe_literals = set()
+    probe_reflections = collections.defaultdict(set)
     for pf in probe_files:
         raw = read_source(pf)
         pc = blank(raw)
-        # Имена, которые проба называет строкой. Пробы зовут ЧАСТНЫЕ методы
-        # формы отражением — либо прямо (`typeof(T).GetMethod("Имя", …)`),
-        # либо через свой помощник (`Call(form, "DoSearch")`), — и тип у
-        # второго вида известен только в работе. Поэтому берутся ВСЕ
-        # литералы: имя метода, совпавшее с литералом пробы, считается
-        # достижимым.
-        #
-        # ⚠ Правило нарочно ШИРЕ точного: сторожу дешевле запретить окно
-        # там, где проба до него, может быть, и не доходит, чем пропустить
-        # то, до чего доходит. Ложная тревога снимается через ALLOW поимённо.
-        probe_literals.update(RE_STR.findall(raw))
         own = {m.group(1) for m in RE_DECL.finditer(pc)}
-        for t in (set(RE_TOK.findall(pc)) & alltypes) - own:
+        types_in_probe = (set(RE_TOK.findall(pc)) & alltypes) - own
+        methods = reflected_methods(raw, pc)
+        for t in types_in_probe:
             seed.add(t)
             seed_by[t].add(os.path.basename(pf))
+            probe_reflections[t].update(methods)
         # `new T(` — не упоминание типа, а ДОКАЗАННЫЙ вызов его конструктора.
         for m in RE_NEW.finditer(pc):
             if m.group(1) in alltypes and m.group(1) not in own:
@@ -488,7 +563,7 @@ def measure():
         "files": files, "types": alltypes, "type_files": type_files, "ui": ui,
         "seed": seed, "reached": reached, "barrier": barrier, "why": why,
         "calls": calls, "probes": probe_files, "built_ui": built_ui,
-        "probe_literals": probe_literals,
+        "probe_reflections": probe_reflections,
     }
 
 
@@ -566,7 +641,7 @@ def main(argv=None):
                 sorted(m["built_ui"][c["type"]]))
             headless.append(c)
         # REFLECT_OVERRIDE (`T106`). Окно в МЕТОДЕ оконного типа, который
-        # проба назвала сама, а имя метода стоит в литералах пробы, —
+        # проба назвала сама и для которого найден вызов отражения, —
         # безоконный путь. ALLOW его НЕ обеляет, и проверяется он сразу за
         # конструкторным правилом, иначе список опять станет отмычкой.
         #
@@ -577,8 +652,8 @@ def main(argv=None):
         # исполняет `DoSearch` отражением (`Call(form, "DoSearch")`), то
         # есть окно стояло ровно на пути пробы.
         elif (c["type"] in m["seed"] and c["type"] in ui
-              and c["method"] in m["probe_literals"]):
-            c["why"] = "метод зовёт отражением проба (имя в её литералах)"
+              and c["method"] in m["probe_reflections"].get(c["type"], ())):
+            c["why"] = "вызов отражения в пробе, где упомянут тип"
             headless.append(c)
         elif c["type"] + "." + c["method"] in NON_UI_ALLOW:
             c["why"] = NON_UI_ALLOW[c["type"] + "." + c["method"]]

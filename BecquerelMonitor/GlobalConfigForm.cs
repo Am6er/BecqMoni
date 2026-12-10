@@ -10,21 +10,21 @@ namespace BecquerelMonitor
     // Token: 0x020000D3 RID: 211
     public partial class GlobalConfigForm : Form
     {
+        private decimal? customConfidenceLevel;
+
         public GlobalConfigForm()
         {
             this.InitializeComponent();
             this.InitializeProgressiveSmoothTooltip();
             this.LimitAutosavePeriodField();
             this.LimitCountLimitField();
+            this.comboBox10.SelectedIndexChanged += this.ComboBox10_SelectedIndexChanged;
+            this.ComboBox10_SelectedIndexChanged(this.comboBox10, EventArgs.Empty);
         }
 
         // Token: 0x06000AC4 RID: 2756 RVA: 0x0003FE50 File Offset: 0x0003E050
-        public GlobalConfigForm(MainForm mainForm)
+        public GlobalConfigForm(MainForm mainForm) : this()
         {
-            this.InitializeComponent();
-            this.InitializeProgressiveSmoothTooltip();
-            this.LimitAutosavePeriodField();
-            this.LimitCountLimitField();
             this.mainForm = mainForm;
             base.Icon = Resources.becqmoni;
         }
@@ -91,7 +91,7 @@ namespace BecquerelMonitor
             this.colorComboBox36.SelectedColor = colorConfig.BgDiffColor.Color;
             SetClamped(this.numericUpDown6, colorConfig.ActiveSpectrumColorTransparency);
             SetClamped(this.numericUpDown7, colorConfig.BackgroundSpectrumColorTransparency);
-            this.comboBox15.SelectedIndex = colorConfig.SpectrumDrawingOrder;
+            SetOptionalIndex(this.comboBox15, colorConfig.SpectrumDrawingOrder);
             this.colorComboBox17.SelectedColor = colorConfig.SpectrumColorList[0].Color;
             this.colorComboBox18.SelectedColor = colorConfig.SpectrumColorList[1].Color;
             this.colorComboBox19.SelectedColor = colorConfig.SpectrumColorList[2].Color;
@@ -197,13 +197,29 @@ namespace BecquerelMonitor
             this.importSpectrumWithEmptyConfigCheckBox.Checked = globalConfig.ImportSpectrumWithEmptyConfig;
             // (`AMBER202`) матрица отклика — в файл спектра
             this.saveResponseMatrixInSpectrumCheckBox.Checked = globalConfig.SaveResponseMatrixInSpectrum;
-            this.confidenceLevelcomboBox.SelectedIndex = ConfidenceLevel.GetSingleSideLevelIndex(globalConfig.ChartViewConfig.ConfidenceLevel);
+            int presetCount = ConfidenceLevel.z_score_single_side.Length;
+            if (this.confidenceLevelcomboBox.Items.Count > presetCount)
+            {
+                this.confidenceLevelcomboBox.Items.RemoveAt(presetCount);
+            }
+            decimal confidence = globalConfig.ChartViewConfig.ConfidenceLevel;
+            int confidenceIndex = ConfidenceLevel.GetSingleSideLevelIndex(confidence);
+            this.customConfidenceLevel = confidenceIndex < 0 ? (decimal?)confidence : null;
+            this.confidenceLevelcomboBox.DropDownWidth = this.confidenceLevelcomboBox.Width;
+            if (this.customConfidenceLevel.HasValue)
+            {
+                string item = "z = " + confidence.ToString(CultureInfo.InvariantCulture);
+                confidenceIndex = this.confidenceLevelcomboBox.Items.Add(item);
+                this.confidenceLevelcomboBox.DropDownWidth = Math.Max(this.confidenceLevelcomboBox.Width,
+                    TextRenderer.MeasureText(item, this.confidenceLevelcomboBox.Font).Width + SystemInformation.VerticalScrollBarWidth);
+            }
+            this.confidenceLevelcomboBox.SelectedIndex = confidenceIndex;
             this.textBox6.Text = globalConfig.SoundConfig.MeasurementCompletion;
             this.comboBox12.SelectedIndex = (int)globalConfig.MeasurementConfig.VolumeUnit;
             this.comboBox13.SelectedIndex = (int)globalConfig.MeasurementConfig.WeightUnit;
             SetClamped(this.numericUpDown4, globalConfig.MeasurementConfig.ErrorLevel);
             SetClamped(this.numericUpDown5, globalConfig.MeasurementConfig.DetectionLevel);
-            this.comboBox14.SelectedIndex = globalConfig.MeasurementConfig.DetectionCondition;
+            SetOptionalIndex(this.comboBox14, globalConfig.MeasurementConfig.DetectionCondition);
             this.checkBox2.Checked = globalConfig.MeasurementConfig.ShowValuesForNDResult;
             this.checkBox1.Checked = globalConfig.DoSaveRawPulseData;
         }
@@ -216,7 +232,8 @@ namespace BecquerelMonitor
             globalConfig.ColorConfig.BgDiffColor.Color = this.colorComboBox36.SelectedColor;
             globalConfig.ColorConfig.ActiveSpectrumColorTransparency = this.numericUpDown6.Value;
             globalConfig.ColorConfig.BackgroundSpectrumColorTransparency = this.numericUpDown7.Value;
-            globalConfig.ColorConfig.SpectrumDrawingOrder = this.comboBox15.SelectedIndex;
+            if (this.comboBox15.SelectedIndex >= 0)
+                globalConfig.ColorConfig.SpectrumDrawingOrder = this.comboBox15.SelectedIndex;
             globalConfig.ColorConfig.SpectrumColorList[0].Color = this.colorComboBox17.SelectedColor;
             globalConfig.ColorConfig.SpectrumColorList[1].Color = this.colorComboBox18.SelectedColor;
             globalConfig.ColorConfig.SpectrumColorList[2].Color = this.colorComboBox19.SelectedColor;
@@ -281,13 +298,22 @@ namespace BecquerelMonitor
             globalConfig.ChartViewConfig.ProgresiveSmooth = this.progressiveSmoothCheckbox.Checked;
             globalConfig.ChartViewConfig.ChartRefreshCycle = (int)this.numericUpDown3.Value;
             globalConfig.ChartViewConfig.MagnificationReference = (MagnificationReference)this.comboBox11.SelectedIndex;
-            globalConfig.ChartViewConfig.ConfidenceLevel = ConfidenceLevel.z_score_single_side[this.confidenceLevelcomboBox.SelectedIndex];
+            int confidenceIndex = this.confidenceLevelcomboBox.SelectedIndex;
+            if (confidenceIndex >= 0 && confidenceIndex < ConfidenceLevel.z_score_single_side.Length)
+            {
+                globalConfig.ChartViewConfig.ConfidenceLevel = ConfidenceLevel.z_score_single_side[confidenceIndex];
+            }
+            else if (confidenceIndex == ConfidenceLevel.z_score_single_side.Length && this.customConfidenceLevel.HasValue)
+            {
+                globalConfig.ChartViewConfig.ConfidenceLevel = this.customConfidenceLevel.Value;
+            }
             globalConfig.SoundConfig.MeasurementCompletion = this.textBox6.Text;
             globalConfig.MeasurementConfig.VolumeUnit = (VolumeUnit)this.comboBox12.SelectedIndex;
             globalConfig.MeasurementConfig.WeightUnit = (WeightUnit)this.comboBox13.SelectedIndex;
             globalConfig.MeasurementConfig.ErrorLevel = this.numericUpDown4.Value;
             globalConfig.MeasurementConfig.DetectionLevel = this.numericUpDown5.Value;
-            globalConfig.MeasurementConfig.DetectionCondition = this.comboBox14.SelectedIndex;
+            if (this.comboBox14.SelectedIndex >= 0)
+                globalConfig.MeasurementConfig.DetectionCondition = this.comboBox14.SelectedIndex;
             globalConfig.MeasurementConfig.ShowValuesForNDResult = this.checkBox2.Checked;
             globalConfig.DoSaveRawPulseData = this.checkBox1.Checked;
             globalConfig.AutosavePeriod = (int)this.numericUpDown10.Value;
@@ -306,15 +332,14 @@ namespace BecquerelMonitor
             base.Close();
         }
 
-        void ComboBox10_SelectedIndexChanged(object sender, System.EventArgs e)
+        static void SetOptionalIndex(ComboBox comboBox, int index)
         {
-            if ((HorizontalMagnification)comboBox10.SelectedIndex == HorizontalMagnification.Equal)
-            {
-                numericUpDown14.Enabled = true;
-            } else
-            {
-                numericUpDown14.Enabled = false;
-            }
+            comboBox.SelectedIndex = index >= 0 && index < comboBox.Items.Count ? index : -1;
+        }
+
+        void ComboBox10_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            this.numericUpDown14.Enabled = this.comboBox10.SelectedIndex == (int)HorizontalMagnification.Equal;
         }
 
         // Token: 0x06000ACA RID: 2762 RVA: 0x00041164 File Offset: 0x0003F364
@@ -370,7 +395,7 @@ namespace BecquerelMonitor
             {
                 DocEnergySpectrum.SetPeakModeEverywhere(peaksAfter, null);
             }
-            this.mainForm.RefreshAllView();
+            this.mainForm?.RefreshAllView();
         }
 
         // Token: 0x06000ACB RID: 2763 RVA: 0x00041194 File Offset: 0x0003F394

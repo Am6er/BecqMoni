@@ -104,17 +104,25 @@ namespace UsbExplicitSerialBusyProbeP285
             AmplitudaUsbBlockLeases.Measurements.Release(firstDocument);
             {
                 CultureInfo ui = CultureInfo.GetCultureInfo("en-US");
-                ResultData second = NewDocument(Serial);
-                string message = WithUi(ui, () => TryStart(second));
-                bool started = lastStarted;
-                Console.WriteLine("   " + (started ? "ПУЩЕН" : "отказ: " + message));
-                string notFound = string.Format(CultureInfo.InvariantCulture,
-                    Resources.ResourceManager.GetString("ERRAmplitudaUsbNotFound", ui), " (s/n " + Serial + ")");
-                string busyText = Resources.ResourceManager.GetString("ERRAmplitudaUsbBlockBusy", ui);
-                Verdict(!started && message != null && message.Contains(notFound),
-                    "без аренды «Пуск» дошёл до поиска блока: блока с таким серийником нет — «не найден», а не «занят»");
-                Verdict(busyText == null || message == null || !message.Contains(string.Format(CultureInfo.InvariantCulture, busyText, Serial)),
-                    "текста «занят» в этом отказе нет");
+                string notFoundFormat = Resources.ResourceManager.GetString("ERRAmplitudaUsbNotFound", ui);
+                if (notFoundFormat == null)
+                {
+                    Verdict(false, ui.Name + ": нет ключа ERRAmplitudaUsbNotFound, поиск блока не проверен");
+                }
+                else
+                {
+                    ResultData second = NewDocument(Serial);
+                    string message = WithUi(ui, () => TryStart(second));
+                    bool started = lastStarted;
+                    Console.WriteLine("   " + (started ? "ПУЩЕН" : "отказ: " + message));
+                    string notFound = string.Format(CultureInfo.InvariantCulture, notFoundFormat, " (s/n " + Serial + ")");
+                    Verdict(!started && message != null && message.Contains(notFound),
+                        "без аренды «Пуск» дошёл до поиска блока: блока с таким серийником нет — «не найден», а не «занят»");
+
+                    string busyText = Resources.ResourceManager.GetString("ERRAmplitudaUsbBlockBusy", ui);
+                    Verdict(busyText == null || message == null || !message.Contains(string.Format(CultureInfo.InvariantCulture, busyText, Serial)),
+                        "текста «занят» в этом отказе нет");
+                }
                 Verdict(AmplitudaUsbBlockLeases.Measurements.Count == 0, "реестр пуст (аренд "
                     + AmplitudaUsbBlockLeases.Measurements.Count.ToString(CultureInfo.InvariantCulture) + ")");
             }

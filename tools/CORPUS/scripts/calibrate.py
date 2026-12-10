@@ -589,8 +589,6 @@ def main():
         json.dump(summary, fh, indent=2)
     print('resolution models:')
     for det, c in res_coef.items():
-        for e in (100, 300, 600, 1000, 1500, 2615):
-            pass
         print('  %-8s ' % det + '  '.join('%d keV: %.1f keV (%.1f%%)' % (
             e, resolution_fn(c)(e), 100 * resolution_fn(c)(e) / e)
             for e in (100, 300, 662, 1000, 1500, 2615)))

@@ -62,7 +62,22 @@ namespace ZeroTraceProbeP190
             try
             {
                 Assembly probe = Assembly.LoadFrom(probePath);
-                object result = probe.EntryPoint.Invoke(null, new object[] { args });
+                MethodInfo entry = probe.EntryPoint;
+                ParameterInfo[] parameters = entry?.GetParameters();
+                if (parameters == null || (parameters.Length != 0
+                    && (parameters.Length != 1 || parameters[0].ParameterType != typeof(string[]))))
+                {
+                    Console.Error.WriteLine("{0}: нужна точка входа Main() или Main(string[])", exe);
+                    return 2;
+                }
+
+                if (parameters.Length == 0 && args.Length > 0)
+                {
+                    Console.Error.WriteLine("{0}: точка входа Main() не принимает аргументы", exe);
+                    return 2;
+                }
+
+                object result = entry.Invoke(null, parameters.Length == 0 ? null : new object[] { args });
                 return result is int ? (int)result : 0;
             }
             finally

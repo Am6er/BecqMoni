@@ -128,8 +128,8 @@ namespace UnitsProbe
             Check("SM_SourceHeight", g.MarinelliSourceHeight, raw, "SM_SourceHeight");
 
             // Плотность — не длина, и трогать её нельзя.
-            double density = Value(raw, "DS_RoCrystal");
-            if (density > 0.0)
+            double density;
+            if (TryReadValue(raw, "DS_RoCrystal", out density))
             {
                 Same("плотность кристалла (г/см3)", g.Crystal.Density, density);
             }
@@ -166,15 +166,18 @@ namespace UnitsProbe
             return map;
         }
 
-        static double Value(Dictionary<string, double> map, string key)
+        static bool TryReadValue(Dictionary<string, double> map, string key, out double value)
         {
-            double v;
-            return map.TryGetValue(key, out v) ? v : 0.0;
+            if (map.TryGetValue(key, out value)) return true;
+            Fail("в .in нет числового значения ключа " + key);
+            return false;
         }
 
         static void Check(string caption, double mm, Dictionary<string, double> raw, string key)
         {
-            Same(caption + " (мм)", mm, Value(raw, key) * 10.0);
+            double cm;
+            if (TryReadValue(raw, key, out cm))
+                Same(caption + " (мм)", mm, cm * GeometryModel.MmPerCm);
         }
 
         /// <summary>То же число, но с точностью ФАЙЛА (`GeometryWriter.Trim` — `G8` в см).</summary>
@@ -295,42 +298,46 @@ namespace UnitsProbe
                 return;
             }
 
-            Dictionary<double, double> got = new Dictionary<double, double>();
-            foreach (ROIEfficiencyData point in result.Curve)
-            {
-                got[Math.Round(point.Energy, 3)] = point.Efficiency;
-            }
+            CompareCurves(config.Curve, result.Curve, tolerance);
+        }
 
-            int compared = 0;
-            double worst = 0.0;
-            double worstEnergy = 0.0;
-            foreach (ROIEfficiencyData point in config.Curve)
-            {
-                double fresh;
-                if (!got.TryGetValue(Math.Round(point.Energy, 3), out fresh)
-                    || !(point.Efficiency > 0.0))
-                {
-                    continue;
-                }
+        static void CompareCurves(IEnumerable<ROIEfficiencyData> expected, IEnumerable<ROIEfficiencyData> actual, double tolerance)
+        {
+            var saved = CurvePoints(expected, "эталон");
+            var calculated = CurvePoints(actual, "расчёт");
+            if (saved == null || calculated == null) return;
 
-                compared++;
-                double diff = 100.0 * Math.Abs(fresh - point.Efficiency) / point.Efficiency;
-                if (diff > worst)
-                {
-                    worst = diff;
-                    worstEnergy = point.Energy;
-                }
-            }
+            var missing = new List<double>(saved.Keys);
+            missing.RemoveAll(calculated.ContainsKey);
+            var extra = new List<double>(calculated.Keys);
+            extra.RemoveAll(saved.ContainsKey);
+            if (missing.Count > 0) Fail("в расчёте нет энергий, кэВ: " + string.Join(", ", missing));
+            if (extra.Count > 0) Fail("в расчёте лишние энергии, кэВ: " + string.Join(", ", extra));
+            if (missing.Count > 0 || extra.Count > 0) return;
 
-            if (compared == 0)
+            if (saved.Count == 0)
             {
-                Fail("ни одна энергия кривой не совпала с сеткой расчёта");
+                Fail("нет точек кривой для сравнения");
                 return;
             }
 
+            double worst = 0.0;
+            double worstEnergy = 0.0;
+            foreach (KeyValuePair<double, double> point in saved)
+            {
+                double fresh = calculated[point.Key];
+                double diff = point.Value > 0.0 ? 100.0 * Math.Abs(fresh - point.Value) / point.Value
+                    : (fresh == 0.0 ? 0.0 : double.PositiveInfinity);
+                if (diff > worst)
+                {
+                    worst = diff;
+                    worstEnergy = point.Key;
+                }
+            }
+
             Console.WriteLine("    сверено точек: {0}, наибольшее расхождение {1:F2} % на {2:F0} кэВ",
-                              compared, worst, worstEnergy);
-            if (worst > tolerance)
+                              saved.Count, worst, worstEnergy);
+            if (!(worst <= tolerance) || double.IsInfinity(worst))
             {
                 Fail(string.Format(CultureInfo.InvariantCulture,
                     "кривая уехала на {0:F2} % — это не шум счёта", worst));
@@ -339,6 +346,37 @@ namespace UnitsProbe
             {
                 Console.WriteLine("    ок: кривая та же");
             }
+        }
+
+        static SortedDictionary<double, double> CurvePoints(IEnumerable<ROIEfficiencyData> curve, string role)
+        {
+            var points = new SortedDictionary<double, double>();
+            foreach (ROIEfficiencyData point in curve)
+            {
+                if (point == null)
+                {
+                    Fail(role + ": пустой узел кривой");
+                    return null;
+                }
+                if (!(point.Energy > 0.0) || double.IsInfinity(point.Energy)
+                    || !(point.Efficiency >= 0.0) || double.IsInfinity(point.Efficiency))
+                {
+                    Fail(role + ": недопустимая энергия или эффективность на " + point.Energy.ToString("R", CultureInfo.InvariantCulture) + " кэВ");
+                    return null;
+                }
+
+                double key = Math.Round(point.Energy, 3);
+                if (points.ContainsKey(key))
+                {
+                    Fail(role + ": две точки на одной энергии с точностью 0.001 кэВ — "
+                         + key.ToString("0.###", CultureInfo.InvariantCulture));
+                    return null;
+                }
+
+                points.Add(key, point.Efficiency);
+            }
+
+            return points;
         }
 
         /// <summary>

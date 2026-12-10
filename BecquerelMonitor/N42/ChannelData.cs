@@ -85,6 +85,7 @@ namespace BecquerelMonitor.N42
                     if (channelValue == 0 && i + 1 < n42SpectrimCounts.Length)
                     {
                         int zeroCount = int.Parse(n42SpectrimCounts[++i], System.Globalization.CultureInfo.InvariantCulture);
+                        CheckExpandedChannelCount(expanded.Count, zeroCount);
                         for (int z = 0; z < zeroCount; z++)
                         {
                             expanded.Add(0);
@@ -92,6 +93,7 @@ namespace BecquerelMonitor.N42
                     }
                     else
                     {
+                        CheckExpandedChannelCount(expanded.Count, 1);
                         expanded.Add(channelValue);
                     }
                 }
@@ -109,6 +111,15 @@ namespace BecquerelMonitor.N42
             }
 
             return returnvalue;
+        }
+
+        static void CheckExpandedChannelCount(int channels, int additional)
+        {
+            if (additional < 0 || additional > ChannelCountLimits.Max - channels)
+            {
+                throw new FormatException(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    Properties.Resources.ERRN42ExpandedChannelCount, ChannelCountLimits.Max));
+            }
         }
 
         public void SpectrumFromArray(int[] inputSpectra)

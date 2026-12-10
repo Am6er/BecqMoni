@@ -174,9 +174,12 @@ namespace FsaWindowCentreProbe
             MethodInfo maskOf = typeof(FsaAnalyzer).GetMethod("PeakWindowMask", Private);
             MethodInfo positionKev = typeof(FsaAnalyzer).GetMethod("LinePositionKev", Private);
             MethodInfo lightToChannel = typeof(FsaAnalyzer).GetMethod("LightToChannel", Private);
-            if (maskOf == null || positionKev == null || lightToChannel == null)
+            MethodInfo drift = typeof(FsaAnalyzer).GetMethod("DriftPosition", Private);
+            MethodInfo correctionOf = typeof(FsaAnalyzer).GetMethod("CorrectionOf", Private);
+            FieldInfo cascade = typeof(FsaAnalyzer).GetField("cascade", Private);
+            if (maskOf == null || positionKev == null || lightToChannel == null || drift == null || correctionOf == null || cascade == null)
             {
-                Console.Error.WriteLine("⛔ отражение не нашло PeakWindowMask / LinePositionKev / LightToChannel — проба устарела");
+                Console.Error.WriteLine("⛔ в сборке нет полей или методов для проверки пиковых окон");
                 return 1;
             }
 
@@ -207,18 +210,48 @@ namespace FsaWindowCentreProbe
                 double[] weights = analyzer.PeakWindowLinePeakCounts(component, efficiency);
                 double top = 0.0;
                 for (int i = 0; weights != null && i < weights.Length; i++) top = Math.Max(top, weights[i]);
+                double floor = top * FsaAnalyzer.PeakWindowMinPeakSharePercent / 100.0;
+                bool binLight = result.AnchorLightForm == "bin";
+                double Channel(double kev) => (double)lightToChannel.Invoke(analyzer, new object[] { calibration, kev, channels });
+                double Position(double kev) => Drift(analyzer, result, drift, Channel(kev));
+                double LightEnergy(double kev) => component.WeightsAreFinal ? kev : (double)positionKev.Invoke(analyzer, new object[] { kev });
+                (int First, int Last) Expected(double position) => WindowAt(position, result.WidthScale * fwhm.ChannelToFwhm(position),
+                    result.FirstChannel, result.LastChannel, channels);
+                var windows = new List<(int First, int Last)>();
+                for (int i = 0; i < component.Lines.Count; i++)
+                {
+                    FsaLine neighbour = component.Lines[i];
+                    double weight = weights != null && i < weights.Length ? weights[i] : 0.0;
+                    windows.Add(neighbour.Intensity > 0.0 && weight > 0.0 && weight >= floor
+                        ? Expected(Position(LightEnergy(neighbour.Energy))) : (1, 0));
+                }
+                if (analyzer.CascadeSumPeaks && cascade.GetValue(analyzer) != null)
+                {
+                    var correction = (FsaCascadeSummer.Correction)correctionOf.Invoke(analyzer, new object[] { component });
+                    if (correction?.SumPeaks != null)
+                        foreach (FsaCascadeSummer.SumPeak peak in correction.SumPeaks)
+                            windows.Add(Expected(Position(LightEnergy(peak.Energy))));
+                }
 
                 for (int j = 0; j < component.Lines.Count; j++)
                 {
                     FsaLine line = component.Lines[j];
                     double e = line.Energy;
                     if (wanted.Count > 0 && !Named(wanted, e)) continue;
-                    if (wanted.Count == 0 && !(weights != null && top > 0.0 && 100.0 * weights[j] >= minShare * top)) continue;
+                    if (wanted.Count == 0 && !(weights != null && j < weights.Length && top > 0.0 && 100.0 * weights[j] >= minShare * top)) continue;
+                    if (windows[j].First > windows[j].Last)
+                    {
+                        Console.WriteLine("{0}\t{1}\tпропуск: линия не образует допустимое пиковое окно", row.Name, F(e, 3));
+                        continue;
+                    }
 
-                    double sKev = (double)positionKev.Invoke(analyzer, new object[] { e }) - e;
-                    double pE = Drift(result, (double)lightToChannel.Invoke(analyzer, new object[] { calibration, e, channels }));
-                    double pS = Drift(result, (double)lightToChannel.Invoke(analyzer, new object[] { calibration, e + sKev, channels }));
-                    double w = fwhm.ChannelToFwhm(pS);
+                    double shiftedEnergy = LightEnergy(e);
+                    double pE = binLight ? result.Gain * Channel(e) + result.OffsetChannels : Position(e);
+                    double pS = Position(shiftedEnergy);
+                    double sKev = binLight
+                        ? calibration.ChannelToEnergy(pS) - calibration.ChannelToEnergy(pE)
+                        : shiftedEnergy - e;
+                    double w = result.WidthScale * fwhm.ChannelToFwhm(pS);
                     if (!(w > 0.0) || !Finite(pE) || !Finite(pS))
                     {
                         Console.WriteLine("{0}	{1}	пропуск: позиция или ПШПВ не определены", row.Name, F(e, 3));
@@ -267,31 +300,14 @@ namespace FsaWindowCentreProbe
                     while (from - 1 >= result.FirstChannel && mask[from - 1]) from--;
                     while (to + 1 <= result.LastChannel && mask[to + 1]) to++;
 
-                    // Окно, слитое с соседним, узнаётся по СВОБОДНОМУ краю: у
-                    // слитого отрезка один край чужой, другой — этой линии.
-                    string edge = "";
-                    bool onE = Matches(pE, fwhm, from, to, result.FirstChannel, result.LastChannel, 0);
-                    bool onS = Matches(pS, fwhm, from, to, result.FirstChannel, result.LastChannel, 0);
-                    if (!onE && !onS)
-                    {
-                        for (int side = 1; side <= 2 && !onE && !onS; side++)
-                        {
-                            bool e1 = Matches(pE, fwhm, from, to, result.FirstChannel, result.LastChannel, side);
-                            bool s1 = Matches(pS, fwhm, from, to, result.FirstChannel, result.LastChannel, side);
-                            if (e1 != s1)
-                            {
-                                onE = e1;
-                                onS = s1;
-                                edge = side == 1 ? " (верх. край)" : " (ниж. край)";
-                            }
-                        }
-                    }
+                    bool onE = MatchesUnion(windows, j, Expected(pE), from, to);
+                    bool onS = MatchesUnion(windows, j, windows[j], from, to);
 
                     string verdict;
                     if (onE && onS) { verdict = "неразличимо"; same++; }
-                    else if (onS) { verdict = "E+s ✓" + edge; judged++; }
-                    else if (onE) { verdict = "E ⛔" + edge; judged++; bad++; }
-                    else { verdict = "слито/край"; }
+                    else if (onS) { verdict = "E+s ✓"; judged++; }
+                    else if (onE) { verdict = "E ⛔"; judged++; bad++; }
+                    else { verdict = "окно не совпало ни с E, ни с E+s ⛔"; judged++; bad++; }
 
                     double inWindow = 0.0, around = 0.0;
                     int r0 = Math.Max(result.FirstChannel, (int)Math.Floor(image - 3.0 * w));
@@ -314,7 +330,7 @@ namespace FsaWindowCentreProbe
             }
 
             Console.WriteLine();
-            Console.WriteLine("судимых линий {0}, окно не на пике {1}, неразличимо (|s| < канала) {2}", judged, bad, same);
+            Console.WriteLine("судимых линий {0}, окно не на пике {1}, неразличимо по краям маски {2}", judged, bad, same);
 
             int raised = NuclideDefinitionManager.RaiseCount;
             if (raised > 0)
@@ -331,7 +347,7 @@ namespace FsaWindowCentreProbe
 
             if (bad > 0)
             {
-                Console.Error.WriteLine("⛔ AMBER89: окно стоит на E, а пик образа — на E+s, у {0} линий", bad);
+                Console.Error.WriteLine("⛔ AMBER89: у {0} линий окно не совпало с ожидаемым окном образа", bad);
                 return 1;
             }
 
@@ -346,23 +362,38 @@ namespace FsaWindowCentreProbe
         }
 
         /// <summary>
-        /// Отрезок окна правилом разбора (`MarkPeakWindow`) для позиции p:
-        /// side 0 — оба края, 1 — только верхний, 2 — только нижний.
+        /// Ожидаемые границы окна по центру и ширине образа.
         /// </summary>
-        static bool Matches(double p, FwhmCalibration fwhm, int from, int to, int chLo, int chHi, int side)
+        static (int First, int Last) WindowAt(double p, double w, int chLo, int chHi, int channels)
         {
-            double w = fwhm.ChannelToFwhm(p);
-            if (!(w > 0.0)) return false;
-            int f = Math.Max(chLo, (int)Math.Floor(p - 2.0 * w));
-            int t = Math.Min(chHi, (int)Math.Ceiling(p + 2.0 * w));
-            if (side == 1) return t == to;
-            if (side == 2) return f == from;
-            return f == from && t == to;
+            if (!Finite(p) || !(w > 0.0 && w < channels)) return (1, 0);
+            return (Math.Max(chLo, (int)Math.Floor(p - 2.0 * w)), Math.Min(chHi, (int)Math.Ceiling(p + 2.0 * w)));
         }
 
-        static double Drift(FsaResult result, double position)
+        static bool MatchesUnion(List<(int First, int Last)> windows, int selected, (int First, int Last) candidate, int from, int to)
         {
-            return result.Gain * position + result.OffsetChannels;
+            int first = candidate.First, last = candidate.Last;
+            if (first > last) return false;
+            int beforeFirst, beforeLast;
+            do
+            {
+                beforeFirst = first;
+                beforeLast = last;
+                for (int i = 0; i < windows.Count; i++)
+                {
+                    var other = windows[i];
+                    if (i == selected || other.First > other.Last || other.First > last + 1 || other.Last < first - 1) continue;
+                    first = Math.Min(first, other.First);
+                    last = Math.Max(last, other.Last);
+                }
+            } while (first != beforeFirst || last != beforeLast);
+
+            return first == from && last == to;
+        }
+
+        static double Drift(FsaAnalyzer analyzer, FsaResult result, MethodInfo drift, double position)
+        {
+            return (double)drift.Invoke(analyzer, new object[] { position, result.Gain, result.OffsetChannels });
         }
 
         static bool Named(List<double> list, double energy)

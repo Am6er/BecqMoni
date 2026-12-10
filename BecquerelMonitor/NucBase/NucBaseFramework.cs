@@ -264,7 +264,6 @@ namespace BecquerelMonitor.NucBase
                     // `STABLE` (244 нуклида), отбор их пропускает, и карточка у
                     // них показывается. Прежде здесь стояло обратное — снято
                     // чтением базы 27.08.2026 (`D42`).
-                    db.Close();
                     return null;
                 }
                 nuc.Z = reader.GetInt32(0);
@@ -316,13 +315,9 @@ namespace BecquerelMonitor.NucBase
                 this.LastError = AppUi.Reason(ex);
                 nuc = null;
             }
-
-            // Соединения может не быть вовсе — конструктор до него не дошёл
-            // (`D46`). Закрывать нечего, и падать на уборке нельзя: исключение
-            // уборки подменило бы причину отказа.
-            if (db != null)
+            finally
             {
-                db.Close();
+                db?.Close();
             }
 
             return nuc;
@@ -671,11 +666,9 @@ namespace BecquerelMonitor.NucBase
                 this.LastError = AppUi.Reason(ex);
                 decayRads = null;
             }
-
-            // Соединения может не быть вовсе — см. `getNuclude` (`D46`).
-            if (db != null)
+            finally
             {
-                db.Close();
+                db?.Close();
             }
 
             MarkRedundantKSeries(decayRads);
@@ -730,10 +723,9 @@ namespace BecquerelMonitor.NucBase
                 this.LastError = AppUi.Reason(ex);
                 found = null;
             }
-
-            if (db != null)
+            finally
             {
-                db.Close();
+                db?.Close();
             }
 
             return found;
@@ -836,7 +828,7 @@ namespace BecquerelMonitor.NucBase
         ///
         /// ⛔ ЗНАК ЗДЕСЬ ПРОТИВОПОЛОЖЕН ЗНАКУ ПЕРИОДА, И ЭТО НЕ ОПИСКА.
         /// <see cref="Nuclide.SpecialActivity"/> считается как
-        /// 0.693 / (A · T½), то есть период стоит в ЗНАМЕНАТЕЛЕ: «период
+        /// ln(2) / (A · T½), то есть период стоит в ЗНАМЕНАТЕЛЕ: «период
         /// БОЛЬШЕ 300 нс» означает «активность МЕНЬШЕ 1.14E+28 Bq/g» —
         /// граница сверху. Один и тот же признак базы даёт в двух строках
         /// карточки разные знаки, и по-другому быть не может.
@@ -1505,11 +1497,9 @@ namespace BecquerelMonitor.NucBase
                 Trace.WriteLine("GetChainBranches(" + rootNucid + "): " + AppUi.Reason(ex));
                 this.LastError = AppUi.Reason(ex);
             }
-
-            // Соединения может не быть вовсе — см. `getNuclude` (`D46`).
-            if (db != null)
+            finally
             {
-                db.Close();
+                db?.Close();
             }
 
             return fraction;

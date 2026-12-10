@@ -65,7 +65,9 @@ namespace BecquerelMonitor
         // Token: 0x06001040 RID: 4160 RVA: 0x00059C78 File Offset: 0x00057E78
         public override void Initialize()
         {
-            this.timer = new Timer();
+            if (this.timer != null) return;
+            if (this.components == null) this.components = new System.ComponentModel.Container();
+            this.timer = new Timer(this.components);
             this.timer.Interval = 50;
             this.timer.Tick += this.OnTimer;
             this.timer.Start();
@@ -74,9 +76,10 @@ namespace BecquerelMonitor
         // Token: 0x06001041 RID: 4161 RVA: 0x00059CB4 File Offset: 0x00057EB4
         public override void FormClosing()
         {
-            if (this.TryStopPulseRecording(leaving: true))
+            if (this.TryStopPulseRecording())
             {
-                this.timer?.Stop();
+                this.timer?.Dispose();
+                this.timer = null;
             }
         }
 
@@ -86,7 +89,7 @@ namespace BecquerelMonitor
         {
             return !this.pulseStopInProgress
                 && ((!this.pulseRecorder.Recording && !this.pulseRecorder.CleanupPending)
-                    || this.TryStopPulseRecording(leaving: true));
+                    || this.TryStopPulseRecording());
         }
 
         // Token: 0x06001042 RID: 4162 RVA: 0x00059CDC File Offset: 0x00057EDC
@@ -235,7 +238,7 @@ namespace BecquerelMonitor
         // Token: 0x06001045 RID: 4165 RVA: 0x0005A200 File Offset: 0x00058400
         void StartPulseRecording()
         {
-            if (this.pulseStopInProgress || (this.pulseRecorder.CleanupPending && !this.TryStopPulseRecording(leaving: false)))
+            if (this.pulseStopInProgress || (this.pulseRecorder.CleanupPending && !this.TryStopPulseRecording()))
             {
                 return;
             }
@@ -297,7 +300,7 @@ namespace BecquerelMonitor
         // Token: 0x06001046 RID: 4166 RVA: 0x0005A37C File Offset: 0x0005857C
         void StopPulseRecording()
         {
-            if (!this.TryStopPulseRecording(leaving: false))
+            if (!this.TryStopPulseRecording())
             {
                 return;
             }
@@ -307,7 +310,7 @@ namespace BecquerelMonitor
             this.SetActiveDeviceConfigDirty();
         }
 
-        bool TryStopPulseRecording(bool leaving)
+        bool TryStopPulseRecording()
         {
             // WinMM's Join may process window messages while a stop is in progress.
             if (this.pulseStopInProgress)
@@ -325,7 +328,7 @@ namespace BecquerelMonitor
                 {
                     this.pulseRecorder.StopRecording();
                 }
-                catch (Exception ex) when (ex is TimeoutException || (!leaving && (ex is MMSystemException || ex is InvalidHandleException)))
+                catch (Exception ex) when (ex is TimeoutException || ex is MMSystemException || ex is InvalidHandleException)
                 {
                     stopError = ex;
                 }

@@ -166,9 +166,7 @@ namespace RestHarness
                     Check(false, "calibration form test threw " + ex);
                 }
             });
-            thread.SetApartmentState(ApartmentState.STA);
-            thread.Start();
-            thread.Join();
+            StartStaFormProbe(thread);
 
             return true;
         }

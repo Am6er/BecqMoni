@@ -232,13 +232,8 @@ namespace XPTable.Renderers
 
         private void ToggleState(CellMouseEventArgs e)
         {
-            GroupRendererData data = this.GetGroupRendererData(e.Cell);
-
-            // Toggle the group state
-            data.Grouped = !data.Grouped;
-
-            Row r = e.Table.TableModel.Rows[e.Row];
-            r.ExpandSubRows = !r.ExpandSubRows;
+            if (e.Cell?.Row is Row row)
+                row.ExpandSubRows = !row.ExpandSubRows;
         }
 
         #endregion
@@ -400,11 +395,9 @@ namespace XPTable.Renderers
                 if (e.Cell.Row.SubRows.Count > 0)
                 {
                     // This is a parent row - draw a + or - in a box
-                    GroupRendererData data = this.GetGroupRendererData(e.Cell);
-
                     DrawBox(e.Graphics, this.LineColorPen, checkRect);
 
-                    if (data.Grouped)
+                    if (!e.Cell.Row.ExpandSubRows)
                     {
                         DrawCross(e.Graphics, Pens.Gray, checkRect);
                     }

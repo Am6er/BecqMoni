@@ -233,8 +233,12 @@ class LogHandler:
     def log(self, obj):
         line = json.dumps(obj)
         with self.lock:
-            self.file.write(line + '\n')
-            self.file.flush()
+            try:
+                self.file.write(line + '\n')
+                self.file.flush()
+            except OSError as exc:
+                print(f"MOCK LOG LOST: {exc}", flush=True)
+                raise
 
 
 class HTTPHandler(http.server.BaseHTTPRequestHandler):
@@ -266,15 +270,28 @@ class QuickHTTPServer(http.server.ThreadingHTTPServer):
         self.server_name, self.server_port = "mock", self.server_address[1]
 
 
-def start_http_server(ip, port, serial, log_handler):
-    try:
-        server = QuickHTTPServer((ip, port), HTTPHandler)
-        server.serial = serial
-        server.log_handler = log_handler
-        t = threading.Thread(target=server.serve_forever, daemon=True)
-        t.start()
-    except OSError as e:
-        print(f"HTTP BIND FAIL {ip} {e}")
+BOARD_SERVERS = (("127.0.0.2", "00000051"), ("127.0.0.3", "00000119"), ("127.0.0.4", "PRINTER"))
+
+
+def open_sockets(port):
+    for _ in range(500):
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        servers = []
+        try:
+            udp.bind(("127.0.0.1", port))
+            selected = udp.getsockname()[1]
+            for ip, _ in BOARD_SERVERS:
+                servers.append(QuickHTTPServer((ip, selected), HTTPHandler))
+        except OSError:
+            udp.close()
+            for server in servers:
+                server.server_close()
+            if port:
+                raise
+            time.sleep(0.01)
+        else:
+            return udp, servers
+    raise RuntimeError("no free port for the mDNS mock")
 
 
 ONLY_FROM = ''
@@ -405,21 +422,20 @@ def main():
             else:
                 REPLY_FROM[owner] = [s for s in REPLY_FROM.values() if s.getsockname()[0] == ip][0]
 
-    P = args.port
+    sock, servers = open_sockets(args.port)
+    P = sock.getsockname()[1]
     log_handler = LogHandler(args.log)
     records = build_records(args.set, P)
 
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.bind(('127.0.0.1', P))
-
-    start_http_server('127.0.0.2', P, "00000051", log_handler)
-    start_http_server('127.0.0.3', P, "00000119", log_handler)
-    start_http_server('127.0.0.4', P, "PRINTER", log_handler)
+    for (_, serial), server in zip(BOARD_SERVERS, servers):
+        server.serial = serial
+        server.log_handler = log_handler
+        threading.Thread(target=server.serve_forever, daemon=True).start()
 
     t = threading.Thread(target=udp_loop, args=(sock, records, args.set, log_handler), daemon=True)
     t.start()
 
-    print("LISTENING", flush=True)
+    print(f"LISTENING {P}", flush=True)
     time.sleep(args.duration)
     sys.exit(0)
 

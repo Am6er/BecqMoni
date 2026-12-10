@@ -41,9 +41,14 @@ u"""Читатель сторожей (`T220`): зовёт каждый стор
 
 import argparse
 import os
+import signal
 import subprocess
 import sys
+import tempfile
 import time
+
+GUARD_TIMEOUT_SECONDS = 900
+TIMEOUT_EXIT_CODE = 124
 
 # Сторожа, лежащие НЕ в самом `tools/`: имя -> подкаталог под `tools/`.
 #
@@ -321,6 +326,7 @@ GUARDS = [
     (u'electron_recipe', [], u'рецепт раздела электрона пробы: окно = склад корпуса, провода окна и пробы (`AMBER305`)'),
     # `AMBER309` (полоса `fixLib`, 05.11.2026): порог доли целого ряда не отменяет обрыв при пустом отрезке.
     (u'chain_cut', [], u'обрыв ряда при пустом отрезке: источники Th-228 оборваны, равновесный Th-232 целиком (`AMBER309`)'),
+    (u'eff_cover', [u'--quiet'], u'кривые эффективности корпуса покрывают рабочую полосу своих приборов (`E37`)'),
     # `AMBER315` (полоса `a326u`, 14.11.2026): поле `crystalOwnSource` (`e1d8c675`, 13.11.2026) не было отнесено к виду
     # копирования, перечень полей копий ядра отвечал `UNSOUND`, и параллельные заходы ядра FSA (`AMBER326`) были
     # выключены у ВСЕХ разборов молча — числа те же, время дольше; нашёл критик `crit274u`, не сторож. Гонит
@@ -366,6 +372,21 @@ def _utf8_console():
 _utf8_console()
 
 
+def stop_guard(process):
+    try:
+        if os.name == 'nt':
+            system_root = os.environ.get('SystemRoot', r'C:\Windows')
+            taskkill = os.path.join(system_root, 'System32', 'taskkill.exe')
+            subprocess.run([taskkill, '/PID', str(process.pid), '/T', '/F'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        else:
+            os.killpg(process.pid, signal.SIGKILL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    if process.poll() is None:
+        process.kill()
+
+
 def run_guard(repo, name, args, quiet):
     rel = guard_rel(name)
     script = os.path.join(repo, *rel.split(u'/'))
@@ -373,22 +394,32 @@ def run_guard(repo, name, args, quiet):
         print(u'⛔ сторож не найден на диске: %s' % rel)
         return None, 0.0, u''
     cmd = [sys.executable, script] + list(args)
-    print((u'→ зову: python %s %s' % (rel, u' '.join(args))).rstrip())
+    print((u'→ зову: python %s %s' % (rel, u' '.join(args))).rstrip(), flush=True)
     env = dict(os.environ)
     env['PYTHONIOENCODING'] = 'utf-8'
     env['PYTHONUTF8'] = '1'
-    t0 = time.time()
-    proc = subprocess.run(cmd, cwd=repo, env=env,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    dt = time.time() - t0
-    out = proc.stdout.decode('utf-8', 'replace')
-    if proc.returncode != 0 or not quiet:
+    env['PYTHONUNBUFFERED'] = '1'
+    t0 = time.monotonic()
+    # A descendant retaining a pipe must not keep the reader alive after a timeout.
+    with tempfile.TemporaryFile() as output:
+        with subprocess.Popen(cmd, cwd=repo, env=env, stdout=output, stderr=subprocess.STDOUT,
+                              start_new_session=os.name != 'nt') as process:
+            try:
+                code = process.wait(timeout=GUARD_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired:
+                stop_guard(process)
+                code = TIMEOUT_EXIT_CODE
+                print(u'⛔ %s: сторож не завершился за %g с' % (rel, GUARD_TIMEOUT_SECONDS))
+        output.seek(0)
+        out = output.read().decode('utf-8', 'replace')
+    dt = time.monotonic() - t0
+    if code != 0 or not quiet:
         for line in out.splitlines():
             print(u'    ' + line)
-    mark = u'✅' if proc.returncode == 0 else u'⛔'
-    print(u'%s %s: код %d, %.1f с' % (mark, rel, proc.returncode, dt))
+    mark = u'✅' if code == 0 else u'⛔'
+    print(u'%s %s: код %d, %.1f с' % (mark, rel, code, dt))
     print(u'')
-    return proc.returncode, dt, out
+    return code, dt, out
 
 
 def main(argv=None):

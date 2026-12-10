@@ -27,6 +27,7 @@ namespace BecquerelMonitor.FWHMPeakDetector
         public double[] backgrounds;
         public double[] fwhm_delta;
         public bool[] peak;
+        internal double[] UnreportedCentroids { get; private set; } = Array.Empty<double>();
 
 
         /// <summary>
@@ -68,6 +69,7 @@ namespace BecquerelMonitor.FWHMPeakDetector
         /// </summary>
         public void reset()
         {
+            this.UnreportedCentroids = Array.Empty<double>();
             this.centroids = null;
             this.snrs = null;
             this.fwhms = null;
@@ -171,93 +173,88 @@ namespace BecquerelMonitor.FWHMPeakDetector
                 }
             }
             
-            if (is_New_x)
+            if (is_New_x && TryEstimateFwhm(xpeak, out int xbin, out double fwhm, out double fwhm_delta))
             {
-                /* estimate FWHM using the second derivative
-                snr(x) = snr(x0) - 0.5 d2snr/dx2(x0) (x-x0)^2
-                0.5 = 1 - 0.5 d2snr/dx2 (fwhm/2)^2 / snr0
-                1 = d2snr/dx2 (fwhm/2)^2 / snr0
-                fwhm = 2 sqrt(2 * snr0 / d2snr/dx2)
-                */
-
-                int xbin = this.spectrum.find_bin_index(xpeak);
-                double fwhm0 = this.kernel.fwhm(xpeak);
-                double bw = this.spectrum.bin_widths_raw[0];
-                int h = (int)Math.Max(1, 0.2 * fwhm0 / bw);
-
-                // skip peaks that are too close to the edge
-                if (xbin - h < 0 || xbin + h > this.snr.Length - 1)
+                if (this.centroids == null)
                 {
-                    return;
+                    this.centroids = new[] { xpeak };
+
+                } else
+                {
+                    this.centroids = this.centroids.Append(xpeak).ToArray();
                 }
 
-                double d2 = (this.snr[xbin - h] - 2 * this.snr[xbin] + this.snr[xbin + h]) / (Math.Pow(h, 2) * Math.Pow(bw, 2));
-
-                if (d2 >= 0)
+                if (this.snrs == null)
                 {
-                    return;
-                    //throw new PeakFinderError("Second derivative must be negative at peak");
+                    this.snrs = new[] { this.snr[xbin] };
+                } else
+                {
+                    this.snrs = this.snrs.Append(this.snr[xbin]).ToArray();
                 }
 
-                d2 *= -1;
-                double fwhm = 2 * Math.Sqrt(2 * this.snr[xbin] / d2);
-                double fwhm_delta = Math.Abs(fwhm - fwhm0);
-                // add the peak if it has a similar FWHM to the kernel's FWHM
-                if (this.fwhm_tol_min * fwhm0 <= fwhm && fwhm <= this.fwhm_tol_max * fwhm0)
+                if (this.fwhms == null)
                 {
-                    if (this.centroids == null)
-                    {
-                        this.centroids = new[] { xpeak };
-
-                    } else
-                    {
-                        this.centroids = this.centroids.Append(xpeak).ToArray();
-                    }
-
-                    if (this.snrs == null)
-                    {
-                        this.snrs = new[] { this.snr[xbin] };
-                    } else
-                    {
-                        this.snrs = this.snrs.Append(this.snr[xbin]).ToArray();
-                    }
-                    
-                    if (this.fwhms == null)
-                    {
-                        this.fwhms = new[] { fwhm };
-                    } else
-                    {
-                        this.fwhms = this.fwhms.Append(fwhm).ToArray();
-                    }
-                    
-                    if (this.integrals == null)
-                    {
-                        this.integrals = new[] { this.signal[xbin] };
-                    } else
-                    {
-                        this.integrals = this.integrals.Append(this.signal[xbin]).ToArray();
-                    }
-                    
-                    if (this.backgrounds == null)
-                    {
-                        this.backgrounds = new[] { this.bkg[xbin] };
-                    } else
-                    {
-                        this.backgrounds = this.backgrounds.Append(this.bkg[xbin]).ToArray();
-                    }
-
-                    if (this.fwhm_delta == null)
-                    {
-                        this.fwhm_delta = new[] { fwhm_delta };
-                    }
-                    else
-                    {
-                        this.fwhm_delta = this.fwhm_delta.Append(fwhm_delta).ToArray();
-                    }
-                        // sort the peaks by centroid
-                        this.sort_by(this.centroids);
+                    this.fwhms = new[] { fwhm };
+                } else
+                {
+                    this.fwhms = this.fwhms.Append(fwhm).ToArray();
                 }
+
+                if (this.integrals == null)
+                {
+                    this.integrals = new[] { this.signal[xbin] };
+                } else
+                {
+                    this.integrals = this.integrals.Append(this.signal[xbin]).ToArray();
+                }
+
+                if (this.backgrounds == null)
+                {
+                    this.backgrounds = new[] { this.bkg[xbin] };
+                } else
+                {
+                    this.backgrounds = this.backgrounds.Append(this.bkg[xbin]).ToArray();
+                }
+
+                if (this.fwhm_delta == null)
+                {
+                    this.fwhm_delta = new[] { fwhm_delta };
+                }
+                else
+                {
+                    this.fwhm_delta = this.fwhm_delta.Append(fwhm_delta).ToArray();
+                }
+                this.sort_by(this.centroids);
             }
+        }
+
+        bool TryEstimateFwhm(double xpeak, out int xbin, out double fwhm, out double delta)
+        {
+            xbin = this.spectrum.find_bin_index(xpeak);
+            fwhm = 0.0;
+            delta = 0.0;
+            double fwhm0 = this.kernel.fwhm(xpeak);
+            double bw = this.spectrum.bin_widths_raw[0];
+            int h = (int)Math.Max(1, 0.2 * fwhm0 / bw);
+            if (xbin - h < 0 || xbin + h >= this.snr.Length)
+                return false;
+
+            // Кривизна SNR в максимуме даёт оценку ПШПВ пика.
+            double[] centers = this.spectrum.bin_centers_raw;
+            double left = centers[xbin] - centers[xbin - h];
+            double right = centers[xbin + h] - centers[xbin];
+            double d2 = left == right
+                ? (this.snr[xbin - h] - 2 * this.snr[xbin] + this.snr[xbin + h]) / Math.Pow(left, 2)
+                : 2.0 * ((this.snr[xbin + h] - this.snr[xbin]) / right
+                    - (this.snr[xbin] - this.snr[xbin - h]) / left) / (left + right);
+            if (d2 >= 0)
+                return false;
+
+            // Ширина по нулям параболы SNR0 + d2 * dx² / 2.
+            // Это оценка для отбора пиков по кривизне SNR (02f8c719).
+            fwhm = 2 * Math.Sqrt(2 * this.snr[xbin] / -d2);
+            delta = Math.Abs(fwhm - fwhm0);
+            return this.fwhm_tol_min * fwhm0 <= fwhm && fwhm <= this.fwhm_tol_max * fwhm0;
         }
 
         /// <summary>
@@ -270,6 +267,7 @@ namespace BecquerelMonitor.FWHMPeakDetector
         /// <returns></returns>
         public void find_peaks(double xmin, double xmax, double min_snr = 2, int max_num = 40)
         {
+            this.UnreportedCentroids = Array.Empty<double>();
             double[] bin_edges = this.spectrum.bin_edges_raw;
             double[] bin_centers = this.spectrum.bin_centers_raw;
             double bin_edges_min = bin_edges.Min();
@@ -338,13 +336,18 @@ namespace BecquerelMonitor.FWHMPeakDetector
                 new_peak[i + 1] = peak[i];
             }
             peak = new_peak;
-            //select peaks using SNR and centroid criteria
-            double[] bin_edges1 = bin_edges.Take(bin_edges.Length - 1).ToArray();
+            // Кандидаты, которые не войдут в результат, всё равно могут
+            // перекрывать ROI или боковые полосы найденных пиков.
+            var outsideRange = new List<double>();
             for (int i = 0; i < peak.Length; i++)
             {
                 peak[i] &= min_snr <= this.snr[i];
-                peak[i] &= xmin <= bin_edges1[i];
-                peak[i] &= bin_edges1[i] <= xmax;
+                if (bin_edges[i] < xmin || bin_edges[i] > xmax)
+                {
+                    if (peak[i] && TryEstimateFwhm(bin_centers[i], out _, out _, out _))
+                        outsideRange.Add(bin_centers[i]);
+                    peak[i] = false;
+                }
             }
             for (int i = 0; i < peak.Length; i++)
             {
@@ -360,6 +363,7 @@ namespace BecquerelMonitor.FWHMPeakDetector
                 return;
             }
             this.sort_by(this.snrs, descending: true);
+            this.UnreportedCentroids = this.centroids.Skip(max_num).Concat(outsideRange).ToArray();
             this.centroids = this.centroids.Take(max_num).ToArray();
             this.snrs = this.snrs.Take(max_num).ToArray();
             this.fwhms = this.fwhms.Take(max_num).ToArray();

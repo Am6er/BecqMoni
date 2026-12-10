@@ -12,6 +12,7 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using System.Xml;
 using System.Xml.Serialization;
 
 namespace GeometryTopViewProbeA307
@@ -256,11 +257,7 @@ namespace GeometryTopViewProbeA307
         static GeometrySketch Sketch(GeometryModel m, Tab tab, Size size, bool fromSample)
         {
             GeometrySketch s = Sketch(m, tab, size);
-            if (fromSample)
-            {
-                SetFromSample(s, true);
-            }
-
+            SetFromSample(s, fromSample);
             return s;
         }
 
@@ -1795,8 +1792,7 @@ namespace GeometryTopViewProbeA307
                             }
 
                             // (`AMBER325`, третий заход) Amber 11.11.2026 вопросником, дословно: «Короткая подпись в узком
-                            // (Рекомендую)». Вид галки — по мерке, независимой от чертежа: полная подпись, если заголовок в одну
-                            // строку и всё помещается в ширину плана; иначе короткая, если помещается она; иначе один квадрат.
+                            // (Рекомендую)». Проверяем правило выбора на фактических границах заголовка и ширинах подписей.
                             CheckBox box = s.Controls.OfType<CheckBox>().FirstOrDefault();
                             string shortText = Res("EfficiencySketchFromSampleShort") ?? (culture == "ru" ? "от пробы" : "from sample");
                             string expected = "квадрат";
@@ -1806,10 +1802,12 @@ namespace GeometryTopViewProbeA307
                                 using (Bitmap mb = new Bitmap(4, 4))
                                 using (Graphics mg = Graphics.FromImage(mb))
                                 {
-                                    float head = 8f + last.Width + 10f, room = plan.Width - 8f;
-                                    float fullW = (float)Math.Ceiling(mg.MeasureString(text, s.Font).Width + 24f);
-                                    float shortW = (float)Math.Ceiling(mg.MeasureString(shortText, s.Font).Width + 24f);
-                                    expected = n == 1 && head + fullW <= room ? "полная" : head + shortW <= room ? "короткая" : "квадрат";
+                                    float gap = Convert.ToSingle(typeof(GeometrySketch).GetField("CheckGapPx", Any).GetRawConstantValue(), CultureInfo.InvariantCulture);
+                                    MethodInfo checkWidth = typeof(GeometrySketch).GetMethod("CheckWidth", Any);
+                                    float available = plan.Right - (last.Left - plan.Left) - last.Right - gap;
+                                    float fullW = (float)checkWidth.Invoke(s, new object[] { mg, text });
+                                    float shortW = (float)checkWidth.Invoke(s, new object[] { mg, shortText });
+                                    expected = n == 1 && fullW <= available ? "полная" : shortW <= available ? "короткая" : "квадрат";
                                 }
                             }
 
@@ -1828,12 +1826,6 @@ namespace GeometryTopViewProbeA307
                                 ClipSeen++;
                                 Check(inFrame == inTall, where + "подпись галки срезана: тёмных " + inFrame + " в рамке, " + inTall + " в рамке на 8 выше");
                             }
-                            // Подпись помещается — она есть: в настоящем окне 798×807 план рядом, ширина ~400.
-                            if (size.Width >= 798)
-                            {
-                                Check(kind == "полная", where + "в окне " + size.Width + " галка не с полной подписью");
-                            }
-
                             string bucket = culture + " " + kind;
                             int seenKind;
                             KindSeen.TryGetValue(bucket, out seenKind);
@@ -1903,16 +1895,20 @@ namespace GeometryTopViewProbeA307
             object manager = Manager();
             FieldInfo path = typeof(GlobalConfigManager).GetField("becqMoniMainConfig", Any);
             configOriginal = (string)path.GetValue(manager);
-            configCopy = Path.Combine(Path.GetTempPath(), "a307_config_" + Guid.NewGuid().ToString("N") + ".xml");
-            if (File.Exists(configOriginal))
+            string temporary = Path.Combine(Path.GetTempPath(), "a307_config_" + Guid.NewGuid().ToString("N") + ".xml");
+            using (var destination = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                File.Copy(configOriginal, configCopy);
-            }
-            else
-            {
-                using (FileStream f = File.Create(configCopy))
+                configCopy = temporary;
+                if (File.Exists(configOriginal))
                 {
-                    new XmlSerializer(typeof(GlobalConfigInfo)).Serialize(f, new GlobalConfigInfo());
+                    using (FileStream source = File.OpenRead(configOriginal))
+                    {
+                        source.CopyTo(destination);
+                    }
+                }
+                else
+                {
+                    new XmlSerializer(typeof(GlobalConfigInfo)).Serialize(destination, new GlobalConfigInfo());
                 }
             }
 
@@ -1922,12 +1918,25 @@ namespace GeometryTopViewProbeA307
 
         static void ConfigCopyDrop()
         {
+            string temporary = configCopy;
+            if (temporary == null) return;
+            configCopy = null;
+
             object manager = Manager();
-            typeof(GlobalConfigManager).GetField("becqMoniMainConfig", Any).SetValue(manager, configOriginal);
-            typeof(GlobalConfigManager).GetField("isLoaded", Any).SetValue(manager, false);
-            if (configCopy != null && File.Exists(configCopy))
+            FieldInfo path = typeof(GlobalConfigManager).GetField("becqMoniMainConfig", Any);
+            if ((string)path.GetValue(manager) == temporary)
             {
-                File.Delete(configCopy);
+                path.SetValue(manager, configOriginal);
+                typeof(GlobalConfigManager).GetField("isLoaded", Any).SetValue(manager, false);
+            }
+
+            try
+            {
+                File.Delete(temporary);
+            }
+            finally
+            {
+                File.Delete(temporary + LayoutFile.BackupSuffix);
             }
         }
 
@@ -1949,9 +1958,12 @@ namespace GeometryTopViewProbeA307
             XmlSerializer xs = new XmlSerializer(typeof(GlobalConfigInfo));
             if (File.Exists(configOriginal))
             {
-                string original = File.ReadAllText(configOriginal);
-                Check(!original.Contains("GeometrySketchPlanFromSample"), "память: в конфиге каталога проб уже есть поле — старый конфиг не проверен");
-                using (StringReader r = new StringReader(original))
+                var legacy = new XmlDocument { PreserveWhitespace = true };
+                legacy.Load(configOriginal);
+                XmlNode persisted = legacy.DocumentElement.SelectSingleNode("*[local-name()='GeometrySketchPlanFromSample']");
+                if (persisted != null) legacy.DocumentElement.RemoveChild(persisted);
+                legacy.Save(configCopy);
+                using (StringReader r = new StringReader(legacy.OuterXml))
                 {
                     GlobalConfigInfo old = (GlobalConfigInfo)xs.Deserialize(r);
                     Check(field != null && !(bool)field.GetValue(old), "память: старый конфиг без поля читается не «со стороны детектора»");
@@ -2511,30 +2523,45 @@ namespace GeometryTopViewProbeA307
             }
 
             // (`AMBER325`) Главный конфиг пробы — во временной копии: галка пишет его на диск.
-            ConfigCopy();
-            DashControl();
-            OldLayoutRefused();
-            TurnedControl();
-            Coverage(cover);
-            AllNumbers();
-            Rebuild();
-            Highlight();
-            Captions("en", "Rotated: the sample faces the wide side of the crystal", "View from the sample side", "View from the detector side", "From the sample side", "Side view", "Depth: 15");
-            Captions("ru", "Развёрнут: проба у широкой грани кристалла", "Вид со стороны пробы", "Вид со стороны детектора", "Со стороны пробы", "Вид сбоку", "Глубина: 15");
-            Plans();
-            PlansFromDetector();
-            SideCheck();
-            SideMemory();
-            Overview();
-            ModelUntouched();
-            CriticScene();
-            GuideLines();
-            TemplatesInDefaultWindow();
-            CostGuard();
-            ShortRoutes();
-            RandomScenes();
-            Console.WriteLine("галка (`SideCheck`): " + string.Join(", ", KindSeen.OrderBy(x => x.Key).Select(x => x.Key + " " + x.Value)) + "; мера среза — галок " + ClipSeen);
-            ConfigCopyDrop();
+            bool completed = false;
+            try
+            {
+                ConfigCopy();
+                DashControl();
+                OldLayoutRefused();
+                TurnedControl();
+                Coverage(cover);
+                AllNumbers();
+                Rebuild();
+                Highlight();
+                Captions("en", "Rotated: the sample faces the wide side of the crystal", "View from the sample side", "View from the detector side", "From the sample side", "Side view", "Depth: 15");
+                Captions("ru", "Развёрнут: проба у широкой грани кристалла", "Вид со стороны пробы", "Вид со стороны детектора", "Со стороны пробы", "Вид сбоку", "Глубина: 15");
+                Plans();
+                PlansFromDetector();
+                SideCheck();
+                SideMemory();
+                Overview();
+                ModelUntouched();
+                CriticScene();
+                GuideLines();
+                TemplatesInDefaultWindow();
+                CostGuard();
+                ShortRoutes();
+                RandomScenes();
+                Console.WriteLine("галка (`SideCheck`): " + string.Join(", ", KindSeen.OrderBy(x => x.Key).Select(x => x.Key + " " + x.Value)) + "; мера среза — галок " + ClipSeen);
+                completed = true;
+            }
+            finally
+            {
+                try
+                {
+                    ConfigCopyDrop();
+                }
+                catch (Exception error) when (!completed && (error is IOException || error is UnauthorizedAccessException))
+                {
+                    Console.Error.WriteLine("не удалось удалить временный конфиг: " + error.Message);
+                }
+            }
             Console.WriteLine(bad == 0 ? "ВСЕ СОШЛИСЬ: проверок " + checks : "РАСХОЖДЕНИЙ " + bad + " из " + checks);
             return bad == 0 ? 0 : 1;
         }

@@ -363,15 +363,20 @@ namespace BecquerelMonitor
         // Token: 0x06000E9C RID: 3740 RVA: 0x00054894 File Offset: 0x00052A94
         int IComparable.CompareTo(object obj)
         {
-            DeviceConfigInfo deviceConfigInfo = (DeviceConfigInfo)obj;
-            return DateTime.Compare(deviceConfigInfo.LastUpdated, this.LastUpdated);
+            if (obj == null)
+                return 1;
+            if (obj is DeviceConfigInfo_097b legacy)
+                return DateTime.Compare(legacy.LastUpdated, this.LastUpdated);
+            if (obj is DeviceConfigInfo current)
+                return DateTime.Compare(current.LastUpdated, this.LastUpdated);
+
+            throw new ArgumentException("Expected a device configuration.", nameof(obj));
         }
 
         // Token: 0x06000E9D RID: 3741 RVA: 0x000548C0 File Offset: 0x00052AC0
         public object Clone()
         {
-            DeviceConfigInfo deviceConfigInfo = new DeviceConfigInfo();
-            return (DeviceConfigInfo)base.MemberwiseClone();
+            return this.MemberwiseClone();
         }
 
         // Token: 0x04000841 RID: 2113

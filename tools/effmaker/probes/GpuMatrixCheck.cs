@@ -249,6 +249,7 @@ static class GpuCheck
         double gpuSeconds = watch.Elapsed.TotalSeconds;
 
         int rngDiff = 0, scoreDiff = 0, weightDiff = 0, depDiff = 0, lightDiff = 0, cosDiff = 0, binDiff = 0, chanDiff = 0, flagDiff = 0;
+        int anyBad = 0;
         var shown = new List<string>();
         for (int i = 0; i < histories; i++)
         {
@@ -261,23 +262,18 @@ static class GpuCheck
             if (!Same(c.Light, g.Light)) { lightDiff++; bad = true; }
             if (branch == 0 && !Same(c.Cos, g.Cos)) { cosDiff++; bad = true; }
             if (branch == 1 && c.Bin != g.Bin) { binDiff++; bad = true; }
-            if (branch == 1 && c.Bin >= 0 && c.Bin != peak && g.Channel >= 0 && c.Channel != g.Channel
+            if (branch == 1 && c.Bin >= 0 && c.Bin != peak && c.Channel >= 0 && c.Channel != g.Channel
                 && !(c.Channel == 0 && g.Channel == 1)) { chanDiff++; bad = true; }
             if (branch == 1 && c.Flags != g.Flags) { flagDiff++; bad = true; }
-            if (bad && shown.Count < 12)
+            if (!bad) continue;
+            anyBad++;
+            if (shown.Count < 12)
             {
                 shown.Add(string.Format(CultureInfo.InvariantCulture,
                     "   #{0}: CPU score {1:R} w {2:R} dep {3:R} light {4:R} bin {5} ch {6} rng {7:X16} | GPU score {8:R} w {9:R} dep {10:R} light {11:R} bin {12} ch {13} rng {14:X16}",
                     i, c.Score, c.Weight, c.DepositA, c.Light, c.Bin, c.Channel, c.RngAfter,
                     g.Score, g.Weight, g.DepositA, g.Light, g.Bin, g.Channel, g.RngAfter));
             }
-        }
-
-        int anyBad = 0;
-        for (int i = 0; i < histories; i++)
-        {
-            GpuHistoryOut c = cpu[i], g = gpuOut[i];
-            if (c.RngAfter != g.RngAfter || !Same(c.Score, g.Score) || !Same(c.Light, g.Light)) anyBad++;
         }
 
         log.WriteLine(string.Format(CultureInfo.InvariantCulture,

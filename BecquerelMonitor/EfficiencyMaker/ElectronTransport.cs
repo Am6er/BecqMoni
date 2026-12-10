@@ -2860,7 +2860,7 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// <summary>Ниже этой энергии после шага электрон остановился (`LowestElectronEnergy` option4, 100 эВ), кэВ.</summary>
         const double StragglingLowestKev = 0.1;
 
-        // Постоянные `G4UniversalFluctuation` Geant4 11.4 (`rate`, `fw`, `a0`, `nmaxCont`).
+        // Постоянные модели Урбана (`rate`, `fw`, `a0`, `nmaxCont`).
         const double UrbanRate = 0.56;
         const double UrbanFw = 4.0;
         const double UrbanA0 = 42.0;
@@ -2976,9 +2976,10 @@ namespace BecquerelMonitor.EfficiencyMaker
 
         /// <summary>
         /// (`AMBER274`, физика 28) Разыгранная ИОНИЗАЦИОННАЯ потеря электрона энергии
-        /// <paramref name="t"/> при средней <paramref name="meanLoss"/> (кэВ) — построчно
-        /// `G4UniversalFluctuation::SampleFluctuations` (ветка не тяжёлых частиц: гауссов Бор
-        /// не берётся) и `G4UrbanFluctuation::SampleGlandz` Geant4 11.4. Верх передачи
+        /// <paramref name="t"/> при средней <paramref name="meanLoss"/> (кэВ).
+        /// Модель с двумя уровнями возбуждения соответствует `G4UrbanFluctuation::SampleGlandz`
+        /// в Geant4 11.4 и ветке лёгких частиц `G4UniversalFluctuation::SampleFluctuations`
+        /// в Geant4 10.7. Верх передачи
         /// tcut = tmax Мёллера (T/2): δ-электронов перенос не рождает, их энергия — в потере
         /// шага, поэтому флуктуирует полная ионизационная потеря.
         /// </summary>

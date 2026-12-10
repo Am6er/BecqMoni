@@ -161,6 +161,8 @@ namespace BecquerelMonitor
         public int ElapsedTime { get; private set; }
         public int InvalidPulses { get; private set; }
         public int Cps { get; private set; }
+        internal AtomSpectraTcpAcquisition.ClearRequest WrittenClear { get; set; }
+        internal bool ClearAcknowledged { get; set; }
 
         public AtomSpectraTcpDataReadyArgs(int[] histogram, int cpuLoad, int elapsedTime, int invalidPulses, int cps)
         {
@@ -181,18 +183,30 @@ namespace BecquerelMonitor
         // the board keeps its single client slot busy for about a minute after a client vanishes (keepalive release), so earlier retries are refused.
         public const int DefaultReconnectDelayMs = 60000;
         public const int ReadTimeoutMs = 100;
+        private const int ShutdownJoinMs = 200;
+        internal const int ReconnectStopReplyMs = 700;
 
         private readonly Func<IAtomSpectraTcpTransport> factory;
         private readonly int reconnectDelayMs;
         private readonly int keepAliveMs;
         private readonly string name;
 
-        private IAtomSpectraTcpTransport transport;
+        private readonly object lifecycleLock = new object();
+        private volatile IAtomSpectraTcpTransport transport;
         private Thread thread;
+        private bool disposed;
         private volatile bool alive;
         private readonly ManualResetEvent stopEvent = new ManualResetEvent(false);
         private readonly ManualResetEvent connectedEvent = new ManualResetEvent(false);
-        private readonly ConcurrentQueue<byte[]> outgoing = new ConcurrentQueue<byte[]>();
+        internal sealed class ClearRequest
+        {
+            internal volatile bool Cancelled;
+        }
+
+        private readonly ConcurrentQueue<Tuple<string, ClearRequest>> outgoing = new ConcurrentQueue<Tuple<string, ClearRequest>>();
+        private readonly Queue<(ClearRequest Clear, bool ExpectsCommandReply)> pendingReplies = new Queue<(ClearRequest, bool)>();
+        private ClearRequest writtenClear;
+        private bool clearAcknowledged;
         private readonly ConcurrentQueue<string> lines = new ConcurrentQueue<string>();
         private AtomSpectraShproto codec;
         private readonly int[] histogram = new int[HistogramSize];
@@ -226,8 +240,12 @@ namespace BecquerelMonitor
         private readonly AutoResetEvent wakeEvent = new AutoResetEvent(false);
         private readonly ManualResetEvent attemptEvent = new ManualResetEvent(false);
         private readonly ConcurrentQueue<string> oneShot = new ConcurrentQueue<string>();
+        private volatile bool pendingReconnectReset;
         private volatile bool exitAfterReconnectCommand;
-        private volatile bool reconnectCommandSent;
+        internal bool ReconnectStopAcknowledged { get; private set; }
+        private readonly object deferredStopLock = new object();
+        private bool deferredStopWithdrawn;
+        private bool deferredStopWriteStarted;
 
         // A data event pairs a COMPLETE histogram cycle (all channels since the packet with offset 0) with a
         // status packet, in whichever order they arrive; both flags are cleared on every (re)connect, so a
@@ -265,10 +283,13 @@ namespace BecquerelMonitor
 
         public void Start()
         {
-            if (thread != null) return;
-            alive = true;
-            thread = new Thread(Run) { IsBackground = true, Name = "AtomSpectraTcp" };
-            thread.Start();
+            lock (lifecycleLock)
+            {
+                if (disposed || thread != null) return;
+                alive = true;
+                thread = new Thread(Run) { IsBackground = true, Name = "AtomSpectraTcp" };
+                thread.Start();
+            }
         }
 
         public bool IsConnected
@@ -362,11 +383,13 @@ namespace BecquerelMonitor
         // sent once on the next connection, before CommandOnReconnect.
         public void QueueOnReconnect(string command)
         {
+            if (command == "-rst") pendingReconnectReset = true;
             oneShot.Enqueue(command);
         }
 
         public bool PendingOneShot(string command)
         {
+            if (command == "-rst") return pendingReconnectReset;
             foreach (string s in oneShot)
             {
                 if (s == command) return true;
@@ -387,6 +410,24 @@ namespace BecquerelMonitor
             return current == null || current.Join(timeoutMs);
         }
 
+        internal bool WithdrawReconnectStop()
+        {
+            lock (deferredStopLock)
+            {
+                if (!exitAfterReconnectCommand || commandOnReconnect != "-sto" || deferredStopWithdrawn)
+                {
+                    return false;
+                }
+                deferredStopWithdrawn = true;
+                return true;
+            }
+        }
+
+        internal bool WithdrawnStopWasUnsent
+        {
+            get { lock (deferredStopLock) return deferredStopWithdrawn && !deferredStopWriteStarted; }
+        }
+
         public void SendCommand(string command)
         {
             Trace.WriteLine("AtomSpectraTcp command: " + command);
@@ -395,14 +436,26 @@ namespace BecquerelMonitor
             Enqueue(command);
         }
 
-        // Every command goes out through here, so a -rst is noted whatever path sent it.
+        internal ClearRequest RequestClear()
+        {
+            var request = new ClearRequest();
+            outgoing.Enqueue(Tuple.Create("-rst", request));
+            return request;
+        }
+
         private void Enqueue(string command)
         {
-            if (command != null && command.Trim() == "-rst")
-            {
-                Interlocked.Exchange(ref resetWrittenAtMs, ClockMs);
-            }
-            outgoing.Enqueue(AtomSpectraShproto.EncodeText(command));
+            if (command == null) throw new ArgumentNullException(nameof(command));
+            outgoing.Enqueue(Tuple.Create(command, (ClearRequest)null));
+        }
+
+        private void ResetSnapshotAssembly()
+        {
+            codec = new AtomSpectraShproto();
+            Array.Clear(covered, 0, covered.Length);
+            coveredCount = 0;
+            histogramFresh = false;
+            statusFresh = false;
         }
 
         // A connected link that does not answer: drop it now, reconnect at once, send `command` on the new connection and end
@@ -410,7 +463,7 @@ namespace BecquerelMonitor
         // reader cannot end before the command is out.
         public void ReconnectAndSend(string command)
         {
-            reconnectCommandSent = false;
+            ReconnectStopAcknowledged = false;
             commandOnReconnect = command;
             exitAfterReconnectCommand = true;
             forceReconnect = true;
@@ -443,28 +496,31 @@ namespace BecquerelMonitor
 
         public void Dispose()
         {
-            alive = false;
-            stopEvent.Set();
-            wakeEvent.Set();
-            if (thread != null)
+            Thread worker;
+            lock (lifecycleLock)
             {
-                if (!thread.Join(5000))
-                {
-                    Trace.WriteLine("AtomSpectraTcp thread did not stop within 5000 ms");
-                }
-                thread = null;
+                if (disposed) return;
+                disposed = true;
+                alive = false;
+                isConnected = false;
+                stopEvent.Set();
+                wakeEvent.Set();
+                worker = thread;
             }
-            if (transport != null)
+            // Interrupt an in-flight read or write. The reader owns disposal
+            // and cannot be restarted while the connection attempt unwinds.
+            IAtomSpectraTcpTransport current = transport;
+            try
             {
-                try
-                {
-                    transport.Close();
-                    transport.Dispose();
-                }
-                catch
-                {
-                }
-                transport = null;
+                if (current is AtomSpectraTcpTransport socketTransport) socketTransport.Dispose();
+                else current?.Close();
+            }
+            catch
+            {
+            }
+            if (worker != null && worker != Thread.CurrentThread && !worker.Join(ShutdownJoinMs))
+            {
+                Trace.WriteLine("AtomSpectraTcp reader is still shutting down after its transport was closed");
             }
         }
 
@@ -499,21 +555,23 @@ namespace BecquerelMonitor
             byte[] buffer = new byte[4096];
             while (alive)
             {
+                string exitCommand = null;
                 if (transport == null)
                 {
                     IAtomSpectraTcpTransport created = null;
                     try
                     {
                         created = factory();
-                        created.Open();
                         transport = created;
-                        codec = new AtomSpectraShproto();
+                        if (!alive) break;
+                        created.Open();
+                        if (!alive) break;
+                        writtenClear = null;
+                        clearAcknowledged = false;
+                        pendingReplies.Clear();
+                        ResetSnapshotAssembly();
                         lastKeepAliveMs = created.NowMs;
                         Interlocked.Exchange(ref lastCycleAtMs, ClockMs);
-                        Array.Clear(covered, 0, covered.Length);
-                        coveredCount = 0;
-                        histogramFresh = false;
-                        statusFresh = false;
                         string queued;
                         string reconnectCommandSentNow = null;
                         while (oneShot.TryDequeue(out queued))
@@ -524,26 +582,33 @@ namespace BecquerelMonitor
                         if (connectedOnce)
                         {
                             reconnects++;
+                        }
+                        if (connectedOnce || exitAfterReconnectCommand)
+                        {
                             string again = CommandOnReconnect;
                             if (again != null)
                             {
-                                Enqueue(again);
-                                reconnectCommandSent = true;
+                                if (exitAfterReconnectCommand) exitCommand = again;
+                                else Enqueue(again);
                                 reconnectCommandSentNow = again;
                             }
                         }
-                        connectedOnce = true;
-                        isLinkLost = false;
-                        lastError = null;
-                        lastLogError = null;
-                        isConnected = true;
-                        connectedEvent.Set();
-                        attemptEvent.Set();
+                        lock (lifecycleLock)
+                        {
+                            if (!alive) break;
+                            connectedOnce = true;
+                            isLinkLost = false;
+                            lastError = null;
+                            lastLogError = null;
+                            isConnected = true;
+                            connectedEvent.Set();
+                            attemptEvent.Set();
+                        }
                         Trace.WriteLine("AtomSpectraTcp connected: " + name);
                         AtomSpectraTcpLog.Info("TCP", (reconnects > 0 ? "reconnected (#" + reconnects.ToString(CultureInfo.InvariantCulture) + ") to " : "connected to ") + name
-                            + (reconnectCommandSentNow != null ? ", sent " + reconnectCommandSentNow + " after the reconnect" : ""));
+                            + (reconnectCommandSentNow != null ? ", queued " + reconnectCommandSentNow + " after the reconnect" : ""));
                         EventHandler handler = Connected;
-                        if (handler != null)
+                        if (alive && handler != null)
                         {
                             try
                             {
@@ -557,6 +622,7 @@ namespace BecquerelMonitor
                     }
                     catch (Exception ex)
                     {
+                        transport = null;
                         if (created != null)
                         {
                             try
@@ -567,6 +633,9 @@ namespace BecquerelMonitor
                             {
                             }
                         }
+                        if (!alive) break;
+                        isConnected = false;
+                        connectedEvent.Reset();
                         lastError = ex.Message;
                         lastLogError = AtomSpectraTcpLinkException.LogOf(ex);
                         isLinkLost = true;
@@ -588,16 +657,67 @@ namespace BecquerelMonitor
                         throw new AtomSpectraTcpLinkException(Resources.AtomSpectraTcpErrClosed, "connection dropped to reconnect at once", null);
                     }
 
-                    byte[] packet;
-                    while (outgoing.TryDequeue(out packet))
+                    Tuple<string, ClearRequest> command;
+                    int responsesExpected = 0;
+                    while (alive && outgoing.TryPeek(out command))
                     {
-                        transport.Write(packet, 0, packet.Length);
+                        // A missing earlier reply makes the next -ok ambiguous. Wait
+                        // for that reply before sending a reset that changes the board.
+                        if (command.Item2 != null && !command.Item2.Cancelled && pendingReplies.Count != 0)
+                            break;
+                        outgoing.TryDequeue(out command);
+                        if (command.Item2 != null && command.Item2.Cancelled)
+                            continue;
+                        if (exitCommand == "-sto" && command.Item1 == "-sto") continue;
+                        byte[] packet = AtomSpectraShproto.EncodeText(command.Item1);
+                        try
+                        {
+                            transport.Write(packet, 0, packet.Length);
+                        }
+                        catch (IOException) when (pendingReconnectReset && command.Item2 == null && command.Item1 == "-rst")
+                        {
+                            oneShot.Enqueue("-rst");
+                            throw;
+                        }
+                        responsesExpected++;
+                        string sent = command.Item1.Trim();
+                        pendingReplies.Enqueue((command.Item2, sent == "-rst" || sent == "-sto" || sent == "-sta"
+                            || sent.StartsWith("-sta ", StringComparison.Ordinal)));
+                        if (sent == "-rst")
+                        {
+                            pendingReconnectReset = false;
+                            Interlocked.Exchange(ref resetWrittenAtMs, ClockMs);
+                            ResetSnapshotAssembly();
+                            writtenClear = command.Item2;
+                            clearAcknowledged = false;
+                        }
                     }
+                    if (!alive) break;
 
-                    if (exitAfterReconnectCommand && reconnectCommandSent)
+                    if (exitCommand != null)
                     {
-                        Trace.WriteLine("AtomSpectraTcp " + name + ": reconnect command sent, reader ends");
-                        AtomSpectraTcpLog.Info("TCP", name + ": deferred command delivered after the reconnect, connection closed");
+                        if (exitCommand == "-sto")
+                        {
+                            lock (deferredStopLock)
+                            {
+                                if (deferredStopWithdrawn || !alive) break;
+                                deferredStopWriteStarted = true;
+                            }
+                        }
+                        byte[] packet = AtomSpectraShproto.EncodeText(exitCommand);
+                        try
+                        {
+                            transport.Write(packet, 0, packet.Length);
+                        }
+                        catch (IOException) when (exitCommand == "-sto")
+                        {
+                            lock (deferredStopLock) deferredStopWriteStarted = false;
+                            throw;
+                        }
+                        if (exitCommand == "-sto")
+                        {
+                            ReconnectStopAcknowledged = WaitForReconnectStopAnswer(buffer, responsesExpected + 1);
+                        }
                         break;
                     }
 
@@ -608,6 +728,7 @@ namespace BecquerelMonitor
                     }
 
                     int n = transport.Read(buffer, 0, buffer.Length, ReadTimeoutMs);
+                    if (!alive) break;
                     if (n > 0) { bytesReceived += n; statsBytes += n; }
                     LogStatsIfDue();
                     for (int i = 0; i < n; i++)
@@ -677,6 +798,33 @@ namespace BecquerelMonitor
                 transport = null;
             }
             isConnected = false;
+        }
+
+        private bool WaitForReconnectStopAnswer(byte[] buffer, int responsesExpected)
+        {
+            var elapsed = Stopwatch.StartNew();
+            try
+            {
+                while (alive && elapsed.ElapsedMilliseconds < ReconnectStopReplyMs)
+                {
+                    int timeout = (int)Math.Max(1, Math.Min(ReadTimeoutMs, ReconnectStopReplyMs - elapsed.ElapsedMilliseconds));
+                    int n = transport.Read(buffer, 0, buffer.Length, timeout);
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (!codec.Feed(buffer[i]) || codec.Command != 0x03) continue;
+                        string answer = Encoding.ASCII.GetString(codec.Packet.GetRange(0, codec.Length).ToArray()).TrimEnd('\r', '\n');
+                        if (answer != "-ok" || --responsesExpected != 0) continue;
+                        AtomSpectraTcpLog.Info("TCP", name + ": deferred -sto acknowledged after reconnect");
+                        return true;
+                    }
+                }
+                if (alive) AtomSpectraTcpLog.Warn("TCP", name + ": timed out waiting for the deferred -sto acknowledgement");
+            }
+            catch (IOException ex)
+            {
+                if (alive) AtomSpectraTcpLog.Warn("TCP", name + ": link ended before the deferred -sto acknowledgement: " + AtomSpectraTcpLinkException.LogOf(ex));
+            }
+            return false;
         }
 
         private string RetrySeconds()
@@ -767,6 +915,7 @@ namespace BecquerelMonitor
                     byte[] arr = new byte[length];
                     packet.CopyTo(0, arr, 0, length);
                     string str = Encoding.ASCII.GetString(arr, 0, length);
+                    ObserveCommandReply(str);
                     lines.Enqueue(str);
                     Trace.WriteLine("AtomSpectraTcp line: " + str);
                 }
@@ -777,6 +926,22 @@ namespace BecquerelMonitor
                 malformedPackets++;
                 Trace.WriteLine("AtomSpectraTcp malformed packet: " + ex.Message);
             }
+        }
+
+        private void ObserveCommandReply(string text)
+        {
+            if (pendingReplies.Count == 0) return;
+            var reply = pendingReplies.Peek();
+            string answer = text.TrimEnd('\r', '\n');
+            bool ok = answer == "-ok";
+            if (reply.ExpectsCommandReply && !ok && !answer.StartsWith("-err", StringComparison.Ordinal)) return;
+            pendingReplies.Dequeue();
+            if (!ok || reply.Clear == null || reply.Clear != writtenClear || reply.Clear.Cancelled) return;
+
+            // TCP delivers the bridge's text and spectrum frames in stream order.
+            // A cycle begun before this reply may have been buffered before -rst.
+            ResetSnapshotAssembly();
+            clearAcknowledged = true;
         }
 
         // Every StatsEveryMs: packets/s, bytes/s, complete histogram cycles and the last counters (log window).
@@ -814,7 +979,11 @@ namespace BecquerelMonitor
             {
                 try
                 {
-                    handler(this, new AtomSpectraTcpDataReadyArgs((int[])histogram.Clone(), cpuLoad, lastElapsed, invalidPulses, cps));
+                    handler(this, new AtomSpectraTcpDataReadyArgs((int[])histogram.Clone(), cpuLoad, lastElapsed, invalidPulses, cps)
+                    {
+                        WrittenClear = writtenClear,
+                        ClearAcknowledged = clearAcknowledged
+                    });
                 }
                 catch (Exception ex)
                 {

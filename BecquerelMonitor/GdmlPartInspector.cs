@@ -1,7 +1,6 @@
 ﻿using BecquerelMonitor.EfficiencyMaker;
 using System;
 using System.Globalization;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -9,7 +8,6 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
-using System.Xml;
 
 namespace BecquerelMonitor
 {
@@ -120,9 +118,14 @@ namespace BecquerelMonitor
                     ShowPage();
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is XmlException)
+                catch (Exception error)
                 {
-                    if (!stop.IsCancellationRequested) xml.Text = error.Message;
+                    if (!stop.IsCancellationRequested)
+                    {
+                        source = null;
+                        AppLog.TryTraceWarning(error.ToString());
+                        xml.Text = error.Message;
+                    }
                 }
                 finally
                 {

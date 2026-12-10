@@ -160,16 +160,18 @@ class CorpusEffProbe
             return 2;
         }
 
-        GlobalConfigManager.GetInstance();
-
         var byGeometry = new Dictionary<string, List<string>>();
         var order = new List<string>();
-        bool head = true;
-        foreach (string line in File.ReadAllLines(indexPath))
+        string[] indexLines = File.ReadAllLines(indexPath);
+        for (int i = 1; i < indexLines.Length; i++)
         {
-            if (head) { head = false; continue; }
-            if (line.Length == 0) continue;
-            string[] parts = line.Split(',');
+            if (string.IsNullOrWhiteSpace(indexLines[i])) continue;
+            string[] parts = indexLines[i].Split(',');
+            if (parts.Length < 2 || string.IsNullOrWhiteSpace(parts[0]) || string.IsNullOrWhiteSpace(parts[1]))
+            {
+                Console.Error.WriteLine($"{indexPath}, строка {i + 1} — нужны ключ геометрии и имя спектра");
+                return 2;
+            }
             if (!byGeometry.ContainsKey(parts[0]))
             {
                 byGeometry[parts[0]] = new List<string>();
@@ -179,6 +181,26 @@ class CorpusEffProbe
             byGeometry[parts[0]].Add(parts[1]);
         }
 
+        GlobalConfigManager.GetInstance();
+        try
+        {
+            using (var pending = dry ? null : new AttachmentBatch(spectraDir))
+            {
+                return Run(dir, spectraDir, only, dry, force, allowNoisy, echoLog, options,
+                           physics, importance, byGeometry, order, pending);
+            }
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is XmlException)
+        {
+            Console.Error.WriteLine("Привязка прервана — " + ex.Message);
+            return 1;
+        }
+    }
+
+    static int Run(string dir, string spectraDir, string only, bool dry, bool force, bool allowNoisy, bool echoLog,
+                   EfficiencyCalculationOptions options, ResponseMatrixOptions physics, bool? importance,
+                   Dictionary<string, List<string>> byGeometry, List<string> order, AttachmentBatch pending)
+    {
         string responseDir = Path.Combine(dir, "response");
         bool ok = true;
         int attached = 0;
@@ -270,7 +292,7 @@ class CorpusEffProbe
                 // матрица, пересчитанная после кривой (раздел электрона, откат Ф6), в
                 // `response\<guid>.rmx` не доезжала — разбор читал старую молча. Теперь
                 // `response` сверяется с `<ключ>.rmx` побайтно и при расхождении заменяется.
-                if (!SyncResponse(matrixPath, responseDir, key, guid, dry, ref responseRefreshed))
+                if (!SyncResponse(matrixPath, responseDir, key, guid, pending, ref responseRefreshed))
                 {
                     ok = false;
                 }
@@ -348,10 +370,11 @@ class CorpusEffProbe
 
             if (File.Exists(matrixPath))
             {
-                if (!dry)
+                if (pending != null)
                 {
                     Directory.CreateDirectory(responseDir);
-                    File.Copy(matrixPath, Path.Combine(responseDir, guid + ".rmx"), true);
+                    string target = Path.Combine(responseDir, guid + ".rmx");
+                    pending.StageMatrix(matrixPath, target, ExistingHash(target), Sha256(matrixPath));
                 }
 
                 Console.WriteLine("   матрица  : {0} -> response\\{1}.rmx", key + ".rmx", guid);
@@ -373,13 +396,18 @@ class CorpusEffProbe
                     continue;
                 }
 
-                int touched = dry ? Count(path) : Attach(path, fragment);
+                int touched = dry ? Count(path) : Attach(path, fragment, pending);
                 attached += touched;
                 Console.WriteLine("   спектр   : {0} ({1} записей ResultData)", spectrum, touched);
             }
 
             Console.WriteLine();
         }
+
+        if (ok && pending != null)
+            pending.Publish();
+        if (!ok && pending != null)
+            Console.WriteLine("Подготовленные изменения не опубликованы");
 
         Console.WriteLine("геометрий в описи: {0}{1} — посчитано {2}, пропущено {3}"
                           + " (клеймо и геометрия сошлись); записей проставлено: {4}{5}",
@@ -389,7 +417,7 @@ class CorpusEffProbe
                               : string.Format(CultureInfo.InvariantCulture,
                                               ", взято по --only={0}: {1}", only, taken),
                           taken - skippedCurves, skippedCurves, attached,
-                          dry ? " (--dry, ничего не записано)" : "");
+                          dry ? " (--dry, ничего не записано)" : ok ? "" : " (запись отменена)");
         if (only != null && taken == 0)
         {
             // Опечатка в ключе не должна выглядеть как «всё уже сошлось»:
@@ -409,7 +437,7 @@ class CorpusEffProbe
         {
             // (Н6 `critpt30`) не молча: число замен печатается итогом
             Console.WriteLine("матриц в response при свежей кривой {0}: {1} (были старше `<ключ>.rmx`)",
-                              dry ? "БЫЛО БЫ заменено (--dry)" : "заменено", responseRefreshed);
+                              dry ? "БЫЛО БЫ заменено (--dry)" : ok ? "заменено" : "подготовлено", responseRefreshed);
         }
         if (noisyCurves > 0)
         {
@@ -589,7 +617,7 @@ class CorpusEffProbe
     /// называется) и считается в <paramref name="refreshed"/>; нет `&lt;ключ&gt;.rmx` — отказ
     /// (false), как у пути расчёта кривой.
     /// </summary>
-    static bool SyncResponse(string matrixPath, string responseDir, string key, string guid, bool dry,
+    static bool SyncResponse(string matrixPath, string responseDir, string key, string guid, AttachmentBatch pending,
                              ref int refreshed)
     {
         if (!File.Exists(matrixPath))
@@ -599,7 +627,7 @@ class CorpusEffProbe
         }
 
         string target = Path.Combine(responseDir, guid + ".rmx");
-        string have = File.Exists(target) ? Sha256(target) : null;
+        string have = ExistingHash(target);
         string want = Sha256(matrixPath);
         if (string.Equals(have, want, StringComparison.Ordinal))
         {
@@ -610,11 +638,11 @@ class CorpusEffProbe
         refreshed++;
         Console.WriteLine("   ⚠ матрица: response\\{0}.rmx {1} — {2} копией {3}.rmx ({4})",
                           guid, have == null ? "НЕТ" : "СТАРАЯ (" + have.Substring(0, 12) + ")",
-                          dry ? "БЫЛА БЫ заменена (--dry)" : "заменена", key, want.Substring(0, 12));
-        if (!dry)
+                          pending == null ? "БЫЛА БЫ заменена (--dry)" : "подготовлена", key, want.Substring(0, 12));
+        if (pending != null)
         {
             Directory.CreateDirectory(responseDir);
-            File.Copy(matrixPath, target, true);
+            pending.StageMatrix(matrixPath, target, have, want);
         }
 
         return true;
@@ -634,6 +662,11 @@ class CorpusEffProbe
 
             return hex.ToString();
         }
+    }
+
+    static string ExistingHash(string path)
+    {
+        return File.Exists(path) ? Sha256(path) : null;
     }
 
     /// <summary>Узел `&lt;Efficiency&gt;` первой записи спектра; null, если его нет.</summary>
@@ -685,15 +718,18 @@ class CorpusEffProbe
         return document.SelectNodes("//ResultDataList/ResultData").Count;
     }
 
-    static int Attach(string path, string fragment)
+    static int Attach(string path, string fragment, AttachmentBatch pending)
     {
+        string before = Sha256(path);
         var document = new XmlDocument { PreserveWhitespace = true };
         document.Load(path);
+        var holder = new XmlDocument();
+        holder.LoadXml(fragment);
+        if (holder.DocumentElement.Name != "Efficiency")
+            throw new IOException("Ожидался узел Efficiency для " + path);
         int touched = 0;
         foreach (XmlNode data in document.SelectNodes("//ResultDataList/ResultData"))
         {
-            var holder = new XmlDocument();
-            holder.LoadXml(fragment);
             XmlNode node = document.ImportNode(holder.DocumentElement, true);
 
             XmlNode existing = data["Efficiency"];
@@ -717,7 +753,179 @@ class CorpusEffProbe
             touched++;
         }
 
-        document.Save(path);
+        if (touched == 0)
+            throw new IOException("В спектре нет записей ResultData — " + path);
+        pending.Stage(path, before, document.Save, staged =>
+        {
+            var check = new XmlDocument { PreserveWhitespace = true };
+            check.Load(staged);
+            if (check.DocumentElement.OuterXml != document.DocumentElement.OuterXml)
+                throw new IOException("Перечитанный спектр отличается от подготовленного — " + path);
+        });
         return touched;
+    }
+
+    // Все выходы подготавливаются до первой замены. Журнал и резервные копии
+    // остаются доступными при прерывании между заменами.
+    sealed class AttachmentBatch : IDisposable
+    {
+        sealed class Change
+        {
+            internal string Target, Prepared, Backup, PreviousHash;
+            internal bool Published;
+        }
+
+        readonly string journal;
+        readonly List<Change> changes = new List<Change>();
+        readonly HashSet<string> targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool preserveRecovery;
+
+        internal AttachmentBatch(string spectraDir)
+        {
+            journal = Path.Combine(Path.GetFullPath(spectraDir), ".corpuseff-attach.pending");
+            if (File.Exists(journal))
+                throw new IOException("Обнаружена прерванная привязка. Проверьте журнал " + journal);
+        }
+
+        internal void Stage(string target, string previousHash, Action<Stream> write, Action<string> validate)
+        {
+            target = Path.GetFullPath(target);
+            if (!targets.Add(target))
+                throw new IOException("Выход объявлен дважды — " + target);
+            string temporary = Path.Combine(Path.GetDirectoryName(target), Guid.NewGuid().ToString("N"));
+            var change = new Change
+            {
+                Target = target, Prepared = temporary + ".new", Backup = temporary + ".bak", PreviousHash = previousHash,
+            };
+            using (var stream = new FileStream(change.Prepared, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                changes.Add(change);
+                write(stream);
+                stream.Flush(true);
+            }
+            validate(change.Prepared);
+        }
+
+        internal void StageMatrix(string source, string target, string previousHash, string sourceHash)
+        {
+            Stage(target, previousHash, stream =>
+            {
+                using (var input = File.OpenRead(source))
+                    input.CopyTo(stream);
+            }, staged =>
+            {
+                if (Sha256(staged) != sourceHash)
+                    throw new IOException("Копия матрицы отличается от источника — " + source);
+            });
+        }
+
+        internal void Publish()
+        {
+            if (changes.Count == 0) return;
+            WriteJournal();
+
+            try
+            {
+                foreach (Change change in changes)
+                {
+                    if (ExistingHash(change.Target) != change.PreviousHash)
+                        throw new IOException("Выход изменился после подготовки — " + change.Target);
+                }
+                foreach (Change change in changes)
+                {
+                    if (change.PreviousHash != null)
+                        File.Replace(change.Prepared, change.Target, change.Backup);
+                    else
+                        File.Move(change.Prepared, change.Target);
+                    change.Published = true;
+                }
+            }
+            catch
+            {
+                for (int i = changes.Count - 1; i >= 0; i--)
+                {
+                    Change change = changes[i];
+                    try
+                    {
+                        if (File.Exists(change.Backup))
+                        {
+                            if (File.Exists(change.Target))
+                                File.Replace(change.Backup, change.Target, null);
+                            else
+                                File.Move(change.Backup, change.Target);
+                        }
+                        else if (change.Published && change.PreviousHash == null)
+                            File.Delete(change.Target);
+                        else if (change.Published)
+                            throw new IOException("Резервная копия отсутствует — " + change.Backup);
+                    }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                    {
+                        preserveRecovery = true;
+                        Console.Error.WriteLine("Откат не завершён, см. " + journal + " — " + ex.Message);
+                    }
+                }
+                if (!preserveRecovery)
+                    RemoveJournalAfterFailure();
+                throw;
+            }
+            preserveRecovery = true;
+            File.Delete(journal);
+            preserveRecovery = false;
+        }
+
+        void WriteJournal()
+        {
+            bool created = false;
+            try
+            {
+                using (var stream = new FileStream(journal, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+                {
+                    created = true;
+                    using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+                    {
+                        foreach (Change change in changes)
+                            writer.WriteLine($"{change.Target}\t{change.Prepared}\t{change.Backup}\t{change.PreviousHash ?? "new"}");
+                        writer.Flush();
+                        stream.Flush(true);
+                    }
+                }
+            }
+            catch
+            {
+                if (created)
+                    RemoveJournalAfterFailure();
+                throw;
+            }
+        }
+
+        void RemoveJournalAfterFailure()
+        {
+            try { File.Delete(journal); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                preserveRecovery = true;
+                Console.Error.WriteLine("Журнал остался — " + ex.Message);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (preserveRecovery) return;
+            foreach (Change change in changes)
+            {
+                DeleteTemporary(change.Prepared);
+                DeleteTemporary(change.Backup);
+            }
+        }
+
+        static void DeleteTemporary(string path)
+        {
+            try { File.Delete(path); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine("Временный файл остался — " + ex.Message);
+            }
+        }
     }
 }

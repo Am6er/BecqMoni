@@ -158,8 +158,8 @@ namespace GeomEncodingProbe
                 }
 
                 GeometryModel a = GeometryModel.Load(path);
-                Mojibake(a);
                 List<string> got = Names(a);
+                Mojibake(got);
 
                 // 1. имя доехало целиком — сверка со СВОИМ разбором файла
                 var lost = new List<string>();
@@ -250,6 +250,11 @@ namespace GeomEncodingProbe
                 if (broken == 0)
                 {
                     Console.WriteLine("### ⛔ ПОРЧА НИ К ЧЕМУ НЕ ПРИЛОЖИЛАСЬ — контроль НЕ СОСТОЯЛСЯ");
+                    return 3;
+                }
+                if ((breakage == "stamp" && badStamp == 0) || (breakage == "mojibake" && badName == 0))
+                {
+                    Console.WriteLine("### ⛔ подмена «{0}» не обнаружена — контроль не состоялся", breakage);
                     return 3;
                 }
             }
@@ -347,26 +352,21 @@ namespace GeomEncodingProbe
         /// чтения, то есть моделирует дефект, не трогая ни одного файла на
         /// диске.
         /// </summary>
-        static void Mojibake(GeometryModel g)
+        static void Mojibake(List<string> names)
         {
             if (breakage != "mojibake")
             {
                 return;
             }
 
-            foreach (GeometryMaterial m in new GeometryMaterial[]
-                     { g.Crystal, g.Reflector, g.Cladding, g.BeakerWall, g.Source })
+            for (int i = 0; i < names.Count; i++)
             {
-                if (m == null || m.Name.Length == 0)
-                {
-                    continue;
-                }
-
-                byte[] raw = Encoding.GetEncoding(1251).GetBytes(m.Name);
+                string name = names[i];
+                byte[] raw = Encoding.GetEncoding(1251).GetBytes(name);
                 string spoiled = new UTF8Encoding(false).GetString(raw);
-                if (!string.Equals(spoiled, m.Name, StringComparison.Ordinal))
+                if (!string.Equals(spoiled, name, StringComparison.Ordinal))
                 {
-                    m.Name = spoiled;
+                    names[i] = spoiled;
                     broken++;
                 }
             }

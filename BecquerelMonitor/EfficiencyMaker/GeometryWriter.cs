@@ -718,13 +718,14 @@ namespace BecquerelMonitor.EfficiencyMaker
             var slots = new List<Slot>(CarriedSlots) { EmptySpace("SC"), EmptySpace("SM") };
             foreach (Slot slot in slots)
             {
-                // Ровно то, что читает `Read`: плотность, имя и таблица долей.
-                // Счётчик элементов и тип долей писатель считает сам.
+                // Счётчик элементов писатель получает из долей. Для ATOM
+                // сохраняем и признак: без него те же числа стали бы массовыми.
                 take(slot.RoKey);
                 take(slot.NamePrefix + ".MName");
-                for (int i = 0; i < 24; i++)
+                if (CarriedFractionType(model, slot) == "ATOM")
+                    take(slot.FractionTypeKey);
+                foreach (string index in GeometryModel.MaterialIndices(model.Raw.Keys, slot.ZPart, slot.FractionsPart))
                 {
-                    string index = "[" + i.ToString(CultureInfo.InvariantCulture) + "]";
                     take(slot.ZPart + index);
                     take(slot.FractionsPart + index);
                 }
@@ -813,10 +814,10 @@ namespace BecquerelMonitor.EfficiencyMaker
             material.Name = model.Raw.TryGetValue(slot.NamePrefix + ".MName", out name) ? name.Trim() : "";
             // (`AMBER201`, 9.3) Тем же разбором числа, что чтение `.in`.
             material.Density = GeometryModel.LeadingNumber(density);
-            for (int i = 0; i < 24; i++)
+            foreach (string index in GeometryModel.MaterialIndices(model.Raw.Keys, slot.ZPart))
             {
-                string zKey = slot.ZPart + "[" + i.ToString(CultureInfo.InvariantCulture) + "]";
-                string fKey = slot.FractionsPart + "[" + i.ToString(CultureInfo.InvariantCulture) + "]";
+                string zKey = slot.ZPart + index;
+                string fKey = slot.FractionsPart + index;
                 string zRaw, fRaw;
                 if (!model.Raw.TryGetValue(zKey, out zRaw) || !model.Raw.TryGetValue(fKey, out fRaw))
                 {
@@ -857,12 +858,13 @@ namespace BecquerelMonitor.EfficiencyMaker
                                    slot.FractionsPart, i, material.Fractions[order[i]]));
             }
 
+            string name = material.Name ?? "";
             line(slot.FractionTypeKey + " = " + fractionType);
-            line(slot.NamePrefix + ".MName = " + material.Name);
+            line(slot.NamePrefix + ".MName = " + name);
             line(slot.NamePrefix + ".Nmaterials = 1");
             // Имя дополнено пробелами до 41 знака — так в файлах LSRM; на разбор
             // не влияет, но глазами файлы сравнивать удобнее.
-            line(slot.NamePrefix + ".Name[0] = " + material.Name.PadRight(41));
+            line(slot.NamePrefix + ".Name[0] = " + name.PadRight(41));
             line(slot.NamePrefix + ".MatRelWeight[0] = 1");
         }
 

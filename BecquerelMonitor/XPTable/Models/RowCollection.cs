@@ -109,10 +109,7 @@ namespace XPTable.Models
             }
             else if (rowowner != null)
             {
-                // this is a sub row, so it needs a parent
-                row.Parent = rowowner;
-                row.ChildIndex = this.List.Count;
-                this.OnRowAdded(new RowEventArgs(row, RowEventType.SubRowAdded, rowowner));
+                this.NotifySubRowAdded(row, index);
             }
 
             return index;
@@ -132,7 +129,7 @@ namespace XPTable.Models
                 for (int i = 0; i < this.List.Count; i++)
                 {
                     Row row = (Row)this.List[i];
-                    if (row != null && row.Parent != null && !row.Parent.ExpandSubRows)
+                    if (row != null && row.IsHiddenByCollapsedAncestor())
                         hidden++;
                 }
 
@@ -149,18 +146,11 @@ namespace XPTable.Models
         {
             int result = 0;
 
-            int skip = 0;
-            for (int i = 0; i < row; i++)
+            int limit = Math.Min(row, this.Count);
+            for (int i = 0; i < limit; i++)
             {
-                if (skip > 0)
-                    skip--;
-                else if ((skip == 0) && (!this[i].ExpandSubRows))
-                {
-                    skip = this[i].SubRows.Count;
-                    result += skip;
-                }
-                else
-                    skip = this[i].SubRows.Count;
+                if (this[i].IsHiddenByCollapsedAncestor())
+                    result++;
             }
 
             return result;
@@ -195,13 +185,11 @@ namespace XPTable.Models
         /// </summary>
         public void ExpandAllSubRows()
         {
-            int i = 0;
-            while (i < this.Count)
+            for (int i = 0; i < this.Count; i++)
             {
-                if (this[i].Parent == null)
+                if (this[i].SubRows.Count > 0)
                 {
                     this[i].ExpandSubRows = true;
-                    i += this[i].SubRows.Count;
                 }
             }
         }
@@ -277,7 +265,21 @@ namespace XPTable.Models
                     this.OnRowRemoved(new TableModelEventArgs(this.owner, row, index, index));
 
                 else if (rowowner != null)
-                    this.OnRowRemoved(new RowEventArgs(row, RowEventType.SubRowRemoved, rowowner));
+                {
+                    this.UpdateChildIndices(index);
+                    try
+                    {
+                        this.OnRowRemoved(new RowEventArgs(row, RowEventType.SubRowRemoved, rowowner));
+                    }
+                    finally
+                    {
+                        if (row.Parent == rowowner && this.IndexOf(row) < 0)
+                        {
+                            row.Parent = null;
+                            row.ChildIndex = -1;
+                        }
+                    }
+                }
             }
         }
 
@@ -289,7 +291,7 @@ namespace XPTable.Models
                 if (cell.RendererData is XPTable.Renderers.ControlRendererData)
                 {
                     if ((cell.RendererData as XPTable.Renderers.ControlRendererData).Control != null)
-                        cell.Row.TableModel.Table.Controls.Remove((cell.RendererData as XPTable.Renderers.ControlRendererData).Control);
+                        cell.Row.TableModel?.Table?.Controls.Remove((cell.RendererData as XPTable.Renderers.ControlRendererData).Control);
                 }
             }
         }
@@ -304,10 +306,19 @@ namespace XPTable.Models
                 return;
             }
 
-            this[0].InternalTableModel.Table.ClearAllRowControls();
+            if (this.rowowner != null)
+            {
+                for (int i = this.Count - 1; i >= 0; i--)
+                    this.RemoveAt(i);
+
+                return;
+            }
+
+            this.owner?.Table?.ClearAllRowControls();
             for (int i = 0; i < this.Count; i++)
             {
                 this[i].InternalTableModel = null;
+                this[i].InternalIndex = -1;
             }
 
             base.Clear();
@@ -315,9 +326,6 @@ namespace XPTable.Models
 
             if (owner != null)
                 this.owner.OnRowRemoved(new TableModelEventArgs(this.owner, null, -1, -1));
-
-            else if (rowowner != null)
-                this.OnRowRemoved(new RowEventArgs(null, RowEventType.SubRowRemoved, rowowner));
         }
 
         /// <summary>
@@ -351,11 +359,25 @@ namespace XPTable.Models
 
                 else if (rowowner != null)
                 {
-                    RowEventArgs args = new RowEventArgs(row, RowEventType.SubRowAdded, rowowner);
-                    args.SetRowIndex(index);
-                    this.OnRowAdded(args);
+                    this.NotifySubRowAdded(row, index);
                 }
             }
+        }
+
+
+        private void NotifySubRowAdded(Row row, int index)
+        {
+            row.Parent = this.rowowner;
+            this.UpdateChildIndices(index);
+            var args = new RowEventArgs(row, RowEventType.SubRowAdded, this.rowowner);
+            args.SetRowIndex(index);
+            this.OnRowAdded(args);
+        }
+
+        private void UpdateChildIndices(int start)
+        {
+            for (int i = start; i < this.Count; i++)
+                this[i].ChildIndex = i;
         }
 
 
@@ -451,8 +473,48 @@ namespace XPTable.Models
             }
 
             this.List[index] = row;
-
             row.InternalIndex = index;
+        }
+
+        internal void ReplaceBoundRow(int index, Row row)
+        {
+            Row previous = this[index];
+            if (ReferenceEquals(previous, row))
+                return;
+
+            this.RemoveControlIfRequired(index);
+            this.SetRow(index, row);
+
+            bool eventFailed = false;
+            try
+            {
+                if (this.owner != null)
+                {
+                    row.InternalTableModel = this.owner;
+                    this.OnRowRemoved(new TableModelEventArgs(this.owner, previous, index, index));
+                    if (row.TableModel == this.owner)
+                        this.OnRowAdded(new TableModelEventArgs(this.owner, row, row.Index, row.Index));
+                }
+            }
+            catch
+            {
+                eventFailed = true;
+                throw;
+            }
+            finally
+            {
+                if (previous.TableModel == null && previous.Parent == null)
+                {
+                    try
+                    {
+                        previous.Dispose();
+                    }
+                    catch (Exception) when (eventFailed)
+                    {
+                        // Preserve the original notification exception.
+                    }
+                }
+            }
         }
 
         #endregion

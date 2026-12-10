@@ -88,12 +88,15 @@ u"""Сторож ПЕЧАТИ ЧИСЕЛ в оснастке `tools/effmaker` (`
 превращаются в `?` — кода возврата это не меняет, а читателя лишает (`T219`).
 """
 
+from bisect import bisect_right
 import io
 import os
 import re
 import sys
 
 ROOT = os.path.join(u'tools', u'effmaker')
+LINE_END = re.compile(r'\r\n|[\r\n\x85\u2028\u2029]')
+DIRECTIVE = re.compile(r'#[^\S\r\n]*([a-z]+)\b')
 
 # Присвоение разделителя дробной части — тот самый дефектный приём.
 ASSIGN = re.compile(r'NumberDecimalSeparator\s*=\s*["\']')
@@ -165,46 +168,149 @@ def sources(root):
     return out
 
 
-def strip_comments(text):
-    u"""Текст без комментариев, длина СОХРАНЯЕТСЯ (пробелы вместо вырезанного).
+def scan_comments(text):
+    u"""Скрывает комментарии, сохраняя смещения и номера строк."""
+    output = list(text)
+    marks = set()
+    end = len(text)
+    line_ends = list(LINE_END.finditer(text))
+    line_starts = [0] + [match.end() for match in line_ends]
+    branches = []
+    contexts = {0: ()}
+    active = True
 
-    Нужно обоим читателям половины 3: `//   * печать — value.ToString("F2", …)`
-    в шапке `NumericCultureProbeF68` — это ОПИСАНИЕ чужого кода, и без вырезания
-    комментариев сторож объявлял бы его нарушением. Длина сохраняется, чтобы
-    номера строк и позиции оставались номерами ИСХОДНОГО файла.
-    """
-    out, i, n = [], 0, len(text)
-    while i < n:
-        c = text[i]
-        if c == u'"':
-            j = i + 1
-            while j < n:
-                if text[j] == u'\\':
-                    j += 2
+    def mask(start, stop):
+        fragment = text[start:stop]
+        output[start:stop] = [ch if ch in u'\r\n\x85\u2028\u2029' else u' '
+                              for ch in fragment]
+
+    def read_directive(cursor, directive, line, stop):
+        nonlocal active
+        kind = directive.group(1)
+        tail = text[directive.end():stop].lstrip()
+        conditional = kind in (u'if', u'elif', u'else', u'endif')
+        comment = tail
+        if conditional or kind in (u'define', u'undef'):
+            literal, delimiter, suffix = tail.partition(u'//')
+            comment = delimiter + suffix
+        if kind in (u'if', u'elif'):
+            # Условия со сборочными символами могут иметь оба исхода.
+            literal = literal.strip()
+            possible = literal != u'false'
+            definite = literal == u'true'
+            if kind == u'if':
+                branches.append((active, definite, line))
+                active = active and possible
+            elif branches:
+                parent, taken, _ = branches[-1]
+                active = parent and not taken and possible
+                branches[-1] = parent, taken or definite, line
+        elif kind == u'else' and branches:
+            parent, taken, _ = branches[-1]
+            active = parent and not taken
+            branches[-1] = parent, True, line
+        elif kind == u'endif' and branches:
+            active, _, _ = branches.pop()
+        if conditional:
+            contexts[line] = tuple(branch_line for _, _, branch_line in branches)
+        if active and comment.startswith(u'//') and MARK.search(comment):
+            marks.add(line)
+        mask(cursor, stop)
+
+    def scan_string(index, prefix):
+        quote = prefix[-1]
+        verbatim = u'@' in prefix
+        interpolated = u'$' in prefix
+        cursor = index + len(prefix)
+        while cursor < end:
+            char = text[cursor]
+            pair = text[cursor:cursor + 2]
+            if not verbatim and char == u'\\':
+                cursor += 2
+            elif char == quote:
+                if verbatim and pair == quote * 2:
+                    cursor += 2
+                else:
+                    return cursor + 1
+            elif interpolated and pair in (u'{{', u'}}'):
+                cursor += 2
+            elif interpolated and char == u'{':
+                cursor = scan_code(cursor + 1, in_interpolation=True)
+            else:
+                cursor += 1
+        return end
+
+    def scan_code(cursor, in_interpolation=False):
+        groups = []
+        while cursor < end:
+            char = text[cursor]
+            pair = text[cursor:cursor + 2]
+            if not active or char == u'#' or pair == u'//':
+                line = bisect_right(line_starts, cursor) - 1
+                stop = line_ends[line].start() if line < len(line_ends) else end
+                start = line_starts[line]
+                if not active:
+                    # Отключённый исходник может содержать незакрытые литералы.
+                    cursor = start
+                    while cursor < stop and text[cursor].isspace():
+                        cursor += 1
+                directive = DIRECTIVE.match(text, cursor, stop)
+                if directive and not text[start:cursor].lstrip(u'\ufeff').strip():
+                    read_directive(cursor, directive, line, stop)
+                elif not active:
+                    mask(start, stop)
+                elif pair == u'//':
+                    if MARK.search(text[cursor:stop]):
+                        marks.add(line)
+                    mask(cursor, stop)
+                else:
+                    cursor += 1
                     continue
-                if text[j] == u'"':
-                    break
-                j += 1
-            out.append(text[i:j + 1])
-            i = j + 1
-            continue
-        if c == u'/' and i + 1 < n and text[i + 1] == u'/':
-            j = text.find(u'\n', i)
-            j = n if j < 0 else j
-            out.append(u' ' * (j - i))
-            i = j
-            continue
-        if c == u'/' and i + 1 < n and text[i + 1] == u'*':
-            j = text.find(u'*/', i)
-            j = n if j < 0 else j + 2
-            # Переводы строк внутри блочного комментария СОХРАНЯЮТСЯ: иначе
-            # съедут номера строк у всего, что ниже.
-            out.append(u''.join(ch if ch == u'\n' else u' ' for ch in text[i:j]))
-            i = j
-            continue
-        out.append(c)
-        i += 1
-    return u''.join(out)
+                cursor = line_ends[line].end() if line < len(line_ends) else end
+            elif pair == u'/*':
+                close = text.find(u'*/', cursor + 2)
+                stop = end if close < 0 else close + 2
+                mask(cursor, stop)
+                cursor = stop
+            elif char in u'@$"\'':
+                for prefix in (u'$@"', u'@$"', u'$"', u'@"', u'"', u"'"):
+                    if text.startswith(prefix, cursor):
+                        cursor = scan_string(cursor, prefix)
+                        break
+                else:
+                    cursor += 1
+            elif in_interpolation and char in u'({[':
+                groups.append(char)
+                cursor += 1
+            elif in_interpolation and groups and char in u')}]':
+                groups.pop()
+                cursor += 1
+            elif in_interpolation and char == u'}':
+                return cursor + 1
+            elif in_interpolation and pair == u'::':
+                cursor += 2
+            elif in_interpolation and not groups and char == u':':
+                # Спецификатор формата — часть строкового литерала.
+                close = text.find(u'}', cursor + 1)
+                return end if close < 0 else close + 1
+            else:
+                cursor += 1
+        return end
+
+    scan_code(0)
+    authorized = set()
+    context_boundaries = sorted(contexts)
+    for mark in marks:
+        owner = contexts[context_boundaries[bisect_right(context_boundaries, mark) - 1]]
+        for line in range(mark + 1, min(len(line_starts), mark + MARK_WINDOW + 1)):
+            context = contexts[context_boundaries[bisect_right(context_boundaries, line) - 1]]
+            if context[:len(owner)] == owner:
+                authorized.add(line)
+    return u''.join(output), authorized, len(marks)
+
+
+def strip_comments(text):
+    return scan_comments(text)[0]
 
 
 def enclosing_call(text, pos):
@@ -238,20 +344,19 @@ def enclosing_call(text, pos):
     return text[start:]
 
 
-def judge_culture(text):
+def culture_violations(clean):
     u"""Половина 3: места печати числа без поставщика культуры.
 
     Пусто, если файл — не точка входа либо культура потока уже инвариантна.
     """
-    if not ENTRY.search(text) or THREAD_INVARIANT.search(text):
+    if not ENTRY.search(clean) or THREAD_INVARIANT.search(clean):
         return []
 
-    clean = strip_comments(text)
     bad = []
     for m in NUMFORMAT.finditer(clean):
         if PROVIDER in enclosing_call(clean, m.start()):
             continue
-        bad.append((clean.count(u'\n', 0, m.start()) + 1, u'T247',
+        bad.append((len(LINE_END.findall(clean, 0, m.start())) + 1, u'T247',
                     u'число печатается форматом «%s» БЕЗ поставщика культуры:'
                     u' на русской машине выйдет запятая. Либо'
                     u' CultureInfo.CurrentCulture = CultureInfo.InvariantCulture'
@@ -260,19 +365,26 @@ def judge_culture(text):
     return bad
 
 
+def judge_culture(text):
+    return culture_violations(strip_comments(text))
+
+
 def judge(text):
     u"""Нарушения одного файла: список (номер строки, разряд, довод)."""
-    lines = text.split(u'\n')
-    bad = list(judge_culture(text))
+    clean, authorized, _ = scan_comments(text)
+    return violations(clean, authorized)
+
+
+def violations(clean, authorized):
+    lines = LINE_END.split(clean)
+    bad = culture_violations(clean)
 
     for i, line in enumerate(lines):
-        if ASSIGN.search(line):
-            window = lines[max(0, i - MARK_WINDOW):i]
-            if not any(MARK.search(w) for w in window):
-                bad.append((i + 1, u'T245',
-                            u'подмена разделителя дробной части без метки'
-                            u' «T245: НАРОЧНО» рядом: культура ставится клоном'
-                            u' системной, и РАЗБОР остаётся системным'))
+        if ASSIGN.search(line) and i not in authorized:
+            bad.append((i + 1, u'T245',
+                        u'подмена разделителя дробной части без метки'
+                        u' «T245: НАРОЧНО» рядом: культура ставится клоном'
+                        u' системной, и РАЗБОР остаётся системным'))
 
         for m in PFORMAT.finditer(line):
             bad.append((i + 1, u'T247',
@@ -419,6 +531,32 @@ def selftest(root):
                       u' поставщик стоит у каждого числа) объявлен нарушением'
                       u' — сторож ложно тревожит')
 
+    # Оба примера защищают лексер от смешения текста строки и комментария.
+    interpolated = (u'var details = $"details {string.Join("/*", names)}";\n'
+                    u'var output = value.ToString("P2");')
+    assignment = u'ci.NumberFormat.NumberDecimalSeparator = ",";'
+    fake_marker = u'var label = "// T245: НАРОЧНО";\n' + assignment
+    actual_marker = u'// T245: НАРОЧНО\n' + assignment
+    for sample, expected in ((interpolated, [(2, u'T247')]),
+                             (fake_marker, [(2, u'T245')]),
+                             (actual_marker, []),
+                             (u'#region diagnostics /*\n'
+                              u'var x = value.ToString("P2");\n#endregion',
+                              [(2, u'T247')]),
+                             (u'#region diagnostics // T245: НАРОЧНО\n'
+                              + assignment + u'\n#endregion', [(2, u'T245')]),
+                             (u'#if false\n/*\n#endif\n'
+                              u'var x = value.ToString("P2");', [(4, u'T247')]),
+                             (u'// comment\u2028var x = value.ToString("P2");',
+                              [(2, u'T247')]),
+                             (u'#if false\n/*\n\u00a0#endif\n'
+                              u'var x = value.ToString("P2");', [(4, u'T247')]),
+                             (u'#if true // T245: НАРОЧНО\n' + assignment + u'\n#endif', []),
+                             (u'#if MAYBE\n// T245: НАРОЧНО\n#else\n' +
+                              assignment + u'\n#endif', [(4, u'T245')])):
+        if [(line, tag) for line, tag, _ in judge(sample)] != expected:
+            missed.append(u'лексер перепутал строку и комментарий: ' + sample)
+
     return missed
 
 
@@ -450,10 +588,9 @@ def main(argv):
     bad = {}
     marked = 0
     for name, text in files:
-        for line in text.split(u'\n'):
-            if MARK.search(line):
-                marked += 1
-        found = judge(text)
+        clean, authorized, marker_count = scan_comments(text)
+        marked += marker_count
+        found = violations(clean, authorized)
         if found:
             bad[name] = found
 
@@ -485,7 +622,7 @@ def main(argv):
         for m in missed:
             print(u'   ' + m)
         return 2
-    print(u'  самопроверка: семь подставленных порч пойманы, целые файлы чисты'
+    print(u'  самопроверка: подставленные порчи пойманы, лексер проверен, целые файлы чисты'
           u' (в том числе имя «P3» и проба, у которой культура — ПРЕДМЕТ замера)')
 
     if selfonly:

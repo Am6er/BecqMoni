@@ -258,10 +258,18 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// </summary>
         public string StampFor(GeometryModel geometry, ResponseMatrix matrix, int histories)
         {
+            return this.StampFor(geometry, matrix, histories, false);
+        }
+
+        internal string StampFor(GeometryModel geometry, ResponseMatrix matrix, int histories, bool gpu)
+        {
             double bin = matrix.BinKev > 0.0 ? matrix.BinKev : matrix.Options.BinKev;
+            double[] lines = ResponseElectronSection.CleanLines(this.Lines, this.Grid);
+            List<ElectronBranchSpec> branches = ResponseMatrixBuilder.CleanBranches(this.Branches, null);
+            bool separateKeys = gpu && GpuBuild.ElectronKeysOverlap(matrix.Energies?.Length ?? 0,
+                this.Grid.Length, Positron, lines?.Length ?? 0, branches.Count);
             return ResponseElectronSection.ComputeStamp(geometry, matrix.Stamp, this.Grid, histories, Seed, Positron, bin,
-                                                        ResponseElectronSection.CleanLines(this.Lines, this.Grid),
-                                                        ResponseMatrixBuilder.CleanBranches(this.Branches, null));
+                                                        lines, branches, separateKeys);
         }
 
         /// <summary>
@@ -1690,7 +1698,10 @@ namespace BecquerelMonitor.EfficiencyMaker
 
             ElectronSectionRecipe recipe = ElectronSectionRecipe.FromLibrary(log);
             cancellation.ThrowIfCancellationRequested();
-            if (previous != null && string.Equals(previous.Stamp, recipe.StampFor(geometry, matrix, histories), StringComparison.Ordinal))
+            if (previous != null && string.Equals(previous.Stamp,
+                previous.Engine == "gpu" ? recipe.StampFor(geometry, matrix, histories, true)
+                                         : recipe.StampFor(geometry, matrix, histories),
+                StringComparison.Ordinal))
             {
                 matrix.ElectronSection = previous;
                 ElectronSectionRefusal refusal;

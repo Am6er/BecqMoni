@@ -30,6 +30,7 @@
 """
 import argparse
 import io
+from math import isfinite
 import re
 import sys
 
@@ -73,16 +74,20 @@ def lines_of(section):
         parts = [p.strip() for p in value.split(',')]
         if len(parts) < 3:
             continue
-        used = not (parts[-1].lower() == 'no')
+        used = parts[-1].lower() != 'no'
+        if not used:
+            parts.pop()
+        if len(parts) < 3:
+            continue
         try:
             eps = float(parts[0])
             unc = float(parts[1])
+            area, darea, yield_pct = (float(value or 0.0) for value in (parts[3:6] + ['', '', ''])[:3])
         except ValueError:
             continue
-        nuclide = parts[2] if len(parts) > 2 else ''
-        area = float(parts[3]) if len(parts) > 4 else 0.0
-        darea = float(parts[4]) if len(parts) > 5 else 0.0
-        yield_pct = float(parts[5]) if len(parts) > 6 else 0.0
+        if not all(map(isfinite, (energy, eps, unc, area, darea, yield_pct))):
+            continue
+        nuclide = parts[2]
         out.append((energy, eps, unc, nuclide, area, darea, yield_pct, used))
     return out
 

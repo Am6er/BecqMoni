@@ -142,7 +142,10 @@ namespace XPTable.Models
             set
             {
                 this.backColor = value;
-                PropertyIsSet(AllProperties.BackColor);
+                if (value.IsEmpty)
+                    this.isPropertySet.Remove(AllProperties.BackColor);
+                else
+                    PropertyIsSet(AllProperties.BackColor);
             }
         }
 

@@ -41,7 +41,7 @@ u"""Сторож РЕЦЕПТА РАЗДЕЛА ЭЛЕКТРОНА ПРОБЫ: о
 
   python tools/check_electron_recipe.py [--mutant=seed|positron|n|nodes|edge|wire] [--no-probes] [--probes=<каталог>] [--skip-freshness]
 
-Коды: 0 — сошлось; 1 — разошлось; 2 — нет склада; 3 — каталог проб не свеж или нет пробы.
+Коды: 0 — сошлось; 1 — разошлось; 2 — склад недоступен; 3 — проба недоступна, просрочена или не завершилась.
 """
 import argparse
 import glob
@@ -52,6 +52,9 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
+
+PROBE_TIMEOUT_SECONDS = 240
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -119,14 +122,17 @@ def header_stamp(data):
     if data[:4] != b'BQRM':
         return None
     pos, size, shift = 8, 0, 0
-    while True:
+    for shift in range(0, 35, 7):
+        if pos >= len(data):
+            return None
         b = data[pos]
         pos += 1
+        if shift == 28 and b > 7:
+            return None
         size |= (b & 0x7f) << shift
-        shift += 7
         if not b & 0x80:
-            break
-    return data[pos:pos + size]
+            return data[pos:pos + size] if pos + size <= len(data) else None
+    return None
 
 
 def rows_filled(data):
@@ -342,6 +348,8 @@ def file_controls(src, stamps):
         failed.append(u'пустые строки признаны')
     if rows_filled(b'xxBSCRxx'):
         failed.append(u'подстрока признана за хвост')
+    if header_stamp(b'BQRM\0\0\0\0\x80') is not None or header_stamp(b'BQRM\0\0\0\0\x04ab') is not None:
+        failed.append(u'обрезанный заголовок признан клеймом')
     recipe = recipe_of(src)
     good = {u'esec': recipe[u'esec'], u'n': recipe[u'n'], u'nodes': recipe[u'nodes'], u'lo': recipe[u'lo'], u'hi': recipe[u'hi'],
             u'seed': recipe[u'seed'], u'e+': recipe[u'e+'], u'rows': True, u'for_ok': True,
@@ -360,8 +368,21 @@ def run_probe(probes, exe, args, tail):
     path = os.path.join(probes, exe)
     if not os.path.isfile(path):
         return 3, u'нет пробы %s' % path
-    proc = subprocess.run([path] + args, cwd=probes, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240)
-    text = proc.stdout.decode('utf-8', 'replace')
+    try:
+        with tempfile.TemporaryFile() as output:
+            try:
+                proc = subprocess.run([path] + args, cwd=probes, stdout=output, stderr=subprocess.STDOUT,
+                                      timeout=PROBE_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired:
+                proc = None
+            except OSError as error:
+                return 3, u'%s: не запустилась (%s)' % (exe, error)
+            output.seek(0)
+            text = output.read().decode('utf-8', 'replace')
+    except OSError as error:
+        return 3, u'%s: не удалось сохранить вывод (%s)' % (exe, error)
+    if proc is None:
+        return 3, u'%s: не завершилась за %g с\n%s' % (exe, PROBE_TIMEOUT_SECONDS, u'\n'.join(text.splitlines()[-12:]))
     if proc.returncode != 0 or tail not in text:
         return 1, u'%s: код %d\n%s' % (exe, proc.returncode, u'\n'.join(text.splitlines()[-12:]))
     return 0, u'%s: код 0' % exe
@@ -403,7 +424,11 @@ def main():
     ap.add_argument('--skip-freshness', action='store_true')
     args = ap.parse_args()
 
-    stamps = store_stamps()
+    try:
+        stamps = store_stamps()
+    except OSError as error:
+        print(u'⛔ склад недоступен: %s' % error)
+        return 2
     if not stamps:
         print(u'⛔ нет склада %s' % STORE)
         return 2
@@ -411,6 +436,9 @@ def main():
     src = sources()
     if args.mutant:
         src = mutated(src, args.mutant)
+        if src is None:
+            print(u'⛔ не найден образец мутанта: %s' % args.mutant)
+            return 3
         print(u'⚠ мутант исходника в памяти: %s' % args.mutant)
 
     recipe = recipe_of(src)

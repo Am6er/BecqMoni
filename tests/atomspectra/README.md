@@ -10,6 +10,7 @@ network access are needed.
 |---|---|
 | `rest_suite.py` | Driver of the REST suite: builds the harness, starts the mock, runs the scenarios, runs the mutations. |
 | `run_review_tests.py` | Driver of the TCP suite (session and calibration scenarios, TCP mutations). It also runs `rest_suite.py` at the end. |
+| `test_stand.py` | Checks the harness verdicts, recorded fixtures, mock port allocation and bounded worker joins. From the repository root, run `python tests/atomspectra/test_stand.py` without building the application. |
 | `run_mutations_subset.py` | Runs the REST suite with only the named source mutations. |
 | `run_real_mutations_subset.py`, `run_bm22_mutations.py`, `run_pr2_mutations.py` | Run only some real-build mutations (by id, or the `bm22-*` / `pr2-*` ones against all real-build scenarios). |
 | `hidden_desktop.py` | Starts a harness on a desktop of its own (`CreateDesktop`): the forms and message boxes a harness opens never appear on the desktop of the person at the machine. `rest_suite.py` runs every REST harness through it. |

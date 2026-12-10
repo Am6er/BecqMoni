@@ -103,6 +103,11 @@ static class MatrixStampProbe
             if (histArg.StartsWith("x", StringComparison.OrdinalIgnoreCase)
                 && int.TryParse(histArg.Substring(1), NumberStyles.None, CultureInfo.InvariantCulture, out hist) && hist > 0)
             {
+                if (hist > int.MaxValue / plain.Histories)
+                {
+                    Console.Error.WriteLine("--hist= множитель слишком велик: " + histArg);
+                    return 2;
+                }
                 hist *= plain.Histories;
             }
             else if (!int.TryParse(histArg, NumberStyles.None, CultureInfo.InvariantCulture, out hist) || hist <= 0)

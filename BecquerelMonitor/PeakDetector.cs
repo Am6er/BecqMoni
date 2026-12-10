@@ -22,6 +22,12 @@ namespace BecquerelMonitor
             // списка не дали (см. `SuppliedDefinitions`). Корпусный путь
             // (`CorpusFsaProbe`) подаёт список всегда — пустой или собранный
             // из `nucdb` — и менеджера не касается вовсе.
+            EnergySpectrum source = resultData.EnergySpectrum;
+            if (source.Spectrum == null || source.Spectrum.Length != source.NumberOfChannels)
+            {
+                throw new InvalidOperationException(Resources.ResourceManager.GetString("PeakSpectrumChannelMismatch"));
+            }
+
             this.nuclideDefinitions = nuclideDefinitions ?? this.SuppliedDefinitions();
 
             FWHMPeakDetectionMethodConfig fwhmPeakDetectionMethodConfig = (FWHMPeakDetectionMethodConfig)resultData.PeakDetectionMethodConfig;
@@ -35,13 +41,13 @@ namespace BecquerelMonitor
             double[] extraVariance = null;
             if (bgMode == BackgroundMode.Substract && resultData.BackgroundEnergySpectrum != null)
             {
-                sa = new SpectrumAriphmetics(resultData.EnergySpectrum);
+                sa = new SpectrumAriphmetics(source);
                 inferenceSpectrum = sa.Substract(resultData.BackgroundEnergySpectrum);
                 extraVariance = sa.SubstractVarianceExcess(resultData.BackgroundEnergySpectrum);
             }
             else
             {
-                inferenceSpectrum = resultData.EnergySpectrum.Clone();
+                inferenceSpectrum = source.Clone();
             }
 
             EnergySpectrum searchSpectrum = inferenceSpectrum.Clone();
@@ -65,9 +71,17 @@ namespace BecquerelMonitor
                 return peaks;
             }
 
-            FWHMPeakDetector.PeakFinder finder = PeakFinder(searchSpectrum, fwhmPeakDetectionMethodConfig, resultData.FwhmCalibration, extraVariance);
+            FwhmCalibration fwhmCalibration = resultData.FwhmCalibration;
+            if (fwhmCalibration == null)
+            {
+                throw new InvalidOperationException(Resources.ERRFwhmCalibrationUnset);
+            }
 
-            peaks = CollectPeaks(finder, searchSpectrum, fwhmPeakDetectionMethodConfig.Tolerance, sa, nuclideSet, fwhmPeakDetectionMethodConfig);
+            FWHMPeakDetector.PeakFinder finder = PeakFinder(searchSpectrum, fwhmPeakDetectionMethodConfig, fwhmCalibration, extraVariance);
+
+            EnergySpectrum areaBackground = bgMode == BackgroundMode.Substract ? resultData.BackgroundEnergySpectrum : null;
+            peaks = CollectPeaks(finder, searchSpectrum, source, areaBackground,
+                fwhmPeakDetectionMethodConfig.Tolerance, sa, nuclideSet, fwhmPeakDetectionMethodConfig);
             return peaks;
         }
 
@@ -96,7 +110,7 @@ namespace BecquerelMonitor
                 // Критерий неразрешимости двух пиков delta < 2 * sigma
                 // fwhm = 2 * sqrt(2 * ln(2)) * sigma
                 // delta < 0.85 * fwhm
-                if (Math.Abs(newpeak.Channel - peak.Channel) <= 0.85 * peak.FWHM)
+                if (Math.Abs(newpeak.Centroid - peak.Centroid) <= 0.85 * peak.FWHM)
                 {
                     isUnresol = true;
                     unresolvedTwins.Add(peak);
@@ -156,7 +170,9 @@ namespace BecquerelMonitor
             return !isUnresol;
         }
 
-        List<Peak> CollectPeaks(FWHMPeakDetector.PeakFinder finder, EnergySpectrum energySpectrum, double tol, SpectrumAriphmetics sa, NuclideSet nuclideSet, FWHMPeakDetectionMethodConfig peakConfig)
+        List<Peak> CollectPeaks(FWHMPeakDetector.PeakFinder finder, EnergySpectrum energySpectrum,
+            EnergySpectrum areaSpectrum, EnergySpectrum areaBackground, double tol, SpectrumAriphmetics sa,
+            NuclideSet nuclideSet, FWHMPeakDetectionMethodConfig peakConfig)
         {
             List<Peak> peaks = new List<Peak>();
             if (finder.centroids == null)
@@ -176,30 +192,14 @@ namespace BecquerelMonitor
             }
             refineEdges[nRefine] = nRefine;
 
+            var areaWindows = new PeakAreaWindow[finder.centroids.Length + finder.UnreportedCentroids.Length];
             for (int i = 0; i < finder.centroids.Length; i++)
             {
-                // Площадь берётся у того же финдера и по тому же номеру: все
-                // его массивы параллельны и фильтруются вместе (`PeakFinder`
-                // обрезает их одним проходом). Отсутствие массива — не повод
-                // молча подставить ноль, поэтому длина проверяется.
-                double netCounts = finder.integrals != null && i < finder.integrals.Length
-                    ? finder.integrals[i]
-                    : 0.0;
-
-                Peak peak = CreatePeak(
-                    energySpectrum,
-                    finder.centroids[i],
-                    finder.snrs[i],
-                    finder.fwhms[i],
-                    finder.fwhm_delta[i],
-                    netCounts,
-                    sa,
-                    peakConfig,
-                    refineCentroid: true,
-                    kernel: finder.kernel,
-                    refineCounts: refineCounts,
-                    refineEdges: refineEdges);
+                double channel = RefinePeakChannel(energySpectrum, finder.centroids[i], finder.kernel,
+                    sa, peakConfig, refineCounts, refineEdges);
+                Peak peak = CreatePeak(energySpectrum, channel, finder.snrs[i], finder.fwhms[i], finder.fwhm_delta[i]);
                 peak.PeakSearchOrigin = PeakSearchOrigin.FWHMPeakFinder;
+                areaWindows[i] = new PeakAreaWindow(peak, channel, finder.kernel.fwhm(channel));
                 // ⛔ `Peak.FWHM` — В КАНАЛАХ, а не в кэВ, и это не описка:
                 //    финдер строит рёбра как `bin_edges[i] = i`
                 //    (`FWHMPeakDetector.Spectrum`), калибровка ПШПВ тоже
@@ -230,6 +230,13 @@ namespace BecquerelMonitor
             // пики вообще доедут до списка. Здесь же список пиков остаётся тем
             // же, что и до правки, — меняются только надписи, и цену правки
             // видно замером без примеси.
+            for (int i = 0; i < finder.UnreportedCentroids.Length; i++)
+            {
+                double channel = RefinePeakChannel(energySpectrum, finder.UnreportedCentroids[i], finder.kernel,
+                    sa, peakConfig, refineCounts, refineEdges);
+                areaWindows[finder.centroids.Length + i] = new PeakAreaWindow(null, channel, finder.kernel.fwhm(channel));
+            }
+            MeasurePeakAreas(peaks, areaWindows, areaSpectrum, areaBackground);
             ConfirmLabels(peaks, energySpectrum, peakConfig, nuclideSet);
 
             return peaks;
@@ -396,10 +403,13 @@ namespace BecquerelMonitor
         {
             EnergyCalibration cal = energySpectrum.EnergyCalibration;
             int channels = energySpectrum.NumberOfChannels;
-            int lo = Convert.ToInt32(cal.EnergyToChannel(peakConfig.Min_Range, maxChannels: channels));
-            int hi = Convert.ToInt32(cal.EnergyToChannel(peakConfig.Max_Range, maxChannels: channels));
-            lo = Math.Max(0, Math.Min(channels - 1, lo));
-            hi = Math.Max(0, Math.Min(channels - 1, hi));
+            if (double.IsNaN(peakConfig.Min_Range) || double.IsNaN(peakConfig.Max_Range))
+            {
+                throw new InvalidOperationException(Resources.CalibrationFunctionError);
+            }
+
+            int lo = SearchRangeChannel(cal.EnergyToChannel(peakConfig.Min_Range, maxChannels: channels), channels);
+            int hi = SearchRangeChannel(cal.EnergyToChannel(peakConfig.Max_Range, maxChannels: channels), channels);
             if (hi < lo)
             {
                 int swap = lo;
@@ -408,6 +418,16 @@ namespace BecquerelMonitor
             }
             minChannel = lo;
             maxChannel = hi;
+        }
+
+        static int SearchRangeChannel(double channel, int channels)
+        {
+            if (double.IsNaN(channel))
+            {
+                throw new InvalidOperationException(Resources.CalibrationFunctionError);
+            }
+
+            return Convert.ToInt32(Math.Max(0.0, Math.Min(channels - 1, channel)));
         }
 
         /// <summary>
@@ -865,37 +885,128 @@ namespace BecquerelMonitor
             return best;
         }
 
-        /// <param name="netCounts">
-        /// Чистая площадь пика — отклик согласованного фильтра за вычетом
-        /// подложки (`PeakFinder.integrals`, то есть `signal[xbin]`).
-        ///
-        /// До 13.08.2026 сюда не приходило НИЧЕГО, и `Peak.Count` у каждого
-        /// найденного пика оставался нулём. Поле при этом читалось — в
-        /// `PeakOriginProbe` на нём стоят два отбора «пик заметный»
-        /// (родитель обратного рассеяния и слагаемые случайной суммы), и оба
-        /// сравнивали ноль с нулём: `q.Count &lt; 0.05·maxCounts` при нулевом
-        /// максимуме ложно ВСЕГДА. Отсюда и «случайных сумм ноль» в журнале
-        /// InterSpec (§6), списанное тогда на лабораторные условия, и то, что
-        /// обратное рассеяние объясняло 59 % всех пиков: родителем годился
-        /// любой пик выше по шкале (TODO P4).
-        /// </param>
-        Peak CreatePeak(
-            EnergySpectrum energySpectrum,
-            double centroid,
-            double snr,
-            double fwhm,
-            double fwhmDelta,
-            double netCounts,
-            SpectrumAriphmetics sa,
-            FWHMPeakDetectionMethodConfig config,
-            bool refineCentroid,
-            FWHMPeakDetector.PeakFilter kernel = null,
-            double[] refineCounts = null,
-            double[] refineEdges = null)
+        readonly struct PeakAreaWindow
+        {
+            public readonly Peak Peak;
+            public readonly int First;
+            public readonly int Last;
+            public readonly int SideWidth;
+
+            public PeakAreaWindow(Peak peak, double center, double fwhm)
+            {
+                Peak = peak;
+                if (!(fwhm > 0.0) || fwhm > Int32.MaxValue / 4.0)
+                {
+                    First = 0;
+                    Last = -1;
+                    SideWidth = 0;
+                    return;
+                }
+
+                // Каналы, центры которых попадают в ROI шириной 2,5 ПШПВ.
+                First = (int)Math.Ceiling(center - 1.25 * fwhm);
+                Last = (int)Math.Floor(center + 1.25 * fwhm);
+                SideWidth = (int)Math.Ceiling(0.5 * fwhm);
+            }
+        }
+
+        static void MeasurePeakAreas(List<Peak> peaks, PeakAreaWindow[] windows,
+            EnergySpectrum spectrum, EnergySpectrum background)
+        {
+            if (peaks.Count == 0)
+                return;
+
+            var counts = Array.ConvertAll(spectrum.Spectrum, value => (double)value);
+            int firstUsableChannel = OverflowChannel.IsOverflow(spectrum.Spectrum, 0) ? 1 : 0;
+            int lastUsableChannel = counts.Length - 1;
+            if (OverflowChannel.IsOverflow(spectrum.Spectrum, lastUsableChannel))
+                lastUsableChannel--;
+
+            if (background != null && spectrum.EffectiveLiveTime > 0 && background.EffectiveLiveTime > 0)
+            {
+                double scale = spectrum.EffectiveLiveTime / background.EffectiveLiveTime;
+                int firstBackground = OverflowChannel.IsOverflow(background.Spectrum, 0) ? 1 : 0;
+                int lastBackground = background.Spectrum.Length - 1;
+                if (OverflowChannel.IsOverflow(background.Spectrum, lastBackground))
+                    lastBackground--;
+                if (background.Spectrum.Length >= counts.Length && spectrum.EnergyCalibration.Equals(background.EnergyCalibration))
+                {
+                    firstUsableChannel = Math.Max(firstUsableChannel, firstBackground);
+                    lastUsableChannel = Math.Min(lastUsableChannel, lastBackground);
+                    for (int i = firstUsableChannel; i <= lastUsableChannel; i++)
+                        counts[i] -= scale * background.Spectrum[i];
+                }
+                else
+                {
+                    if (background.Spectrum.Length < 2 || counts.Length < 2)
+                        return;
+                    double[] backgroundEdges = SpectrumAriphmetics.EdgesFromCentres(background.EnergyCalibration, background.Spectrum.Length);
+                    double[] edges = SpectrumAriphmetics.EdgesFromCentres(spectrum.EnergyCalibration, counts.Length);
+                    while (firstUsableChannel <= lastUsableChannel && edges[firstUsableChannel] < backgroundEdges[firstBackground])
+                        firstUsableChannel++;
+                    while (lastUsableChannel >= firstUsableChannel && edges[lastUsableChannel + 1] > backgroundEdges[lastBackground + 1])
+                        lastUsableChannel--;
+                    double[] rebinned = SpectrumAriphmetics.RebinByEnergy(background.Spectrum, background.EnergyCalibration,
+                        spectrum.EnergyCalibration, counts.Length);
+                    for (int i = firstUsableChannel; i <= lastUsableChannel; i++)
+                        counts[i] -= scale * rebinned[i];
+                }
+            }
+
+            foreach (PeakAreaWindow window in windows)
+            {
+                int first = window.First, last = window.Last, sideWidth = window.SideWidth;
+                if (window.Peak == null || sideWidth == 0 || last < first
+                    || first - sideWidth < firstUsableChannel || last + sideWidth > lastUsableChannel
+                    || !peaks.Contains(window.Peak))
+                    continue;
+
+                // Боковая полоса и ROI должны быть свободны от других
+                // найденных пиков, в том числе скрытых настройками разметки.
+                bool overlaps = false;
+                foreach (PeakAreaWindow other in windows)
+                {
+                    if (other.Peak != window.Peak && other.First <= other.Last
+                        && other.Last >= first - sideWidth && other.First <= last + sideWidth)
+                    {
+                        overlaps = true;
+                        break;
+                    }
+                }
+                if (overlaps)
+                    continue;
+
+                double left = 0.0, right = 0.0;
+                for (int k = 1; k <= sideWidth; k++)
+                {
+                    left += counts[first - k];
+                    right += counts[last + k];
+                }
+                double leftCenter = first - (sideWidth + 1) / 2.0;
+                double rightCenter = last + (sideWidth + 1) / 2.0;
+                left /= sideWidth;
+                right /= sideWidth;
+
+                double area = 0.0;
+                for (int i = first; i <= last; i++)
+                    area += counts[i] - SpectrumAriphmetics.getY(i, leftCenter, rightCenter, left, right);
+
+                if (Double.IsNaN(area) || Double.IsInfinity(area))
+                    continue;
+                window.Peak.NetArea = area;
+                window.Peak.LeftChannel = first;
+                window.Peak.RightChannel = last;
+                window.Peak.AreaSidebandWidth = sideWidth;
+                window.Peak.Count = (int)Math.Round(Math.Min(Int32.MaxValue, Math.Max(0.0, area)));
+            }
+        }
+
+        static double RefinePeakChannel(EnergySpectrum energySpectrum, double centroid,
+            FWHMPeakDetector.PeakFilter kernel, SpectrumAriphmetics sa, FWHMPeakDetectionMethodConfig config,
+            double[] refineCounts, double[] refineEdges)
         {
             bool refined = false;
-            if (refineCentroid && config != null && config.UseCenterOfMassCentroid &&
-                kernel != null && refineCounts != null && refineEdges != null)
+            if (config.UseCenterOfMassCentroid)
             {
                 // ⛔ (`AMBER201` Р5, решение Amber 05.10.2026, вопросником,
                 //    дословно: «Чинить сейчас (Рекомендую)») ЦЕНТР — МАКСИМУМ
@@ -913,7 +1024,7 @@ namespace BecquerelMonitor
                 //    ПШПВ, отклик не положителен, максимум дальше
                 //    mul + ПШПВ/2) — прежний путь.
                 int concatR = Math.Max(1, config.Ch_Concat);
-                int mulR = energySpectrum.Spectrum.Length / concatR;
+                int mulR = energySpectrum.NumberOfChannels / concatR;
                 double binWidth = mulR > 1 ? mulR : 1.0;
                 if (kernel.try_refine_center(refineEdges, refineCounts, centroid, binWidth, out double refinedEdge))
                 {
@@ -923,14 +1034,14 @@ namespace BecquerelMonitor
                 }
             }
 
-            if (!refined && refineCentroid && sa != null && config != null)
+            if (!refined)
             {
                 int concat = Math.Max(1, config.Ch_Concat);
                 // Keep the window at least [c-2, c+2]: for spectra shorter than Ch_Concat
                 // the integer division gave mul = 0, the window collapsed to [c-1, c+1]
                 // and FindCentroid returned only a BOUNDARY - every peak systematically
                 // shifted by +-1 channel on 256/512/1000-channel spectra.
-                int mul = Math.Max(1, energySpectrum.Spectrum.Length / concat);
+                int mul = Math.Max(1, energySpectrum.NumberOfChannels / concat);
                 // ⛔ (`AMBER201` Р2, решение Amber 05.10.2026 «Округление и SMA,
                 //    Channel целый») ОКНО — СИММЕТРИЧНО ВОКРУГ БИНА ФИНДЕРА, без
                 //    округления. Финдер отдаёт ЦЕНТР своего бина в координатах
@@ -961,23 +1072,20 @@ namespace BecquerelMonitor
                     config.UseCenterOfMassCentroid);
             }
 
+            return Math.Max(0.0, Math.Min(energySpectrum.NumberOfChannels - 1, centroid));
+        }
+
+        static Peak CreatePeak(EnergySpectrum energySpectrum, double channel, double snr, double fwhm, double fwhmDelta)
+        {
             Peak peak = new Peak();
-            peak.Channel = Math.Max(0, Math.Min(energySpectrum.NumberOfChannels - 1, Convert.ToInt32(Math.Round(centroid))));
-            // ⛔ `AMBER111` (П170, 28.09.2026): ЭНЕРГИЯ — ОТ ДРОБНОГО ЦЕНТРОИДА,
-            //    номер канала остаётся целым (индекс массива у вызывающих).
-            //    Здесь стояло `ChannelToEnergy(peak.Channel)` — энергия
-            //    ОКРУГЛЁННОГО центра, и таблица пиков, отклонение от линии и
-            //    подпись нуклида (`MatchNuclides`) получали равномерную ошибку
-            //    ±h/2: замер `CalibPeaksProbeP170 --peak` — RC-103 до ±1.4 кэВ.
-            //    Центроид зажимается в те же [0, N−1], что и номер канала.
-            double fractional = Math.Max(0.0, Math.Min(energySpectrum.NumberOfChannels - 1, centroid));
-            peak.Energy = energySpectrum.EnergyCalibration.ChannelToEnergy(fractional);
+            peak.Channel = Convert.ToInt32(Math.Round(channel));
+            peak.Centroid = channel;
+            // AMBER111: энергия берётся от дробного центроида, а номер
+            // канала остаётся целым индексом массива для вызывающих.
+            peak.Energy = energySpectrum.EnergyCalibration.ChannelToEnergy(channel);
             peak.SNR = snr;
             peak.FWHM = fwhm;
             peak.FWHM_DELTA = fwhmDelta;
-            peak.Count = netCounts > 0.0 && !Double.IsNaN(netCounts)
-                ? (int)Math.Round(Math.Min(netCounts, Int32.MaxValue))
-                : 0;
             return peak;
         }
 
@@ -1173,7 +1281,7 @@ namespace BecquerelMonitor
             foreach (NuclideDefinition nuclideDefinition in this.nuclideDefinitions)
             {
                 if (!nuclideDefinition.Visible || nuclideDefinition.Energy == 0.0) continue;
-                if (nuclideSet != null && !nuclideDefinition.Sets.Contains(nuclideSet.Id)) continue;
+                if (nuclideSet != null && nuclideDefinition.Sets?.Contains(nuclideSet.Id) != true) continue;
 
                 // Выход = 0 значит «не проставлен» (см. MinimumLabelYieldPercent).
                 if (nuclideDefinition.Intencity > 0.0

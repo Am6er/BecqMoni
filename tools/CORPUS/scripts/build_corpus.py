@@ -59,9 +59,10 @@ sys.path.insert(0, HERE)
 
 import calibrate                                     # noqa: E402
 import corpus_calib                                  # noqa: E402
+import corpus_lock                                   # noqa: E402
 import corpus_def                                    # noqa: E402
 import corpus_stamp                                  # noqa: E402
-from corpus_paths import resolve                     # noqa: E402
+from corpus_paths import atomic_output, resolve                     # noqa: E402
 from spectrum import Spectrum                        # noqa: E402
 from chains import (chain_lines, CHAINS,             # noqa: E402
                     LEVEL_CLAUSE, LEVEL_PARAM, SUPPLY_ONLY, NOT_LIMIT,
@@ -1442,7 +1443,8 @@ def write_tree(tree, dest, tries=5, pause=0.4):
     import time
     for attempt in range(tries):
         try:
-            tree.write(dest, encoding='utf-8', xml_declaration=True)
+            with atomic_output(dest) as staged:
+                tree.write(staged, encoding='utf-8', xml_declaration=True)
             return attempt
         except OSError:
             if attempt == tries - 1:
@@ -1753,6 +1755,12 @@ def points_sha(pts):
     return h.hexdigest()
 
 
+def source_label(entry, source):
+    if entry.get('from_corpus'):
+        return os.path.join('<закреплено>', os.path.basename(source))
+    return os.path.relpath(source, corpus_def.LIB)
+
+
 def input_fingerprint(state, res_coef, legacy=None):
     """Отпечаток ВХОДА пересборки: исходные файлы и принятые линии (`B10`).
 
@@ -1778,8 +1786,7 @@ def input_fingerprint(state, res_coef, legacy=None):
             size = ''
         # У закреплённых ключей источник — копия корпуса, и записать надо ЕЁ:
         # сторож обязан сверять то, что читалось на самом деле.
-        rel = (os.path.join('<закреплено>', os.path.basename(src)) if e.get('from_corpus')
-               else os.path.relpath(src, corpus_def.LIB))
+        rel = source_label(e, src)
         rows.append(dict(
             scope='spectrum', det=st['det'], spectrum=key,
             source=rel,
@@ -2098,7 +2105,9 @@ def main():
     legacy_rows = []
     for e in corpus_def.LEGACY:
         src = os.path.join(LEGACY_DIR, e['key'] + '.xml')
-        shutil.copyfile(src, os.path.join(OUT_SPECTRA, e['key'] + '.xml'))
+        dest = os.path.join(OUT_SPECTRA, e['key'] + '.xml')
+        with atomic_output(dest) as staged:
+            shutil.copyfile(src, staged)
         legacy_rows.append(e)
     print('девятка: скопировано %d' % len(legacy_rows))
 
@@ -2430,6 +2439,7 @@ def write_stage3(state, legacy_rows, only):
                    st['bg_ecal'].coef if st['bg_ecal'] is not None else None,
                    fwhm_ch)
         e = st['entry']
+        source, result_index = source_path(e)
         rows.append(dict(
             key=key, det=det, channels=st['sp'].n,
             live=round(st['sp'].live, 1),
@@ -2443,8 +2453,8 @@ def write_stage3(state, legacy_rows, only):
                 st['ecal'], st['accepted'], st['r662'] * np.sqrt(662.0)), 3),
             bg_ecal_mode=st['bg_mode'],
             fwhm_662_pct=round(100 * rf(662.0) / 662.0, 2),
-            source=os.path.relpath(resolve(e['path']), corpus_def.LIB),
-            result_data=e.get('idx', 0),
+            source=source_label(e, source),
+            result_data=result_index,
             why=e['why'],
         ))
 
@@ -2536,6 +2546,12 @@ if __name__ == '__main__':
             _stream.reconfigure(encoding='utf-8', errors='replace')
         except (AttributeError, ValueError):  # поток подменён (StringIO) или закрыт
             pass
+    if '--from-library' in sys.argv and '--selftest-b31' not in sys.argv:
+        refusal = corpus_lock.guard(CORPUS, corpus_lock.WRITE, 'пересборка build_corpus.py',
+                                    writer_token=os.environ.get(corpus_lock.WRITER_TOKEN_ENV))
+        if refusal is not None:
+            print(refusal)
+            sys.exit(3)
     had = efficiency_keys()
     result = main()
     if result is None:

@@ -322,7 +322,7 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// между этими двумя узлами кривая и падает ступенькой.
         ///
         /// Две десятых процента — это 0.13 кэВ на K-крае лютеция (63.3) и
-        /// 0.02 кэВ на крае железа (7.1): меньше любой ширины пика и заведомо
+        /// 0.014 кэВ на крае железа (7.1): меньше любой ширины пика и заведомо
         /// больше шага интерполяции таблиц.
         /// </summary>
         public const double EdgeOffset = 0.002;
@@ -382,7 +382,7 @@ namespace BecquerelMonitor.EfficiencyMaker
             GeometryMaterial[] onPath = { geometry.Crystal, geometry.Source, geometry.BeakerWall,
                                           geometry.Reflector, geometry.Cladding };
             List<double> added = new List<double>();
-            HashSet<int> seen = new HashSet<int>();
+            HashSet<int> resolved = new HashSet<int>();
 
             foreach (GeometryMaterial material in onPath)
             {
@@ -393,7 +393,7 @@ namespace BecquerelMonitor.EfficiencyMaker
 
                 foreach (KeyValuePair<int, double> pair in material.Fractions)
                 {
-                    if (!(pair.Value > 0.0) || !seen.Add(pair.Key))
+                    if (!(pair.Value > 0.0) || resolved.Contains(pair.Key))
                     {
                         continue;
                     }
@@ -413,18 +413,21 @@ namespace BecquerelMonitor.EfficiencyMaker
 
                     double muBelow = material.LinearAttenuation(below);
                     double muAbove = material.LinearAttenuation(above);
-                    if (!(muBelow > 0.0) || muAbove / muBelow < EdgeStep)
+                    double step = muAbove / muBelow;
+                    if (!(muBelow > 0.0) || !(step >= EdgeStep))
                     {
                         continue;
                     }
 
+                    // A weak edge in one mixture can still be resolved in another layer.
+                    resolved.Add(pair.Key);
                     added.Add(below);
                     added.Add(above);
                     if (notes != null)
                     {
                         notes.Add(string.Format(CultureInfo.InvariantCulture,
                             Resources.EfficiencyMakerGridEdge, pair.Key, f.KEdgeKev,
-                            muAbove / muBelow, material.Name));
+                            step, material.Name));
                     }
                 }
             }
@@ -528,9 +531,9 @@ namespace BecquerelMonitor.EfficiencyMaker
 
         /// <summary>
         /// Считает кривую по геометрии. <paramref name="log"/> получает строку
-        /// на каждую точку, <paramref name="cancelled"/> опрашивается перед
-        /// каждой точкой: одна точка — это десятки тысяч историй, и прервать
-        /// счёт внутри неё нельзя. Точки считаются одновременно, в журнал они
+        /// на каждую точку. <paramref name="cancelled"/> опрашивается перед
+        /// каждой точкой и во время розыгрыша её историй.
+        /// Точки считаются одновременно, в журнал они
         /// всё равно идут по возрастанию энергии.
         ///
         /// <paramref name="physics"/> (`E29`, П41) — настройки склада, от
@@ -851,7 +854,7 @@ namespace BecquerelMonitor.EfficiencyMaker
             // а точек всего 34 при цене в секунды: кусок из трёх точек означает,
             // что один поток работает, пока остальные ждут. С раздачей по одной
             // 28.0 с против 24.1 (замер на i7-11800H, 8 ядер).
-            Parallel.ForEach(Partitioner.Create(0, energies.Length, 1), parallel,
+            ParallelLoopResult run = Parallel.ForEach(Partitioner.Create(0, energies.Length, 1), parallel,
                 () =>
                 {
                     Thread.CurrentThread.CurrentUICulture = ui;
@@ -902,8 +905,25 @@ namespace BecquerelMonitor.EfficiencyMaker
                     // геометрии: без него поправка на однократное рассеяние
                     // (SingleScatter) не даёт ничего, см. GeometryModel.FwhmAt662Percent.
                     worker.PeakHalfWidthKev = geometry.PeakHalfWidthKev(energies[index]);
-                    double error;
-                    double efficiency = worker.Efficiency(energies[index], out error);
+                    double error, efficiency;
+                    bool stoppedInsideNode = false;
+                    worker.PollCancellation = () =>
+                    {
+                        if (loop.IsStopped || cancelled())
+                        {
+                            stoppedInsideNode = true;
+                            throw new OperationCanceledException();
+                        }
+                    };
+                    try
+                    {
+                        efficiency = worker.Efficiency(energies[index], out error);
+                    }
+                    catch (OperationCanceledException) when (stoppedInsideNode)
+                    {
+                        loop.Stop();
+                        return worker;
+                    }
 
                     lock (gate)
                     {
@@ -916,7 +936,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                         // вразнобой, а читать кривую вперемешку невозможно.
                         while (printed < ready.Length && ready[printed])
                         {
-                            if (values[printed] > 0.0 && !double.IsNaN(values[printed]))
+                            if (values[printed] > 0.0)
                             {
                                 // Энергия с десятой долей: у логарифмической
                                 // сетки узлы не круглые, и округление до целых
@@ -924,6 +944,11 @@ namespace BecquerelMonitor.EfficiencyMaker
                                 log(string.Format(CultureInfo.InvariantCulture,
                                     "    {0,9:F1} keV   eps = {1:E4}   +/- {2:F2} %",
                                     energies[printed], values[printed], errors[printed]));
+                            }
+                            else
+                            {
+                                log(string.Format(CultureInfo.InvariantCulture, Resources.EfficiencyMakerGridSkipped,
+                                    energies[printed], values[printed]));
                             }
 
                             printed++;
@@ -934,7 +959,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                 },
                 worker => { });
 
-            if (cancelled())
+            if (!run.IsCompleted || cancelled())
             {
                 result.Error = Resources.EfficiencyMakerCancelled;
                 return result;
@@ -942,7 +967,7 @@ namespace BecquerelMonitor.EfficiencyMaker
 
             for (int i = 0; i < energies.Length; i++)
             {
-                if (!ready[i] || !(values[i] > 0.0) || double.IsNaN(values[i]))
+                if (!ready[i] || !(values[i] > 0.0))
                 {
                     continue;
                 }
@@ -963,6 +988,8 @@ namespace BecquerelMonitor.EfficiencyMaker
 
             result.MinEnergy = result.Curve[0].Energy;
             result.MaxEnergy = result.Curve[result.Curve.Count - 1].Energy;
+            log(string.Format(CultureInfo.InvariantCulture, Resources.EfficiencyMakerGridCalculated,
+                              result.Curve.Count, result.MinEnergy, result.MaxEnergy));
             result.LevelSource = EfficiencyLevelSource.Simulation;
 
             // ⛔ (`E29`, П41 13.09.2026) ПРИЗНАК РАЗБРОСА НА УЗЕЛ — вслух, а не

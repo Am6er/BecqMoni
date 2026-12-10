@@ -154,7 +154,9 @@ namespace BecquerelMonitor
         // Token: 0x06000860 RID: 2144 RVA: 0x00030424 File Offset: 0x0002E624
         public override PulseDetectionMethodConfig Clone()
         {
-            return (PRAHomageMethodConfig)base.MemberwiseClone();
+            var copy = (PRAHomageMethodConfig)base.MemberwiseClone();
+            copy.pulseShape = (double[])this.pulseShape?.Clone();
+            return copy;
         }
 
         // Token: 0x0400044E RID: 1102

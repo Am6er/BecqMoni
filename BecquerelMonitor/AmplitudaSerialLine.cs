@@ -82,6 +82,7 @@ namespace BecquerelMonitor
             settings => new AmplitudaSerialComPort(settings);
 
         readonly AmplitudaSerialSettings settings;
+        readonly string portName;
         readonly IAmplitudaSerialPort port;
         readonly Thread worker;
         readonly int joinMs;
@@ -96,9 +97,10 @@ namespace BecquerelMonitor
         bool portOpen = true;           // worker thread only
         long lastActivityMs = long.MinValue / 2;
 
-        AmplitudaSerialLine(AmplitudaSerialSettings settings, IAmplitudaSerialPort port)
+        AmplitudaSerialLine(AmplitudaSerialSettings settings, IAmplitudaSerialPort port, string portName)
         {
             this.settings = settings;
+            this.portName = portName;
             this.port = port;
             // What Release() has to wait out: the worker finishes the step it is in (up to
             // DataAttempts tries of one 1024-byte block, each paying the gap four times - before
@@ -114,18 +116,32 @@ namespace BecquerelMonitor
             joinMs = Math.Max(3000, stepWorstMs + 2 * controlMs + 500);
             worker = new Thread(Run);
             worker.IsBackground = true;
-            worker.Name = "AmplitudaSerial " + settings.PortName;
+            worker.Name = "AmplitudaSerial " + portName;
         }
 
         // Null + error on failure: ErrorSettingsDiffer, or the text of the open exception.
         public static AmplitudaSerialLine Acquire(AmplitudaSerialSettings settings, out string error)
         {
             error = null;
+            settings = new AmplitudaSerialSettings
+            {
+                PortName = settings.PortName,
+                BaudRate = settings.BaudRate,
+                GapMs = settings.GapMs
+            };
+            string portName = settings.PortName;
             lock (registryLock)
             {
                 AmplitudaSerialLine line;
-                if (registry.TryGetValue(settings.PortName, out line))
+                while (registry.TryGetValue(portName, out line))
                 {
+                    if (line.users == 0)
+                    {
+                        // Only the port being closed is reserved. Other Acquire
+                        // calls can use the registry while this caller waits.
+                        Monitor.Wait(registryLock);
+                        continue;
+                    }
                     if (!line.settings.SameParameters(settings))
                     {
                         error = ErrorSettingsDiffer;
@@ -145,8 +161,8 @@ namespace BecquerelMonitor
                     error = ex.Message;
                     return null;
                 }
-                line = new AmplitudaSerialLine(settings, port);
-                registry.Add(settings.PortName, line);
+                line = new AmplitudaSerialLine(settings, port, portName);
+                registry.Add(portName, line);
                 line.worker.Start();
                 return line;
             }
@@ -180,15 +196,24 @@ namespace BecquerelMonitor
                 {
                     return;
                 }
-                registry.Remove(settings.PortName);
                 lock (queueLock)
                 {
                     closing = true;
                     Monitor.PulseAll(queueLock);
                 }
-                // Inside the registry lock: a new Acquire of this port must not race the close.
-                worker.Join(joinMs);
-                port.Dispose();
+            }
+            try
+            {
+                try { worker.Join(joinMs); }
+                finally { port.Dispose(); }
+            }
+            finally
+            {
+                lock (registryLock)
+                {
+                    registry.Remove(portName);
+                    Monitor.PulseAll(registryLock);
+                }
             }
         }
 

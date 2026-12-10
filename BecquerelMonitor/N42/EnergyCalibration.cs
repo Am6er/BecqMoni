@@ -83,8 +83,7 @@ namespace BecquerelMonitor.N42
 
         public double[] CoefficientsToArray()
         {
-            string[] n42CalibrationCoeff = this.coefficientValuesField.Replace("\n", string.Empty).Split(new string[] { " " }, StringSplitOptions.None);
-            n42CalibrationCoeff = Array.FindAll(n42CalibrationCoeff, isNotN42SpectrumValid);
+            string[] n42CalibrationCoeff = this.coefficientValuesField.Split(N42Whitespace.Separators, StringSplitOptions.RemoveEmptyEntries);
             double[] coefficients = new double[n42CalibrationCoeff.Length];
             for (int i = 0; i < n42CalibrationCoeff.Length; i++)
             {
@@ -98,18 +97,6 @@ namespace BecquerelMonitor.N42
                 coefficients[i] = double.Parse(n42CalibrationCoeff[i], System.Globalization.CultureInfo.InvariantCulture);
             }
             return coefficients;
-        }
-
-        private bool isNotN42SpectrumValid(string str)
-        {
-            if (str == "" || str == "\n")
-            {
-                return false;
-            }
-            else
-            {
-                return true;
-            }
         }
     }
 }

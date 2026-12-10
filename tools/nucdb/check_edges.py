@@ -2,7 +2,7 @@
 u"""Проверка правила старшинства для краёв поглощения (D18).
 
 Края лежат в пяти таблицах `matdb`, но это НЕ пять источников, а три группы,
-и внутри группы числа совпадают точно:
+и внутри группы числа совпадают в пределах точности таблиц:
 
 * **XCOM** — `xcom_edges` (568 строк) и производная от неё `xray_fluorescence`;
 * **EADL** — `eadl_binding` и `compton_profile_shell`;
@@ -22,6 +22,7 @@ u"""Проверка правила старшинства для краёв п�
     python check_edges.py [--db=.../BecquerelMonitor/matdb.sqlite]
 """
 import argparse
+import math
 import os
 import sqlite3
 import sys
@@ -38,8 +39,13 @@ REPO = os.path.normpath(os.path.join(HERE, os.pardir, os.pardir))
 DEFAULT_DB = os.path.join(REPO, "BecquerelMonitor", "matdb.sqlite")
 
 
+def valid_edge(value):
+    return value is not None and math.isfinite(value) and value > 0.0
+
+
 def spread(pairs):
     u"""Максимум и медиана относительного расхождения, %."""
+    pairs = [(a, b) for a, b in pairs if valid_edge(a) and valid_edge(b)]
     if not pairs:
         return None
     rel = sorted(abs(100.0 * (b - a) / a) for a, b in pairs if a)
@@ -72,27 +78,68 @@ def main():
         failures.append(u"рентген вылета оторвался от XCOM")
 
     # --- инвариант 2: группа EADL самосогласована ----------------------
-    pairs = db.execute(
-        "select e.binding_ev, c.potential_ev from eadl_binding e"
+    eadl = db.execute(
+        "select e.z, e.binding_ev, c.potential_ev from eadl_binding e"
         " join compton_profile_shell c on c.z = e.z and c.shell_seq = 0"
         " where e.shell_id = 1").fetchall()
+    pairs = [(edge, potential) for _, edge, potential in eadl
+             if valid_edge(edge) and valid_edge(potential)]
+    bad_z = [z for z, edge, potential in eadl
+             if not (valid_edge(edge) and valid_edge(potential))]
     s = spread(pairs)
     print(u"2. Группа EADL (`eadl_binding` против `compton_profile_shell`):")
-    print(u"   элементов %d, макс %.4f %%, медиана %.4f %% — %s"
-          % (len(pairs), s[0], s[1], u"одна поставка" if s[0] < 1e-6 else u"РАСХОДЯТСЯ"))
-    if s[0] >= 1e-6:
+    if bad_z:
+        message = u"некорректные края EADL для Z: %s" % u", ".join(str(z) for z in sorted(bad_z))
+        print(u"   " + message)
+        failures.append(message)
+    if s is None:
+        print(u"   нет сравнимых краёв")
+        failures.append(u"нечего сверять в группе EADL")
+    else:
+        print(u"   элементов %d, макс %.4f %%, медиана %.4f %% — %s"
+              % (len(pairs), s[0], s[1], u"одна поставка" if s[0] < 1e-6 else u"РАСХОДЯТСЯ"))
+    if s is not None and s[0] >= 1e-6:
         failures.append(u"группа EADL внутри себя расходится")
 
     # --- инвариант 3: группа EPICS самосогласована ---------------------
-    pairs = db.execute(
-        "select p.energy_ev, s.binding_ev from"
-        " (select z, min(energy_ev) energy_ev from epics_photo_subshell"
-        "  where shell_seq = 0 group by z) p"
-        " join (select z, max(binding_ev) binding_ev from estar_shells group by z) s"
-        " on s.z = p.z").fetchall()
+    epics_edges = dict(db.execute(
+        "select z, min(energy_ev) from epics_photo_subshell"
+        " where shell_seq = 0 group by z"))
+    estar_edges = dict(db.execute(
+        "select z, max(binding_ev) from estar_shells group by z"))
+    pairs = [(epics_edges[z], estar_edges[z])
+             for z in sorted(epics_edges.keys() & estar_edges.keys())]
     s = spread(pairs)
     print(u"3. Группа EPICS/ESTAR (`epics_photo_subshell` против `estar_shells`):")
-    print(u"   элементов %d, макс %.4f %%, медиана %.4f %%" % (len(pairs), s[0], s[1]))
+    expected = epics_edges.keys() | estar_edges.keys()
+    expected.update(z for (z,) in db.execute(
+        "select z from eadl_binding union select z from compton_profile_shell"
+        " union select z from epics_photo_fit"))
+    for name, missing in ((u'EPICS', expected - epics_edges.keys()),
+                          (u'ESTAR', expected - estar_edges.keys())):
+        if missing:
+            message = u"отсутствуют края %s для Z: %s" % (
+                name, u", ".join(str(z) for z in sorted(missing)))
+            print(u"   " + message)
+            failures.append(message)
+    if s is None:
+        print(u"   нет сравнимых краёв")
+        failures.append(u"нечего сверять в группе EPICS/ESTAR")
+    else:
+        def differs(epics, estar):
+            if not valid_edge(epics) or not valid_edge(estar):
+                return True
+            # Часть K-краёв от 100 кэВ округлена в EPICS до 10 эВ.
+            tolerance = 5.0 if epics >= 100000.0 else 1e-6
+            epsilon = 2 * math.ulp(max(epics, estar))
+            return abs(epics - estar) > tolerance + epsilon
+
+        different = sum(differs(epics, estar) for epics, estar in pairs)
+        valid_count = sum(valid_edge(epics) and valid_edge(estar) for epics, estar in pairs)
+        print(u"   элементов %d, макс %.4f %%, медиана %.4f %%, вне допуска %d"
+              % (valid_count, s[0], s[1], different))
+        if different:
+            failures.append(u"края группы EPICS/ESTAR расходятся вне точности записи")
 
     # --- остаточное смешение: где код всё-таки берёт разные поставки ---
     pairs = db.execute(
@@ -104,8 +151,12 @@ def main():
     print(u"")
     print(u"Остаточное смешение, единственное: `MaterialDatabase` берёт полное")
     print(u"сечение из XCOM, а долю K-оболочки — из EPICS (`epics_photo_fit`).")
-    print(u"   элементов %d, макс %.3f %% (%.1f против %.1f эВ), медиана %.4f %%"
-          % (len(pairs), s[0], s[2][0], s[2][1], s[1]))
+    if s is not None:
+        print(u"   элементов %d, макс %.3f %% (%.1f против %.1f эВ), медиана %.4f %%"
+              % (len(pairs), s[0], s[2][0], s[2][1], s[1]))
+    else:
+        print(u"   нет сравнимых краёв")
+        failures.append(u"нечего сверять между XCOM и EPICS")
     print(u"   Максимум приходится на Z = 98…100, которых в наших веществах не")
     print(u"   бывает; на реальных составах расхождение ≤ 0.28 %.")
 

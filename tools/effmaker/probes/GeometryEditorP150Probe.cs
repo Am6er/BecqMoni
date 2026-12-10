@@ -30,6 +30,7 @@ using System.Xml.Serialization;
 static class GeometryEditorP150Probe
 {
     static int defects;
+    static int unmeasured;
 
     [STAThread]
     static int Main(string[] args)
@@ -64,7 +65,8 @@ static class GeometryEditorP150Probe
 
         Console.WriteLine();
         Console.WriteLine(defects == 0 ? "ДЕФЕКТОВ НЕ ВОСПРОИЗВЕДЕНО" : "ВОСПРОИЗВЕДЕНО ДЕФЕКТОВ: " + defects);
-        return defects == 0 ? 0 : 1;
+        if (unmeasured > 0) Console.WriteLine("НЕ ИЗМЕРЕНО: " + unmeasured);
+        return defects > 0 ? 1 : unmeasured > 0 ? 2 : 0;
     }
 
     // ------------------------------------------------------------------
@@ -235,7 +237,7 @@ static class GeometryEditorP150Probe
         if (!File.Exists(path))
         {
             Console.WriteLine("   нет {0} — раздел пропущен", path);
-            defects++;
+            unmeasured++;
             return;
         }
 
@@ -465,7 +467,7 @@ static class GeometryEditorP150Probe
         if (!File.Exists(path))
         {
             Console.WriteLine("   нет {0} — раздел пропущен", path);
-            defects++;
+            unmeasured++;
             return;
         }
 
@@ -681,26 +683,15 @@ static class GeometryEditorP150Probe
                               Ratio(now, nist, 34.5), Ratio(now, nist, 60.0), Ratio(now, nist, 100.0));
         }
 
-        string path = GeometryMaterialStore.FilePath;
-        string appDir = AppDomain.CurrentDomain.BaseDirectory;
         Console.WriteLine();
-        Console.WriteLine("== AMBER104 (2) и перенос AMBER107: файл библиотеки через склад ==");
-        Console.WriteLine("   файл склада: {0}", path);
-        if (!Path.GetFullPath(path).StartsWith(Path.GetFullPath(appDir), StringComparison.OrdinalIgnoreCase))
-        {
-            Console.WriteLine("   файл склада НЕ в каталоге пробы — писать туда нельзя, раздел пропущен");
-            defects++;
-            return;
-        }
-
-        string backup = File.Exists(path) ? File.ReadAllText(path) : null;
+        Console.WriteLine("== AMBER104 (2) и перенос AMBER107: чтение файла библиотеки ==");
+        string path = Path.Combine(Path.GetTempPath(), "becqmoni-materials-" + Guid.NewGuid().ToString("N") + ".xml");
         FieldInfo legacyField = typeof(GeometryMaterialLibrary.Entry).GetField("LegacyFormula");
         MethodInfo legacyWords = typeof(GeometryMaterialLibrary).GetMethod("LegacyFormulaProblem", BindingFlags.Public | BindingFlags.Static);
         Console.WriteLine("   Entry.LegacyFormula: {0}; LegacyFormulaProblem: {1}", legacyField != null ? "есть" : "НЕТ",
                           legacyWords != null ? "есть" : "НЕТ");
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
             // (а) Файл поколения 8 — сохранён ДО этой правки.
             StringBuilder x = new StringBuilder();
             x.AppendLine("<?xml version=\"1.0\"?>");
@@ -727,10 +718,8 @@ static class GeometryEditorP150Probe
                          + "<Element Z=\"57\" Fraction=\"0.85252000000000006\" /></Fractions></Material>");
             x.AppendLine("</Materials></GeometryMaterials>");
             File.WriteAllText(path, x.ToString(), new UTF8Encoding(false));
-            GeometryMaterialStore.Reload();
-            List<GeometryMaterialLibrary.Entry> list = GeometryMaterialStore.Entries;
-            Console.WriteLine("   (а) файл поколения 8: веществ {0}, отказ загрузки: {1}", list.Count,
-                              GeometryMaterialStore.LoadError ?? "нет");
+            List<GeometryMaterialLibrary.Entry> list = GeometryMaterialStore.ReadFromFile(path);
+            Console.WriteLine("   (а) файл поколения 8: веществ {0}", list.Count);
             foreach (string[] f in formulas)
             {
                 GeometryMaterialLibrary.Entry e = list.Find(y => y.Name == f[0]);
@@ -759,19 +748,16 @@ static class GeometryEditorP150Probe
             File.WriteAllText(path, "<?xml version=\"1.0\"?>\r\n<GeometryMaterials SeedVersion=\"9\"><Materials>"
                               + "<Material Name=\"p172 CO2\" Abbr=\"\" Formula=\"CO2\" Density=\"1\" Kind=\"Source\" />"
                               + "</Materials></GeometryMaterials>\r\n", new UTF8Encoding(false));
-            GeometryMaterialStore.Reload();
-            GeometryMaterialLibrary.Entry co2 = GeometryMaterialStore.Entries.Find(y => y.Name == "p172 CO2");
+            GeometryMaterialLibrary.Entry co2 = GeometryMaterialStore.ReadFromFile(path).Find(y => y.Name == "p172 CO2");
             string co2Words = legacyWords != null ? (string)legacyWords.Invoke(null, new object[] { co2 }) : null;
             bool co2Ok = Fr(AtomsOf(co2)) == "6:1 8:2" && GeometryMaterialLibrary.Make(co2, 1.0).Fractions.Count == 2 && co2Words == null;
             if (!co2Ok) defects++;
             Console.WriteLine("   (б) файл поколения 9: «CO2» → {0} — {1}", Fr(AtomsOf(co2)), co2Ok ? "верно (C O2, без отказа)" : "ДЕФЕКТ");
 
-            // (в) Библиотека Amber ЧЕРЕЗ склад (копия, источник только читается).
+            // (в) Переданная библиотека читается тем же загрузчиком.
             if (amberLib != null)
             {
-                File.Copy(amberLib, path, true);
-                GeometryMaterialStore.Reload();
-                List<GeometryMaterialLibrary.Entry> amber = GeometryMaterialStore.Entries;
+                List<GeometryMaterialLibrary.Entry> amber = GeometryMaterialStore.ReadFromFile(amberLib);
                 StringBuilder text = new StringBuilder();
                 Composition("склад " + amberLib, amber, text);
                 int flagged = 0;
@@ -788,11 +774,14 @@ static class GeometryEditorP150Probe
                 }
             }
         }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is InvalidOperationException)
+        {
+            Console.Error.WriteLine("   файл библиотеки не измерен — " + ex.GetBaseException().Message);
+            unmeasured++;
+        }
         finally
         {
-            if (backup != null) File.WriteAllText(path, backup);
-            else if (File.Exists(path)) File.Delete(path);
-            GeometryMaterialStore.Reload();
+            if (File.Exists(path)) File.Delete(path);
         }
     }
 

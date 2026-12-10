@@ -1279,6 +1279,12 @@ namespace BecquerelMonitor.Properties {
                 return ResourceManager.GetString("ERRNotSupportedWavFormat", resourceCulture);
             }
         }
+
+        public static string ERRPulseAudioBitDepth {
+            get {
+                return ResourceManager.GetString("ERRPulseAudioBitDepth", resourceCulture);
+            }
+        }
         
         /// <summary>
         ///   Looks up a localized string similar to Error. Can not open this file. Expected format 3, got: {0}.
@@ -1490,6 +1496,36 @@ namespace BecquerelMonitor.Properties {
         /// <summary>
         ///   Looks up a localized string similar to The N42 file contains measurements of class {0}; they are skipped, because the application imports foreground and background spectra only. Spectra imported: {1}..
         /// </summary>
+        public static string ERRN42ShiftNonFinite {
+            get {
+                return ResourceManager.GetString("ERRN42ShiftNonFinite", resourceCulture);
+            }
+        }
+
+        public static string ERRN42MissingField2006 {
+            get {
+                return ResourceManager.GetString("ERRN42MissingField2006", resourceCulture);
+            }
+        }
+
+        public static string ERRN42MissingDuration2006 {
+            get {
+                return ResourceManager.GetString("ERRN42MissingDuration2006", resourceCulture);
+            }
+        }
+
+        public static string ERRN42ExpandedChannelCount {
+            get {
+                return ResourceManager.GetString("ERRN42ExpandedChannelCount", resourceCulture);
+            }
+        }
+
+        public static string ERRSkippedNoSpectrumN42 {
+            get {
+                return ResourceManager.GetString("ERRSkippedNoSpectrumN42", resourceCulture);
+            }
+        }
+
         public static string ERRSkippedMeasurementClassN42 {
             get {
                 return ResourceManager.GetString("ERRSkippedMeasurementClassN42", resourceCulture);
@@ -3393,6 +3429,15 @@ namespace BecquerelMonitor.Properties {
             }
         }
 
+        /// <summary>
+        ///   Looks up a localized string similar to Other nuclides.
+        /// </summary>
+        public static string FSALegendOther {
+            get {
+                return ResourceManager.GetString("FSALegendOther", resourceCulture);
+            }
+        }
+
 
 
         
@@ -3492,6 +3537,12 @@ namespace BecquerelMonitor.Properties {
         public static string FSABackgroundNoLiveTime {
             get {
                 return ResourceManager.GetString("FSABackgroundNoLiveTime", resourceCulture);
+            }
+        }
+
+        public static string FSABackgroundNoEnergyCalibration {
+            get {
+                return ResourceManager.GetString("FSABackgroundNoEnergyCalibration", resourceCulture);
             }
         }
         
@@ -3825,6 +3876,12 @@ namespace BecquerelMonitor.Properties {
         public static string VCPDeviceStatusBusy {
             get {
                 return ResourceManager.GetString("VCPDeviceStatusBusy", resourceCulture);
+            }
+        }
+
+        public static string VCPCommandPortBusy {
+            get {
+                return ResourceManager.GetString("VCPCommandPortBusy", resourceCulture);
             }
         }
         
@@ -4168,6 +4225,30 @@ namespace BecquerelMonitor.Properties {
         public static string EfficiencyMakerGridLogarithmic {
             get {
                 return ResourceManager.GetString("EfficiencyMakerGridLogarithmic", resourceCulture);
+            }
+        }
+
+        public static string BremDataIncomplete {
+            get {
+                return ResourceManager.GetString("BremDataIncomplete", resourceCulture);
+            }
+        }
+
+        public static string BremDataUnavailable {
+            get {
+                return ResourceManager.GetString("BremDataUnavailable", resourceCulture);
+            }
+        }
+
+        public static string EfficiencyMakerGridCalculated {
+            get {
+                return ResourceManager.GetString("EfficiencyMakerGridCalculated", resourceCulture);
+            }
+        }
+
+        public static string EfficiencyMakerGridSkipped {
+            get {
+                return ResourceManager.GetString("EfficiencyMakerGridSkipped", resourceCulture);
             }
         }
 
@@ -4819,6 +4900,12 @@ namespace BecquerelMonitor.Properties {
         public static string EfficiencySketchIso {
             get {
                 return ResourceManager.GetString("EfficiencySketchIso", resourceCulture);
+            }
+        }
+
+        public static string ResultNoCountingTime {
+            get {
+                return ResourceManager.GetString("ResultNoCountingTime", resourceCulture);
             }
         }
 
@@ -7688,7 +7775,7 @@ namespace BecquerelMonitor.Properties {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to AtomSpectra TCP: no connection to {0}:{1}, the stop command could not be sent. The analyzer may keep counting; BecqMoni will send the stop command as soon as the board answers. Check the spectrum before continuing this measurement..
+        ///   Looks up a localized string similar to AtomSpectra TCP: no connection to {0}:{1}. The analyzer may still be counting. BecqMoni will retry the stop when the connection returns. If you press Start before then, it cancels that retry and checks whether the analyzer is still counting..
         /// </summary>
         public static string ERRAtomSpectraTcpStopDeferred {
             get {
@@ -7705,6 +7792,24 @@ namespace BecquerelMonitor.Properties {
             }
         }
         
+        /// <summary>
+        ///   Looks up a localized string similar to The device returned an invalid calibration response..
+        /// </summary>
+        public static string ERRAtomSpectraCalibrationFormat {
+            get {
+                return ResourceManager.GetString("ERRAtomSpectraCalibrationFormat", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to This device profile requires a polynomial energy calibration for these operations.
+        /// </summary>
+        public static string ERRDeviceCalibrationUnsupported {
+            get {
+                return ResourceManager.GetString("ERRDeviceCalibrationUnsupported", resourceCulture);
+            }
+        }
+
         /// <summary>
         ///   Looks up a localized string similar to AtomSpectra TCP: the device calibration has an empty coefficient followed by a filled one; the coefficients would shift to wrong powers, so they were not applied..
         /// </summary>
@@ -7798,6 +7903,12 @@ namespace BecquerelMonitor.Properties {
         /// <summary>
         ///   Looks up a localized string similar to The analyzer was NOT reset; its spectrum is intact. While the measurement goes on, the document is filled from the analyzer again..
         /// </summary>
+        public static string ERRAtomSpectraTcpClearUnconfirmed {
+            get {
+                return ResourceManager.GetString("ERRAtomSpectraTcpClearUnconfirmed", resourceCulture);
+            }
+        }
+
         public static string MSGAtomSpectraTcpNotReset {
             get {
                 return ResourceManager.GetString("MSGAtomSpectraTcpNotReset", resourceCulture);
@@ -8587,6 +8698,24 @@ namespace BecquerelMonitor.Properties {
             }
         }
         
+        /// <summary>
+        ///   Looks up a localized string similar to Stopping….
+        /// </summary>
+        public static string AmplitudaSerialStopping {
+            get {
+                return ResourceManager.GetString("AmplitudaSerialStopping", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to The device is still stopping. Save after stopping is complete.
+        /// </summary>
+        public static string ERRAmplitudaSerialSaveWhileStopping {
+            get {
+                return ResourceManager.GetString("ERRAmplitudaSerialSaveWhileStopping", resourceCulture);
+            }
+        }
+
         /// <summary>
         ///   Looks up a localized string similar to The block at address {1} on {0} did not deliver its final reading when the measurement was stopped. The spectrum holds the data up to the last successful poll; what the block counted after it (one polling period, or more if the polls were already failing) is missing..
         /// </summary>
@@ -9737,7 +9866,20 @@ namespace BecquerelMonitor.Properties {
                 return ResourceManager.GetString("ERRAtomSpectraRestStopUnconfirmed", resourceCulture);
             }
         }
+
+        public static string ERRAtomSpectraTcpStopUnconfirmed {
+            get {
+                return ResourceManager.GetString("ERRAtomSpectraTcpStopUnconfirmed", resourceCulture);
+            }
+        }
         
+        /// <summary>Localized message for incompatible AtomSpectra USB spectrum and profile channel counts.</summary>
+        public static string ERRAtomSpectraVcpChannels {
+            get {
+                return ResourceManager.GetString("ERRAtomSpectraVcpChannels", resourceCulture);
+            }
+        }
+
         /// <summary>
         ///   Looks up a localized string similar to AtomSpectra REST: the profile has {0} channels, but the board gives 8192 channels and folds them only by a whole factor (8192, 4096, 2048, 1024, 512 ...). Set a number of channels that divides 8192 and press Start again. Nothing was sent to the board..
         /// </summary>

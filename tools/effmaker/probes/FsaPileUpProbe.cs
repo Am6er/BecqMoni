@@ -120,9 +120,15 @@ namespace FsaPileUpProbe
                 else if (a.StartsWith("--frac=", StringComparison.Ordinal))
                 {
                     fracs.Clear();
-                    foreach (string s in a.Substring(7).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                    foreach (string s in a.Substring(7).Split(','))
                     {
-                        fracs.Add(double.Parse(s, CultureInfo.InvariantCulture));
+                        if (!double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double fraction)
+                            || !(fraction >= 0.0 && fraction <= 1.0))
+                        {
+                            Console.Error.WriteLine("--frac требует долю от 0 до 1: " + s);
+                            return 2;
+                        }
+                        fracs.Add(fraction);
                     }
                 }
                 else
@@ -410,6 +416,12 @@ namespace FsaPileUpProbe
                 {
                     long pairs, beyond;
                     EnergySpectrum synth = Synthesize(esArm, f, seed, coord, r0.FirstChannel, r0.LastChannel, deadArm, out pairs, out beyond);
+                    if (synth == null)
+                    {
+                        Console.Error.WriteLine("f={0}: в полосе не осталось допустимых пар после {1} подсаженных", F(f, "F3"), pairs);
+                        bad++;
+                        continue;
+                    }
                     FsaAnalyzer aOn = make(true, lightForm);
                     FsaResult rOn = aOn.Analyze(synth, rd.BackgroundEnergySpectrum, rd.FwhmCalibration, library, efficiency);
                     FsaAnalyzer aOff = make(false, lightForm);
@@ -533,11 +545,10 @@ namespace FsaPileUpProbe
             var rng = new Random(seed);
             for (long p = 0; p < pairs; p++)
             {
-                int a = Draw(cum, inBand, rng), b = Draw(cum, inBand, rng);
-                if (s[a] <= 0 || s[b] <= 0 || (a == b && s[a] < 2))
+                if (!TryDrawPair(cum, inBand, s, rng, out int a, out int b))
                 {
-                    p--;        // канал уже опустел — пара разыгрывается заново
-                    continue;
+                    pairs = p;
+                    return null;
                 }
 
                 double xa = edge[a] + rng.NextDouble() * (edge[a + 1] - edge[a]);
@@ -568,6 +579,59 @@ namespace FsaPileUpProbe
             synth.ValidPulseCount = totalNow;
             return synth;
         }
+
+        static bool TryDrawPair(long[] cum, long total, int[] counts, Random rng, out int a, out int b)
+        {
+            // Сохраняем розыгрыш с исходным зерном, пока доля отказов мала.
+            for (int attempt = 0; attempt < 64; attempt++)
+            {
+                a = Draw(cum, total, rng);
+                b = Draw(cum, total, rng);
+                if (counts[a] > 0 && counts[b] > 0 && (a != b || counts[a] >= 2)) return true;
+            }
+
+            // У разрешённой пары вес w[a]·w[b] из того же исходного распределения.
+            long available = 0;
+            for (int i = 0; i < counts.Length; i++)
+                if (counts[i] > 0) available += BinWeight(cum, i);
+
+            double pairWeight = 0.0;
+            for (int i = 0; i < counts.Length; i++)
+            {
+                if (counts[i] <= 0) continue;
+                long weight = BinWeight(cum, i);
+                pairWeight += (double)weight * (available - (counts[i] == 1 ? weight : 0));
+            }
+
+            if (pairWeight == 0.0)
+            {
+                a = b = -1;
+                return false;
+            }
+
+            double pick = rng.NextDouble() * pairWeight;
+            for (a = 0; a < counts.Length; a++)
+            {
+                if (counts[a] <= 0) continue;
+                long weight = BinWeight(cum, a);
+                long partners = available - (counts[a] == 1 ? weight : 0);
+                pick -= (double)weight * partners;
+                if (pick >= 0.0) continue;
+
+                long partner = Math.Min(partners - 1, (long)(rng.NextDouble() * partners));
+                for (b = 0; b < counts.Length; b++)
+                {
+                    if (counts[b] <= 0 || (a == b && counts[a] == 1)) continue;
+                    partner -= BinWeight(cum, b);
+                    if (partner < 0) return true;
+                }
+            }
+
+            b = -1;
+            return false;
+        }
+
+        static long BinWeight(long[] cum, int channel) => cum[channel] - (channel > 0 ? cum[channel - 1] : 0);
 
         /// <summary>Канал по кумулятивному распределению: первый ch с cum[ch] &gt; u.</summary>
         static int Draw(long[] cum, long total, Random rng)

@@ -32,11 +32,11 @@ namespace BecquerelMonitor.EfficiencyMaker
             var material = part.Material;
 
             Row(text, T("Material", "Material"), part.MaterialName);
-            Row(text, T("Shape", "Shape"), solid.Tag);
-            if (solid.BoundsKnown)
+            Row(text, T("Shape", "Shape"), solid?.Tag);
+            if (solid != null && solid.BoundsKnown)
                 Row(text, T("LocalSize", "Local size (X × Y × Z)"),
                     Triple(solid.Max[0]-solid.Min[0], solid.Max[1]-solid.Min[1], solid.Max[2]-solid.Min[2], " × ") + " " + mm);
-            if (solid.Tag == "tube" && solid.Planes.Count == 2)
+            if (solid?.Tag == "tube" && solid.Planes.Count == 2)
             {
                 var end = solid.Planes[0];
                 Row(text, T("OuterDiameter", "Outer diameter"), Value(2 * end[2], mm));
@@ -102,12 +102,12 @@ namespace BecquerelMonitor.EfficiencyMaker
                 Row(text, T("WorldMin", "World minimum"), Triple(part.Min[0], part.Min[1], part.Min[2], ", ") + " " + mm);
                 Row(text, T("WorldMax", "World maximum"), Triple(part.Max[0], part.Max[1], part.Max[2], ", ") + " " + mm);
             }
-            if (solid.Kind == GdmlSolidKind.Tessellated)
+            if (solid?.Kind == GdmlSolidKind.Tessellated)
             {
                 Row(text, T("Vertices", "Vertices"), N(solid.Vertices.Count));
                 Row(text, T("Triangles", "Triangles"), N(solid.Triangles.Count / 3));
             }
-            if (solid.Kind == GdmlSolidKind.Polycone || solid.Kind == GdmlSolidKind.GenericPolycone)
+            if (solid?.Kind == GdmlSolidKind.Polycone || solid?.Kind == GdmlSolidKind.GenericPolycone)
             {
                 Row(text, T("Angles", "Start angle / sweep"), N(solid.StartPhi) + "° / " + N(solid.DeltaPhi) + "°");
                 bool planes = solid.Kind == GdmlSolidKind.Polycone;
@@ -121,12 +121,12 @@ namespace BecquerelMonitor.EfficiencyMaker
                 }
                 if (profile.Count > 12) text.AppendLine(T("MoreProfile", "The GDML tab contains the full profile."));
             }
-            if (GdmlModelMesh.IsBoolean(solid))
+            if (solid != null && GdmlModelMesh.IsBoolean(solid))
             {
                 Row(text, T("Operand1", "First operand"), solid.FirstRef);
                 Row(text, T("Operands", "Other operands"), string.Join(", ", solid.SecondRefs));
             }
-            foreach (string note in new[] { solid.Note, part.MassNote, part.UnknownContent })
+            foreach (string note in new[] { solid?.Note, part.MassNote, part.UnknownContent })
                 if (!string.IsNullOrEmpty(note)) text.AppendLine(note);
             return text.ToString().TrimEnd();
         }

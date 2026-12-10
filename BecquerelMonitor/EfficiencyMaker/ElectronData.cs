@@ -779,7 +779,14 @@ namespace BecquerelMonitor.EfficiencyMaker
             {
                 if (string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase))
                 {
-                    return c;
+                    return new EstarCalculator.Compound
+                    {
+                        Name = c.Name,
+                        Z = (int[])c.Z.Clone(),
+                        Atoms = (double[])c.Atoms.Clone(),
+                        DensityGCm3 = c.DensityGCm3,
+                        PotentialEv = c.PotentialEv,
+                    };
                 }
             }
 
@@ -798,24 +805,13 @@ namespace BecquerelMonitor.EfficiencyMaker
             return names;
         }
 
-        // Набор Z, по которому вещество опознаётся: йод + цезий -> CsI и так далее.
-        static readonly int[][] Signatures =
+        // Match and ESTAR use the same material compositions.
+        static readonly int[][] Signatures = Array.ConvertAll(Compositions, composition =>
         {
-            new int[] { 53, 55 },        // CsI
-            new int[] { 11, 53 },        // NaI
-            new int[] { 8, 32, 83 },     // BGO
-            new int[] { 35, 57 },        // LaBr3
-            new int[] { 35, 58 },        // CeBr3
-            new int[] { 38, 53 },        // SrI2
-            new int[] { 48, 52 },        // CdTe
-            new int[] { 30, 48, 52 },    // CZT
-            new int[] { 8, 14, 64 },     // GSO
-            new int[] { 32 },            // Ge (в том числе HPGe)
-            new int[] { 13 },            // Al
-            new int[] { 6, 9 },          // PTFE (C2F4)
-            new int[] { 1, 8 },          // вода
-            new int[] { 8, 13, 31, 64 }  // GAGG (Gd3Al2Ga3O12; `AMBER272`)
-        };
+            int[] elements = (int[])composition.Z.Clone();
+            Array.Sort(elements);
+            return elements;
+        });
 
         /// <summary>
         /// Подобрать материал по составу кристалла. Совпадением считается точное

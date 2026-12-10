@@ -31,6 +31,7 @@ u"""Сторож `D35`: числовые колонки `decay_radiations` хр�
 не смог отработать (например, `--self-test` не прошёл).
 """
 import argparse
+import codecs
 import io
 import os
 import re
@@ -210,6 +211,17 @@ def walk(root):
                 yield os.path.join(base, name)
 
 
+def read_source(path):
+    with io.open(path, 'rb') as source:
+        raw = source.read()
+    if raw.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+        return raw.decode('utf-32', errors='replace')
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return raw.decode('utf-16', errors='replace')
+    # Ключевые слова, имена колонок и операторы SQL — ASCII, в том числе в старых ANSI-файлах.
+    return raw.decode('utf-8-sig', errors='replace')
+
+
 def main():
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -233,20 +245,27 @@ def main():
 
     me = os.path.abspath(__file__)
     hits = []
+    unreadable = []
     for path in walk(args.root):
         if os.path.abspath(path) == me:
             continue
         try:
-            text = io.open(path, encoding="utf-8").read()
-        except (IOError, ValueError, UnicodeDecodeError):
+            text = read_source(path)
+        except OSError as error:
+            unreadable.append((os.path.relpath(path, args.root), error))
             continue
         for column, line_no, line in judge(text, path.endswith(u".cs")):
             hits.append((os.path.relpath(path, args.root), line_no, column, line))
 
-    if not hits:
+    for path, error in unreadable:
+        print(u'ОСТАНОВ: не удалось проверить %s (%s)' % (path, error))
+    if not hits and not unreadable:
         sys.stdout.write(u"текстовых колонок `decay_radiations` под арифметикой"
                          u" не найдено\n")
         return 0
+
+    if not hits:
+        return 2
 
     sys.stdout.write(u"ОСТАНОВ: текстовая колонка `decay_radiations` под"
                      u" сравнением/порядком — %d место(а)\n" % len(hits))

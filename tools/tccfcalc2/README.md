@@ -155,7 +155,7 @@ python run_tccf2.py --workdir <копия каталога TCCFCALC> --geometry 
                     [--seed 20260808] [--engine in|json] [--glecs] [--full-eff]
                     [--energies ...] [--csv out.csv]
 
-python in2json.py X.in X.json useGLECS=true calc_full_eff=true threads_number=1
+python in2json.py X.in X.json --nuclide=137,55,0 useGLECS=true calc_full_eff=true threads_number=1
 
 python three_way.py --workdir <копия каталога TCCFCALC>
                     [--geoms ...] [--energies ...] [--lsrm N] [--our N] [--g4 N]

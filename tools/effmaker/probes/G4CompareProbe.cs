@@ -289,7 +289,7 @@ namespace G4CompareProbe
                 string line = raw.Trim();
                 if (line.StartsWith("HISTBEGIN", StringComparison.Ordinal))
                 {
-                    foreach (string part in line.Split(' '))
+                    foreach (string part in line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
                     {
                         if (part.StartsWith("bins=", StringComparison.Ordinal))
                         {
@@ -303,20 +303,18 @@ namespace G4CompareProbe
 
                     values = new List<double>(new double[Math.Max(0, bins)]);
                 }
-                else if (line.StartsWith("HIST ", StringComparison.Ordinal))
+                else if (line.Length > 4 && line.StartsWith("HIST", StringComparison.Ordinal) && char.IsWhiteSpace(line[4]))
                 {
-                    string[] parts = line.Split(' ');
-                    if (parts.Length >= 3)
+                    string[] parts = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length < 3 || !int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bin)
+                        || bin < 0 || !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double counts)
+                        || !(counts >= 0.0) || double.IsInfinity(counts))
                     {
-                        int bin = int.Parse(parts[1], CultureInfo.InvariantCulture);
-                        double counts = double.Parse(parts[2], CultureInfo.InvariantCulture);
-                        while (values.Count <= bin)
-                        {
-                            values.Add(0.0);
-                        }
-
-                        values[bin] = counts;
+                        Console.Error.WriteLine("неверная строка гистограммы {0}: {1}", path, line);
+                        return null;
                     }
+                    while (values.Count <= bin) values.Add(0.0);
+                    values[bin] = counts;
                 }
             }
 

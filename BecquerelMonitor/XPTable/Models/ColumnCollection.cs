@@ -27,6 +27,8 @@
 
 using System;
 using System.Collections;
+using System.Collections.Generic;
+using System.Windows.Forms;
 
 using XPTable.Events;
 
@@ -192,15 +194,20 @@ namespace XPTable.Models
 
         private void RemoveControlIfRequired(int index)
         {
-            for (int i = 0; i < this.owner.Table.RowCount; i++)
+            Table table = this.owner.Table;
+            TableModel model = table?.TableModel;
+            if (model == null)
+                return;
+
+            var controls = new List<Control>();
+            foreach (Row row in model.Rows)
             {
-                Cell cell = this.owner.Table.TableModel.Rows[i].Cells[index];
-                if (cell.RendererData is XPTable.Renderers.ControlRendererData)
-                {
-                    if ((cell.RendererData as XPTable.Renderers.ControlRendererData).Control != null)
-                        cell.Row.TableModel.Table.Controls.Remove((cell.RendererData as XPTable.Renderers.ControlRendererData).Control);
-                }
+                if (row.Cells[index]?.RendererData is XPTable.Renderers.ControlRendererData data && data.Control != null)
+                    controls.Add(data.Control);
             }
+
+            foreach (Control control in controls)
+                table.Controls.Remove(control);
         }
 
         /// <summary>

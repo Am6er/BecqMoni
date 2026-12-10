@@ -15,6 +15,7 @@ namespace BecquerelMonitor
         private string restKey;
         private int restChannels;
         private string restOpenError;
+        private AtomSpectraRestClient restLogClient;
 
         private void OpenRestSession(AtomSpectraTcpDeviceConfig config)
         {
@@ -49,13 +50,12 @@ namespace BecquerelMonitor
             rest.BoardKeepsCounting += RestBoardKeepsCounting;
             session = rest;
             restKey = key;
-            AtomSpectraRestClient.Current = client;
-            AtomSpectraTcpLog.DataAgeSeconds = delegate
+            restLogClient = client;
+            AtomSpectraTcpLog.AttachRestLog(client, delegate
             {
                 AtomSpectraRestAcquisition a = rest.Acquisition;
                 return a == null ? -1 : a.DataAgeSeconds;
-            };
-            AtomSpectraTcpLog.StaleAfterSeconds = 2 * config.RestPollSeconds + 5;
+            }, 2 * config.RestPollSeconds + 5);
             AtomSpectraTcpLog.SetStatus("REST", AtomSpectraTcpLog.Mask(client.BaseUrl), rest.ObserveOnly ? Resources.AtomSpectraRestStatusIdleObserve : Resources.AtomSpectraRestStatusIdle);
         }
 
@@ -67,6 +67,8 @@ namespace BecquerelMonitor
                 rest.BoardReset -= RestBoardReset;
                 rest.BoardStalled -= RestBoardStalled;
                 rest.BoardKeepsCounting -= RestBoardKeepsCounting;
+                AtomSpectraTcpLog.DetachRestLog(restLogClient);
+                restLogClient = null;
             }
         }
 
@@ -131,7 +133,7 @@ namespace BecquerelMonitor
                         // GET /api/device (dead time) on this worker as well: the UI thread never waits for the board
                         if (o == AtomSpectraTcpBeginOutcome.Started) RefreshDeadTimeFromDevice(r);
                         return o;
-                    });
+                    }, AtomSpectraTcpBeginOutcome.Cancelled);
                     if (outcome == AtomSpectraTcpBeginOutcome.Started)
                     {
                         restChannels = profileChannels;   // fixed at Start
@@ -259,8 +261,9 @@ namespace BecquerelMonitor
                 if (s == null) AtomSpectraTcpLog.Warn("Session", "Clear: the board was not read: " + e);
                 error = user;
                 return s;
-            });
+            }, null, out bool interrupted);
 
+            if (interrupted || MainForm.ApplicationClosing) return false;
             if (board == null)
             {
                 AppUi.Report(string.Format(CultureInfo.InvariantCulture, Resources.MSGAtomSpectraRestNotReset, error ?? Resources.AtomSpectraRestErrNoAnswer), "", MessageBoxIcon.Warning);
@@ -287,7 +290,7 @@ namespace BecquerelMonitor
         }
 
         // #BM-22: ClearRest below carries out what ConfirmClear has already asked (restClearPlan)
-        private void ClearRest(ResultData r, AtomSpectraTcpDeviceConfig config)
+        private bool ClearRest(ResultData r, AtomSpectraTcpDeviceConfig config)
         {
             if (!AppUi.HasWindows) throw new InvalidOperationException("BecqMoni: AtomSpectra REST Clear needs a confirmation window; the board was not reset.");
             // #BM-22: ConfirmClear (the one question of "Clear") has already been answered for this document
@@ -295,21 +298,22 @@ namespace BecquerelMonitor
             restClearPlan = RestClearPlan.Ask;
             restClearFor = null;
             OpenRestSession(config);   // after the "Yes" only: a TCP session left by a switch of the transport (and its deferred reset) goes now
-            if (plan == RestClearPlan.DocumentOnly) return;   // the board could not be read, the user chose to clear the document only
+            if (plan == RestClearPlan.DocumentOnly) return true;   // the user chose to clear the document only
             AtomSpectraRestSession rest = session as AtomSpectraRestSession;
             if (rest == null)
             {
                 AppUi.Report(BadUrlText(config), "", MessageBoxIcon.Warning);
-                return;
+                return true;
             }
             if (rest.ObserveOnly)
             {
                 rest.ClearNow(CommandTimeoutMs);
                 AppUi.Report(Resources.MSGAtomSpectraRestObserveOnly, "", MessageBoxIcon.Information);
-                return;
+                return true;
             }
             string error = null;
             bool confirmed = plan == RestClearPlan.BoardConfirmed;   // the board's numbers were shown in the one question
+            bool interrupted = false;
             AtomSpectraRestBoardSample board = confirmed ? null : AtomSpectraRestUi.RunWithWait(delegate
             {
                 string e, user;
@@ -317,25 +321,28 @@ namespace BecquerelMonitor
                 if (s == null) AtomSpectraTcpLog.Warn("Session", "Clear: the board was not read: " + e);
                 error = user;
                 return s;
-            });
+            }, null, out interrupted);
+            if (interrupted || MainForm.ApplicationClosing) return false;
             if (board == null && !confirmed)
             {
                 AppUi.Report(string.Format(CultureInfo.InvariantCulture, Resources.MSGAtomSpectraRestNotReset, error ?? Resources.AtomSpectraRestErrNoAnswer), "", MessageBoxIcon.Warning);
-                return;
+                return true;
             }
             if (!confirmed && !AtomSpectraRestUi.ConfirmClear(board))
             {
                 AtomSpectraTcpLog.Info("Session", "Clear: declined, board not reset");
                 AppUi.Report(string.Format(CultureInfo.InvariantCulture, Resources.MSGAtomSpectraRestNotReset, Resources.AtomSpectraRestDeclined), "", MessageBoxIcon.Information);
-                return;
+                return true;
             }
-            bool ok = AtomSpectraRestUi.RunWithWait(delegate { return rest.ClearNow(CommandTimeoutMs); });
+            bool ok = AtomSpectraRestUi.RunWithWait(delegate { return rest.ClearNow(CommandTimeoutMs); }, false, out interrupted);
+            if (interrupted || MainForm.ApplicationClosing) return false;
             if (!ok)
             {
                 AppUi.Report(string.Format(CultureInfo.InvariantCulture, Resources.MSGAtomSpectraRestNotReset, rest.LastErrorText ?? Resources.AtomSpectraRestErrNoAnswer), "", MessageBoxIcon.Warning);
-                return;
+                return true;
             }
             r.StartTime = DateTime.Now;
+            return true;
         }
 
         private void RestBoardReset(object sender, string why)

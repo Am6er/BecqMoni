@@ -116,6 +116,11 @@ namespace ComptonMapProbe
             {
                 return Compare(matrix, comparePath);
             }
+            if (!(feature > 0.0) || double.IsInfinity(feature) || !(win > 0.0) || double.IsInfinity(win))
+            {
+                Console.Error.WriteLine("--line и --win требуют конечные положительные значения");
+                return 2;
+            }
 
             if (channel < 0 || channel >= matrix.ChannelRows.Length)
             {
@@ -127,6 +132,14 @@ namespace ComptonMapProbe
 
             if (scan)
             {
+                double rawBin = Math.Round(feature / bin);
+                if (!(rawBin >= 1 && rawBin <= int.MaxValue))
+                {
+                    Console.Error.WriteLine("Для --scan линия должна иметь хотя бы один соседний бин ниже. --line={0}, ширина бина {1} кэВ",
+                                            F(feature, 3), F(bin, 3));
+                    return 2;
+                }
+                int fb = (int)rawBin;
                 // Линия постоянной энергии в СОБСТВЕННЫХ строках узлов: пик над
                 // соседями в окне бина `feature` (±1 бин, свет сдвигает её на бин
                 // вверх) против среднего континуума по ±5…±10 бинов — где линия
@@ -136,8 +149,7 @@ namespace ComptonMapProbe
                 for (int i = 0; i < matrix.Energies.Length; i++)
                 {
                     float[] row = matrix.ChannelRows[channel][i];
-                    int fb = (int)Math.Round(feature / bin);
-                    if (row == null || row.Length <= fb + 12) continue;
+                    if (row == null || fb >= row.Length - 12) continue;
                     double[] r = new double[row.Length];
                     for (int b = 0; b < row.Length; b++) r[b] = row[b];
                     double core = r[fb - 1] + r[fb] + r[fb + 1];
@@ -193,6 +205,12 @@ namespace ComptonMapProbe
             rows.Add("arm;node_kev;bin;dep_kev;compton");
             foreach (int idx in new[] { lo, hi })
             {
+                float[] row = matrix.ChannelRows[channel][idx];
+                if (row == null || row.Length == 0)
+                {
+                    Console.Error.WriteLine("У узла {0} кэВ нет строки канала {1}", F(grid[idx], 4), channel);
+                    return 1;
+                }
                 object[] p = { grid[idx], lineKev, bin, null, null };
                 int count = (int)knots.Invoke(null, p);
                 double[] source = (double[])p[3];
@@ -208,7 +226,6 @@ namespace ComptonMapProbe
                                   F(grid[idx], 4), sb, F(feature, 1), F(mapped, 2), F(mapped - feature, 2),
                                   F(100.0 * (mapped - feature) / feature, 3));
 
-                float[] row = matrix.ChannelRows[channel][idx];
                 double[] asDouble = new double[row.Length];
                 for (int b = 0; b < row.Length; b++) asDouble[b] = row[b];
                 Describe("узел " + F(grid[idx], 4), asDouble, bin, feature, win, matrix, idx);
@@ -483,11 +500,19 @@ namespace ComptonMapProbe
         {
             int b0 = (int)Math.Round((feature - win) / bin), b1 = (int)Math.Round((feature + win) / bin);
             int l0 = (int)Math.Round((feature - 2 * win) / bin), r1 = (int)Math.Round((feature + 2 * win) / bin);
+            l0 = Math.Max(0, l0);
+            r1 = Math.Min(row.Length - 1, r1);
+            if (l0 >= b0 || r1 <= b1)
+            {
+                Console.WriteLine("  {0}: для окна [{1}, {2}] кэВ не хватает отсчётов боковой подложки",
+                    name, F(feature - win, 0), F(feature + win, 0));
+                return;
+            }
             double leftMean = Mean(row, l0, b0 - 1), rightMean = Mean(row, b1 + 1, r1);
             double leftX = 0.5 * (l0 + b0 - 1) * bin, rightX = 0.5 * (b1 + 1 + r1) * bin;
             double slope = (rightMean - leftMean) / (rightX - leftX);
             double area = 0.0, m1 = 0.0, m2 = 0.0, peakVal = 0.0; int peakBin = -1;
-            for (int b = b0; b <= b1 && b < row.Length; b++)
+            for (int b = Math.Max(0, b0); b <= b1 && b < row.Length; b++)
             {
                 double x = b * bin;
                 double excess = row[b] - (leftMean + slope * (x - leftX));
@@ -508,7 +533,7 @@ namespace ComptonMapProbe
         static void Dump(List<string> rows, string arm, double nodeKev, double[] row, double bin, double feature, double win)
         {
             int b0 = (int)Math.Round((feature - 2 * win) / bin), b1 = (int)Math.Round((feature + 2 * win) / bin);
-            for (int b = b0; b <= b1 && b < row.Length; b++)
+            for (int b = Math.Max(0, b0); b <= b1 && b < row.Length; b++)
             {
                 rows.Add(string.Format(CultureInfo.InvariantCulture, "{0};{1};{2};{3};{4}", arm,
                                        nodeKev.ToString("R", CultureInfo.InvariantCulture), b, F(b * bin, 1),

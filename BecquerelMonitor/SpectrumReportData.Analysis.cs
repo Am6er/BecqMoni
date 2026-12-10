@@ -46,7 +46,9 @@ namespace BecquerelMonitor
             {
                 var source = raw.ResultList[i];
                 var value = translated.ResultList[i];
-                bool detected = DCResultView.CheckDetected(source, config);
+                string status = value.IsValid
+                    ? Text(DCResultView.CheckDetected(source, config) ? "Detected" : "Undetected")
+                    : value.StatusText;
                 FsaCharacteristicLimit limit;
                 limits.TryGetValue(source.Line.Name, out limit);
                 bool numeric = value.IsValid && summary.Absolute && raw.CountingTime > 0;
@@ -59,7 +61,7 @@ namespace BecquerelMonitor
                 string note = summary.Describe(texts);
                 if (!string.IsNullOrEmpty(source.Line.Note)) note += ". " + source.Line.Note;
                 string moment = toSampling && source.Line.HalfLifeYears > 0 ? Text("AtSampling") : Text("Average");
-                sheet.Add(source.Line.Name, Text(detected ? "Detected" : "Undetected"), moment, config.ErrorLevel,
+                sheet.Add(source.Line.Name, status, moment, config.ErrorLevel,
                     Number(activity), Number(error), Number(mda),
                     mass > 0 ? Number(activity / mass) : null, mass > 0 ? Number(error / mass) : null,
                     mass > 0 ? Number(mda / mass) : null,

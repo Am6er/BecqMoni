@@ -50,8 +50,10 @@
     затем ne строк по nk значений χ(Z,E,κ) = (β²/Z²)·k·dσ/dk в МИЛЛИбарнах.
 
 Нумерация оболочек. В eadl_* — обозначения EADL: 1=K, 3=L1, 5=L2, 6=L3,
-9=M1, 10=M2, 11=M3, 13=M4, 14=M5, дальше N (17…22) и O (28…). Составные
-обозначения (2=L, 7=M, 8=M12, 12=M45, …) в файлах поставки не встречаются.
+8=M1, 9=M23, 10=M2, 11=M3, 12=M45, 13=M4, 14=M5. N1–N7 и
+составные N23, N45, N67 лежат в диапазоне 16–25; O1 начинается с 27.
+Таблица 1: https://geant4.in2p3.fr/epics2017/electrons/Technical_Note_Electron_Ionisation.pdf
+Составные обозначения в этих файлах поставки не встречаются.
 Проверка на иоде: Kα1 = переход 6→1 с вероятностью 0.472 и энергией
 28.61 кэВ — сошлось со справочником.
 В epics_photo_* — ПОРЯДКОВЫЙ номер 0..n−1 по убыванию энергии связи (0=K,
@@ -63,12 +65,15 @@ Bambynek 1972 из import_xcom_star.py) на суммы радиационных
 Поэтому порядок пересборки базы: сначала import_xcom_star.py, потом этот
 скрипт — иначе ω_K останется аппроксимацией.
 
-    python import_geant4.py <matdb.sqlite> <каталог G4EMLOW>
+    python import_geant4.py <matdb.sqlite> <каталог G4EMLOW> [--apply]
+Без --apply выполняется проверка на копии базы в памяти.
 """
 import math
 import os
 import sqlite3
 import sys
+
+import pieces
 
 # T137: cp1251-консоль не роняет печать знаков вне неё (⛔, →, σ): приговор кодом важнее вида.
 for _stream in (sys.stdout, sys.stderr):
@@ -82,10 +87,19 @@ ZMAX = 100
 
 # ---------------------------------------------------------------- утилиты
 
-def tokens(path):
+class PairDataError(ValueError):
+    """Некорректный поток пар в поставке."""
+
+
+def tokens(path, *, paired=False):
     """Все числовые поля файла одним потоком строк-токенов."""
-    with open(path, encoding="latin-1") as f:
-        return f.read().split()
+    with open(path, encoding="latin-1") as source:
+        text = source.read()
+    fields = text.split()
+    if paired and len(fields) % 2:
+        line = text.rstrip().count("\n") + 1
+        raise PairDataError(f"{path}:{line}: непарное поле в потоке из {len(fields)} полей")
+    return fields
 
 
 def is_int(tok):
@@ -104,7 +118,8 @@ def import_binding(db, g4):
     (сетка XCOM и данные STAR кончаются на Z=100)."""
     rows = []
     z = 1
-    toks = tokens(os.path.join(g4, "fluor", "binding.dat"))
+    path = os.path.join(g4, "fluor", "binding.dat")
+    toks = tokens(path, paired=True)
     for i in range(0, len(toks), 2):
         a, b = toks[i], toks[i + 1]
         if a == "-2" or z > ZMAX:
@@ -113,6 +128,8 @@ def import_binding(db, g4):
             z += 1
             continue
         rows.append((z, int(float(a)), float(b) * 1e6))
+    if not rows:
+        raise PairDataError(f"{path}: нет записей об энергиях связи")
     db.executemany("insert into eadl_binding values (?,?,?)", rows)
     nz = db.execute("select count(distinct z) from eadl_binding").fetchone()[0]
     print("eadl_binding: %d строк, %d элементов" % (len(rows), nz))
@@ -237,9 +254,12 @@ def import_scattering_function(db, g4):
     S(x→∞) → Z."""
     rows = []
     for z in range(1, ZMAX + 1):
-        toks = tokens(os.path.join(g4, "comp", "ce-sf-%d.dat" % z))
+        path = os.path.join(g4, "comp", "ce-sf-%d.dat" % z)
+        toks = tokens(path, paired=True)
         pairs = [(float(toks[2 * j]), float(toks[2 * j + 1])) for j in range(len(toks) // 2)]
         pairs = [p for p in pairs if p[0] >= 0]
+        if not pairs:
+            raise PairDataError(f"{path}: нет пар с неотрицательным x")
         if abs(pairs[-1][1] - z) > 0.05 * z:
             raise ValueError("ce-sf-%d: S(xmax)=%r далеко от Z" % (z, pairs[-1][1]))
         rows += [(z, x, sf) for x, sf in pairs]
@@ -351,16 +371,34 @@ def replace_omega_k(db):
 
 # ---------------------------------------------------------------- проверки
 
+def require_limit(label, deviation, limit):
+    if deviation is None or not math.isfinite(deviation) or abs(deviation) > limit:
+        raise SystemExit("%s: отклонение %s (допуск %g)" % (label, deviation, limit))
+
+
+def require_elements(label, rows, first_z):
+    missing = sorted(set(range(first_z, ZMAX + 1)) - {z for z, in rows})
+    if missing:
+        raise SystemExit("%s: нет данных для Z=%s" % (label, ", ".join(map(str, missing))))
+
+
 def verify(db):
     print("\n--- проверки ---")
 
     # 1. Энергии связи K против краёв XCOM (два независимых источника).
-    r = db.execute("""
-        select count(*), max(abs(b.binding_ev - e.energy_ev) / e.energy_ev)
-        from eadl_binding b join xcom_edges e on e.z = b.z and e.shell = 'K'
-        where b.shell_id = 1""").fetchone()
+    edges = db.execute("""
+        select e.z, e.energy_ev, b.binding_ev
+        from xcom_edges e left join eadl_binding b on e.z = b.z and b.shell_id = 1
+        where e.shell = 'K' order by e.z""").fetchall()
+    label = "K-связь EADL против K-краёв XCOM"
+    require_limit(label, 0 if edges else None, 0.01)
+    deviations = []
+    for z, edge, binding in edges:
+        delta = (binding - edge) / edge if binding is not None and edge > 0 else None
+        require_limit("%s, Z=%d" % (label, z), delta, 0.01)
+        deviations.append(abs(delta))
     print("K-связь EADL против K-краёв XCOM: %d элементов, худшее отн. расхождение %.3f%%"
-          % (r[0], 100 * r[1]))
+          % (len(edges), 100 * max(deviations)))
 
     # 2. Энергии Kα1 (переход 6 = L3→K) против xray_fluorescence.
     print("Kα1: EADL против xray_fluorescence (разности краёв XCOM):")
@@ -369,17 +407,25 @@ def verify(db):
             select t.energy_ev, x.ka1_ev from eadl_radiative t
             join xray_fluorescence x on x.z = t.z
             where t.z=? and t.vacancy_shell=1 and t.from_shell=6""", (z,)).fetchone()
+        require_limit("Kα1, Z=%d" % z, (r[0] - r[1]) / r[1] if r and r[1] > 0 else None, 0.01)
         print("  %-2s: %8.1f эВ против %8.1f (%+.2f%%)"
               % (name, r[0], r[1], 100 * (r[0] - r[1]) / r[1]))
 
     # 3. Полнота распада вакансии: ω + оже = 1.
+    # G4EMLOW 8.8 содержит таблицы релаксации K начиная с углерода.
+    require_elements("Распад вакансии K (EADL)", db.execute("""
+        select z from eadl_radiative where vacancy_shell = 1
+        union select z from eadl_auger where vacancy_shell = 1"""), 6)
     r = db.execute("""
         with f as (select z, vacancy_shell v, sum(probability) p
                    from eadl_radiative group by z, vacancy_shell),
              a as (select z, vacancy_shell v, sum(probability) p
                    from eadl_auger group by z, vacancy_shell)
         select max(abs(1 - coalesce(f.p,0) - coalesce(a.p,0)))
-        from a left join f on f.z = a.z and f.v = a.v""").fetchone()
+        from (select z,v from a union select z,v from f) shells
+        left join a on a.z = shells.z and a.v = shells.v
+        left join f on f.z = shells.z and f.v = shells.v""").fetchone()
+    require_limit("ω + оже = 1", r[0], 1e-4)
     print("ω + оже = 1: худшее отклонение %.2e" % r[0])
 
     # 4. Кумулятивный фит полного сечения против XCOM-фотоэффекта на 1 МэВ.
@@ -396,6 +442,8 @@ def verify(db):
         sigma = sum(a[i] / 1.0 ** (i + 1) for i in range(6))  # E = 1 МэВ
         xcom = db.execute("select photoelectric_b from xcom_cross_sections"
                           " where z=? and energy_ev=1e6", (z,)).fetchone()[0]
+        require_limit("полное сечение EPICS против XCOM, Z=%d" % z,
+                      (sigma - xcom) / xcom if xcom > 0 else None, 0.01)
         print("  %-2s: %9.4f б против %9.4f (%+.2f%%)"
               % (name, sigma, xcom, 100 * (sigma - xcom) / xcom))
 
@@ -411,27 +459,42 @@ def verify(db):
             join xcom_edges e on e.z = c.z and e.shell = 'K'
             where c.z=? and abs(c.energy_ev - e.energy_ev) < 1.0""", (z,)).fetchone()[0]
         frac = db.execute("select k_fraction from xray_fluorescence where z=?", (z,)).fetchone()[0]
+        require_limit("доля K-оболочки, Z=%d" % z,
+                      cs_k / tot - frac if tot is not None and tot > 0 else None, 0.01)
         print("  %-2s: %.4f против %.4f" % (name, cs_k / tot, frac))
 
     # 6. Заселённости Комптона: сумма по оболочкам = Z.
-    r = db.execute("""select max(abs(z - s)) from
-        (select z, sum(occupancy) s from compton_profile_shell group by z)""").fetchone()
+    require_elements("Профили Комптона", db.execute("select distinct z from compton_profile"), 1)
+    r = db.execute("""
+        with modeled as (select distinct z from compton_profile),
+             electrons as (select z, sum(occupancy) s from compton_profile_shell group by z)
+        select max(abs(modeled.z - coalesce(electrons.s,0)))
+        from modeled left join electrons on electrons.z = modeled.z""").fetchone()
+    require_limit("Σ заселённостей оболочек = Z", r[0], 1e-6)
     print("Σ заселённостей оболочек = Z: худшее отклонение %.2e" % r[0])
 
     # 7. Зельцер–Бергер против радиационной тормозной ESTAR на 1 МэВ:
     #    S_rad/ρ = (N_A/A)·(Z²/β²)·T·∫χ dκ · 1e-27  [МэВ·см²/г]
     print("∫χdκ Зельцера–Бергера против estar_radiative_stopping, 1 МэВ:")
-    kappa = [r[0] for r in db.execute(
-        "select value from seltzer_berger_grid where kind='kappa' order by idx")]
-    e_idx = db.execute("select idx from seltzer_berger_grid where kind='energy'"
-                       " and abs(value - 1e6) < 1" ).fetchone()[0]
+    nodes = db.execute("select idx,value from seltzer_berger_grid"
+                       " where kind='kappa' order by idx").fetchall()
+    energy = db.execute("select idx from seltzer_berger_grid where kind='energy'"
+                        " and abs(value - 1e6) < 1").fetchone()
+    if len(nodes) < 2 or energy is None:
+        raise SystemExit("Зельцер–Бергер против ESTAR: неполная сетка κ или отсутствует энергия 1 МэВ")
+    indices, kappa = zip(*nodes)
+    e_idx = energy[0]
     t = 1.0  # МэВ
     gamma = 1 + t / 0.510998950
     beta2 = 1 - 1 / gamma ** 2
     for z, name in ((13, "Al"), (29, "Cu"), (82, "Pb")):
-        chi = [r[0] for r in db.execute(
-            "select chi_mb from seltzer_berger where z=? and e_idx=? order by kappa_idx",
-            (z, e_idx))]
+        rows = db.execute(
+            "select kappa_idx,chi_mb from seltzer_berger where z=? and e_idx=? order by kappa_idx",
+            (z, e_idx)).fetchall()
+        label = "Зельцер–Бергер против ESTAR, Z=%d" % z
+        if tuple(index for index, _ in rows) != indices:
+            raise SystemExit("%s: неполные данные по сетке κ при 1 МэВ" % label)
+        chi = [value for _, value in rows]
         integral = sum((chi[i] + chi[i + 1]) / 2 * (kappa[i + 1] - kappa[i])
                        for i in range(len(kappa) - 1))
         aw = db.execute("select atomic_weight from xcom_elements where z=?", (z,)).fetchone()[0]
@@ -439,6 +502,8 @@ def verify(db):
         est = db.execute("""select stopping_mev_cm2_g from estar_radiative_stopping
             where z=? and abs(energy_mev - 1.0) < 1e-6""", (z,)).fetchone()
         est = est[0] if est else None
+        require_limit("Зельцер–Бергер против ESTAR, Z=%d" % z,
+                      (srad - est) / est if est and len(chi) == len(kappa) else None, 0.02)
         print("  %-2s: %7.4f МэВ·см²/г против %s (ESTAR)"
               % (name, srad, "%.4f (%+.1f%%)" % (est, 100 * (srad - est) / est) if est else "—"))
 
@@ -448,7 +513,7 @@ def verify(db):
 DDL = """
 create table eadl_binding (
     z         integer not null,
-    shell_id  integer not null,   -- обозначение EADL: 1=K, 3=L1, 5=L2, 6=L3, 9=M1…
+    shell_id  integer not null,   -- обозначение EADL: 1=K, 3=L1, 5=L2, 6=L3, 8=M1…
     binding_ev real   not null,
     primary key (z, shell_id)
 ) without rowid;
@@ -560,13 +625,24 @@ TABLES = ["eadl_binding", "eadl_radiative", "eadl_auger",
 
 
 def main():
-    if len(sys.argv) != 3:
+    args = [arg for arg in sys.argv[1:] if arg != "--apply"]
+    apply = "--apply" in sys.argv[1:]
+    if len(args) != 2 or any(arg.startswith("--") for arg in args):
         sys.exit(__doc__)
-    dbpath, g4 = sys.argv[1], sys.argv[2]
-    db = sqlite3.connect(dbpath)
+    dbpath, g4 = args
+    with pieces.import_database(dbpath, apply, vacuum=True) as db:
+        import_data(db, g4)
+
+    if apply:
+        print("\nГотово. Размер базы: %.1f МБ" % (os.path.getsize(dbpath) / 1048576.0))
+    else:
+        print("\nПроверена копия в памяти. Для записи требуется --apply.")
+
+
+def import_data(db, g4):
     for t in TABLES:
         db.execute("drop table if exists " + t)
-    db.executescript(DDL)
+    pieces.apply_schema(db, DDL)
 
     import_binding(db, g4)
     import_transitions(db, g4, "fluor", "fl-tr-pr", "eadl_radiative", 3)
@@ -580,12 +656,11 @@ def main():
     replace_omega_k(db)
     verify(db)
 
-    db.commit()
-    db.execute("vacuum")
-    db.close()
-    size = os.path.getsize(dbpath) / 1024.0 / 1024.0
-    print("\nГотово. Размер базы: %.1f МБ" % size)
+    print("Семь проверок импорта в допуске.")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except PairDataError as exc:
+        sys.exit(str(exc))

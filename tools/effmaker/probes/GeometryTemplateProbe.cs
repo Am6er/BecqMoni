@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -180,10 +181,14 @@ static class GeometryTemplateProbe
             Check(panel.SelectedOwnTemplate == null && panel.SelectedBuiltinPreset == null,
                   "после SetModel выбрана подсказка");
 
-            string aName = GeometryPresets.Items[1].Name;               // RadiaCode-101
-            string bName = GeometryPresets.Items[4].Name;               // Atom Spectra Pro 80x80
-            string aBefore = Fingerprint(Applied(GeometryPresets.Items[1]));
-            string bBefore = Fingerprint(Applied(GeometryPresets.Items[4]));
+            const string aName = "RadiaCode-101", bName = "Atom Spectra Pro 80x80";
+            GeometryPresets.Preset aPreset = GeometryPresets.Items.FirstOrDefault(p => p.Name == aName);
+            GeometryPresets.Preset bPreset = GeometryPresets.Items.FirstOrDefault(p => p.Name == bName);
+            Check(aPreset != null, "встроен пресет " + aName);
+            Check(bPreset != null, "встроен пресет " + bName);
+            if (aPreset == null || bPreset == null) return;
+            string aBefore = Fingerprint(Applied(aPreset));
+            string bBefore = Fingerprint(Applied(bPreset));
 
             // --- 1. вшитый A → клонировать как X ---
             Check(panel.SelectPresetByName(aName), "выбран вшитый A = " + aName);
@@ -255,8 +260,8 @@ static class GeometryTemplateProbe
             panel.TemplateDeleteConfirm = n => true;
             Check(!panel.DeleteTemplate(), "«Удалить» на вшитом — отказ (false)");
             Check(GeometryTemplateStore.Items.Count == 1, "своих по-прежнему один");
-            Check(Fingerprint(Applied(GeometryPresets.Items[1])) == aBefore
-                  && Fingerprint(Applied(GeometryPresets.Items[4])) == bBefore,
+            Check(Fingerprint(Applied(aPreset)) == aBefore
+                  && Fingerprint(Applied(bPreset)) == bBefore,
                   "вшитые A и B после всех действий тождественны коду");
 
             panel.TemplateNamePrompt = p => aName;
@@ -325,7 +330,7 @@ static class GeometryTemplateProbe
             Application.DoEvents();
             Check(panel.PresetRowTexts().Count == 1 + GeometryPresets.Items.Count,
                   "редактор построился, в списке подсказка и вшитые");
-            Check(panel.SelectPresetByName(GeometryPresets.Items[0].Name), "вшитый выбирается");
+            Check(panel.SelectPresetByName("Atom Spectra Nano 16"), "вшитый Atom Spectra Nano 16 выбирается");
             string bytesBefore = File.ReadAllText(templates);
             panel.TemplateNamePrompt = p => "Z";
             Check(!panel.CloneTemplate(), "клонировать поверх битого файла — отказ");
@@ -356,7 +361,7 @@ static class GeometryTemplateProbe
             GeometryEditorPanel panel = new GeometryEditorPanel { Dock = DockStyle.Fill };
             form.Controls.Add(panel);
             form.Show();
-            panel.SelectPresetByName(GeometryPresets.Items[2].Name);
+            Check(panel.SelectPresetByName("RadiaCode-103"), "выбран вшитый RadiaCode-103");
             panel.TemplateNamePrompt = p => "W";
             Check(panel.CloneTemplate(), "клонирован W");
             form.Close();

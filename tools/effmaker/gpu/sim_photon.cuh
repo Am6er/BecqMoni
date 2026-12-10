@@ -1033,7 +1033,7 @@ RM_DEVF real Sim::SampleFluorescence(int region, real energyKev)
     // map_data §4 п.5.
     real kFraction = shellIndex >= 0
         ? ::KFraction(D.photoShell[shellIndex], energyKev)
-        : f.KFraction;
+        : (energyKev > f.KEdgeKev ? f.KFraction : (real)0.0);
 
     real omega = ::Omega(f, C.MeasuredFluorescenceYield);
     real u = Uniform();

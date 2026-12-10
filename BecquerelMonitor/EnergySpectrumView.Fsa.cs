@@ -1737,6 +1737,8 @@ namespace BecquerelMonitor
             }
         }
 
+        double[] fsaResidualAbove, fsaResidualBelow;
+
         /// <summary>
         /// (`S111`) Лента НЕВЯЗКИ между моделью и измерением, обеими знаками.
         ///
@@ -1782,8 +1784,15 @@ namespace BecquerelMonitor
                 return;
             }
 
-            var above = new double[model.Length];
-            var below = new double[model.Length];
+            double[] above = this.fsaResidualAbove;
+            double[] below = this.fsaResidualBelow;
+            if (above == null || above.Length != model.Length)
+            {
+                above = new double[model.Length];
+                below = new double[model.Length];
+                this.fsaResidualAbove = above;
+                this.fsaResidualBelow = below;
+            }
             for (int i = 0; i < model.Length; i++)
             {
                 above[i] = Math.Max(model[i], measured[i]);

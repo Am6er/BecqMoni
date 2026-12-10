@@ -488,48 +488,65 @@ static class P330LsrmCurveImportProbe
             form.BindTo(device, config);
             string problem;
 
-            string single = efa.First(f => Path.GetFileName(f).Contains("Точечная-25см"));
-            bool ok = Import(form, single, null, out problem);
             EfficiencyFitResult last = Last(form);
-            Check(ok && problem == null && last != null && last.Origin == EfficiencyOrigin.Lsrm && last.Curve.Count > 2,
-                  "импорт .efa в окно: " + problem);
-            Check(ok && Save(form), "«Сохранить» после импорта .efa");
-            Check(config.Origin == EfficiencyOrigin.Lsrm && config.Curve.Count == last.Curve.Count
-                  && (config.ComputeStamp ?? "") == ""
-                  && config.GeometryFingerprint == ResponseMatrix.GeometryFingerprint(config.Geometry)
-                  && !config.CurveGeometryMismatch
-                  && ((string)config.Note ?? "").StartsWith("LSRM fit (.efa): " + Path.GetFileName(single), StringComparison.Ordinal),
-                  string.Format("конфигурация после «Сохранить»: origin {0}, точек {1}, клеймо «{2}», заметка «{3}»",
-                                config.Origin, config.Curve.Count, config.ComputeStamp, (string)config.Note));
-            Console.WriteLine("  .efa: origin {0}, точек {1}, отпечаток сходится: {2}; заметка: {3}", config.Origin,
-                              config.Curve.Count, !config.CurveGeometryMismatch, (string)config.Note);
+            bool ok;
+            string single = efa.FirstOrDefault(f => Path.GetFileName(f).Contains("Точечная-25см"));
+            Check(single != null, "нет «Точечная-25см.efa» для импорта в окно");
+            if (single != null)
+            {
+                ok = Import(form, single, null, out problem);
+                last = Last(form);
+                Check(ok && problem == null && last != null && last.Origin == EfficiencyOrigin.Lsrm && last.Curve.Count > 2,
+                      "импорт .efa в окно: " + problem);
+                Check(ok && Save(form), "«Сохранить» после импорта .efa");
+                Check(last != null && config.Origin == EfficiencyOrigin.Lsrm && config.Curve.Count == last.Curve.Count
+                      && (config.ComputeStamp ?? "") == ""
+                      && config.GeometryFingerprint == ResponseMatrix.GeometryFingerprint(config.Geometry)
+                      && !config.CurveGeometryMismatch
+                      && ((string)config.Note ?? "").StartsWith("LSRM fit (.efa): " + Path.GetFileName(single), StringComparison.Ordinal),
+                      string.Format("конфигурация после «Сохранить»: origin {0}, точек {1}, клеймо «{2}», заметка «{3}»",
+                                    config.Origin, config.Curve.Count, config.ComputeStamp, (string)config.Note));
+                Console.WriteLine("  .efa: origin {0}, точек {1}, отпечаток сходится: {2}; заметка: {3}", config.Origin,
+                                  config.Curve.Count, !config.CurveGeometryMismatch, (string)config.Note);
+            }
 
             // Отказ выбора геометрии — кривая окна прежняя, причины нет.
             string multi = efa.FirstOrDefault(f => Path.GetFileName(f).EndsWith("_2024.efa", StringComparison.Ordinal));
             Check(multi != null, "нет сводного «…_2024.efa»");
-            if (multi != null)
+            List<OwnSet> choices = multi == null ? null : OwnParse(multi, false);
+            if (choices != null)
+                Check(choices.Count > 1, "в сводном .efa нет нескольких геометрий для проверки выбора");
+            if (choices != null && choices.Count > 1)
             {
                 int offered = 0;
                 ok = Import(form, multi, sets => { offered = sets.Count; return -1; }, out problem);
-                Check(!ok && problem == null && object.ReferenceEquals(Last(form), last) && offered == 4,
-                      string.Format("отказ выбора: ok {0}, причина {1}, предложено {2}", ok, problem, offered));
+                Check(!ok && problem == null && object.ReferenceEquals(Last(form), last) && offered == choices.Count,
+                      string.Format("отказ выбора: ok {0}, причина {1}, предложено {2}, в файле {3}",
+                                    ok, problem, offered, choices.Count));
 
-                ok = Import(form, multi, sets => sets.ToList().FindIndex(s => s.Geometry == "Дента-120мл"), out problem);
-                Check(ok && Save(form) && ((string)config.Note ?? "").Contains(";Дента-120мл]"),
-                      "выбор «Дента-120мл» сводного файла: " + problem + " / " + (string)config.Note);
-                Console.WriteLine("  сводный .efa: предложено геометрий {0}; выбрана «Дента-120мл», точек {1}", offered, config.Curve.Count);
+                OwnSet selected = choices.Find(set => set.Key.EndsWith(";Дента-120мл", StringComparison.Ordinal)) ?? choices[0];
+                string selectedGeometry = selected.Key.Substring(selected.Key.IndexOf(';') + 1);
+                ok = Import(form, multi, sets => sets.ToList().FindIndex(s => s.Geometry == selectedGeometry), out problem);
+                Check(ok && Save(form) && ((string)config.Note ?? "").Contains(";" + selectedGeometry + "]"),
+                      "выбор геометрии «" + selectedGeometry + "» сводного файла: " + problem + " / " + (string)config.Note);
+                Console.WriteLine("  сводный .efa: предложено геометрий {0}; выбрана «{1}», точек {2}",
+                                  offered, selectedGeometry, config.Curve.Count);
             }
 
             // .efr — точки.
             string point5 = efr.FirstOrDefault(f => Path.GetFileName(f).Contains("Точечная-5см"));
             Check(point5 != null, "нет «Точечная-5см.efr»");
-            if (point5 != null)
+            List<OwnSet> pointSets = point5 == null ? null : OwnParse(point5, true);
+            if (pointSets != null)
+                Check(pointSets.Count == 1, "в «Точечная-5см.efr» ожидалась одна геометрия");
+            if (pointSets != null && pointSets.Count == 1)
             {
+                int expectedPoints = OwnPointCurve(pointSets[0], out _, out _, out _).Count;
                 ok = Import(form, point5, null, out problem);
-                Check(ok && Save(form) && config.Origin == EfficiencyOrigin.Lsrm && config.Curve.Count == 23
+                Check(ok && Save(form) && config.Origin == EfficiencyOrigin.Lsrm && config.Curve.Count == expectedPoints
                       && ((string)config.Note ?? "").StartsWith("LSRM points (.efr)", StringComparison.Ordinal),
-                      string.Format(".efr «Точечная-5см»: точек {0} (ждали 23 = 24 − 1 «No»), заметка «{1}», {2}",
-                                    config.Curve.Count, (string)config.Note, problem));
+                      string.Format(".efr «Точечная-5см»: точек {0} (из файла ожидалось {1}), заметка «{2}», {3}",
+                                    config.Curve.Count, expectedPoints, (string)config.Note, problem));
                 Console.WriteLine("  .efr: точек {0}; заметка: {1}", config.Curve.Count, (string)config.Note);
             }
 
@@ -572,7 +589,15 @@ static class P330LsrmCurveImportProbe
         {
             CultureInfo ci = culture.Length == 0 ? CultureInfo.InvariantCulture : new CultureInfo(culture);
             string filter = BecquerelMonitor.Properties.Resources.ResourceManager.GetString("EfficiencyMakerLsrmImportFilter", ci);
-            Check(filter != null && filter.Split('|').Length == 8 && filter.Contains("*.efa") && filter.Contains("*.efr"),
+            string[] filterParts = filter == null ? new string[0] : filter.Split('|');
+            bool curveMask = false;
+            for (int i = 1; i < filterParts.Length; i += 2)
+            {
+                string[] extensions = filterParts[i].Split(';');
+                if (extensions.Contains("*.efa") && extensions.Contains("*.efr")) curveMask = true;
+            }
+            Check(filterParts.Length > 0 && filterParts.Length % 2 == 0
+                  && filterParts.All(part => !string.IsNullOrWhiteSpace(part)) && curveMask,
                   "фильтр диалога («" + culture + "»): " + filter);
             foreach (string key in new[] { "EfficiencyMakerLsrmCurveFit", "EfficiencyMakerLsrmCurvePoints", "EfficiencyMakerLsrmImported",
                                            "EfficiencyMakerLsrmPickPrompt", "LsrmCurveNoFit", "LsrmCurveFewPoints" })

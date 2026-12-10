@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
@@ -18,6 +19,18 @@ namespace BecquerelMonitor
     {
         private Thread readerThread, discoveryThread;
         private volatile bool thread_alive = true;
+        private RadiaCodeIn retiringInstance;
+        private int disconnectRequested;
+        private int disconnectCompleted;
+        private int shutdownRequested;
+        private int runVersion;
+        private int statusVersion;
+
+        internal int RunVersion => Volatile.Read(ref this.runVersion);
+        internal int StatusVersion => Volatile.Read(ref this.statusVersion);
+
+        private bool HasPendingDisconnect =>
+            Volatile.Read(ref disconnectRequested) != Volatile.Read(ref disconnectCompleted);
         private readonly CancellationToken troubleshootCancellation;
         private bool StopRequested => !thread_alive || troubleshootCancellation.IsCancellationRequested;
         private readonly int[] hystogram_buffered = new int[1024];
@@ -84,12 +97,12 @@ namespace BecquerelMonitor
 
         public static void cleanUp(string guid)
         {
-            RadiaCodeIn instanceToDispose = RemoveInstance(guid);
-            if (instanceToDispose != null)
+            RadiaCodeIn current;
+            lock (instancesLock)
             {
-                instanceToDispose.Dispose();
-                Trace.WriteLine("Instance " + guid + " removed!");
+                current = instances.Find(instance => instance != null && instance.GUID == guid);
             }
+            current?.RequestShutdown();
         }
 
         private static RadiaCodeIn RemoveInstance(string guid)
@@ -112,7 +125,14 @@ namespace BecquerelMonitor
         {
             if (trshoot)
             {
-                TroubleShoot?.Invoke(this, new RadiaCodeTroubleShootArgs(text));
+                try
+                {
+                    TroubleShoot?.Invoke(this, new RadiaCodeTroubleShootArgs(text));
+                }
+                catch (Exception ex)
+                {
+                    AppLog.TryTraceError("RadiaCode diagnostics", ex);
+                }
             }
         }
         // ⛔ `A15`, разряд 1. Последний отказ прибора — то, ЧЕМ он объясняет
@@ -287,40 +307,79 @@ namespace BecquerelMonitor
 
         private bool applyStatus(State state, bool keepStopped)
         {
-            string nextStatus;
+            RadiaCodeStatusArgs change = null;
             State prevState;
             lock (stateLock)
             {
                 prevState = this.state;
-                if (keepStopped && prevState == State.Stopped)
+                if (!keepStopped || (prevState != State.Stopped && !HasPendingDisconnect))
                 {
-                    nextStatus = null;
-                }
-                else
-                {
+                    if (!keepStopped && (state == State.Starting || state == State.Stopped))
+                    {
+                        Interlocked.Increment(ref runVersion);
+                    }
                     if (!keepStopped && state == State.Stopped)
                     {
                         // Stop invalidates the worker's later Continue, even after a new Start.
+                        Interlocked.Increment(ref disconnectRequested);
                         calibrationResumeState = null;
                         Volatile.Write(ref calibrationRequest, null);
                         calibration_sent = false;
                     }
-                    this.state = state;
-                    nextStatus = GetStateString(state);
+                    change = SetStateLocked(state);
                 }
             }
-            if (nextStatus == null)
+            if (change == null)
             {
-                sendTroubleShoot($"State: Stopped -> {GetStateString(state)} refused: stopped by command, only Start leaves it");
+                sendTroubleShoot($"State: {GetStateString(prevState)} -> {GetStateString(state)} refused during stop or disconnect");
                 return false;
             }
+            NotifyStateChange(prevState, state, change);
+            return true;
+        }
+
+        private RadiaCodeStatusArgs SetStateLocked(State state)
+        {
+            this.state = state;
+            int revision = Interlocked.Increment(ref statusVersion);
+            return new RadiaCodeStatusArgs(GetStateString(state), runVersion, revision);
+        }
+
+        private void NotifyStateChange(State previous, State current, RadiaCodeStatusArgs change)
+        {
             // Diagnostics only (troubleshoot form): make the state machine's path visible so the
             // disconnect -> connect -> reconnect cycle behind a failed first attempt is readable.
-            if (prevState != state)
+            if (previous != current)
             {
-                sendTroubleShoot($"State: {GetStateString(prevState)} -> {nextStatus}");
+                sendTroubleShoot($"State: {GetStateString(previous)} -> {change.Status}");
             }
-            if (Status != null) Status(this, new RadiaCodeStatusArgs(nextStatus));
+            Status?.Invoke(this, change);
+        }
+
+        internal bool TryReset(out string deviceStatus)
+        {
+            State previous;
+            RadiaCodeStatusArgs change;
+            lock (stateLock)
+            {
+                previous = this.state;
+                if (previous != State.Connected && previous != State.Recording)
+                {
+                    deviceStatus = GetStateString(previous);
+                    return false;
+                }
+                if (StopRequested || HasPendingDisconnect)
+                {
+                    deviceStatus = GetStateString(StopRequested ? State.Stopped : State.Disconnected);
+                    return false;
+                }
+
+                deviceStatus = GetStateString(previous);
+                change = SetStateLocked(State.Resetting);
+            }
+
+            Trace.WriteLine("Command sent: Reset");
+            NotifyStateChange(previous, State.Resetting, change);
             return true;
         }
 
@@ -396,20 +455,21 @@ namespace BecquerelMonitor
                 instance = takeLiveInstance(guid, out dead);
                 if (instance == null)
                 {
-                    instance = new RadiaCodeIn(guid, troubleshoot);
+                    instance = new RadiaCodeIn(guid, troubleshoot, CancellationToken.None, dead);
                     instances.Add(instance);
                 }
             }
-            if (dead != null)
-            {
-                // Только связь: `Dispose` поднял бы статус «Stopped» подписчикам
-                // мёртвого экземпляра, а среди них — контроллер, который как раз
-                // сейчас стартует набор на новом (событие доехало бы до окна ПОСЛЕ
-                // его `Recording = true` и остановило бы свежий набор).
-                dead.DisconnectBLE();
-                Trace.WriteLine("Dead RadiaCodeIn instance " + guid + " replaced");
-            }
             return instance;
+        }
+
+        internal static RadiaCodeIn CreateCalibrationReader(string guid)
+        {
+            RadiaCodeIn previous;
+            lock (instancesLock)
+            {
+                previous = instances.Find(instance => instance != null && instance.GUID == guid && instance.StopRequested);
+            }
+            return new RadiaCodeIn(guid, false, CancellationToken.None, previous);
         }
 
         /// <summary>
@@ -455,7 +515,7 @@ namespace BecquerelMonitor
             }
             foreach (RadiaCodeIn s in instancesToDispose)
             {
-                if (s != null) s.Dispose();
+                s?.RequestShutdown();
             }
         }
 
@@ -523,6 +583,7 @@ namespace BecquerelMonitor
 
         private void doDiscovery()
         {
+            int discoveryVersion = RunVersion;
             if (StopRequested)
             {
                 return;
@@ -563,7 +624,7 @@ namespace BecquerelMonitor
                     // the user clicked it away.
                     Trace.WriteLine($"Error doing discovery: {ex.Message}: {ex.StackTrace}");
                     sendTroubleShoot($"Error doing discovery: {ex.Message}");
-                    RaisePortFailure();
+                    RaisePortFailure(discoveryVersion);
                 } finally
                 {
                     watcher.Stop();
@@ -607,13 +668,14 @@ namespace BecquerelMonitor
             {
                 lock (connectionLock)
                 {
-                    Stopwatch sw = trshoot ? Stopwatch.StartNew() : null;
-                    Trace.WriteLine($"Try to connect BLE at addr: {addrBLE}");
-                    sendTroubleShoot($"Try to connect BLE at addr: {addrBLE}");
-                    if (StopRequested)
+                    if (StopRequested || HasPendingDisconnect)
                     {
                         return false;
                     }
+
+                    Stopwatch sw = trshoot ? Stopwatch.StartNew() : null;
+                    Trace.WriteLine($"Try to connect BLE at addr: {addrBLE}");
+                    sendTroubleShoot($"Try to connect BLE at addr: {addrBLE}");
                     localDevice = BluetoothLEDevice.FromBluetoothAddressAsync(Convert.ToUInt64(addrBLE, CultureInfo.InvariantCulture)).AsTask().GetAwaiter().GetResult();
                     if (localDevice == null)
                     {
@@ -631,7 +693,7 @@ namespace BecquerelMonitor
                         sendTroubleShoot(FormattableString.Invariant($"BLE device resolved in {ElapsedMs(sw)} ms: name='{localDevice.Name}', connStatus={preConnStatus}"));
                     }
 
-                    if (StopRequested)
+                    if (StopRequested || HasPendingDisconnect)
                     {
                         return false;
                     }
@@ -644,7 +706,7 @@ namespace BecquerelMonitor
                     sendTroubleShoot(FormattableString.Invariant($"GATT service acquired after {ElapsedMs(sw)} ms."));
 
                     localService = servicesResult.Services[0];
-                    if (StopRequested)
+                    if (StopRequested || HasPendingDisconnect)
                     {
                         return false;
                     }
@@ -662,7 +724,7 @@ namespace BecquerelMonitor
                         return false;
                     }
 
-                    if (StopRequested)
+                    if (StopRequested || HasPendingDisconnect)
                     {
                         return false;
                     }
@@ -680,7 +742,7 @@ namespace BecquerelMonitor
                         return false;
                     }
 
-                    if (StopRequested)
+                    if (StopRequested || HasPendingDisconnect)
                     {
                         return false;
                     }
@@ -695,7 +757,7 @@ namespace BecquerelMonitor
                     }
                     sendTroubleShoot(FormattableString.Invariant($"BLE connected: notifications enabled after {ElapsedMs(sw)} ms total."));
 
-                    if (StopRequested)
+                    if (StopRequested || HasPendingDisconnect)
                     {
                         return false;
                     }
@@ -711,7 +773,7 @@ namespace BecquerelMonitor
 
                     ResetPacket();
                     sendTroubleShoot("Send RC_SET_EXCHANGE handshake");
-                    if (StopRequested)
+                    if (StopRequested || HasPendingDisconnect)
                     {
                         return false;
                     }
@@ -838,13 +900,21 @@ namespace BecquerelMonitor
                     }
                     if (packet.NEWPACKET)
                     {
-                        packet.SIZE = BitConverter.ToInt32(buffer, 0) + 4;
-                        if (packet.SIZE < 20)
+                        if (buffer.Length < sizeof(int))
                         {
                             packet.BROKEN = true;
-                            Trace.WriteLine("Drop packet because it is not spectrum packet");
+                            Trace.WriteLine("Drop spectrum notification with an incomplete size header.");
                             return;
                         }
+
+                        long size = (long)BitConverter.ToInt32(buffer, 0) + sizeof(int);
+                        if (size < RCSpectrum.HeaderSize || size > RCSpectrum.MaxPacketSize)
+                        {
+                            packet.BROKEN = true;
+                            Trace.WriteLine("Drop spectrum notification with an invalid packet size.");
+                            return;
+                        }
+                        packet.SIZE = (int)size;
                         packet.buffer = new byte[packet.SIZE];
                         packet.NEWPACKET = false;
                     }
@@ -858,12 +928,6 @@ namespace BecquerelMonitor
                     packet.counter += buffer.Length;
                     if (packet.counter == packet.SIZE)
                     {
-                        if (packet.SIZE == 12)
-                        {
-                            packet.BROKEN = true;
-                            Trace.WriteLine("Drop packet because it is not spectrum packet");
-                            return;
-                        }
                         try
                         {
                             packet.DecodePacket();
@@ -880,7 +944,7 @@ namespace BecquerelMonitor
                             return;
                         }
 
-                        if (packet.SPECTRUM.Length == 1024)
+                        if (packet.SPECTRUM.Length == RCSpectrum.ChannelCount)
                         {
                             packet.COMPLETE = true;
                         }
@@ -925,8 +989,14 @@ namespace BecquerelMonitor
         }
 
         internal RadiaCodeIn(string guid, bool troubleshoot, CancellationToken cancellationToken)
+            : this(guid, troubleshoot, cancellationToken, null)
+        {
+        }
+
+        private RadiaCodeIn(string guid, bool troubleshoot, CancellationToken cancellationToken, RadiaCodeIn previous)
         {
             this.guid = guid;
+            this.retiringInstance = previous;
             this.trshoot = troubleshoot;
             troubleshootCancellation = cancellationToken;
             Trace.WriteLine("RadiaCodeIn instance created " + guid);
@@ -934,12 +1004,17 @@ namespace BecquerelMonitor
             readerThread = new Thread(this.run);
             readerThread.Name = "RadiaCodeIn";
             readerThread.IsBackground = true;
-            readerThread.Start();
-
-            discoveryThread = new Thread(doDiscovery);
+            discoveryThread = new Thread(RunInitialDiscovery);
             discoveryThread.Name = "Discovery";
             discoveryThread.IsBackground = true;
             discoveryThread.Start();
+            readerThread.Start();
+        }
+
+        void RunInitialDiscovery()
+        {
+            this.retiringInstance?.WaitForShutdown();
+            doDiscovery();
         }
 
         public string GUID
@@ -962,7 +1037,7 @@ namespace BecquerelMonitor
 
         internal bool MatchesCalibrationAddress(ulong address)
         {
-            return address != 0
+            return !StopRequested && address != 0
                 && ulong.TryParse(Volatile.Read(ref addressble), NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong configured)
                 && configured == address;
         }
@@ -973,6 +1048,11 @@ namespace BecquerelMonitor
             calibration_sent = false;
             lock (stateLock)
             {
+                if (StopRequested)
+                {
+                    throw new InvalidOperationException(string.Format(
+                        BecquerelMonitor.Properties.Resources.ERRRadiaCodeOperationBusy, guid));
+                }
                 Volatile.Write(ref calibrationRequest, new CalibrationRequest(address, coefficients));
                 bool wasIdle = state == State.Disconnected || state == State.Stopped;
                 calibrationResumeState = wasIdle ? state : State.Connected;
@@ -985,6 +1065,12 @@ namespace BecquerelMonitor
 
         public void sendCommand(string command)
         {
+            if (command == "Reset")
+            {
+                TryReset(out _);
+                return;
+            }
+
             Trace.WriteLine("Command sent: " + command);
             // Новая попытка человека — прежняя причина отказа больше не про неё.
             if (command == "Start")
@@ -1004,8 +1090,7 @@ namespace BecquerelMonitor
                     }
                     setStatus(State.Starting);
                     break;
-                case "Stop": setStatus(State.Stopped); DisconnectBLE(); break;
-                case "Reset": setStatus(State.Resetting); break;
+                case "Stop": setStatus(State.Stopped); break;
                 case "Continue":
                     FinishCalibration();
                     break;
@@ -1089,18 +1174,21 @@ namespace BecquerelMonitor
 
         internal PolynomialEnergyCalibration GetCalibration(ulong address)
         {
+            double[] coefficients;
             lock (packetLock)
             {
-                if (address == 0 || cachedCalibrationAddress != address || A0 == 0 || A1 == 0 || A2 == 0)
-                {
+                if (address == 0 || cachedCalibrationAddress != address)
                     return null;
-                }
-                return new PolynomialEnergyCalibration
-                {
-                    PolynomialOrder = 2,
-                    Coefficients = new double[] { A0, A1, A2 }
-                };
+
+                coefficients = new double[] { A0, A1, A2 };
             }
+
+            var calibration = new PolynomialEnergyCalibration
+            {
+                PolynomialOrder = 2,
+                Coefficients = coefficients
+            };
+            return calibration.CheckCalibration(RCSpectrum.ChannelCount) ? calibration : null;
         }
 
         private void WritePacket(string packet)
@@ -1172,9 +1260,9 @@ namespace BecquerelMonitor
                  gattCharacteristic.CharacteristicProperties.HasFlag(GattCharacteristicProperties.WriteWithoutResponse));
         }
 
-        private void RaisePortFailure()
+        private void RaisePortFailure(int discoveryVersion)
         {
-            if (PortFailure != null) PortFailure(this, null);
+            PortFailure?.Invoke(this, new RadiaCodeOperationEventArgs(discoveryVersion));
         }
 
         private void RaiseDataReady(RadiaCodeInDataReadyArgs args)
@@ -1248,8 +1336,44 @@ namespace BecquerelMonitor
 
         public void run()
         {
+            try
+            {
+                // A new document can start while its predecessor is still releasing the
+                // BLE connection. Wait on the reader thread, before using that link again.
+                this.retiringInstance?.WaitForShutdown();
+                this.retiringInstance = null;
+                RunUntilShutdown();
+            }
+            finally
+            {
+                thread_alive = false;
+                try
+                {
+                    DisconnectBLE();
+                }
+                finally
+                {
+                    JoinWorker(discoveryThread, Timeout.Infinite);
+                    lock (instancesLock)
+                    {
+                        instances.Remove(this);
+                    }
+                }
+            }
+        }
+
+        private void RunUntilShutdown()
+        {
             while (!StopRequested)
             {
+                int disconnect = Volatile.Read(ref disconnectRequested);
+                if (disconnect != Volatile.Read(ref disconnectCompleted))
+                {
+                    DisconnectBLE();
+                    Volatile.Write(ref disconnectCompleted, disconnect);
+                    continue;
+                }
+
                 if (device_serial_changed)
                 {
                     device_serial_changed = false;
@@ -1258,10 +1382,12 @@ namespace BecquerelMonitor
 
                 State currentState;
                 CalibrationRequest request;
+                int operationVersion;
                 lock (stateLock)
                 {
                     currentState = state;
                     request = calibrationRequest;
+                    operationVersion = runVersion;
                 }
 
                 switch (currentState)
@@ -1292,25 +1418,29 @@ namespace BecquerelMonitor
                                     {
                                         sendTroubleShoot("Waiting for initial discovery scan to finish before first connect...");
                                         discovery.Join(7000);
-                                        if (StopRequested)
+                                        if (StopRequested || HasPendingDisconnect)
                                         {
                                             break;
                                         }
                                         sendTroubleShoot("Initial discovery scan done; proceeding to first connect.");
                                     }
                                 }
-                                if (StopRequested)
+                                if (StopRequested || HasPendingDisconnect)
                                 {
                                     break;
                                 }
                                 sendTroubleShoot(FormattableString.Invariant($"Connect cycle: entryState={GetStateString(currentState)}, attempt={(trshoot ? trshootCount + 1 : 0)}"));
-                                if (currentState != State.Reconnecting)
+                                if (currentState != State.Reconnecting && !setStatusAuto(State.Connecting))
                                 {
-                                    setStatusAuto(State.Connecting);
+                                    break;
                                 }
                                 DisconnectBLE();
+                                if (StopRequested || HasPendingDisconnect)
+                                {
+                                    break;
+                                }
                                 bool connected = ConnectBLE(addressble);
-                                if (StopRequested)
+                                if (StopRequested || HasPendingDisconnect)
                                 {
                                     break;
                                 }
@@ -1505,7 +1635,7 @@ namespace BecquerelMonitor
                                     setStatusAuto(State.Reconnecting);
                                 }
                             }
-                            if (StopRequested)
+                            if (StopRequested || HasPendingDisconnect)
                             {
                                 break;
                             }
@@ -1561,7 +1691,10 @@ namespace BecquerelMonitor
                                 thread_alive = false;
                                 break;
                             }
-                            RaiseDataReady(new RadiaCodeInDataReadyArgs(hystogram_buffered, elapsedTime, sum, received));
+                            if (!HasPendingDisconnect && !StopRequested)
+                            {
+                                RaiseDataReady(new RadiaCodeInDataReadyArgs(hystogram_buffered, elapsedTime, sum, received, operationVersion));
+                            }
                         }
                         catch (Exception ex)
                         {
@@ -1596,39 +1729,59 @@ namespace BecquerelMonitor
             }
         }
 
-        public void Dispose()
+        internal double GetLiveCountRate()
         {
-            if (readerThread != null)
+            if (StopRequested)
             {
-                Trace.WriteLine("RadiaCodeIn thread termination request");
+                return 0;
+            }
+
+            lock (connectionLock)
+            {
+                return StopRequested ? 0 : cps;
+            }
+        }
+
+        void RequestShutdown()
+        {
+            if (Interlocked.Exchange(ref shutdownRequested, 1) == 0)
+            {
                 thread_alive = false;
                 setStatus(State.Stopped);
-                Trace.WriteLine("Try to disconnect..");
-                DisconnectBLE();
-                if (readerThread.IsAlive)
-                {
-                    readerThread.Join(5000);
-                }
-                if (discoveryThread != null && discoveryThread.IsAlive)
-                {
-                    discoveryThread.Join(5000);
-                }
             }
+        }
+
+        public void Dispose()
+        {
+            RequestShutdown();
+            JoinWorker(readerThread, 5000);
+            JoinWorker(discoveryThread, 5000);
         }
 
         // Called off the UI thread with the diagnostic lease held until both threads exit.
         internal void StopAndWaitForTroubleshoot()
         {
-            thread_alive = false;
             try
             {
-                setStatus(State.Stopped);
+                RequestShutdown();
             }
             finally
             {
-                readerThread?.Join();
-                discoveryThread?.Join();
-                DisconnectBLE();
+                WaitForShutdown();
+            }
+        }
+
+        void WaitForShutdown()
+        {
+            JoinWorker(readerThread, Timeout.Infinite);
+            JoinWorker(discoveryThread, Timeout.Infinite);
+        }
+
+        static void JoinWorker(Thread worker, int milliseconds)
+        {
+            if (worker != null && !ReferenceEquals(worker, Thread.CurrentThread))
+            {
+                worker.Join(milliseconds);
             }
         }
 
@@ -1671,7 +1824,14 @@ namespace BecquerelMonitor
             {
                 sendTroubleShoot("Disconnect BLE service");
             }
-            Trace.WriteLine("Disconnect BLE service");
+            try
+            {
+                Trace.WriteLine("Disconnect BLE service");
+            }
+            catch (Exception ex)
+            {
+                AppLog.TryTraceError("RadiaCode disconnect diagnostics", ex);
+            }
             BluetoothLEDevice deviceToDispose = null;
             GattDeviceService serviceToDispose = null;
             GattCharacteristic notifyToDetach = null;
@@ -1698,8 +1858,18 @@ namespace BecquerelMonitor
             }
             catch (Exception ex)
             {
-                Trace.WriteLine($"Exception during disconnect: {ex.Message} {ex.StackTrace}");
+                AppLog.TryTraceError("RadiaCode disconnect", ex);
             }
+        }
+    }
+
+    internal sealed class RadiaCodeOperationEventArgs : EventArgs
+    {
+        internal int RunVersion { get; }
+
+        internal RadiaCodeOperationEventArgs(int runVersion)
+        {
+            this.RunVersion = runVersion;
         }
     }
 
@@ -1742,7 +1912,15 @@ namespace BecquerelMonitor
         }
 
         public RadiaCodeInDataReadyArgs(int[] hyst, int elapsed_time, long sum, DateTime received)
+            : this(hyst, elapsed_time, sum, received, null)
         {
+        }
+
+        internal int? RunVersion { get; }
+
+        internal RadiaCodeInDataReadyArgs(int[] hyst, int elapsed_time, long sum, DateTime received, int? runVersion)
+        {
+            this.RunVersion = runVersion;
             this.hystogram = new int[hyst.Length];
             hyst.CopyTo(this.hystogram, 0);
             this.elapsed_time = elapsed_time;
@@ -1776,13 +1954,27 @@ namespace BecquerelMonitor
         }
 
         public RadiaCodeStatusArgs(string status)
+            : this(status, null, null)
+        {
+        }
+
+        internal int? RunVersion { get; }
+        internal int? StatusVersion { get; }
+
+        internal RadiaCodeStatusArgs(string status, int? runVersion, int? statusVersion)
         {
             this.status = status;
+            this.RunVersion = runVersion;
+            this.StatusVersion = statusVersion;
         }
     }
 
     public class RCSpectrum
     {
+        internal const int HeaderSize = 32;
+        internal const int ChannelCount = 1024;
+        internal const int MaxPacketSize = HeaderSize + ChannelCount * (sizeof(ushort) + sizeof(uint));
+
         uint Time_s;
         float a0, a1, a2;
         int[] Spectrum;
@@ -1856,6 +2048,9 @@ namespace BecquerelMonitor
 
         public void DecodePacket()
         {
+            if (buffer == null || SIZE < HeaderSize || SIZE > MaxPacketSize || SIZE > buffer.Length)
+                throw new InvalidDataException("RadiaCode spectrum packet length is invalid.");
+
             Time_s = BitConverter.ToUInt32(buffer, 16);
             a0 = BitConverter.ToSingle(buffer, 20);
             a1 = BitConverter.ToSingle(buffer, 24);
@@ -1864,13 +2059,23 @@ namespace BecquerelMonitor
             int last_value = 0;
             int result;
             List<int> sp = new List<int>();
-            int i = 32;
+            int i = HeaderSize;
             while (i < SIZE)
             {
+                if (SIZE - i < sizeof(ushort))
+                    throw new InvalidDataException("RadiaCode spectrum packet has an incomplete block header.");
+
                 ushort position = (ushort)(((buffer[i + 1] & 0xFF) << 8) | (buffer[i] & 0xFF));
                 i += 2;
                 int count_occurences = (position >> 4) & 0x0FFF;
                 int var_length = position & 0x0F;
+                if (var_length > 5 || count_occurences > ChannelCount - sp.Count)
+                    throw new InvalidDataException("RadiaCode spectrum packet has an invalid block format or channel count.");
+
+                int bytesPerValue = var_length <= 1 ? var_length : var_length - 1;
+                if (count_occurences * bytesPerValue > SIZE - i)
+                    throw new InvalidDataException("RadiaCode spectrum packet has an incomplete data block.");
+
                 // Trace.WriteLine($"position {position}, count_occurences {count_occurences}, var_length {var_length},  last_value {last_value}, size {SIZE - i}");
                 for (int j = 0; j < count_occurences; j++)
                 {
@@ -1904,7 +2109,7 @@ namespace BecquerelMonitor
                             // device reference decoder's Decode_U32 implementation.
                             result = ((buffer[i + 3] & 0xFF) << 24) | ((buffer[i + 2] & 0xFF) << 16) | ((buffer[i + 1] & 0xFF) << 8) | (buffer[i] & 0xFF); i += 4; break;
                         default:
-                            throw new Exception("Wtf");
+                            throw new InvalidDataException("RadiaCode spectrum packet has an unsupported block format.");
                     }
                     last_value = result;
                     sp.Add(result);

@@ -42,9 +42,15 @@ namespace BecquerelMonitor
                     output.ResultList.Add(Invalid(line, measurementResult.StatusText));
                     continue;
                 }
-                if (countingTime == 0.0)
+                if (resultTranslation == ResultTranslation.Nothing)
                 {
-                    output.ResultList.Add(new MeasurementResult(line, 0.0, 0.0));
+                    output.ResultList.Add(new MeasurementResult(line, measurementResult.ResultValue,
+                        measurementResult.ResultError, measurementResult.MDA));
+                    continue;
+                }
+                if (!(countingTime > 0.0) || double.IsInfinity(countingTime))
+                {
+                    output.ResultList.Add(Invalid(line, Properties.Resources.ResultNoCountingTime));
                     continue;
                 }
 
@@ -93,9 +99,6 @@ namespace BecquerelMonitor
                 double value2 = 0.0, error2 = 0.0, mda2 = 0.0;
                 switch (resultTranslation)
                 {
-                    case ResultTranslation.Nothing:
-                        value2 = resultValue; error2 = resultError; mda2 = mda;
-                        break;
                     case ResultTranslation.CountsPerSecond:
                         value2 = resultCps; error2 = resultErrorCps; mda2 = mdaCps;
                         break;
@@ -149,13 +152,33 @@ namespace BecquerelMonitor
                 //    же множителем: порог стоял на дату измерения, значение — на
                 //    дату отбора, и при условии обнаружения «≥ MDA» поправка
                 //    делала необнаруженное обнаруженным. Период ≤ 0 — множитель 1.
-                double factor = DecayToSamplingFactor(line != null ? line.HalfLifeYears : 0.0, resultData.SampleInfo.Time,
-                                                      resultData.StartTime, resultData.EndTime);
-                output.ResultList.Add(new MeasurementResult(line, measurementResult.ResultValue * factor,
-                                                            measurementResult.ResultError * factor,
-                                                            measurementResult.MDA * factor));
+                double halfLifeYears = line?.HalfLifeYears ?? 0.0;
+                DateTime sampling = resultData.SampleInfo?.Time ?? ResultData.UnknownStartTime;
+                DateTime start = resultData.StartTime;
+                if (halfLifeYears > 0.0 && (ResultData.IsUnknownTime(sampling) || ResultData.IsUnknownTime(start)))
+                {
+                    output.ResultList.Add(Invalid(line, Properties.Resources.ResourceManager.GetString("ResultDecayTimeUnknown")));
+                    continue;
+                }
+
+                double factor = DecayToSamplingFactor(halfLifeYears, sampling, start, resultData.EndTime);
+                double value = measurementResult.ResultValue * factor;
+                double error = measurementResult.ResultError * factor;
+                double mda = measurementResult.MDA * factor;
+                if (!(factor > 0.0) || !IsFinite(factor) || !IsFinite(value) || !IsFinite(error) || !IsFinite(mda))
+                {
+                    output.ResultList.Add(Invalid(line, Properties.Resources.ResourceManager.GetString("ResultDecayOutsideRange")));
+                    continue;
+                }
+
+                output.ResultList.Add(new MeasurementResult(line, value, error, mda));
             }
             return output;
+        }
+
+        static bool IsFinite(double value)
+        {
+            return !double.IsNaN(value) && !double.IsInfinity(value);
         }
 
         static MeasurementResultCollection Shell(MeasurementResultCollection source)

@@ -63,6 +63,7 @@ namespace P324SeedErrataProbe
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
         static readonly List<string> Defects = new List<string>();
         static string path;
+        const int ThreeErrataGeneration = 11;
 
         sealed class Erratum
         {
@@ -646,7 +647,7 @@ namespace P324SeedErrataProbe
             // Поколение 11 — как в П324; 13 и нынешнее — контроль К1 критика `crit274t`: подъём
             // порога опечаток ради CeBr3 (поколение 14) не должен переписать опечатки поколения 11.
             List<GeometryMaterialLibrary.Entry> old = SeedWith(true);
-            foreach (int humanGeneration in new[] { 11, 13, current })
+            foreach (int humanGeneration in new[] { ThreeErrataGeneration, 13, current })
             {
                 WriteFile(SeedWith(true), humanGeneration);
                 List<GeometryMaterialLibrary.Entry> mine = Load();
@@ -929,7 +930,6 @@ namespace P324SeedErrataProbe
                 }
             }
 
-            int generation = GeometryMaterialStore.CurrentSeedVersion;
             List<GeometryMaterialLibrary.Entry> previous = SeedWith(true);
             List<GeometryMaterialLibrary.Entry> current = SeedWith(false);
             foreach (Erratum x in Three)
@@ -945,7 +945,7 @@ namespace P324SeedErrataProbe
                 bool wasPrevious = Same(inFile, Find(previous, x.Name));
                 bool isNow = Same(after, Find(current, x.Name));
                 bool unchanged = Same(after, inFile);
-                bool expect = raw.SeedVersion < generation && wasPrevious ? isNow : unchanged;
+                bool expect = raw.SeedVersion < ThreeErrataGeneration && wasPrevious ? isNow : unchanged;
                 Check(expect,
                       "«" + x.Name + "»: " + (wasPrevious ? "в файле побитово прежняя" : "в файле НЕ прежняя (правлена/иная)")
                       + (wasPrevious ? " -> " + (isNow ? "перенесена" : "осталась прежней")

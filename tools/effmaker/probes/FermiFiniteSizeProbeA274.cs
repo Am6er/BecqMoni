@@ -598,10 +598,20 @@ namespace FermiFiniteSizeProbeA274
                     continue;
                 }
 
-                first = false;
-
                 // Образ беты весами узлов (без пересчёта склада), ВЫКЛ / ВКЛ, и кэш весов.
-                int length = (int)(4000.0 / section.BinKev);
+                double bins = 4000.0 / section.BinKev;
+                // Три массива double по 2²² отсчётов занимают 96 МиБ.
+                const int maxImageBins = 1 << 22;
+                if (!(bins >= 1.0 && bins <= maxImageBins))
+                {
+                    Check(string.Format(CultureInfo.InvariantCulture,
+                        "образ до 4000 кэВ вне диапазона размеров: шаг {0:R} кэВ, расчётное число каналов {1:R}, допустимо от 1 до {2}",
+                        section.BinKev, bins, maxImageBins), false);
+                    continue;
+                }
+
+                first = false;
+                int length = (int)bins;
                 Console.WriteLine("образ беты нуклида разбором (Σ ветвей I·Σwₖ·Rₖ; у ветви со строкой — её строка склада), полосы "
                                   + string.Join("/", Array.ConvertAll(Bands, b => b.ToString("F0", CultureInfo.InvariantCulture))) + " кэВ:");
                 foreach (string nucid in new[] { "40K", "138LA", "90SR", "90Y", "137CS", "228AC", "212PB", "212BI", "208TL", "214BI", "214PB", "210BI", "234PA" })

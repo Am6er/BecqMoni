@@ -129,21 +129,26 @@ def straight_from_100(curve_pts, log=True):
 def digitize_trends(pdf):
     """Рис. 15 Ходюка 2012 (стр. 8): чёрные точки NaI:Tl, красные кружки CsI:Tl."""
     import pymupdf
-    p = pymupdf.open(pdf)[7]
-    glyphs = [g["rect"] for g in p.get_drawings() if g.get("type") == "f"
+    with pymupdf.open(pdf) as doc:
+        drawings = doc[7].get_drawings()
+    glyphs = [g["rect"] for g in drawings if g.get("type") == "f"
               and str(g.get("fill")) == "(0.0, 0.0, 0.0)" and 3 < g["rect"].height < 8]
     xrow = sorted((r for r in glyphs if 330 < r.y0 < 336 and 340 < r.x0 < 560), key=lambda r: r.x0)
     # подписи оси x: «0» отдельно, «20»…«90» парами цифр; масштаб — по центрам «20» и «90»
+    if len(xrow) < 19:
+        raise ValueError("не распознаны метки энергий на рис. 15")
     x0 = (xrow[0].x0 + xrow[0].x1) / 2
     c20 = (xrow[3].x0 + xrow[4].x1) / 2
     c90 = (xrow[17].x0 + xrow[18].x1) / 2
     kx = (c90 - c20) / 70.0
     ycol = [r for r in glyphs if 334 < r.x0 < 338 and 185 < r.y0 < 260]     # «1» у 130/120/110/100
     yc = sorted(set(round((r.y0 + r.y1) / 2, 2) for r in ycol))
+    if len(yc) < 2 or not (kx > 0):
+        raise ValueError("не распознана шкала рис. 15")
     ky = (yc[-1] - yc[0]) / 30.0
     y100 = yc[-1]
     pts = {"NaI:Tl": [], "CsI:Tl": []}
-    for g in p.get_drawings():
+    for g in drawings:
         r = g["rect"]
         if not (1.9 < r.width < 2.1 and 1.9 < r.height < 2.1 and 340 < r.x0 < 560 and 180 < r.y0 < 330):
             continue
@@ -161,9 +166,12 @@ def digitize_trends(pdf):
 def digitize_cosine(pdf):
     """Рис. 6 COSINE 2024 (стр. 8): чёрные точки — свои данные, оранжевые — Devare & Tandon."""
     import pymupdf
-    p = pymupdf.open(pdf)[7]
+    with pymupdf.open(pdf) as doc:
+        p = doc[7]
+        blocks = p.get_text("dict")["blocks"]
+        drawings = p.get_drawings()
     spans = {}
-    for b in p.get_text("dict")["blocks"]:
+    for b in blocks:
         for ln in b.get("lines", []):
             for s in ln["spans"]:
                 spans.setdefault(s["text"].strip(), []).append(s["bbox"])
@@ -172,9 +180,11 @@ def digitize_cosine(pdf):
     kx = (cx("2500") - cx("500")) / 2000.0
     x0 = cx("500") - 500.0 * kx
     ky = (cy("0.96") - cy("1.04")) / 0.08
+    if not (kx > 0 and ky > 0):
+        raise ValueError("не распознана шкала рис. 6")
     y1 = cy("1.00")
     own, ref, ticks = [], [], []
-    for g in p.get_drawings():
+    for g in drawings:
         r = g["rect"]
         if not (70 <= r.x0 <= 275 and 320 <= r.y0 <= 440):
             continue
@@ -259,10 +269,17 @@ def main(argv):
 
     if "trends-pdf" in opt:
         print("\n== 2а. Повторная оцифровка рис. 15 из PDF")
-        pts, cal = digitize_trends(opt["trends-pdf"])
-        print("  калибровка: x0 %.2f, %.4f pt/кэВ; 100 %% на %.2f, %.4f pt/%%" % cal)
+        try:
+            pts, cal = digitize_trends(opt["trends-pdf"])
+            print("  калибровка: x0 %.2f, %.4f pt/кэВ; 100 %% на %.2f, %.4f pt/%%" % cal)
+        except (ValueError, KeyError, IndexError, OSError, RuntimeError) as error:
+            check(False, "рис. 15 из %s: %s" % (opt["trends-pdf"], error))
+            pts = {}
         for m in ("NaI:Tl", "CsI:Tl"):
-            raw = pts[m]
+            raw = pts.get(m)
+            if not raw:
+                check(False, "%s: на рис. 15 не найдены точки" % m)
+                continue
             cor = [(e, y + FIG15_OFFSET) for e, y in raw]
             k = cor if m == "NaI:Tl" else [(EMIN, CSI_10KEV)] + cor
             s = sigma(straight_from_100(k, log=False))
@@ -273,12 +290,16 @@ def main(argv):
                   "(табл. I %.2f)" % (m, len(raw), d, s, TABLE_I[m]))
     if "cosine-pdf" in opt:
         print("\n== 3а. Повторная оцифровка рис. 6 COSINE из PDF")
-        own, ref, ticks = digitize_cosine(opt["cosine-pdf"])
+        try:
+            own, ref, ticks = digitize_cosine(opt["cosine-pdf"])
+        except (ValueError, KeyError, IndexError, OSError, RuntimeError) as error:
+            check(False, "рис. 6 из %s: %s" % (opt["cosine-pdf"], error))
+            own, ref, ticks = [], [], []
         check(len(ticks) >= 5 and max(abs(t - v) for t, v in zip(ticks, (96, 98, 100, 102, 104))) < 0.02,
               "засечки оси y читаются как 96/98/100/102/104: " + " ".join("%.3f" % t for t in ticks))
-        d1 = max(abs(a[1] - b[1]) for a, b in zip(own, COSINE))
+        d1 = max((abs(a[1] - b[1]) for a, b in zip(own, COSINE)), default=math.inf)
         ref = [q for q in ref if abs(q[0] - EMAX) > 5.0]        # точка нормировки 662 кэВ = 100 % — не данные
-        d2 = max(abs(a[1] - b[1]) for a, b in zip(ref, DEVARE))
+        d2 = max((abs(a[1] - b[1]) for a, b in zip(ref, DEVARE)), default=math.inf)
         check(len(own) == len(COSINE) and d1 < 0.02, "свои точки COSINE: %d, от встроенных ≤ %.3f %%" % (len(own), d1))
         check(len(ref) == len(DEVARE) and d2 < 0.02, "точки Devare–Tandon: %d, от встроенных ≤ %.3f %%"
               % (len(ref), d2))
@@ -286,18 +307,40 @@ def main(argv):
     print("\n== 4. Корпус: остатки опор привязки FSA (%s, известная часть), кэВ" % os.path.basename(base))
     mat = {"G1S16": "NaI:Tl", "G1S24": "NaI:Tl", "AS80x80": "NaI:Tl", "ASN16": "CsI:Tl", "RC103": "CsI:Tl"}
     rows = []
+    light_rows = []
     for fn in glob.glob(os.path.join(base, "*_anchors.csv")):
         with open(fn, encoding="utf-8-sig") as fh:
-            rows += [r for r in csv.DictReader(fh) if r["det"] in mat and r["part"] == "known"]
+            reader = csv.DictReader(fh)
+            has_shift = "light_shift_kev" in (reader.fieldnames or [])
+            if not has_shift:
+                check(False, "нет столбца light_shift_kev в %s" % fn)
+            for row in reader:
+                if row["det"] not in mat or row["part"] != "known":
+                    continue
+                rows.append(row)
+                if not has_shift:
+                    continue
+                try:
+                    shift = float(row["light_shift_kev"])
+                except (TypeError, ValueError):
+                    shift = math.nan
+                if not math.isfinite(shift):
+                    check(False, "%s:%d: light_shift_kev не является конечным числом" % (fn, reader.line_num))
+                elif shift != 0.0:
+                    light_rows.append((row, shift))
     if not rows:
         check(False, "нет опор в %s" % base)
     else:
         rc = lambda m, e: interp(curves[m], e) / 100.0
         rl = lambda m, e: straight_from_100(curves[m])(e) / 100.0
-        dls = [abs(float(r["light_shift_kev"]) - float(r["line_kev"]) * (rc(mat[r["det"]], float(r["line_kev"])) - 1))
-               for r in rows if float(r["light_shift_kev"]) != 0.0]
-        check(max(dls) < 0.01, "световой сдвиг опоры = E·(r(E) − 1) по кривой matdb: %d опор, max |Δ| %.4f кэВ"
-              % (len(dls), max(dls)))
+        dls = [abs(shift - float(r["line_kev"]) * (rc(mat[r["det"]], float(r["line_kev"])) - 1))
+               for r, shift in light_rows]
+        if dls:
+            worst = max(dls)
+            check(worst < 0.01, "световой сдвиг опоры = E·(r(E) − 1) по кривой matdb: %d опор, max |Δ| %.4f кэВ"
+                  % (len(dls), worst))
+        else:
+            check(False, "нет опор с ненулевым световым сдвигом в %s" % base)
         by = collections.defaultdict(list)
         for r in rows:
             if r["used"] == "1":

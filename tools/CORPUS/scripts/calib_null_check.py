@@ -783,18 +783,18 @@ def main(argv):
         nulls = [r for r in rows if r['arm'] == 'null' and r['level'] == 'choose']
         shifts = [r for r in rows if r['arm'] == 'shift' and r['level'] == 'choose']
         if nulls:
-            w = max(nulls, key=lambda r: r['d_max_kev'])
-            w = max(nulls, key=lambda r: r['d_max_fwhm'])
-            rec.update(null_worst_kev=w['d_max_kev'], null_worst_fwhm=w['d_max_fwhm'],
-                       null_worst_cause=w['cause'])
+            worst_kev = max(nulls, key=lambda r: r['d_max_kev'])
+            rec.update(null_worst_kev=worst_kev['d_max_kev'],
+                       null_worst_fwhm=max(r['d_max_fwhm'] for r in nulls),
+                       null_worst_cause=worst_kev['cause'])
         if shifts:
             w = min(shifts, key=lambda r: r['d_max_fwhm'])
             rec.update(shift_weakest_fwhm=w['d_max_fwhm'], shift_weakest_cause=w['cause'])
         pn = [r for r in rows if r['arm'] == 'null' and r['level'] == 'pipeline']
         ps = [r for r in rows if r['arm'] == 'shift' and r['level'] == 'pipeline']
         if pn:
-            w = max(pn, key=lambda r: r['d_max_kev'])
-            rec.update(pipe_null_worst_kev=w['d_max_kev'], pipe_null_worst_fwhm=w['d_max_fwhm'])
+            rec.update(pipe_null_worst_kev=max(r['d_max_kev'] for r in pn),
+                       pipe_null_worst_fwhm=max(r['d_max_fwhm'] for r in pn))
         if ps:
             rec['pipe_shift_weakest_fwhm'] = min(r['d_max_fwhm'] for r in ps)
         per_spec.append(rec)
@@ -826,12 +826,14 @@ def main(argv):
 
     # сводка
     tested = [r for r in per_spec if r['n'] > 0 and r['null_worst_cause'] != 'n/a']
-    neutral = [r for r in tested if r['null_worst_cause'] == 'neutral']
+    moved = {(r['level'], r['spectrum']) for r in arms
+             if r['arm'] == 'null' and r['cause'] != 'neutral'}
+    neutral = [r for r in tested if ('choose', r['spectrum']) not in moved]
     log(u'')
     log(u'НУЛЕВОЕ ПЛЕЧО (choose): спектров с опорами %d, нейтральных %d, сдвинулись %d'
         % (len(tested), len(neutral), len(tested) - len(neutral)))
     from collections import Counter
-    log(u'   причины: %s' % dict(Counter(r['null_worst_cause'] for r in tested)))
+    log(u'   причины максимума кэВ: %s' % dict(Counter(r['null_worst_cause'] for r in tested)))
     if tested:
         log(u'   худший сдвиг: %.4f кэВ (%s)' % (
             max(r['null_worst_kev'] for r in tested),
@@ -843,7 +845,7 @@ def main(argv):
     if a['pipeline']:
         pt = [r for r in per_spec if r['pipe_null_worst_kev'] is not None]
         log(u'НУЛЕВОЕ ПЛЕЧО (pipeline): проверено %d, нейтральных %d, худший %.3f кэВ'
-            % (len(pt), sum(r['pipe_null_worst_fwhm'] < NEUTRAL_FWHM for r in pt),
+            % (len(pt), sum(('pipeline', r['spectrum']) not in moved for r in pt),
                max([r['pipe_null_worst_kev'] for r in pt] or [0.0])))
     if a['family']:
         fam_rows, _ = family_table(cc, bc, calibrate, state, log)

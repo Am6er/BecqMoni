@@ -105,10 +105,9 @@ namespace BecquerelMonitor.EfficiencyMaker
                 string symbol = (string)elements[i];
                 double fraction = Convert.ToDouble(elements[i + 1]);
                 int z = ZOf(symbol);
-                if (z > 0)
-                {
-                    material.Fractions[z] = fraction;
-                }
+                if (z <= 0)
+                    throw new InvalidOperationException("Unknown element '" + symbol + "' in GDML material '" + name + "'.");
+                material.Fractions[z] = fraction;
             }
 
             Table[name] = material;

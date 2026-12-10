@@ -29,13 +29,17 @@ for i, e in enumerate(order):
     parts[r if r < K else 2 * K - 1 - r].append(e)
 procs = []
 for i, part in enumerate(parts):
-    out = open(os.path.join(OUT, 'part_%02d.txt' % i), 'w')
     args = [P, '--geometry=' + SCENE, '--n=%d' % N, '--energies=' + ','.join('%g' % e for e in sorted(part))]
-    procs.append((i, subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, cwd=BUILD), out))
+    with open(os.path.join(OUT, 'part_%02d.txt' % i), 'w', encoding='utf-8') as out:
+        try:
+            p = subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, cwd=BUILD)
+        except OSError as exc:
+            print(f'part_{i:02d}: {exc}', file=out)
+            raise
+    procs.append((i, p))
 rc_all = 0
-for i, p, out in procs:
+for i, p in procs:
     rc = p.wait()
-    out.close()
     rc_all |= rc
     print('part_%02d rc %d' % (i, rc), flush=True)
 sys.exit(rc_all)

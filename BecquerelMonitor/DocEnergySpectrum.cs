@@ -105,6 +105,8 @@ namespace BecquerelMonitor
             }
         }
 
+        internal bool SaveAfterPendingMeasurements { get; set; }
+
         // Token: 0x17000141 RID: 321
         // (get) Token: 0x0600030C RID: 780 RVA: 0x0000F72C File Offset: 0x0000D92C
         // (set) Token: 0x0600030D RID: 781 RVA: 0x0000F744 File Offset: 0x0000D944
@@ -639,7 +641,7 @@ namespace BecquerelMonitor
             ResultData activeResultData = this.ActiveResultData;
             ResultDataStatus resultDataStatus = activeResultData.ResultDataStatus;
             activeResultData.EnergySpectrum.Initialize();
-            activeResultData.PulseCollection.Pulses.Clear();
+            activeResultData.PulseCollection.Clear();
             activeResultData.CountRates.Clear();
             this.RefreshView();
             resultDataStatus.TotalTime = TimeSpan.FromSeconds(0.0);
@@ -961,7 +963,7 @@ namespace BecquerelMonitor
         {
             return this.ActiveResultData != null
                 && this.ActiveResultData.BackgroundEnergySpectrum != null
-                && this.ActiveResultData.BackgroundSpectrumFile != "";
+                && !string.IsNullOrEmpty(this.ActiveResultData.BackgroundSpectrumFile);
         }
 
         // Token: 0x06000332 RID: 818 RVA: 0x00010118 File Offset: 0x0000E318
@@ -2368,18 +2370,22 @@ namespace BecquerelMonitor
             // источника нет нигде).
             EnergySpectrum previousBackground = this.ActiveResultData.BackgroundEnergySpectrum;
             string previousPath = this.ActiveResultData.BackgroundSpectrumPathname;
-            if (this.ActiveResultData.BackgroundSpectrumPathname == "")
+            if (string.IsNullOrEmpty(previousPath))
             {
-                OpenFileDialog openFileDialog = new OpenFileDialog();
-                openFileDialog.Title = Properties.Resources.BackgroundSelectionDialogTitle;
-                openFileDialog.Filter = this.ActiveResultData.BackgroundSpectrumFile + "|" + this.ActiveResultData.BackgroundSpectrumFile + "";
-                openFileDialog.FilterIndex = 1;
-                openFileDialog.RestoreDirectory = true;
-                if (openFileDialog.ShowDialog() != DialogResult.OK)
+                string name = ResultData.BackgroundDialogFileName(this.ActiveResultData.BackgroundSpectrumFile);
+                bool exactName = name != null && name.IndexOf(';') < 0;
+                using (var dialog = new OpenFileDialog())
                 {
-                    return;
+                    dialog.Title = Properties.Resources.BackgroundSelectionDialogTitle;
+                    dialog.Filter = exactName ? name + "|" + name : Properties.Resources.SpectrumFileFilter;
+                    dialog.FilterIndex = 1;
+                    dialog.RestoreDirectory = true;
+                    if (dialog.ShowDialog() != DialogResult.OK)
+                    {
+                        return;
+                    }
+                    this.ActiveResultData.BackgroundSpectrumPathname = dialog.FileName;
                 }
-                this.ActiveResultData.BackgroundSpectrumPathname = openFileDialog.FileName;
             }
             DocumentManager.GetInstance().LoadBackgroundSpectrum(this.ActiveResultData);
             if (object.ReferenceEquals(this.ActiveResultData.BackgroundEnergySpectrum, previousBackground))

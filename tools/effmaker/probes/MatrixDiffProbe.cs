@@ -103,6 +103,12 @@ static class MatrixDiffProbe
             return 2;
         }
 
+        if (a.BinKev != b.BinKev)
+        {
+            Console.Error.WriteLine("разный шаг бина: A {0:R} кэВ, B {1:R} кэВ", a.BinKev, b.BinKev);
+            return 2;
+        }
+
         if (a.Energies.Length != b.Energies.Length)
         {
             Console.Error.WriteLine(string.Format("узлов разное число: {0} против {1} — сравнивать нечего",
@@ -159,9 +165,15 @@ static class MatrixDiffProbe
         var live = new List<int>();
         for (int i = 0; i < a.Energies.Length; i++)
         {
-            bool empty = a.Rows[i] == null || b.Rows[i] == null
-                         || a.Rows[i].Length == 0 || b.Rows[i].Length == 0;
-            if (empty)
+            int lengthA = a.Rows[i]?.Length ?? 0;
+            int lengthB = b.Rows[i]?.Length ?? 0;
+            if (lengthA != lengthB)
+            {
+                Console.Error.WriteLine("узел {0} ({1:F3} кэВ): длины строк A {2}, B {3}",
+                                        i, a.Energies[i], lengthA, lengthB);
+                return 2;
+            }
+            if (lengthA == 0)
             {
                 skipped++;
             }
@@ -246,7 +258,7 @@ static class MatrixDiffProbe
         {
             int node = live[i];
             float[] ra = a.Rows[node], rb = b.Rows[node];
-            int m = Math.Min(ra.Length, rb.Length);
+            int m = ra.Length;
             double sa = 0.0, sb = 0.0, l1 = 0.0;
             for (int k = 0; k < m; k++)
             {

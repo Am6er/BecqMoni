@@ -284,8 +284,6 @@ static class SampleTemplateProbe
             Check(panel.CloneSampleTemplate(), "образец под именем вшитого детектора «" + presetA.Name + "» — принят");
             Check(SampleTemplateStore.Items.Count == 2, "своих образцов 2");
 
-            File.Copy(samples, Path.Combine(Path.GetDirectoryName(samples), "SampleTemplates.sample.xml"), true);
-
             // --- 3. «Удалить» S ---
             Check(panel.SelectSampleByName("S"), "выбран S для удаления");
             Application.DoEvents();

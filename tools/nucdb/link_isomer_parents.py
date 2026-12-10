@@ -42,6 +42,7 @@ import argparse
 import collections
 import io
 import os
+from pathlib import Path
 import re
 import sqlite3
 import sys
@@ -85,8 +86,15 @@ def main():
     p.add_argument("--state", default=DEFAULT_STATE)
     p.add_argument("--apply", action="store_true")
     a = p.parse_args()
-    out = io.open(1, "w", encoding="utf-8", closefd=False)
-    nuc = sqlite3.connect(a.nucdb)
+    try:
+        states = read_states(a.state)
+    except OSError as exc:
+        sys.exit(f"Независимая сверка: не удалось прочитать {a.state}: {exc}")
+    if not states:
+        sys.exit(f"Независимая сверка: в {a.state} нет изомерных состояний")
+    out = sys.stdout or io.StringIO()
+    mode = "rw" if a.apply else "ro"
+    nuc = sqlite3.connect(Path(a.nucdb).resolve().as_uri() + f"?mode={mode}", uri=True)
 
     ours = {}
     for nucid, seq in nuc.execute("select nucid, l_seqno from nuclides"):
@@ -127,13 +135,14 @@ def main():
         out.write(u"  %-10s искали %s\n" % (symbol, nucid))
 
     # --- независимая проверка по списку состояний Geant4 -----------------
-    if os.path.isfile(a.state):
-        states = read_states(a.state)
-        scheme = sqlite3.connect(a.schemedb)
+    if linked:
         levels = collections.defaultdict(list)
-        for z, mass, seq, energy in scheme.execute(
-                "select z, a, seq, energy_ev from g4_level"):
-            levels[(z, mass)].append((energy / 1000.0, seq))
+        scheme = sqlite3.connect(Path(a.schemedb).resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            for z, mass, seq, energy in scheme.execute("select z, a, seq, energy_ev from g4_level"):
+                levels[(z, mass)].append((energy / 1000.0, seq))
+        finally:
+            scheme.close()
         for key in levels:
             levels[key].sort()
         symbols = {s.upper(): z for z, s in nuc.execute(
@@ -164,8 +173,8 @@ def main():
                   u"полным, важен порядок величины расхождения):\n")
         out.write(u"  совпало %d, разошлось %d, сверить нечем %d\n"
                   % (same, other, nodata))
-    else:
-        out.write(u"\n(файла состояний нет — независимая сверка пропущена)\n")
+        if same + other == 0:
+            sys.exit(f"Независимая сверка: ни одна из {len(linked)} привязок не сопоставилась с {a.state}")
 
     if a.apply and linked:
         nuc.executemany("update gamma_coincidence_parent set l_seqno=? where id=?",
@@ -181,4 +190,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     main()

@@ -41,6 +41,7 @@ namespace MarinelliSelfAbsProbeE10
     ///           дважды: μ полное и μ без когерентного;
     ///   ФОРМ  — формула Jodłowski (только сцена J — его сосуд; у сцен 0.5/1 л
     ///           внешних чисел нет, они стоят «на будущее» под таблицу 4).
+    ///           За границами подгонки поле сравнения пустое.
     ///
     /// Размеры сосудов 0.5 и 1 л — ДОПУЩЕНИЕ (в статье за стеной): полипропилен
     /// 1.5 мм, колодец Ø 84 мм под корпус 3″; 0.5 л: Ø 120, колодец 60 мм, верх
@@ -429,6 +430,8 @@ namespace MarinelliSelfAbsProbeE10
         /// <summary>Jodłowski 2006, ур. (11): Cs^a для маринелли 710 мл, SiO₂; E в кэВ, ρ в г/см³.</summary>
         static double Jodlowski(double energyKev, double rho)
         {
+            if (!(energyKev >= 150.0 && energyKev <= 2600.0 && rho >= 0.001293 && rho <= 2.4))
+                return double.NaN;
             double l = Math.Log(energyKev);
             return Math.Exp(0.32017 * Math.Exp(-0.033624 * l * l) * rho);
         }

@@ -59,6 +59,31 @@ namespace CoreAudioApi
             }
         }
 
+        public bool Contains(PropertyKey key)
+        {
+            return this.HasKey(key);
+        }
+
+        public PropertyStoreProperty this[PropertyKey key]
+        {
+            get
+            {
+                return this.HasKey(key) ? new PropertyStoreProperty(key, this.ReadValue(key)) : null;
+            }
+        }
+
+        bool HasKey(PropertyKey key)
+        {
+            int length = this.Count;
+            for (int i = 0; i < length; i++)
+            {
+                PropertyKey item = this.Get(i);
+                if (item.fmtid == key.fmtid && item.pid == key.pid)
+                    return true;
+            }
+            return false;
+        }
+
         // Token: 0x060015F6 RID: 5622 RVA: 0x0006D554 File Offset: 0x0006B754
         public PropertyKey Get(int index)
         {

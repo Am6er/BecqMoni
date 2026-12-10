@@ -109,19 +109,14 @@ namespace MatrixRebuildProbe
             var clock = System.Diagnostics.Stopwatch.StartNew();
             // (`A41`) Ход счёта печатается СТРОКАМИ: скачет ли остаток, видно
             // только рядом стоящими числами, а не одним последним.
-            var seen = new System.Collections.Generic.List<string>();
-            var progress = new Progress<ResponseMatrixProgress>(pr =>
-            {
-                seen.Add(string.Format(CultureInfo.InvariantCulture,
-                                       "ХОД	{0}	{1}	{2}	{3:F1}	{4:F0}",
-                                       pr.Done, pr.StartedNodes, pr.SettledNodes,
-                                       pr.Percent, pr.LastEnergyKev));
-            });
+            // Сохраняем порядок доставки Report, чтобы видеть скачки, в том числе
+            // когда номера прогонов с нескольких рабочих потоков приходят не по возрастанию.
+            var progress = new ProgressJournal();
 
             ResponseMatrix built = ResponseMatrixBuilder.Build(rd.Efficiency.Geometry, options,
                                                               progress, CancellationToken.None);
             Console.WriteLine("ХОД	прогонов	взято	досчитано	доля,%	кэВ");
-            foreach (string line in seen)
+            foreach (string line in progress.Snapshot())
             {
                 Console.WriteLine(line);
             }
@@ -138,6 +133,26 @@ namespace MatrixRebuildProbe
 
             Console.WriteLine("клеймо: {0}", built.Stamp);
             return 0;
+        }
+
+        sealed class ProgressJournal : IProgress<ResponseMatrixProgress>
+        {
+            readonly System.Collections.Generic.List<string> lines = new System.Collections.Generic.List<string>();
+
+            public void Report(ResponseMatrixProgress progress)
+            {
+                lock (this.lines)
+                {
+                    this.lines.Add(string.Format(CultureInfo.InvariantCulture,
+                        "ХОД\t{0}\t{1}\t{2}\t{3:F1}\t{4:F0}", progress.Done, progress.StartedNodes,
+                        progress.SettledNodes, progress.Percent, progress.LastEnergyKev));
+                }
+            }
+
+            public string[] Snapshot()
+            {
+                lock (this.lines) return this.lines.ToArray();
+            }
         }
     }
 }

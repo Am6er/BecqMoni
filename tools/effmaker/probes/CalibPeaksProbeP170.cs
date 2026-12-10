@@ -157,7 +157,9 @@ namespace CalibPeaksProbeP170
             ResultData rd = LoadXml(xml);
             EnergySpectrum es = rd.EnergySpectrum;
             ((PolynomialEnergyCalibration)es.EnergyCalibration).CheckCalibration(es.NumberOfChannels);
-            MethodInfo create = typeof(PeakDetector).GetMethod("CreatePeak", BindingFlags.Instance | BindingFlags.NonPublic);
+            MethodInfo create = typeof(PeakDetector).GetMethod(
+                "CreatePeak", BindingFlags.Static | BindingFlags.NonPublic, null,
+                new[] { typeof(EnergySpectrum), typeof(double), typeof(double), typeof(double), typeof(double) }, null);
             if (create == null) { Console.WriteLine("  ⛔ нет CreatePeak"); bad++; return; }
             PeakDetector pd = new PeakDetector();
             int n = es.NumberOfChannels;
@@ -168,7 +170,7 @@ namespace CalibPeaksProbeP170
                 for (int f = 0; f < 10; f++)
                 {
                     double centroid = k + f / 10.0 + 0.05;
-                    Peak p = (Peak)create.Invoke(pd, new object[] { es, centroid, 10.0, 5.0, 0.0, 100.0, null, null, false });
+                    Peak p = (Peak)create.Invoke(null, new object[] { es, centroid, 10.0, 5.0, 0.0 });
                     double d = p.Energy - es.EnergyCalibration.ChannelToEnergy(centroid);
                     sum2 += d * d; cnt++;
                     if (Math.Abs(d) > Math.Abs(maxErr)) { maxErr = d; worstAt = centroid; }

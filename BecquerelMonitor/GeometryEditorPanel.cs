@@ -87,7 +87,15 @@ namespace BecquerelMonitor
         Label[] shieldLayerHeaders;
         Button shieldAddButton;
         readonly List<ShieldLayerRow> shieldLayerRows = new List<ShieldLayerRow>();
-        readonly ToolTip shieldTips = new ToolTip();
+        readonly ToolTip fieldTips = new ToolTip();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && !this.IsDisposed)
+                this.fieldTips.Dispose();
+
+            base.Dispose(disposing);
+        }
 
         /// <summary>
         /// (`AMBER282`) Показана ли панель защиты в расчёте ПО НАШЕМУ РЕШЕНИЮ — тем же
@@ -124,7 +132,7 @@ namespace BecquerelMonitor
             parent.Controls.Add(check);
             if (!string.IsNullOrEmpty(hint))
             {
-                new ToolTip().SetToolTip(check, AppUi.WrapTip(hint));
+                this.fieldTips.SetToolTip(check, AppUi.WrapTip(hint));
             }
 
             this.checkRows[key] = new CheckRowControls { Check = check };
@@ -1424,14 +1432,13 @@ namespace BecquerelMonitor
             // не помещаются в 620 точек колонки. Ширина — по подписи
             // (AutoSize), а не числом: панель детей обрезает МОЛЧА, и подпись
             // длиннее кнопки просто исчезла бы (`GeometryTemplateProbe` мерит).
-            ToolTip tips = new ToolTip();
             int buttonsLeft = 160;
             this.templateSaveButton = this.TemplateButton(page, ref buttonsLeft,
-                Resources.GeometryEditorTemplateSave, Resources.GeometryEditorTemplateSaveTip, tips);
+                Resources.GeometryEditorTemplateSave, Resources.GeometryEditorTemplateSaveTip);
             this.templateCloneButton = this.TemplateButton(page, ref buttonsLeft,
-                Resources.GeometryEditorTemplateClone, Resources.GeometryEditorTemplateCloneTip, tips);
+                Resources.GeometryEditorTemplateClone, Resources.GeometryEditorTemplateCloneTip);
             this.templateDeleteButton = this.TemplateButton(page, ref buttonsLeft,
-                Resources.GeometryEditorTemplateDelete, Resources.GeometryEditorTemplateDeleteTip, tips);
+                Resources.GeometryEditorTemplateDelete, Resources.GeometryEditorTemplateDeleteTip);
             this.templateSaveButton.Click += (s, e) => this.SaveTemplate();
             this.templateCloneButton.Click += (s, e) => this.CloneTemplate();
             this.templateDeleteButton.Click += (s, e) => this.DeleteTemplate();
@@ -1977,14 +1984,13 @@ namespace BecquerelMonitor
             this.sampleCombo.SelectedIndexChanged += this.SampleChanged;
             page.Controls.Add(this.sampleCombo);
 
-            ToolTip tips = new ToolTip();
             int buttonsLeft = 210;
             this.sampleSaveButton = this.TemplateButton(page, ref buttonsLeft,
-                Resources.GeometryEditorTemplateSave, Resources.GeometryEditorSampleTemplateSaveTip, tips);
+                Resources.GeometryEditorTemplateSave, Resources.GeometryEditorSampleTemplateSaveTip);
             this.sampleCloneButton = this.TemplateButton(page, ref buttonsLeft,
-                Resources.GeometryEditorTemplateClone, Resources.GeometryEditorSampleTemplateCloneTip, tips);
+                Resources.GeometryEditorTemplateClone, Resources.GeometryEditorSampleTemplateCloneTip);
             this.sampleDeleteButton = this.TemplateButton(page, ref buttonsLeft,
-                Resources.GeometryEditorTemplateDelete, Resources.GeometryEditorTemplateDeleteTip, tips);
+                Resources.GeometryEditorTemplateDelete, Resources.GeometryEditorTemplateDeleteTip);
             this.sampleSaveButton.Click += (s, e) => this.SaveSampleTemplate();
             this.sampleCloneButton.Click += (s, e) => this.CloneSampleTemplate();
             this.sampleDeleteButton.Click += (s, e) => this.DeleteSampleTemplate();
@@ -2019,7 +2025,7 @@ namespace BecquerelMonitor
             this.sourceTypeCombo.SelectedIndexChanged += this.SourceTypeChanged;
             // (остаток `AMBER102`) Подсказка ISO — и при наведении на список:
             // строка под ним у полевых сцен занята своим текстом.
-            new ToolTip().SetToolTip(this.sourceTypeCombo, AppUi.WrapTip(Resources.GeometryEditorSceneIsoHint));
+            this.fieldTips.SetToolTip(this.sourceTypeCombo, AppUi.WrapTip(Resources.GeometryEditorSceneIsoHint));
             page.Controls.Add(typeLabel);
             page.Controls.Add(this.sourceTypeCombo);
 
@@ -2324,7 +2330,10 @@ namespace BecquerelMonitor
                         this.fieldCaptions.Remove(LayerKey(i, part));
                     }
 
-                    foreach (Control c in this.shieldLayerRows[i].Controls)
+                    ShieldLayerRow row = this.shieldLayerRows[i];
+                    this.fieldTips.SetToolTip(row.Material, null);
+                    this.fieldTips.SetToolTip(row.Remove, null);
+                    foreach (Control c in row.Controls)
                     {
                         this.shieldScenePanel.Controls.Remove(c);
                         c.Dispose();
@@ -2376,7 +2385,7 @@ namespace BecquerelMonitor
                 Text = "×",
                 UseVisualStyleBackColor = true,
             };
-            this.shieldTips.SetToolTip(row.Remove, AppUi.WrapTip(Resources.GeometryEditorShieldRemoveLayerTip));
+            this.fieldTips.SetToolTip(row.Remove, AppUi.WrapTip(Resources.GeometryEditorShieldRemoveLayerTip));
             row.Remove.Click += (s, e) => this.RemoveShieldLayer(row);
 
             this.SelectLayerMaterial(row, layer.Material);
@@ -2487,7 +2496,7 @@ namespace BecquerelMonitor
             double density;
             double.TryParse((row.Density.Text ?? "").Trim().Replace(',', '.'), NumberStyles.Float,
                             CultureInfo.InvariantCulture, out density);
-            this.shieldTips.SetToolTip(row.Material, AppUi.WrapTip(GeometryMaterialLibrary.Describe(this.LayerMaterial(row, density))));
+            this.fieldTips.SetToolTip(row.Material, AppUi.WrapTip(GeometryMaterialLibrary.Describe(this.LayerMaterial(row, density))));
         }
 
         /// <summary>Вещество слоя по полям строки — как <see cref="MaterialOf"/> у прочих строк.</summary>
@@ -2773,9 +2782,8 @@ namespace BecquerelMonitor
             parent.Controls.Add(combo);
             if (!string.IsNullOrEmpty(hint))
             {
-                ToolTip tip = new ToolTip();
-                tip.SetToolTip(label, AppUi.WrapTip(hint));
-                tip.SetToolTip(combo, AppUi.WrapTip(hint));
+                this.fieldTips.SetToolTip(label, AppUi.WrapTip(hint));
+                this.fieldTips.SetToolTip(combo, AppUi.WrapTip(hint));
             }
 
             this.comboRows[key] = new ComboRowControls { Label = label, Combo = combo };
@@ -2958,7 +2966,7 @@ namespace BecquerelMonitor
                 Text = Resources.GeometryEditorMaterialsEdit,
                 UseVisualStyleBackColor = true,
             };
-            new ToolTip().SetToolTip(edit, AppUi.WrapTip(Resources.GeometryEditorMaterialsEditHint));
+            this.fieldTips.SetToolTip(edit, AppUi.WrapTip(Resources.GeometryEditorMaterialsEditHint));
             edit.Click += (s, e) => this.EditMaterials(key, kind);
             parent.Controls.Add(edit);
             group.Add(edit);
@@ -3894,7 +3902,7 @@ namespace BecquerelMonitor
             }
         }
 
-        Button TemplateButton(Control parent, ref int left, string text, string tip, ToolTip tips)
+        Button TemplateButton(Control parent, ref int left, string text, string tip)
         {
             Button button = new Button
             {
@@ -3909,7 +3917,7 @@ namespace BecquerelMonitor
             // ставится ДО разметки, а следующая встаёт от её правого края.
             Size want = button.GetPreferredSize(Size.Empty);
             button.Size = new Size(Math.Max(button.MinimumSize.Width, want.Width), TemplateButtonHeight);
-            tips.SetToolTip(button, AppUi.WrapTip(tip));
+            this.fieldTips.SetToolTip(button, AppUi.WrapTip(tip));
             parent.Controls.Add(button);
             left = button.Right + 6;
             return button;
@@ -5116,8 +5124,13 @@ namespace BecquerelMonitor
 
             // Запятая принимается наравне с точкой: раскладка русская, и на
             // цифровом блоке там запятая.
-            return double.TryParse((box.Text ?? "").Trim().Replace(',', '.'), NumberStyles.Float,
-                                   CultureInfo.InvariantCulture, out value);
+            if (double.TryParse((box.Text ?? "").Trim().Replace(',', '.'), NumberStyles.Float,
+                                CultureInfo.InvariantCulture, out value)
+                && !double.IsNaN(value) && !double.IsInfinity(value))
+                return true;
+
+            value = 0.0;
+            return false;
         }
 
         static readonly Color BadValueColor = Color.FromArgb(0xFF, 0xE0, 0xE0);
@@ -5130,6 +5143,7 @@ namespace BecquerelMonitor
         /// </summary>
         bool MarkBadValues()
         {
+            this.firstBadBox = null;
             // Не участвуют в модели ровно поля невыбранной формы кристалла и
             // невыбранных типов источника. Определять это по Visible нельзя:
             // видимость эффективная, и когда коммит приходит с ДРУГОЙ вкладки
@@ -5180,7 +5194,7 @@ namespace BecquerelMonitor
                 double value;
                 bool good = TryGet(pair.Key, out value);
                 pair.Value.BackColor = good ? SystemColors.Window : BadValueColor;
-                if (!good && !IsUnder(pair.Value, inactive))
+                if (!good && this.IsInputShown(pair.Key) && !IsUnder(pair.Value, inactive))
                 {
                     if (ok)
                     {
@@ -5207,7 +5221,7 @@ namespace BecquerelMonitor
                 {
                     TextBox box;
                     if (issue.Field != null && this.fields.TryGetValue(issue.Field, out box)
-                        && !IsUnder(box, inactive))
+                        && this.IsInputShown(issue.Field) && !IsUnder(box, inactive))
                     {
                         box.BackColor = BadValueColor;
                     }
@@ -5229,6 +5243,17 @@ namespace BecquerelMonitor
             }
 
             return ok;
+        }
+
+        bool IsInputShown(string key)
+        {
+            if (this.rows.TryGetValue(key, out RowControls row))
+                return row.Shown;
+
+            const string densitySuffix = ".Density";
+            return !key.EndsWith(densitySuffix, StringComparison.Ordinal)
+                || !this.materialRowShown.TryGetValue(key.Substring(0, key.Length - densitySuffix.Length), out bool shown)
+                || shown;
         }
 
         static bool IsUnder(Control control, List<Control> containers)
@@ -5293,7 +5318,8 @@ namespace BecquerelMonitor
 
             foreach (FieldMap field in Map)
             {
-                field.Write(g, this.Get(field.Key));
+                if (this.TryGet(field.Key, out double value) || this.IsInputShown(field.Key))
+                    field.Write(g, value);
             }
 
             // (`AMBER282`) У трапеции диаметр круглого колодца не читает ни перенос, ни
@@ -5330,8 +5356,12 @@ namespace BecquerelMonitor
             // «Разрешить, умолчание 0 (Рекомендую)» — поле видно у обеих форм и уходит в расчёт как набрано.
             g.Cladding = this.MaterialOf("Cladding", this.Get("Cladding.Density"));
             g.MagneticShield = this.MaterialOf("MagneticShield", this.Get("MagneticShield.Density"));    // (`AMBER323`)
-            g.BeakerWall = this.MaterialOf("BeakerWall", this.Get("BeakerWall.Density"));
-            g.Source = this.MaterialOf("Source", this.Get("Source.Density"));
+            if (this.TryGet("BeakerWall.Density", out double wallDensity)
+                || (g.Scene == GeometrySceneKind.None && this.IsInputShown("BeakerWall.Density")))
+                g.BeakerWall = this.MaterialOf("BeakerWall", wallDensity);
+            if (this.TryGet("Source.Density", out double sourceDensity)
+                || (g.Scene != GeometrySceneKind.Iso && this.IsInputShown("Source.Density")))
+                g.Source = this.MaterialOf("Source", sourceDensity);
             return g;
         }
 

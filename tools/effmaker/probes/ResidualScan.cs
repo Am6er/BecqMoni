@@ -95,17 +95,18 @@ static class ResidualScan
             return windows;
         }
 
-        int lo = result.FirstChannel;
-        while (true)
+        int lo = Math.Max(0, result.FirstChannel);
+        int last = Math.Min(result.LastChannel, Math.Min(raw.Length, result.Model.Length) - 1);
+        while (lo <= last)
         {
             int width = WindowAt(fwhm, lo);
-            if (lo + width > result.LastChannel)
+            if (width - 1 > last - lo)
             {
                 break;
             }
 
             double measured = 0.0, model = 0.0;
-            for (int i = lo; i < lo + width && i < raw.Length; i++)
+            for (int i = lo; i < lo + width; i++)
             {
                 measured += raw[i];
                 model += result.Model[i];

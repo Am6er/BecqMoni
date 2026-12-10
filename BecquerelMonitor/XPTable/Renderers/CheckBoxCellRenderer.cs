@@ -255,6 +255,9 @@ namespace XPTable.Renderers
         {
             base.OnKeyDown(e);
 
+            if (e.Cell == null)
+                return;
+
             if (e.KeyData == Keys.Space && e.Table.IsCellEditable(e.CellPos))
             {
                 // get the renderer data
@@ -286,6 +289,9 @@ namespace XPTable.Renderers
         public override void OnKeyUp(CellKeyEventArgs e)
         {
             base.OnKeyUp(e);
+
+            if (e.Cell == null)
+                return;
 
             if (e.KeyData == Keys.Space && e.Table.IsCellEditable(e.CellPos))
             {
@@ -336,6 +342,9 @@ namespace XPTable.Renderers
         {
             base.OnMouseLeave(e);
 
+            if (e.Cell == null)
+                return;
+
             if (e.Table.IsCellEditable(e.CellPos))
             {
                 // get the renderer data
@@ -382,6 +391,9 @@ namespace XPTable.Renderers
         public override void OnMouseUp(CellMouseEventArgs e)
         {
             base.OnMouseUp(e);
+
+            if (e.Cell == null)
+                return;
 
             if (e.Table.IsCellEditable(e.CellPos))
             {
@@ -436,6 +448,9 @@ namespace XPTable.Renderers
         {
             base.OnMouseDown(e);
 
+            if (e.Cell == null)
+                return;
+
             if (e.Table.IsCellEditable(e.CellPos))
             {
                 // get the renderer data
@@ -473,6 +488,9 @@ namespace XPTable.Renderers
         public override void OnMouseMove(XPTable.Events.CellMouseEventArgs e)
         {
             base.OnMouseMove(e);
+
+            if (e.Cell == null)
+                return;
 
             if (e.Table.IsCellEditable(e.CellPos))
             {
@@ -532,20 +550,25 @@ namespace XPTable.Renderers
                 }
                 else
                 {
-                    if (e.Cell.CheckState == CheckState.Checked)
+                    CheckBoxState normalState;
+                    switch (e.Cell.CheckState)
                     {
-                        rendererData.CheckState = CheckBoxState.CheckedNormal;
-                    }
-                    else if (e.Cell.CheckState == CheckState.Indeterminate)
-                    {
-                        rendererData.CheckState = CheckBoxState.MixedNormal;
-                    }
-                    else //if (e.Cell.CheckState == CheckState.Unchecked)
-                    {
-                        rendererData.CheckState = CheckBoxState.UncheckedNormal;
+                        case CheckState.Checked:
+                            normalState = CheckBoxState.CheckedNormal;
+                            break;
+                        case CheckState.Indeterminate:
+                            normalState = CheckBoxState.MixedNormal;
+                            break;
+                        default:
+                            normalState = CheckBoxState.UncheckedNormal;
+                            break;
                     }
 
-                    e.Table.Invalidate(e.CellRect);
+                    if (rendererData.CheckState != normalState)
+                    {
+                        rendererData.CheckState = normalState;
+                        e.Table.Invalidate(e.CellRect);
+                    }
                 }
             }
         }

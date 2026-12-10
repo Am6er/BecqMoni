@@ -24,7 +24,7 @@ namespace BecquerelMonitor
             {
                 if (z_score_single_side[i] == z_score_v) return i;
             }
-            return 0;
+            return -1;
         }
     }
 }

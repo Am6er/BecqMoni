@@ -126,7 +126,7 @@ namespace CascadePairProbe
             }
 
             FsaCascadeSummer.ResetSchemeCounters();
-            int bad = 0, checkedPairs = 0, total = 0;
+            int bad = 0, missingSupply = 0, checkedPairs = 0, total = 0;
             double worst = 0.0;
             string worstKey = "";
             foreach (string name in nuclides)
@@ -159,16 +159,24 @@ namespace CascadePairProbe
                             // Эталон говорит: поставочная. У приложения тогда
                             // обязана стоять доля поставки — её берём из базы.
                             double supply = SupplyFraction(key, pair[0], pair[1]);
-                            checkedPairs++;
-                            if (!(Math.Abs(pair[2] - supply) <= tol * Math.Max(Math.Abs(supply), 1.0E-300)))
+                            if (double.IsNaN(supply))
                             {
-                                verdict = string.Format(CultureInfo.InvariantCulture,
-                                    "  РАСХОЖДЕНИЕ: эталон — поставочная {0:G9}", supply);
-                                bad++;
+                                verdict = "  НЕТ СТРОКИ В БАЗЕ ДЛЯ ПОСТАВОЧНОЙ ДОЛИ";
+                                missingSupply++;
                             }
                             else
                             {
-                                verdict = "  (поставочная, как и в эталоне)";
+                                checkedPairs++;
+                                if (!(Math.Abs(pair[2] - supply) <= tol * Math.Max(Math.Abs(supply), 1.0E-300)))
+                                {
+                                    verdict = string.Format(CultureInfo.InvariantCulture,
+                                        "  РАСХОЖДЕНИЕ: эталон — поставочная {0:G9}", supply);
+                                    bad++;
+                                }
+                                else
+                                {
+                                    verdict = "  (поставочная, как и в эталоне)";
+                                }
                             }
                         }
                         else
@@ -220,11 +228,16 @@ namespace CascadePairProbe
                 return 0;
             }
 
-            Console.WriteLine("сверка с эталоном: пар {0}, проверено {1}, расхождений {2}, худшее Δ {3:E2} ({4})",
-                              total, checkedPairs, bad, worst, worstKey);
+            Console.WriteLine("сверка с эталоном: пар {0}, проверено {1}, расхождений {2}, худшее Δ {3:E2} ({4}), без строки поставки {5}",
+                              total, checkedPairs, bad, worst, worstKey, missingSupply);
             if (bad > 0)
             {
                 Console.WriteLine(plant != null ? "ПОДСАДКА ПОЙМАНА: проба покраснела, как обязана" : "⛔ РАСХОЖДЕНИЕ С ЭТАЛОНОМ");
+                return 1;
+            }
+            if (missingSupply > 0)
+            {
+                Console.WriteLine("⛔ СВЕРКА НЕПОЛНА — отсутствуют поставочные доли");
                 return 1;
             }
 
@@ -248,16 +261,23 @@ namespace CascadePairProbe
         static double SupplyFraction(string nucid, double ea, double eb)
         {
             string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "nucdb.sqlite");
-            using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(
-                "Data Source=" + path + ";Mode=ReadOnly;"))
+            var source = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+            {
+                DataSource = path,
+                Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly,
+            };
+            const string isomerPrefix = "sandia:";
+            bool isomer = nucid.StartsWith(isomerPrefix, StringComparison.Ordinal);
+            using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(source.ToString()))
             {
                 connection.Open();
                 using (var command = connection.CreateCommand())
                 {
                     command.CommandText =
-                        "select fraction from v_gamma_coincidence where nucid = $n and isomer = 0"
+                        "select fraction from v_gamma_coincidence where "
+                        + (isomer ? "sandia_symbol = $n" : "nucid = $n and isomer = 0")
                         + " and abs(energy_kev - $a) < 0.0005 and abs(coinc_energy_kev - $b) < 0.0005";
-                    command.Parameters.AddWithValue("$n", nucid);
+                    command.Parameters.AddWithValue("$n", isomer ? nucid.Substring(isomerPrefix.Length) : nucid);
                     command.Parameters.AddWithValue("$a", ea);
                     command.Parameters.AddWithValue("$b", eb);
                     object value = command.ExecuteScalar();

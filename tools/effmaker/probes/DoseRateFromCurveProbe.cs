@@ -776,22 +776,40 @@ namespace DoseRateFromCurveProbe
                 return;
             }
 
+            if (!Package.GetInstance().IsStandAlone)
+            {
+                Ok(false, "проверка склада требует портативного каталога пробы");
+                return;
+            }
+
             string source = Path.Combine(corpusDir, "geometries", "AS80_point0.rmx");
+            data.Efficiency.Guid = Guid.NewGuid().ToString("D");
             string target = ResponseMatrixStore.PathOf(data.Efficiency.Guid);
             Console.WriteLine("  склад пробы: " + ResponseMatrixStore.Directory);
             var manager = new DoseRateManager(Config());
 
             // Без файла в складе — «≈».
-            if (File.Exists(target)) File.Delete(target);
+            if (File.Exists(target))
+            {
+                Ok(false, "имя временной матрицы уже занято: " + target);
+                return;
+            }
             DoseRate without = manager.Calculate(data);
             Console.WriteLine("  без файла в складе: " + without + "  [" + manager.LastMatrixNote + "]");
             Ok(without != null && without.Refusal.Length == 0 && without.Approximate,
                "нет матрицы в складе → число со знаком «≈», причина: " + manager.LastMatrixNote);
 
             Directory.CreateDirectory(Path.GetDirectoryName(target));
-            File.Copy(source, target, true);
+            bool created = false;
             try
             {
+                using (var input = File.OpenRead(source))
+                using (var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    created = true;
+                    input.CopyTo(output);
+                }
+
                 DoseRate with = manager.Calculate(data);
                 Console.WriteLine("  с файлом в складе:  " + with + "  [" + manager.LastMatrixNote + "]");
                 Ok(with != null && with.Refusal.Length == 0 && !with.Approximate,
@@ -813,7 +831,7 @@ namespace DoseRateFromCurveProbe
             }
             finally
             {
-                try { File.Delete(target); } catch (IOException) { }
+                if (created) File.Delete(target);
             }
         }
 

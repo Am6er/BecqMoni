@@ -22,6 +22,25 @@ namespace BecquerelMonitor
         /// <summary>Шаг строк в подробностях: высота шрифта плюс воздух.</summary>
         const int DetailsRowPitch = 20;
 
+        Font stateLabelFont;
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                this.gpuTip?.Dispose();
+                this.gpuTip = null;
+                this.betaHistoriesTip?.Dispose();
+                this.betaHistoriesTip = null;
+            }
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                this.stateLabelFont?.Dispose();
+                this.stateLabelFont = null;
+            }
+        }
+
         void BuildLayout()
         {
             this.Text = Resources.ResponseMatrixTitle;
@@ -53,11 +72,12 @@ namespace BecquerelMonitor
             y += about.Height + 8;
 
             // --- состояние -------------------------------------------------
+            this.stateLabelFont = new Font(this.Font, FontStyle.Bold);
             this.stateLabel = new Label
             {
                 Location = new Point(Pad, y),
                 Size = new Size(FormWidth - 2 * Pad, 34),
-                Font = new Font(this.Font, FontStyle.Bold)
+                Font = this.stateLabelFont
             };
             this.Controls.Add(this.stateLabel);
             y += this.stateLabel.Height + 2;
@@ -301,7 +321,10 @@ namespace BecquerelMonitor
                 if (warning.Length > 0)
                     this.detailsText += (this.detailsText.Length > 0 ? Environment.NewLine : "") + warning;
             }
-            this.detailsPanel.Controls.Clear();
+            while (this.detailsPanel.Controls.Count > 0)
+            {
+                this.detailsPanel.Controls[this.detailsPanel.Controls.Count - 1].Dispose();
+            }
             if (this.detailsText.Length == 0)
             {
                 this.ResizeDetails(0);

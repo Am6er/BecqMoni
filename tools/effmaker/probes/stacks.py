@@ -9,10 +9,20 @@
 """
 import io, re, sys, collections
 
-path = sys.argv[1]
-top = int(sys.argv[2]) if len(sys.argv) > 2 else 30
+if not 2 <= len(sys.argv) <= 3:
+    print('usage: stacks.py <perfview.xml> [top]', file=sys.stderr)
+    sys.exit(2)
 
-txt = io.open(path, encoding='utf-8-sig').read()
+path = sys.argv[1]
+try:
+    top = int(sys.argv[2]) if len(sys.argv) > 2 else 30
+    if top <= 0:
+        raise ValueError('top: нужно положительное число строк')
+    with io.open(path, encoding='utf-8-sig') as source:
+        txt = source.read()
+except (OSError, ValueError) as error:
+    print('%s: %s' % (path, error), file=sys.stderr)
+    sys.exit(2)
 
 frames = {}
 for m in re.finditer(r'<Frame ID="(\d+)">(.*?)</Frame>', txt, re.S):
@@ -29,6 +39,9 @@ for m in re.finditer(r'<Sample ID="\d+" Time="[\d.]+" StackID="(\d+)"', txt):
     samples[int(m.group(1))] += 1
 
 total = sum(samples.values())
+if not total:
+    print('%s: нет сэмплов в профиле' % path, file=sys.stderr)
+    sys.exit(2)
 
 
 def short(name):
@@ -40,15 +53,29 @@ def short(name):
 
 inc = collections.Counter()
 exc = collections.Counter()
+incomplete = 0
 for sid, n in samples.items():
-    exc[short(frames[frame_of[sid]])] += n
-    seen, cur = set(), sid
+    leaf = frames.get(frame_of.get(sid))
+    if leaf is not None:
+        exc[short(leaf)] += n
+    seen, visited, cur = set(), set(), sid
+    has_gap = False
     while cur >= 0:
-        f = short(frames[frame_of[cur]])
-        if f not in seen:
-            seen.add(f)
-            inc[f] += n
-        cur = caller.get(cur, -1)
+        if cur in visited or cur not in caller:
+            has_gap = True
+            break
+        visited.add(cur)
+        frame = frames.get(frame_of.get(cur))
+        if frame is None:
+            has_gap = True
+        else:
+            f = short(frame)
+            if f not in seen:
+                seen.add(f)
+                inc[f] += n
+        cur = caller[cur]
+    if has_gap:
+        incomplete += n
 
 print('%s: сэмплов %d' % (path.split('\\')[-1], total))
 print()
@@ -63,3 +90,6 @@ print()
 print('=== СОБСТВЕННОЕ время (вершина стека) ===')
 for name, n in exc.most_common(top):
     print('%6.1f %%  %s' % (n * 100.0 / total, name[:95]))
+if incomplete:
+    print('неполных стеков: %d сэмплов из %d, итоги частичные' % (incomplete, total), file=sys.stderr)
+    sys.exit(1)

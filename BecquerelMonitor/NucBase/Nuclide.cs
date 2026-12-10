@@ -121,7 +121,7 @@ namespace BecquerelMonitor.NucBase
                 double retvalue = 0.0;
                 if (this.z + this.n != 0 && this.half_life_sec != 0)
                 {
-                    double activity = 0.693 / ((this.z + this.n) * this.half_life_sec);
+                    double activity = Math.Log(2.0) / ((this.z + this.n) * this.half_life_sec);
                     retvalue = ((activity * 6.02214076E+23) / 9.9999999965E-4) / 1000.0;
                 }
                 return retvalue;

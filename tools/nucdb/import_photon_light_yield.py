@@ -40,6 +40,8 @@ import os
 import sqlite3
 import sys
 
+import pieces
+
 for _stream in (sys.stdout, sys.stderr):
     try:
         _stream.reconfigure(encoding='utf-8', errors='replace')
@@ -131,7 +133,7 @@ def read_series(path):
 
 def fill(db):
     cur = db.cursor()
-    cur.executescript(SCHEMA)
+    pieces.apply_schema(db, SCHEMA)
     expected = {}
     for material, prefix, fname, origin, note in CURVES:
         rows = read_series(os.path.join(DATA, fname))
@@ -140,7 +142,6 @@ def fill(db):
         cur.executemany('insert into scint_photon_light_yield values (?,?,?)',
                         [(material, float(e), float(r)) for e, r in rows])
         expected[material] = [(float(e), float(r)) for e, r in rows]
-    db.commit()
     # Сверка записанного с рядом — побитово (double SQLite REAL = double Python).
     for material, want in sorted(expected.items()):
         got = cur.execute('select energy_kev, yield_rel from scint_photon_light_yield '
@@ -171,20 +172,8 @@ def main(argv):
     if len(args) != 1 or any(a not in ('--apply',) for a in argv if a.startswith('--')):
         raise SystemExit(__doc__)
     path = args[0]
-    if not os.path.isfile(path):
-        raise SystemExit(u'нет файла базы: %s' % path)
-    if apply:
-        db = sqlite3.connect(path)
-    else:
-        src = sqlite3.connect('file:' + path + '?mode=ro', uri=True)
-        db = sqlite3.connect(':memory:')
-        src.backup(db)
-        src.close()
-        print(u'(без --apply: пишется копия базы в памяти, файл не тронут)')
-    try:
+    with pieces.import_database(path, apply) as db:
         fill(db)
-    finally:
-        db.close()
     print(u'записано в %s' % path if apply else u'файл не изменён')
 
 

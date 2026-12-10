@@ -1028,13 +1028,15 @@ namespace BecquerelMonitor.EfficiencyMaker
                     }
 
                     Entry part = lookup != null ? lookup(component.Material) : null;
-                    if (part == null)
+                    Dictionary<int, double> fractions = Compose(part, lookup, chain);
+                    if (fractions.Count == 0)
                     {
-                        continue;
+                        result.Clear();
+                        return result;
                     }
 
                     double share = component.Weight / weights;
-                    foreach (KeyValuePair<int, double> pair in Compose(part, lookup, chain))
+                    foreach (KeyValuePair<int, double> pair in fractions)
                     {
                         double have;
                         result.TryGetValue(pair.Key, out have);
@@ -1186,7 +1188,7 @@ namespace BecquerelMonitor.EfficiencyMaker
             atoms = new Dictionary<int, double>();
             bad = null;
             ambiguous = false;
-            if (string.IsNullOrEmpty(formula))
+            if (string.IsNullOrWhiteSpace(formula))
             {
                 return true;
             }

@@ -124,9 +124,15 @@ namespace AmplitudaUsbTests
         // Replays a capture from real hardware: 64-byte records, 300 s, unshielded background.
         public static void TestRecordedDump()
         {
-            if (T.DumpPath.Length == 0 || !File.Exists(T.DumpPath))
+            if (T.DumpPath.Length == 0)
             {
+                T.Skipped++;
                 Console.WriteLine("  SKIPPED: pass -Dump <path> to replay the recorded capture");
+                return;
+            }
+            if (!File.Exists(T.DumpPath))
+            {
+                T.True(false, "recorded capture does not exist: " + T.DumpPath);
                 return;
             }
             byte[] data = File.ReadAllBytes(T.DumpPath);

@@ -70,6 +70,11 @@ namespace BecquerelMonitor.Probes
                 else if (a.StartsWith("--geometry=", StringComparison.Ordinal)) geometryPath = a.Substring(11);
                 else if (a.StartsWith("--other=", StringComparison.Ordinal)) otherPath = a.Substring(8);
                 else if (a.StartsWith("--shots=", StringComparison.Ordinal)) shots = a.Substring(8);
+                else
+                {
+                    Console.Error.WriteLine("неизвестный ключ: " + a);
+                    return 2;
+                }
             }
 
             Console.WriteLine("== сборка ==");

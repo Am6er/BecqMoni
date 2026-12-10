@@ -49,9 +49,13 @@ namespace BecquerelMonitor
         // Token: 0x0600093E RID: 2366 RVA: 0x00035A7C File Offset: 0x00033C7C
         public ResultDataFile(ResultDataFile_097b oldResultDataFile)
         {
+            if (oldResultDataFile?.ResultDataList == null)
+                return;
+
             foreach (ResultData_097b old in oldResultDataFile.ResultDataList)
             {
-                this.resultDataList.Add(new ResultData(old));
+                if (old != null)
+                    this.resultDataList.Add(new ResultData(old));
             }
         }
 

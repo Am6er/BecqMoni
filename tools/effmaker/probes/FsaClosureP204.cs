@@ -82,7 +82,7 @@ namespace FsaClosureP204
                 else if (a.StartsWith("--scale=", StringComparison.Ordinal))
                 {
                     scales.Clear();
-                    foreach (string t in a.Substring(8).Split(',')) scales.Add(double.Parse(t, CultureInfo.InvariantCulture));
+                    if (!FsaClosureScales.TryParse(a.Substring(8), scales)) return 2;
                 }
                 else if (a.StartsWith("--seed=", StringComparison.Ordinal)) seed = int.Parse(a.Substring(7), CultureInfo.InvariantCulture);
                 else if (a.StartsWith("--repeats=", StringComparison.Ordinal)) repeats = int.Parse(a.Substring(10), CultureInfo.InvariantCulture);
@@ -286,6 +286,7 @@ namespace FsaClosureP204
             var rng = new Random(seed);
             foreach (double scale in scales)
             {
+                if (!FsaClosureScales.ValidateTimes(rd.EnergySpectrum, scale)) return 2;
                 var amps = new Dictionary<string, List<double>>();
                 var sigs = new Dictionary<string, List<double>>();
                 var infl = new List<double>();
@@ -300,7 +301,8 @@ namespace FsaClosureP204
                     // (П222) --rebin-back: дрейф и обратно — копия в объявленной шкале, несущая только сглаживание
                     // двойной переразбивки (контроль: смещение от шкалы или от переразбивки копии)
                     if (rebinBack && !lie) truthUsed = DriftBack(truthUsed, rd.EnergySpectrum.EnergyCalibration, channels);
-                    EnergySpectrum copy = exact ? ExactCopy(rd.EnergySpectrum, truthUsed, scale) : PoissonCopy(rd.EnergySpectrum, truthUsed, scale, rng);
+                    EnergySpectrum copy = FsaClosureScales.CreateCopy(rd.EnergySpectrum, truthUsed, scale, exact, rng);
+                    if (copy == null) return 2;
                     if (lie && (driftGain != 1.0 || driftOff != 0.0)) copy.EnergyCalibration = LieCalibration(rd.EnergySpectrum.EnergyCalibration);
                     ResultData copyData = Rewrap(rd, copy, scale);
                     if (fwhmScale != 1.0)
@@ -330,10 +332,18 @@ namespace FsaClosureP204
                     EnergySpectrum bgUse = withBg ? rd.BackgroundEnergySpectrum : null;
                     if (copyDecimate > 1)
                     {
-                        copy = DecimateSpectrum(copy, copyDecimate, "копия");
+                        try
+                        {
+                            copy = FsaClosureScales.DecimateSpectrum(copy, copyDecimate, "копия");
+                            if (bgUse != null) bgUse = FsaClosureScales.DecimateSpectrum(bgUse, copyDecimate, "фон копии");
+                        }
+                        catch (OverflowException ex)
+                        {
+                            Console.Error.WriteLine("--copy-decimate={0} при --scale={1:R}: {2}", copyDecimate, scale, ex.Message);
+                            return 2;
+                        }
                         copyData.EnergySpectrum = copy;
                         copy.LiveTime = rd.EnergySpectrum.EffectiveLiveTime * scale;
-                        if (bgUse != null) bgUse = DecimateSpectrum(bgUse, copyDecimate, "фон копии");
                         var pfc = copyData.FwhmCalibration as PowerFwhmCalibration;
                         if (pfc == null) throw new InvalidOperationException("--copy-decimate: нужна PowerFwhmCalibration");
                         copyData.FwhmCalibration = new DecimatedPowerFwhm(pfc, copyDecimate);
@@ -475,7 +485,11 @@ namespace FsaClosureP204
                 }
             }
 
-            if (stats && statRuns > 0) Console.WriteLine("[цена] разборов {0}, всего {1:F0} мс, на разбор {2:F1} мс", statRuns, statMs, statMs / statRuns);
+            if (stats && statRuns > 0)
+            {
+                Console.WriteLine("[цена] разборов {0}, всего {1:F0} мс, на разбор {2:F1} мс", statRuns, statMs, statMs / statRuns);
+                Console.WriteLine("[фазы] разбивка по фазам в этой сборке не собирается");
+            }
             return 0;
         }
 
@@ -602,25 +616,6 @@ namespace FsaClosureP204
             }
         }
 
-        static EnergySpectrum ExactCopy(EnergySpectrum source, double[] truth, double scale)
-        {
-            int channels = source.NumberOfChannels;
-            int[] counts = new int[channels];
-            long total = 0;
-            for (int i = 0; i < channels; i++)
-            {
-                counts[i] = (int)Math.Round(Math.Max(truth[i] * scale, 0.0));
-                total += counts[i];
-            }
-
-            return new EnergySpectrum
-            {
-                NumberOfChannels = channels, Spectrum = counts, EnergyCalibration = source.EnergyCalibration,
-                TotalPulseCount = total, ValidPulseCount = total, MeasurementTime = source.MeasurementTime,
-                ChannelPitch = source.ChannelPitch
-            };
-        }
-
         static double Mean(List<double> v) { return v.Count == 0 ? double.NaN : v.Average(); }
 
         static double Std(List<double> v)
@@ -697,67 +692,11 @@ namespace FsaClosureP204
                 Console.WriteLine("  [цена] {0} {1:F0} мс; {2}", runningCopy ? "копия" : "истина", watch.Elapsed.TotalMilliseconds,
                                   sp != null ? (string)sp.GetValue(analyzer, null) : "—");
                 statMs += watch.Elapsed.TotalMilliseconds;
-                System.Reflection.FieldInfo df = typeof(FsaAnalyzer).GetField("DbgStats");
-                if (df != null)
-                {
-                    var d = (Dictionary<string, long[]>)df.GetValue(analyzer);
-                    Console.WriteLine("  [фазы] " + string.Join(" ", d.OrderBy(kv => kv.Key).Select(kv => string.Format(CultureInfo.InvariantCulture,
-                        "{0}={1}/{2:F0}мс", kv.Key, kv.Value[0], 1000.0 * kv.Value[1] / System.Diagnostics.Stopwatch.Frequency))));
-                }
                 statRuns++;
             }
             lastBand = analyzer.BandNote;
             lastRefusal = result == null ? analyzer.Refusal + ": " + analyzer.RefusalNote : null;
             return result;
-        }
-
-        static EnergySpectrum PoissonCopy(EnergySpectrum source, double[] truth, double scale, Random rng)
-        {
-            int channels = source.NumberOfChannels;
-            int[] counts = new int[channels];
-            long total = 0;
-            for (int i = 0; i < channels; i++)
-            {
-                int k = Poisson(truth[i] * scale, rng);
-                counts[i] = k;
-                total += k;
-            }
-
-            return new EnergySpectrum
-            {
-                NumberOfChannels = channels,
-                Spectrum = counts,
-                EnergyCalibration = source.EnergyCalibration,
-                TotalPulseCount = total,
-                ValidPulseCount = total,
-                MeasurementTime = source.MeasurementTime,
-                ChannelPitch = source.ChannelPitch
-            };
-        }
-
-        // Пуассон: до 50 — Кнут в логарифмах, выше — нормальное приближение с поправкой на целое
-        // (копии богатых спектров: миллионы отсчётов в канале Кнутом считались бы минуты).
-        static int Poisson(double mu, Random rng)
-        {
-            if (!(mu > 0.0)) return 0;
-            if (mu > 50.0)
-            {
-                double u1 = 1.0 - rng.NextDouble(), u2 = rng.NextDouble();
-                double g = Math.Sqrt(-2.0 * Math.Log(u1)) * Math.Cos(2.0 * Math.PI * u2);
-                double v = mu + Math.Sqrt(mu) * g;
-                return v <= 0.0 ? 0 : (int)Math.Floor(v + 0.5);
-            }
-
-            double target = -mu, sum = 0.0;
-            int k = 0;
-            while (true)
-            {
-                double u = rng.NextDouble();
-                if (u <= 0.0) u = double.Epsilon;
-                sum += Math.Log(u);
-                if (sum <= target) return k;
-                k++;
-            }
         }
 
 
@@ -782,9 +721,9 @@ namespace FsaClosureP204
 
         static void DecimateAll(ResultData rd, int k)
         {
-            rd.EnergySpectrum = DecimateSpectrum(rd.EnergySpectrum, k, "спектр");
+            rd.EnergySpectrum = FsaClosureScales.DecimateSpectrum(rd.EnergySpectrum, k, "спектр");
             if (rd.BackgroundEnergySpectrum != null && rd.BackgroundEnergySpectrum.Spectrum != null)
-                rd.BackgroundEnergySpectrum = DecimateSpectrum(rd.BackgroundEnergySpectrum, k, "фон");
+                rd.BackgroundEnergySpectrum = FsaClosureScales.DecimateSpectrum(rd.BackgroundEnergySpectrum, k, "фон");
             var pf = rd.FwhmCalibration as PowerFwhmCalibration;
             if (pf == null) throw new InvalidOperationException("--rebin: нужна PowerFwhmCalibration");
             var f = new DecimatedPowerFwhm(pf, k);
@@ -806,41 +745,6 @@ namespace FsaClosureP204
             }
             public override double ChannelToFwhm(double channel) { return this.inner.ChannelToFwhm(this.k * channel + 0.5 * (this.k - 1)) / this.k; }
             public override FwhmCalibration Clone() { return new DecimatedPowerFwhm(this.inner, this.k); }
-        }
-
-        static EnergySpectrum DecimateSpectrum(EnergySpectrum s, int k, string what)
-        {
-            var cal = s.EnergyCalibration as PolynomialEnergyCalibration;
-            if (cal == null) throw new InvalidOperationException("--decimate: нужна PolynomialEnergyCalibration у " + what);
-            int n = s.NumberOfChannels, m = n / k;
-            // E'(x) = E(k·x + h), h = (k−1)/2: коэффициенты композиции полинома (бином Ньютона) — точно для любого порядка
-            double h = 0.5 * (k - 1);
-            double[] c = cal.Coefficients;
-            double[] d = new double[c.Length];
-            for (int i = 0; i < c.Length; i++)
-            {
-                // c_i·(k·x + h)^i = c_i·Σ_j C(i,j)·k^j·x^j·h^(i−j)
-                for (int j = 0; j <= i; j++)
-                {
-                    double binom = 1.0; for (int t = 0; t < j; t++) binom = binom * (i - t) / (t + 1);
-                    d[j] += c[i] * binom * Math.Pow(k, j) * Math.Pow(h, i - j);
-                }
-            }
-            var target = new PolynomialEnergyCalibration(cal);
-            target.Coefficients = d;
-            target.CheckCalibration(m);
-            int[] counts = new int[m];
-            long tot = 0, sumOld = 0;
-            for (int i = 0; i < m; i++) { int v = 0; for (int t = 0; t < k; t++) v += s.Spectrum[k * i + t]; counts[i] = v; tot += v; }
-            for (int i = 0; i < n; i++) sumOld += s.Spectrum[i];
-            Console.WriteLine("{0} укрупнён точно ×{1}: каналов {2} → {3}, сумма {4} → {5}; E'(0) {6} = E({7}) {8}; E'(10) {9} = E({10}) {11} кэВ", what, k, n, m, sumOld, tot,
-                              target.ChannelToEnergy(0).ToString("F3", CultureInfo.InvariantCulture), h.ToString("F1", CultureInfo.InvariantCulture), cal.ChannelToEnergy(h).ToString("F3", CultureInfo.InvariantCulture),
-                              target.ChannelToEnergy(10).ToString("F3", CultureInfo.InvariantCulture), (10.0 * k + h).ToString("F1", CultureInfo.InvariantCulture), cal.ChannelToEnergy(10.0 * k + h).ToString("F3", CultureInfo.InvariantCulture));
-            return new EnergySpectrum
-            {
-                NumberOfChannels = m, Spectrum = counts, EnergyCalibration = target, TotalPulseCount = tot, ValidPulseCount = tot,
-                MeasurementTime = s.MeasurementTime, LiveTime = s.LiveTime, ChannelPitch = s.ChannelPitch * k
-            };
         }
 
         static EnergySpectrum RebinSpectrum(EnergySpectrum s, int k, string what)
@@ -920,12 +824,6 @@ namespace FsaClosureP204
                 for (int i = 0; i < s.Spectrum.Length; i++) total += s.Spectrum[i];
                 s.TotalPulseCount = total;
                 s.ValidPulseCount = total;
-            }
-
-            FWHMPeakDetectionMethodConfig cfg = rd.PeakDetectionMethodConfig as FWHMPeakDetectionMethodConfig;
-            if (rd.FwhmCalibration == null && cfg != null)
-            {
-                rd.FwhmCalibration = cfg.FwhmCalibration;
             }
 
             return rd;

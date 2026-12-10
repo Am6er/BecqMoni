@@ -194,10 +194,14 @@ namespace BecquerelMonitor
 
         public void Increment(double value)
         {
-            int channel = (int)(value / this.channelPitch);
-            if (channel >= 0 && channel <= this.numberOfChannels - 1)
+            if (this.spectrum == null || !(value >= 0.0)
+                || !(this.channelPitch > 0.0) || double.IsInfinity(this.channelPitch))
+                return;
+
+            double channel = value / this.channelPitch;
+            if (channel < this.numberOfChannels && channel < this.spectrum.Length)
             {
-                this.spectrum[channel]++;
+                this.spectrum[(int)channel]++;
                 this.validPulseCount++;
             }
         }

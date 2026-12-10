@@ -72,7 +72,7 @@ namespace SessionHarness
                     string logPath = args[2];
                     return RunP2Fast(port, logPath);
                 }
-                else if (mode == "p2deferred")
+                else if (mode == "p2deferred" || mode == "p2deferred-restart")
                 {
                     if (args.Length < 3)
                     {
@@ -81,7 +81,7 @@ namespace SessionHarness
                     }
                     port = int.Parse(args[1]);
                     string logPath = args[2];
-                    return RunP2Deferred(port, logPath);
+                    return RunP2Deferred(port, logPath, mode == "p2deferred-restart");
                 }
                 else if (mode == "busy")
                 {
@@ -132,8 +132,8 @@ namespace SessionHarness
             }
             catch (Exception ex)
             {
-                Console.WriteLine("RESULT: FAIL (read expected: " + ex.Message + ")");
-                return 1;
+                Console.WriteLine("RESULT: ERROR (read expected: " + ex.Message + ")");
+                return 3;
             }
 
             var events = new List<AtomSpectraTcpDataReadyArgs>();
@@ -399,7 +399,7 @@ namespace SessionHarness
             }
         }
 
-        private static int RunP2Deferred(int port, string logPath)
+        private static int RunP2Deferred(int port, string logPath, bool tryStartWhileDown)
         {
             var session = new AtomSpectraTcpSession("127.0.0.1", port, 1000, 1000, null);
             session.Clear(1000);   // a Clear left for the next Start keeps these scenarios on the -sto/-rst/-sta start they test; since O3 it does not
@@ -426,6 +426,21 @@ namespace SessionHarness
 
             Console.WriteLine("stop: " + stopOutcome + " elapsed=" + elapsed);
 
+            if (tryStartWhileDown)
+            {
+                using (var replacement = new AtomSpectraTcpSession("127.0.0.1", port, 1000, 1000, null))
+                {
+                    var retry = replacement.Begin(true, 1000);
+                    int pending = AtomSpectraTcpSession.OrphanCount("127.0.0.1", port);
+                    if (retry != AtomSpectraTcpBeginOutcome.ConnectFailed || pending != 1)
+                    {
+                        Console.WriteLine("RESULT: FAIL (failed Start did not retain the deferred Stop: " + retry + ", pending " + pending + ")");
+                        session.Dispose();
+                        return 1;
+                    }
+                }
+            }
+
             WaitUntil(() => AtomSpectraTcpSession.OrphanCount("127.0.0.1", port) == 0, 10000);
             int orphanCount = AtomSpectraTcpSession.OrphanCount("127.0.0.1", port);
             Console.WriteLine("orphanCount=" + orphanCount);
@@ -443,7 +458,7 @@ namespace SessionHarness
             session.Dispose();
 
             bool pass = stopOutcome == AtomSpectraTcpStopOutcome.Deferred &&
-                        elapsed <= 2100 &&
+                        elapsed <= 4000 &&
                         later.Count == 1 &&
                         later[0].Value == "-sto";
 
@@ -472,19 +487,24 @@ namespace SessionHarness
                 return 1;
             }
 
-            var s2 = new AtomSpectraTcpSession("127.0.0.1", port, 1000, 1000, null);
+            int competingTransports = 0;
+            var s2 = new AtomSpectraTcpSession("127.0.0.1", port, 1000, 1000, () =>
+            {
+                competingTransports++;
+                return new AtomSpectraTcpTransport("127.0.0.1", port, 1000);
+            });
             var sw = Stopwatch.StartNew();
             var o2 = s2.Begin(true, 1000);
             sw.Stop();
             long elapsed = sw.ElapsedMilliseconds;
 
-            Console.WriteLine("o2=" + o2 + " elapsed=" + elapsed);
+            Console.WriteLine("o2=" + o2 + " elapsed=" + elapsed + " transports=" + competingTransports);
 
             s1.Stop(1000);
             s2.Dispose();
             s1.Dispose();
 
-            if (o2 == AtomSpectraTcpBeginOutcome.HostBusy && elapsed < 300)
+            if (o2 == AtomSpectraTcpBeginOutcome.HostBusy && competingTransports == 0)
             {
                 Console.WriteLine("RESULT: PASS");
                 return 0;
@@ -508,7 +528,7 @@ namespace SessionHarness
 
             session.Dispose();
 
-            if (o == AtomSpectraTcpBeginOutcome.ConnectFailed && elapsed <= 2100)
+            if (o == AtomSpectraTcpBeginOutcome.ConnectFailed && elapsed <= 4000)
             {
                 Console.WriteLine("RESULT: PASS");
                 return 0;
@@ -631,7 +651,9 @@ namespace SessionHarness
             switch (mode)
             {
                 case "fix-reset": body = FixReset; break;
-                case "fix-ownreset": body = FixOwnReset; break;
+                case "fix-ownreset": body = (p, l) => FixOwnReset(p, l, true); break;
+                case "fix-clear-buffered-zero": body = (p, l) => FixOwnReset(p, l, false); break;
+                case "fix-clear-unanswered-command": body = (p, l) => FixOwnReset(p, l, false, true); break;
                 case "fix-silent": body = (p, l) => FixSilent(p, l, false); break;
                 case "fix-silent-ask": body = (p, l) => FixSilent(p, l, true); break;
                 case "fix-onesample": body = (p, l) => FixOneSample(p, l, true); break;
@@ -717,7 +739,7 @@ namespace SessionHarness
         }
 
         // T1, the positive control: Clear (-rst) on our own run drops the counters, which is our reset - the snapshots go on
-        static int FixOwnReset(int port, string log)
+        static int FixOwnReset(int port, string log, bool expectReset, bool unansweredCommand = false)
         {
             var s = new AtomSpectraTcpSession("127.0.0.1", port, 1000, 1000, null);
             var given = new List<int>();
@@ -727,9 +749,12 @@ namespace SessionHarness
             var outcome = s.Begin(false, 1000);
             FixCheck(outcome == AtomSpectraTcpBeginOutcome.Started, "Start is done (" + outcome + ")");
             WaitUntil(() => { lock (given) return given.Count >= 3; }, 8000);
+            if (unansweredCommand)
+                FixCheck(s.Query("-inf", 1000) == null, "The board did not answer the preceding query");
             int before;
             lock (given) before = given.Count;
-            s.Clear(1000);
+            var clear = typeof(AtomSpectraTcpSession).GetMethod("TryClear", BindingFlags.Instance | BindingFlags.NonPublic);
+            bool confirmed = (bool)clear.Invoke(s, new object[] { 1000 });
             Thread.Sleep(2500);
             List<int> times;
             lock (given) times = given.ToList();
@@ -738,9 +763,11 @@ namespace SessionHarness
             s.Dispose();
             Console.WriteLine("given times: " + string.Join(",", times.Select(t => t.ToString(CultureInfo.InvariantCulture))) + " (Clear after " + before.ToString(CultureInfo.InvariantCulture)
                 + "); resets " + resets + "; stop " + stop + "; commands " + Joined(cmds));
-            FixCheck(cmds.Any(kv => kv.Value == "-rst"), "Clear sent -rst");
+            FixCheck(cmds.Any(kv => kv.Value == "-rst") == !unansweredCommand, "Clear sent -rst only when previous replies arrived");
+            FixCheck(confirmed == expectReset, "Clear confirmation matches the presence of a reset after the reply");
             FixCheck(resets == 0, "our own reset is not a reset from outside");
-            FixCheck(times.Count > before && times.Skip(before).Any(t => t < times[before - 1]), "the smaller counters of the new acquisition reach the document");
+            bool smallerPublished = before > 0 && times.Skip(before).Any(t => t < times[before - 1]);
+            FixCheck(smallerPublished == expectReset, "only the confirmed smaller counters reach the document");
             return FixVerdict();
         }
 

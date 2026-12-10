@@ -75,7 +75,7 @@ namespace BecquerelMonitor
         /// месту вызова.
         ///
         /// Считается разностью энергий на краях полувысоты
-        /// (<c>ChannelToEnergy(Channel ± FWHM/2)</c>) — ТЕМ ЖЕ выражением,
+        /// (<c>ChannelToEnergy(Centroid ± FWHM/2)</c>) — ТЕМ ЖЕ выражением,
         /// каким её печатает панель поиска пиков
         /// (<c>DCPeakDetectionView</c>), и это единственная реализация в
         /// приложении: <c>PeakDetector</c> зовёт отсюда.
@@ -95,8 +95,9 @@ namespace BecquerelMonitor
             {
                 return 0.0;
             }
-            return Math.Abs(calibration.ChannelToEnergy(this.channel + this.fwhm / 2.0)
-                            - calibration.ChannelToEnergy(this.channel - this.fwhm / 2.0));
+            double center = this.Centroid;
+            return Math.Abs(calibration.ChannelToEnergy(center + this.fwhm / 2.0)
+                            - calibration.ChannelToEnergy(center - this.fwhm / 2.0));
         }
 
         public double FWHM_DELTA
@@ -120,7 +121,14 @@ namespace BecquerelMonitor
             set
             {
                 this.channel = value;
+                this.centroid = null;
             }
+        }
+
+        internal double Centroid
+        {
+            get => this.centroid ?? this.channel;
+            set => this.centroid = value;
         }
 
         /// <summary>
@@ -203,6 +211,12 @@ namespace BecquerelMonitor
             this.nuclideCandidates = candidates;
         }
 
+        /// <summary>Чистая площадь в ROI, в отсчётах. null, если площадь нельзя оценить отдельно.</summary>
+        public double? NetArea { get; internal set; }
+
+        /// <summary>Число каналов в каждой боковой полосе оценки подложки для NetArea.</summary>
+        public int AreaSidebandWidth { get; internal set; }
+
         public int Count
         {
             get
@@ -254,6 +268,8 @@ namespace BecquerelMonitor
         double energy;
 
         int channel;
+
+        double? centroid;
 
         NuclideDefinition nuclide;
 

@@ -66,14 +66,28 @@ def efficiency_node_name(text):
 def load(path):
     root = ET.parse(path).getroot()
     rd = root.find('ResultDataList/ResultData')
+    if rd is None:
+        raise ValueError('нет ResultData')
     es = rd.find('EnergySpectrum')
-    counts = np.array([int(d.text) for d in es.findall('Spectrum/DataPoint')], dtype=float)
-    ecal = [float(x.text) for x in es.findall('EnergyCalibration/Coefficients/Coefficient')]
+    if es is None:
+        raise ValueError('нет EnergySpectrum')
+    points = es.findall('Spectrum/DataPoint')
+    if not points:
+        raise ValueError('нет отсчётов спектра')
+    counts = np.array([int(d.text or '') for d in points], dtype=float)
+    ecal = [float(x.text or '') for x in es.findall('EnergyCalibration/Coefficients/Coefficient')]
+    if not ecal or not np.all(np.isfinite(ecal)):
+        raise ValueError('нет числовых коэффициентов энергокалибровки')
     # Оба вида кривой ПШПВ (`V2`): корневая тройкой, степенная парой.
     fw = rd.find('SqrtFwhmCalibration')
     if fw is None:
         fw = rd.find('PowerFwhmCalibration')
-    fwhm = [float(x.text) for x in fw.findall('Coefficients/Coefficient')] if fw is not None else None
+    fwhm = None
+    if fw is not None:
+        fwhm = [float(x.text or '') for x in fw.findall('Coefficients/Coefficient')]
+        expected = 3 if fw.tag == 'SqrtFwhmCalibration' else 2
+        if len(fwhm) != expected or not np.all(np.isfinite(fwhm)):
+            raise ValueError('некорректные коэффициенты %s' % fw.tag)
     return counts, ecal, fwhm, rd
 
 
@@ -86,7 +100,10 @@ def check(entry, verbose=False):
     if not os.path.isfile(path):
         return dict(key=entry['key'], err='нет файла')
     counts, ecal_coef, fwhm_coef, rd = load(path)
-    cal = corpus_calib.Ecal(ecal_coef, len(counts))
+    with np.errstate(over='ignore', invalid='ignore'):
+        cal = corpus_calib.Ecal(ecal_coef, len(counts))
+        if not np.isfinite(cal.energy(len(counts) - 1)) or not cal.monotone():
+            raise ValueError('энергетическая шкала должна быть конечной и строго возрастающей')
     if fwhm_coef is None:
         return dict(key=entry['key'], err='нет кривой ПШПВ (ни корневой, ни степенной)')
 
@@ -139,7 +156,7 @@ def check(entry, verbose=False):
             err += ' (фит НЕ СОШЁЛСЯ на %d: %s)' % (
                 len(noconv), ', '.join('%.1f' % e for e, _l, _s in noconv[:5]))
         return dict(key=entry['key'], det=entry['det'], n=0, err=err,
-                    noconv=len(noconv))
+                    no_lines=True, noconv=len(noconv))
     d = np.array([abs(r['d_fwhm']) for r in rows])
     wr = np.array([r['width_ratio'] for r in rows])
     out = dict(key=entry['key'], det=entry['det'], n=len(rows),
@@ -786,7 +803,8 @@ def main():
     # же 129 файлов, которые читаем мы, и вместе это даёт отказ на СЛУЧАЙНОМ
     # спектре, выглядящий как порча данных, а не как встречный процесс.
     refusal = corpus_lock.guard(os.path.join(LAB, 'corpus'), corpus_lock.READ,
-                                u'приёмка check_corpus.py')
+                                u'приёмка check_corpus.py',
+                                writer_token=os.environ.get(corpus_lock.WRITER_TOKEN_ENV))
     if refusal is not None:
         print(refusal)
         return 3
@@ -794,17 +812,25 @@ def main():
     print('%-20s %-9s %4s %8s %8s %8s %8s  %s' % (
         'спектр', 'детектор', 'лин', 'медиана', 'p90', 'макс', 'ширина', 'вердикт'))
     bad, warn, nc = [], [], []
+    unread = []
+    remaining = set(only or ())
     for e in corpus_def.ALL:
         if only and e['key'] not in only:
             continue
+        remaining.discard(e['key'])
         if verbose:
             print('== %s' % e['key'])
-        r = check(e, verbose)
+        try:
+            r = check(e, verbose)
+        except (OSError, ET.ParseError, ValueError) as exc:
+            r = dict(key=e['key'], err=str(exc))
         if r.get('noconv'):
             nc.append('%s:%d' % (r['key'], r['noconv']))
         if r.get('err'):
             print('%-20s %-9s  --  %s' % (r['key'], e['det'], r['err']))
             warn.append(r['key'])
+            if not r.get('no_lines'):
+                unread.append(r['key'])
             continue
         if r['med'] > TOL_WARN:
             verdict, sink = 'ПЛОХО', bad
@@ -825,8 +851,12 @@ def main():
           % (len(nc), ', '.join(nc)))
     if nc:
         print('     ⛔ это регресс демпфера `gaussfit` — по корпусу должно быть 0')
+    if unread:
+        print('не прочитано: %s' % ', '.join(unread))
     if only:
-        return 0
+        if remaining:
+            print('нет спектров в манифесте: %s' % ', '.join(sorted(remaining)))
+        return 1 if remaining or unread else 0
 
     # Код возврата, а не только печать (T30). Приёмка, которая ВСЕГДА выходит
     # нулём, не читается ничем, кроме глаз: скрипт конвейера после неё
@@ -834,7 +864,7 @@ def main():
     # это свойство спектра, а не поломка корпуса; отказом считается только
     # нарушение целостности: пропавшая строка parts.csv, лишняя строка,
     # отсутствующая геометрия, потерянный узел `<Efficiency>`.
-    ok = check_parts()
+    ok = check_parts() and not unread
     # `S196` — ОТКАЗ: манифест, потерявший строки при пересборке, отдаёт разбору
     # и `score.py` корпус меньше объявленного, а разделы выше этого не видят.
     ok &= check_manifest()

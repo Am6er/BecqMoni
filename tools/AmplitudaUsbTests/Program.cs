@@ -9,6 +9,7 @@ namespace AmplitudaUsbTests
     {
         public static int Failed;
         public static int Passed;
+        public static int Skipped;
         public static string DumpPath = "";
 
         public static void True(bool condition, string what)
@@ -31,23 +32,35 @@ namespace AmplitudaUsbTests
 
     static class Program
     {
+        const int MinimumUnitTestCount = 33;
+
         static int Main(string[] args)
         {
             int liveSeconds = 0;
             for (int i = 0; i < args.Length; i++)
             {
-                if (args[i] == "--dump" && i + 1 < args.Length) T.DumpPath = args[++i];
+                if (args[i] == "--dump")
+                {
+                    if (i + 1 == args.Length || string.IsNullOrWhiteSpace(args[i + 1]))
+                    {
+                        Console.WriteLine("--dump requires a path to the recorded capture.");
+                        return 2;
+                    }
+                    T.DumpPath = args[++i];
+                }
                 else if (args[i] == "--live" && i + 1 < args.Length) liveSeconds = int.Parse(args[++i], CultureInfo.InvariantCulture);
             }
             if (liveSeconds > 0) return RunLive(liveSeconds);
 
             // Every public static parameterless Test* method of every *Tests class is a test.
+            int tests = 0;
             foreach (Type type in Assembly.GetExecutingAssembly().GetTypes())
             {
                 if (!type.Name.EndsWith("Tests")) continue;
                 foreach (MethodInfo method in type.GetMethods(BindingFlags.Public | BindingFlags.Static))
                 {
                     if (!method.Name.StartsWith("Test") || method.GetParameters().Length != 0) continue;
+                    tests++;
                     Console.WriteLine(type.Name + "." + method.Name);
                     try { method.Invoke(null, null); }
                     catch (TargetInvocationException ex)
@@ -58,7 +71,12 @@ namespace AmplitudaUsbTests
                 }
             }
             Console.WriteLine();
-            Console.WriteLine("passed " + T.Passed + ", failed " + T.Failed);
+            Console.WriteLine("tests {0}, skipped {1}; assertions passed {2}, failed {3}", tests, T.Skipped, T.Passed, T.Failed);
+            if (tests < MinimumUnitTestCount)
+            {
+                Console.WriteLine("Expected at least {0} unit tests.", MinimumUnitTestCount);
+                return 1;
+            }
             return T.Failed == 0 ? 0 : 1;
         }
 

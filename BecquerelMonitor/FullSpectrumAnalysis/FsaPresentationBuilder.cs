@@ -247,10 +247,12 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 {
                     Name = FsaResult.OtherLayerName,
                     Kind = FsaComponentKind.Single,
+                    BetaOnly = true,
                     Curve = new double[channels]
                 };
                 foreach (FsaStackLayer layer in rest)
                 {
+                    other.BetaOnly &= layer.BetaOnly;
                     double[] curve = other.Curve;
                     AddInto(ref curve, layer.Curve, channels);
                     other.Curve = curve;
@@ -373,14 +375,9 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         }
 
         /// <summary>
-        /// (`S3`) Сложить в строку-приёмник раскладку по каналам и долю
-        /// подложки слагаемого — ТЕМ ЖЕ сложением, что и саму ленту.
-        ///
-        /// ⛔ Обе величины складываются здесь вместе с лентой нарочно: правило
-        /// «Σ каналов = лента − подложка» обязано пережить и свёртку «прочего»,
-        /// и родительскую группировку. Сложить ленту, забыв каналы, — значит
-        /// получить строку, у которой тождество молча не выполняется, а
-        /// родительская строка `T176` как раз и проверяется этим тождеством.
+        /// (`S3`, `S175`) Сложить каналы, подложку и хвост тем же движением,
+        /// что и саму ленту. При полной раскладке слагаемых свёртка и
+        /// родительская группа сохраняют тождество <see cref="FsaStackLayer.ChannelCurves"/>.
         /// </summary>
         static void AddChannelsInto(FsaStackLayer target, FsaStackLayer source, int channels)
         {
@@ -866,7 +863,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 double sum = 0.0;
                 for (int i = Math.Max(from, first); i <= Math.Min(to, last); i++)
                 {
-                    if (variance[i] > 0.0)
+                    if (variance[i] > 0.0 && variance[i] < FsaAnalyzer.MaskedVariance)
                     {
                         sum += variance[i];
                     }
@@ -1287,11 +1284,18 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// <summary>Формат предела: три значащие цифры, как и прежде.</summary>
         public static string LimitText(double sharePercent)
         {
+            string value = double.IsNaN(sharePercent) ? "?" : sharePercent.ToString("G3", CultureInfo.InvariantCulture);
+            int exponentAt = value.IndexOf("E+", StringComparison.Ordinal);
+            if (exponentAt >= 0)
+            {
+                int exponent = int.Parse(value.Substring(exponentAt + 2), CultureInfo.InvariantCulture);
+                string digits = value.Substring(0, exponentAt).Replace(".", "");
+                int digitCount = digits[0] == '-' ? digits.Length - 1 : digits.Length;
+                value = digits + new string('0', exponent + 1 - digitCount);
+            }
+
             return string.Format(CultureInfo.InvariantCulture,
-                                 Resources.FSAMdaValue,
-                                 double.IsNaN(sharePercent)
-                                     ? "?"
-                                     : sharePercent.ToString("G3", CultureInfo.InvariantCulture));
+                                 Resources.FSAMdaValue, value);
         }
 
         /// <summary>

@@ -327,8 +327,15 @@ namespace P317EstarProbe
             foreach (string abbr in new[] { "CsI", "NaI", "BGO", "LaBr3" })
             {
                 GeometryMaterialLibrary.Entry entry = seed.Find(e => e.Abbr == abbr);
-                GeometryMaterial m = GeometryMaterialLibrary.Make(entry, entry.Density, n => null);
                 ElectronData.Material reference = ElectronData.BuiltinByName(abbr);
+                if (entry == null || reference?.Energy == null || reference.Energy.Length == 0
+                    || reference.Range?.Length != reference.Energy.Length || reference.Yield?.Length != reference.Energy.Length)
+                {
+                    Console.WriteLine("   ⛔ НЕ ПРОВЕРЕНО: отсутствует полная таблица ESTAR для " + abbr);
+                    fails++;
+                    continue;
+                }
+                GeometryMaterial m = GeometryMaterialLibrary.Make(entry, entry.Density, n => null);
                 ElectronData.Material match = ElectronData.Match(m);
                 ElectronData.Material any = ElectronData.ForComposition(m);
                 foreach (KeyValuePair<string, ElectronData.Material> path in new[]
@@ -337,6 +344,12 @@ namespace P317EstarProbe
                              new KeyValuePair<string, ElectronData.Material>("ForComposition", any),
                          })
                 {
+                    if (path.Value == null)
+                    {
+                        Console.WriteLine("   ⛔ НЕ ПРОВЕРЕНО: {0} не вернул таблицу для {1}", path.Key, abbr);
+                        fails++;
+                        continue;
+                    }
                     double wr = 0.0, wy = 0.0;
                     string ar = "", ay = "";
                     for (int i = 0; i < reference.Energy.Length; i++)
@@ -358,6 +371,12 @@ namespace P317EstarProbe
                 }
 
                 int k = Array.IndexOf(reference.Energy, 1.0);
+                if (k < 0 || any == null)
+                {
+                    Console.WriteLine("   ⛔ НЕ ПРОВЕРЕНО: для {0} нет узла ESTAR 1 МэВ или расчётной таблицы", abbr);
+                    if (any != null) fails++;
+                    continue;
+                }
                 Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "            на 1 МэВ: пробег {0:G4} г/см² [ESTAR {1:G4}], выход {2:G4} [ESTAR {3:G4}]",
                                     ElectronData.RangeOf(any, 1000.0), reference.Range[k],
                                     ElectronData.YieldOf(any, 1000.0), reference.Yield[k]));
@@ -417,7 +436,7 @@ namespace P317EstarProbe
 
         static int SectionAsymptote()
         {
-            Console.WriteLine("3. АСИМПТОТА δ (Штернхеймер): δ(10 ГэВ, верх сетки) − [2 ln βγ − 2 ln(I/ħωp) − 1], все вещества сцены");
+            Console.WriteLine("3. АСИМПТОТА δ (Штернхеймер): δ(10 ГэВ) − [2 ln βγ − 2 ln(I/ħωp) − 1], все вещества сцены");
             int fails = 0;
             // На 1 ГэВ δ ещё не вышла на асимптоту и у самого NIST (раздел 1: остаток
             // CsI/NaI ~0.02); на 10 ГэВ остаток обязан быть на порядок меньше.
@@ -430,11 +449,28 @@ namespace P317EstarProbe
                 double potential;
                 EstarCalculator.Stopping(CompoundOf(it.Label, it.Fractions, it.Density, null), out t, out col, out rad, out potential);
                 double zav = ZOverA(it.Fractions);
-                int top = t.Length - 1;
+                if (t == null || t.Length == 0 || col?.Length != t.Length)
+                {
+                    Console.WriteLine("   ⛔ НЕ ПРОВЕРЕНО: нет полной сетки тормозной способности для " + it.Label);
+                    fails++;
+                    continue;
+                }
+                int high = Array.FindIndex(t, x => Math.Abs(x - 10000.0) < 1e-9);
                 int mid = Array.FindIndex(t, x => Math.Abs(x - 1000.0) < 1e-9);
                 int one = Array.FindIndex(t, x => Math.Abs(x - 1.0) < 1e-9);
-                double d1 = DeltaFromCollision(t[top], col[top], potential, zav);
-                double a1 = DeltaAsymptote(t[top], potential, it.Density, zav);
+                if (high < 0 || mid < 0 || one < 0)
+                {
+                    var missing = new List<string>(3);
+                    if (one < 0) missing.Add("1 МэВ");
+                    if (mid < 0) missing.Add("1 ГэВ");
+                    if (high < 0) missing.Add("10 ГэВ");
+                    Console.WriteLine("   ⛔ НЕ ПРОВЕРЕНО: в сетке {0} отсутствуют узлы ({1})",
+                                      it.Label, string.Join(", ", missing));
+                    fails++;
+                    continue;
+                }
+                double d1 = DeltaFromCollision(t[high], col[high], potential, zav);
+                double a1 = DeltaAsymptote(t[high], potential, it.Density, zav);
                 double d2 = DeltaFromCollision(t[mid], col[mid], potential, zav);
                 double a2 = DeltaAsymptote(t[mid], potential, it.Density, zav);
                 double d3 = DeltaFromCollision(t[one], col[one], potential, zav);
@@ -450,7 +486,7 @@ namespace P317EstarProbe
                 if (it.Label == "Lead")
                 {
                     // контроль: та же проверка с ρ×1.1 в ħωp обязана выйти за допуск
-                    double wrong = DeltaAsymptote(t[top], potential, it.Density * 1.1, zav);
+                    double wrong = DeltaAsymptote(t[high], potential, it.Density * 1.1, zav);
                     bool seen = Math.Abs(d1 - wrong) > tolerance;
                     Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "     контроль: ρ×1.1 в ħωp у Pb даёт остаток {0:+0.0000;-0.0000} — {1}", d1 - wrong,
                                         seen ? "увидено" : "⛔ НЕ УВИДЕНО"));

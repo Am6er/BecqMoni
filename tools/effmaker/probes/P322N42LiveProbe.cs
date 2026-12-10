@@ -206,7 +206,7 @@ static class P322N42LiveProbe
         Array.Sort(files, StringComparer.Ordinal);
         Console.WriteLine("=== корпус: " + Path.GetFullPath(corpus) + ", спектров " + files.Length.ToString(Inv));
         Console.WriteLine("ФАЙЛ\tкак есть: sha (без UUID)\tживое 0: sha (без UUID и значений живого)\tживое 0: измерений\tживое = полному\tPT0S");
-        int opened = 0, measAll = 0, measOk = 0, pt0 = 0, refused = 0;
+        int opened = 0, measAll = 0, measOk = 0, pt0 = 0, refused = 0, cleanupFailures = 0;
         string dir = Path.Combine(tmp, "corpus");
         Directory.CreateDirectory(dir);
         foreach (string f in files)
@@ -231,32 +231,52 @@ static class P322N42LiveProbe
             }
             opened++;
             string p1 = Path.Combine(dir, name + ".asis.n42");
-            dm.WriteN42File(doc, p1);
-            string t1 = File.ReadAllText(p1);
-            foreach (ResultData rd in doc.ResultDataFile.ResultDataList)
-            {
-                if (rd.EnergySpectrum != null) rd.EnergySpectrum.LiveTime = 0.0;
-                if (rd.BackgroundEnergySpectrum != null) rd.BackgroundEnergySpectrum.LiveTime = 0.0;
-            }
             string p2 = Path.Combine(dir, name + ".live0.n42");
-            dm.WriteN42File(doc, p2);
-            string t2 = File.ReadAllText(p2);
-            List<string[]> ms = Measurements(t2);
-            int ok = ms.Count(m => m[2] == m[1]);
-            int zero = ms.Count(m => m[2] == "PT0S");
-            measAll += ms.Count;
-            measOk += ok;
-            pt0 += zero;
-            Console.WriteLine("{0}\t{1}\t{2}\t{3}\t{4}\t{5}", name, Sha(Mask(t1, false)), Sha(Mask(t2, true)),
-                              ms.Count.ToString(Inv), ok.ToString(Inv), zero.ToString(Inv));
-            try { doc.Dispose(); } catch { }
-            File.Delete(p1);
-            File.Delete(p2);
+            try
+            {
+                dm.WriteN42File(doc, p1);
+                string t1 = File.ReadAllText(p1);
+                foreach (ResultData rd in doc.ResultDataFile.ResultDataList)
+                {
+                    if (rd.EnergySpectrum != null) rd.EnergySpectrum.LiveTime = 0.0;
+                    if (rd.BackgroundEnergySpectrum != null) rd.BackgroundEnergySpectrum.LiveTime = 0.0;
+                }
+                dm.WriteN42File(doc, p2);
+                string t2 = File.ReadAllText(p2);
+                List<string[]> ms = Measurements(t2);
+                int ok = ms.Count(m => m[2] == m[1]);
+                int zero = ms.Count(m => m[2] == "PT0S");
+                measAll += ms.Count;
+                measOk += ok;
+                pt0 += zero;
+                Console.WriteLine("{0}\t{1}\t{2}\t{3}\t{4}\t{5}", name, Sha(Mask(t1, false)), Sha(Mask(t2, true)),
+                                  ms.Count.ToString(Inv), ok.ToString(Inv), zero.ToString(Inv));
+            }
+            finally
+            {
+                try { doc.Dispose(); }
+                catch (Exception ex)
+                {
+                    cleanupFailures++;
+                    Console.WriteLine(name + "\t⛔ не закрыт документ: " + Flat(ex.Message));
+                }
+
+                foreach (string path in new[] { p1, p2 })
+                {
+                    try { File.Delete(path); }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                    {
+                        cleanupFailures++;
+                        Console.WriteLine(name + "\t⛔ не удалён " + path + ": " + Flat(ex.Message));
+                    }
+                }
+            }
         }
         Console.WriteLine();
         Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "ИТОГ corpus: открыто {0} из {1}, отказов {2}; у спектров с обнулённым живым измерений {3}, живое = полному у {4}, «PT0S» у {5}",
                           opened, files.Length, refused, measAll, measOk, pt0));
-        if (refused > 0 || opened == 0) return 5;
+        if (cleanupFailures > 0) Console.WriteLine("ОТКАЗОВ ОЧИСТКИ: " + cleanupFailures.ToString(Inv));
+        if (refused > 0 || cleanupFailures > 0 || opened == 0) return 5;
         return measOk == measAll && pt0 == 0 ? 0 : 4;
     }
 

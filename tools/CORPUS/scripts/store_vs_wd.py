@@ -28,10 +28,13 @@ u"""СТОРОЖ ПЕРЕКЛАДКИ: склад против каталога 
 1 — есть расхождения (перечислены поимённо); 2 — ошибка самого сторожа.
 """
 import csv
+from contextlib import contextmanager
 import io
 import os
+import signal
 import subprocess
 import sys
+import tempfile
 
 # T137: cp1251-консоль не роняет печать знаков вне неё (⛔, →, σ): приговор кодом важнее вида.
 for _stream in (sys.stdout, sys.stderr):
@@ -50,6 +53,72 @@ def fail(msg):
     sys.exit(2)
 
 
+AUDIT_TIMEOUT_SECONDS = 360
+
+
+@contextmanager
+def audit_job(process):
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    job = kernel.CreateJobObjectW(None, None)
+    if not job:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        # AssignProcessToJobObject требует права PROCESS_SET_QUOTA и PROCESS_TERMINATE.
+        handle = kernel.OpenProcess(0x0100 | 0x0001, False, process.pid)
+        if not handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            if not kernel.AssignProcessToJobObject(job, handle):
+                raise ctypes.WinError(ctypes.get_last_error())
+        finally:
+            kernel.CloseHandle(handle)
+
+        try:
+            process.stdin.write(b'1')
+            process.stdin.close()
+            yield
+        except BaseException:
+            if not kernel.TerminateJobObject(job, 2):
+                raise ctypes.WinError(ctypes.get_last_error())
+            raise
+    finally:
+        kernel.CloseHandle(job)
+
+
+def run_audit(cmd, output):
+    windows = os.name == 'nt'
+    if windows:
+        cmd = cmd[:2] + ['--start-on-stdin'] + cmd[2:]
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE if windows else None,
+                          stdout=output, stderr=subprocess.STDOUT,
+                          start_new_session=not windows) as process:
+        try:
+            if windows:
+                with audit_job(process):
+                    return process.wait(timeout=AUDIT_TIMEOUT_SECONDS)
+            return process.wait(timeout=AUDIT_TIMEOUT_SECONDS)
+        except BaseException:
+            if not windows:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            if process.poll() is None:
+                process.kill()
+            raise
+
+
 def audit(probe, directory, tag):
     u"""Прогнать приёмку и вернуть {ключ сцены: строка CSV}."""
     out = os.path.join(HERE, 'store_vs_wd_%s.csv' % tag)
@@ -66,18 +135,28 @@ def audit(probe, directory, tag):
 
     cmd = [sys.executable, os.path.join(HERE, 'audit_wd.py'),
            '--probe=' + probe, '--dir=' + directory, '--csv=' + out, '--quiet']
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    text = proc.communicate()[0].decode('utf-8', 'replace')
+    with tempfile.TemporaryFile() as output:
+        try:
+            code = run_audit(cmd, output)
+        except subprocess.TimeoutExpired:
+            output.seek(0)
+            sys.stdout.write(output.read().decode('utf-8', 'replace'))
+            fail('⛔ приёмка каталога «%s» не уложилась в %s с — сверка не выполнена.'
+                 % (tag, AUDIT_TIMEOUT_SECONDS))
+        except OSError as exc:
+            fail('⛔ не удалось запустить или завершить приёмку каталога «%s»: %s' % (tag, exc))
+        output.seek(0)
+        text = output.read().decode('utf-8', 'replace')
 
     # ⛔ Код 1 у приёмки — это ЕЁ находки (шумный узел и прочее), нам они
     # безразличны: мы сверяем происхождение, а не качество. А вот всё
     # остальное — отказ самой приёмки, и путать его с расхождением нельзя:
     # «сверка не сошлась» и «сверку не удалось сделать» требуют разных действий.
-    if proc.returncode not in (0, 1):
+    if code not in (0, 1):
         sys.stdout.write(text)
         fail(u'⛔ приёмка каталога «%s» ОТКАЗАЛА (код %d) — сверка НЕ ВЫПОЛНЕНА.\n'
              u'   Чаще всего это старая проба: `--map=` появился 03.09.2026, '
-             u'и `probes/build` может быть собран раньше.' % (tag, proc.returncode))
+             u'и `probes/build` может быть собран раньше.' % (tag, code))
 
     if not os.path.isfile(out):
         sys.stdout.write(text)

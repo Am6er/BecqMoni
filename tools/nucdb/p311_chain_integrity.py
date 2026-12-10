@@ -49,11 +49,10 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 DEFAULT_NUCDB = os.path.join(ROOT, "BecquerelMonitor", "nucdb.sqlite")
 sys.path.insert(0, os.path.join(ROOT, "tools", "CORPUS", "scripts"))
 
-OUT = io.open(1, "w", encoding="utf-8", closefd=False)
 
 
 def w(fmt=u"", *args):
-    OUT.write((fmt % args if args else fmt) + u"\n")
+    print(fmt % args if args else fmt)
 
 
 #: Пределы, решённые Amber «Оставить» 14.10.2026 (П306/П308, «Чего делать НЕ надо»).
@@ -394,4 +393,6 @@ def tarjan(graph):
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

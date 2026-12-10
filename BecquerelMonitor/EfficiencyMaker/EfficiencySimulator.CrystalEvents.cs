@@ -106,18 +106,20 @@ namespace BecquerelMonitor.EfficiencyMaker
     {
         /// <summary>Сколько раз пробуем попасть в фигурную область, прежде чем сдаться.</summary>
         const int CrystalPointAttempts = 64;
+        const int ImportedCrystalPointAttempts = 65536;
 
         /// <summary>
-        /// Точка, равномерная по ОБЪЁМУ кристалла сцены. false — кристалла в сцене
-        /// нет (тогда и слоя собственной активности быть не может).
+        /// Точка, равномерная по объёму кристалла. При отказе причина указывает
+        /// отсутствующую область или исчерпание попыток розыгрыша.
         ///
         /// Формы: цилиндр (`RIn..ROut`, `ZMin..ZMax`), коробка (`AX`, `AY`) и
         /// фигурная (`Shape`, полигон с дырой — `AMBER282`). У цилиндра радиус
-        /// берётся как sqrt(U·(R²−r²)+r²) — иначе точка липнет к оси; у фигурной
-        /// области точка отбирается по «внутри всех рёбер».
+        /// берётся как sqrt(U·(R²−r²)+r²). Для GDML используется параллелепипед
+        /// размещённого тела и проверяется владелец точки с учётом дочерних объёмов.
         /// </summary>
-        internal bool TryCrystalPoint(out double x, out double y, out double z)
+        internal bool TryCrystalPoint(out double x, out double y, out double z, out string problem)
         {
+            problem = null;
             x = 0.0;
             y = 0.0;
             z = 0.0;
@@ -125,13 +127,22 @@ namespace BecquerelMonitor.EfficiencyMaker
             Region region = this.crystal;
             if (region == null || !(region.ZMax > region.ZMin))
             {
+                problem = "в сцене нет кристалла с ненулевой высотой";
                 return false;
             }
 
-            for (int attempt = 0; attempt < CrystalPointAttempts; attempt++)
+            bool imported = region.Gdml != null;
+            var bounds = imported ? region.Gdml.Bounds : default(System.Windows.Media.Media3D.Rect3D);
+            int attempts = imported ? ImportedCrystalPointAttempts : CrystalPointAttempts;
+            for (int attempt = 0; attempt < attempts; attempt++)
             {
                 double px, py;
-                if (region.IsBox)
+                if (imported)
+                {
+                    px = bounds.X + bounds.SizeX * this.Uniform();
+                    py = bounds.Y + bounds.SizeY * this.Uniform();
+                }
+                else if (region.IsBox)
                 {
                     px = (2.0 * this.Uniform() - 1.0) * region.AX;
                     py = (2.0 * this.Uniform() - 1.0) * region.AY;
@@ -147,7 +158,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                 }
 
                 double pz = region.ZMin + (region.ZMax - region.ZMin) * this.Uniform();
-                if (!region.Contains(px, py, pz) || (region.Gdml != null && this.At(px,py,pz) != region))
+                if (imported ? this.At(px, py, pz) != region : !region.Contains(px, py, pz))
                 {
                     continue;
                 }
@@ -158,6 +169,8 @@ namespace BecquerelMonitor.EfficiencyMaker
                 return true;
             }
 
+            problem = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "не удалось разыграть точку в активном объёме кристалла за {0} попыток", attempts);
             return false;
         }
 

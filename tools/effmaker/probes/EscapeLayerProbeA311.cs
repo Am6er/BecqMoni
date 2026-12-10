@@ -81,6 +81,16 @@ namespace EscapeLayerProbeA311
         [STAThread]
         static int Main(string[] args)
         {
+            try { return RunProbe(args); }
+            catch (PositionUnavailableException ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 1;
+            }
+        }
+
+        static int RunProbe(string[] args)
+        {
             Console.OutputEncoding = Encoding.UTF8;
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
             Thread.CurrentThread.CurrentUICulture = new CultureInfo("ru");
@@ -451,6 +461,11 @@ namespace EscapeLayerProbeA311
         // где стоят пики: положение берётся у модели, из канала отклика
         // ------------------------------------------------------------------
 
+        sealed class PositionUnavailableException : InvalidOperationException
+        {
+            public PositionUnavailableException(string message) : base(message) { }
+        }
+
         sealed class Positions
         {
             public int ChPeak, ChSe, ChDe, Ch511;
@@ -476,13 +491,21 @@ namespace EscapeLayerProbeA311
 
             static int ArgMax(double[] y, double from, int to)
             {
-                int best = (int)from;
+                if (double.IsNaN(from) || double.IsInfinity(from) || from >= y.Length)
+                    throw new PositionUnavailableException("положение пика вне каналов спектра: " + from);
+
+                int first = (int)Math.Max(0, from);
+                int last = Math.Min(to, y.Length - 1);
+                if (first > last)
+                    throw new PositionUnavailableException("нет каналов в окне поиска пика: " + from + "…" + to);
+
+                int best = first;
                 double top = double.MinValue;
                 const int half = 15;
-                for (int i = (int)from; i <= to && i + half < y.Length; i++)
+                for (int i = first; i <= last; i++)
                 {
                     double s = 0.0;
-                    for (int k = i - half; k <= i + half; k++)
+                    for (int k = Math.Max(0, i - half); k <= Math.Min(y.Length - 1, i + half); k++)
                     {
                         s += y[k];
                     }
@@ -1155,38 +1178,50 @@ namespace EscapeLayerProbeA311
             // Мутант 1: строки вылета теряются.
             var savedLines = new Dictionary<FsaComponentResult, List<FsaEscapeLine>>();
             var savedCurves = new Dictionary<FsaComponentResult, double[]>();
-            foreach (FsaComponentResult c in on.Result.Components)
+            try
             {
-                savedLines[c] = c.EscapeLines;
-                savedCurves[c] = c.EscapePeakCurve;
-                c.EscapeLines = null;
-                c.EscapePeakCurve = null;
-            }
+                foreach (FsaComponentResult c in on.Result.Components)
+                {
+                    savedLines[c] = c.EscapeLines;
+                    savedCurves[c] = c.EscapePeakCurve;
+                    c.EscapeLines = null;
+                    c.EscapePeakCurve = null;
+                }
 
-            int lost = JudgeRows(on, free, off, pos, seArea, false);
-            Console.WriteLine("МУТАНТ\tстроки вылета теряются\tнаходок {0}", lost);
-            Check("мутант «строки вылета теряются» пойман", lost > 0);
-            foreach (FsaComponentResult c in on.Result.Components)
+                int lost = JudgeRows(on, free, off, pos, seArea, false);
+                Console.WriteLine("МУТАНТ\tстроки вылета теряются\tнаходок {0}", lost);
+                Check("мутант «строки вылета теряются» пойман", lost > 0);
+            }
+            finally
             {
-                c.EscapeLines = savedLines[c];
-                c.EscapePeakCurve = savedCurves[c];
+                foreach (KeyValuePair<FsaComponentResult, List<FsaEscapeLine>> saved in savedLines)
+                {
+                    saved.Key.EscapeLines = saved.Value;
+                    saved.Key.EscapePeakCurve = savedCurves[saved.Key];
+                }
             }
 
             // Мутант 2: галка не отключает.
             var offLines = new Dictionary<FsaComponentResult, List<FsaEscapeLine>>();
-            foreach (FsaComponentResult c in off.Result.Components)
+            try
             {
-                offLines[c] = c.EscapeLines;
-                FsaComponentResult twin = on.Component(c.Name);
-                c.EscapeLines = twin != null ? twin.EscapeLines : null;
-            }
+                foreach (FsaComponentResult c in off.Result.Components)
+                {
+                    offLines[c] = c.EscapeLines;
+                    FsaComponentResult twin = on.Component(c.Name);
+                    c.EscapeLines = twin != null ? twin.EscapeLines : null;
+                }
 
-            int ignored = JudgeRows(on, free, off, pos, seArea, false);
-            Console.WriteLine("МУТАНТ\tгалка не отключает\tнаходок {0}", ignored);
-            Check("мутант «галка не отключает» пойман", ignored > 0);
-            foreach (FsaComponentResult c in off.Result.Components)
+                int ignored = JudgeRows(on, free, off, pos, seArea, false);
+                Console.WriteLine("МУТАНТ\tгалка не отключает\tнаходок {0}", ignored);
+                Check("мутант «галка не отключает» пойман", ignored > 0);
+            }
+            finally
             {
-                c.EscapeLines = offLines[c];
+                foreach (KeyValuePair<FsaComponentResult, List<FsaEscapeLine>> saved in offLines)
+                {
+                    saved.Key.EscapeLines = saved.Value;
+                }
             }
 
             // Мутант 3: двойной счёт — подслой сложен с лентой ещё раз.
@@ -1198,11 +1233,18 @@ namespace EscapeLayerProbeA311
                 doubled[i] += tl.EscapePeakCurve[i];
             }
 
-            tl.Curve = doubled;
-            int twice = JudgeRows(on, free, off, pos, seArea, false);
-            Console.WriteLine("МУТАНТ\tдвойной счёт\tнаходок {0}", twice);
-            Check("мутант «двойной счёт» пойман", twice > 0);
-            tl.Curve = savedCurve;
+            try
+            {
+                tl.Curve = doubled;
+                int twice = JudgeRows(on, free, off, pos, seArea, false);
+                Console.WriteLine("МУТАНТ\tдвойной счёт\tнаходок {0}", twice);
+                Check("мутант «двойной счёт» пойман", twice > 0);
+            }
+            finally
+            {
+                tl.Curve = savedCurve;
+            }
+
         }
 
         /// <summary>Канал места колонки при матрице: по SE и DE линии 2614.5 этого же плеча (карта каналов и усиление — его).</summary>
@@ -1387,7 +1429,14 @@ namespace EscapeLayerProbeA311
                 ResultData rd = Load(file);
                 string[] names = parts[1].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
                 string[] nuclides = parts[2].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
-                ResponseMatrix matrix = ResponseMatrix.Load(Path.Combine(store, rd.Efficiency.Name + ".rmx"));
+                string matrixPath = Path.Combine(store, rd.Efficiency.Name + ".rmx");
+                ResponseMatrix matrix = ResponseMatrix.Load(matrixPath, out MatrixRefusal refusal, out int format);
+                if (matrix == null)
+                {
+                    Console.WriteLine("ESCTAB\t{0}\tматрица не прочитана: {1} ({2})", parts[0], matrixPath, refusal);
+                    bad++;
+                    continue;
+                }
                 if (!matrix.IsValidFor(rd.Efficiency.Geometry))
                 {
                     Console.WriteLine("ESCTAB\t{0}\tматрица не годна для геометрии спектра", parts[0]);
@@ -1435,55 +1484,61 @@ namespace EscapeLayerProbeA311
 
                 // Мутант: показ только самой сильной линии.
                 var saved = new Dictionary<FsaComponentResult, List<FsaEscapeLine>>();
-                foreach (FsaComponentResult c in result.Components)
+                try
                 {
-                    saved[c] = c.EscapeLines;
-                    if (c.EscapeLines != null && c.EscapeLines.Count > 0)
+                    foreach (FsaComponentResult c in result.Components)
                     {
-                        FsaEscapeLine top = c.EscapeLines[0];
-                        foreach (FsaEscapeLine line in c.EscapeLines)
+                        saved[c] = c.EscapeLines;
+                        if (c.EscapeLines != null && c.EscapeLines.Count > 0)
                         {
-                            if (line.Counts > top.Counts)
+                            FsaEscapeLine top = c.EscapeLines[0];
+                            foreach (FsaEscapeLine line in c.EscapeLines)
                             {
-                                top = line;
+                                if (line.Counts > top.Counts)
+                                {
+                                    top = line;
+                                }
                             }
-                        }
 
-                        c.EscapeLines = new List<FsaEscapeLine> { top };
+                            c.EscapeLines = new List<FsaEscapeLine> { top };
+                        }
+                    }
+
+                    int mutated = JudgeLines(result, honest, false);
+                    Console.WriteLine("МУТАНТ\t{0}\tпоказ только самой сильной линии\tнаходок {1}", parts[0], mutated);
+                    if (honest.Exists(h => h.GroupShown))
+                    {
+                        int shownLines = honest.FindAll(h => h.GroupShown).Count;
+                        Check(parts[0] + ": мутант «только самая сильная линия» пойман", mutated > 0 || shownLines <= 1);
+                    }
+
+                    // Мутант на вторую ветвь судьи: порог спрятал всё, заметных групп нет, строк нет.
+                    // Пик канала от 3σ обязан остаться находкой, когда соседей с именем нет.
+                    foreach (FsaComponentResult c in result.Components)
+                    {
+                        c.EscapeLines = c.EscapeLines != null ? new List<FsaEscapeLine>() : null;
+                    }
+
+                    List<HonestLine> hiddenAll = honest.ConvertAll(h => new HonestLine
+                    {
+                        Layer = h.Layer, Line = h.Line, ChannelArea = h.ChannelArea, GroupCounts = h.GroupCounts,
+                        GroupSigma = h.GroupSigma, GroupShown = false, GroupSize = h.GroupSize
+                    });
+                    int hiddenFound = JudgeLines(result, hiddenAll, false);
+                    Console.WriteLine("МУТАНТ\t{0}\tпорог спрятал все группы\tнаходок {1}", parts[0], hiddenFound);
+                    if (honest.Exists(h => h.Line.Counts >= FsaPresentationBuilder.SumPeakMinSigmas * h.GroupSigma))
+                    {
+                        Check(parts[0] + ": мутант «порог спрятал всё» пойман", hiddenFound > 0);
+                    }
+                }
+                finally
+                {
+                    foreach (KeyValuePair<FsaComponentResult, List<FsaEscapeLine>> item in saved)
+                    {
+                        item.Key.EscapeLines = item.Value;
                     }
                 }
 
-                int mutated = JudgeLines(result, honest, false);
-                Console.WriteLine("МУТАНТ\t{0}\tпоказ только самой сильной линии\tнаходок {1}", parts[0], mutated);
-                if (honest.Exists(h => h.GroupShown))
-                {
-                    int shownLines = honest.FindAll(h => h.GroupShown).Count;
-                    Check(parts[0] + ": мутант «только самая сильная линия» пойман", mutated > 0 || shownLines <= 1);
-                }
-
-                // Мутант на вторую ветвь судьи: порог спрятал всё, заметных групп нет, строк нет.
-                // Пик канала от 3σ обязан остаться находкой, когда соседей с именем нет.
-                foreach (FsaComponentResult c in result.Components)
-                {
-                    c.EscapeLines = c.EscapeLines != null ? new List<FsaEscapeLine>() : null;
-                }
-
-                List<HonestLine> hiddenAll = honest.ConvertAll(h => new HonestLine
-                {
-                    Layer = h.Layer, Line = h.Line, ChannelArea = h.ChannelArea, GroupCounts = h.GroupCounts,
-                    GroupSigma = h.GroupSigma, GroupShown = false, GroupSize = h.GroupSize
-                });
-                int hiddenFound = JudgeLines(result, hiddenAll, false);
-                Console.WriteLine("МУТАНТ\t{0}\tпорог спрятал все группы\tнаходок {1}", parts[0], hiddenFound);
-                if (honest.Exists(h => h.Line.Counts >= FsaPresentationBuilder.SumPeakMinSigmas * h.GroupSigma))
-                {
-                    Check(parts[0] + ": мутант «порог спрятал всё» пойман", hiddenFound > 0);
-                }
-
-                foreach (KeyValuePair<FsaComponentResult, List<FsaEscapeLine>> item in saved)
-                {
-                    item.Key.EscapeLines = item.Value;
-                }
             }
 
             Console.WriteLine(bad == 0 ? "ИТОГ ТАБЛИЦЫ: сошлось" : "ИТОГ ТАБЛИЦЫ: НЕ СОШЛОСЬ, находок " + bad);

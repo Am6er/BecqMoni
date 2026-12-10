@@ -400,24 +400,50 @@ namespace PairTotalProbeA80
             Console.WriteLine();
             bool store = new ResponseMatrixOptions().XcomPairThreshold;
             string inPath = System.IO.Path.Combine("tools", "CORPUS", "corpus", "geometries", "RC103_point0.in");
-            bool simKey = false, regionsOn = false;
-            int regions = 0;
+            bool simKey = false, measured = false;
+            int regions = 0, enabledRegions = 0;
             if (System.IO.File.Exists(inPath))
             {
                 BecquerelMonitor.GlobalConfigManager.GetInstance();
                 var sim = new EfficiencySimulator(GeometryModel.Load(inPath));
                 simKey = sim.XcomPairThreshold;
-                typeof(EfficiencySimulator).GetMethod("EnsureBuilt", BindingFlags.NonPublic | BindingFlags.Instance)
-                    .Invoke(sim, null);
-                var list = (System.Collections.IList)typeof(EfficiencySimulator)
-                    .GetField("regions", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(sim);
-                regionsOn = list.Count > 0;
-                foreach (object r in list)
+                const BindingFlags members = BindingFlags.NonPublic | BindingFlags.Instance;
+                Type type = typeof(EfficiencySimulator);
+                MethodInfo ensure = type.GetMethod("EnsureBuilt", members, null, Type.EmptyTypes, null);
+                FieldInfo regionsField = type.GetField("regions", members);
+                if (ensure == null || regionsField == null)
                 {
-                    regions++;
-                    FieldInfo f = r.GetType().GetField("ThresholdPair");
-                    regionsOn &= f != null && (bool)f.GetValue(r);
+                    Console.WriteLine("(5) ⛔ НЕ ПРОВЕРЕНО: отсутствует {0}",
+                                      ensure == null ? "EnsureBuilt()" : "EfficiencySimulator.regions");
                 }
+                else
+                {
+                    ensure.Invoke(sim, null);
+                    if (regionsField.GetValue(sim) is System.Collections.IList list && list.Count > 0)
+                    {
+                        measured = true;
+                        regions = list.Count;
+                        foreach (object r in list)
+                        {
+                            object threshold = r?.GetType().GetField("ThresholdPair")?.GetValue(r);
+                            if (!(threshold is bool on))
+                            {
+                                Console.WriteLine("(5) ⛔ НЕ ПРОВЕРЕНО: область не предоставляет флаг ThresholdPair");
+                                measured = false;
+                                break;
+                            }
+                            if (on) enabledRegions++;
+                        }
+                    }
+                    else
+                    {
+                        Console.WriteLine("(5) ⛔ НЕ ПРОВЕРЕНО: список областей сцены пуст или недоступен");
+                    }
+                }
+            }
+            else
+            {
+                Console.WriteLine("(5) ⛔ НЕ ПРОВЕРЕНО: нет сцены " + inPath);
             }
 
             MaterialDatabase.Element pb;
@@ -433,10 +459,10 @@ namespace PairTotalProbeA80
                 pbLine = "; полное Pb на 2614.5 кэВ путём по умолчанию против сплайна " + F(100.0 * (path / reference - 1.0), 2) + " %";
             }
 
-            bool okDefault = store && simKey && regionsOn;
+            bool okDefault = measured && store && simKey && enabledRegions == regions;
             Console.WriteLine("(5) {0} умолчание XcomPairThreshold: склад {1}, симулятор {2}, областей сцены RC103_point0 с ключом {3} из {4}{5}",
                               okDefault ? "✅" : "⛔", store ? "ВКЛ" : "ВЫКЛ", simKey ? "ВКЛ" : "ВЫКЛ",
-                              regionsOn ? regions : 0, regions, pbLine);
+                              enabledRegions, regions, pbLine);
             if (!okDefault)
             {
                 failed++;

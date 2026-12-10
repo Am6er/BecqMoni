@@ -44,36 +44,42 @@ namespace BecquerelMonitor
             ScanBLEDevices();
         }
 
-        private async Task TestBT()
+        private async Task<bool> TestBT()
         {
             try
             {
-                Trace.WriteLine("Check BT status");
                 RadioAccessStatus access = await Radio.RequestAccessAsync();
                 if (access != RadioAccessStatus.Allowed)
                 {
-                    return;
+                    throw new InvalidOperationException(Resources.ERRBTNotAllowed);
                 }
-                BluetoothAdapter adapter = await BluetoothAdapter.GetDefaultAsync();
-                if (null != adapter)
-                {
-                    Radio btRadio = await adapter.GetRadioAsync();
-                    if (btRadio.State != RadioState.On)
-                    {
-                        Trace.WriteLine("BT was disabled, enabling it");
-                        await btRadio.SetStateAsync(RadioState.On);
-                    }
-                    else
-                    {
-                        Trace.WriteLine($"BT status: {btRadio.State}");
-                    }
 
+                BluetoothAdapter adapter = await BluetoothAdapter.GetDefaultAsync();
+                if (adapter == null)
+                {
+                    throw new InvalidOperationException(Resources.ERRBTNoAdapter);
                 }
+
+                Radio radio = await adapter.GetRadioAsync();
+                if (radio == null)
+                {
+                    throw new InvalidOperationException(Resources.ResourceManager.GetString("RadiaCodeNoRadio"));
+                }
+
+                if (radio.State != RadioState.On && await radio.SetStateAsync(RadioState.On) != RadioAccessStatus.Allowed)
+                {
+                    throw new InvalidOperationException(Resources.ERRBTNotAllowed);
+                }
+                return true;
             }
             catch (Exception ex)
             {
-                Trace.WriteLine($"Exception while enabling BT: {ex.Message} {ex.StackTrace}");
-                ReportBtEnableFailure(ex);
+                AppLog.TryTraceError("RadiaCode Bluetooth availability", ex);
+                if (!IsDisposed && !Disposing)
+                {
+                    ReportBtEnableFailure(ex);
+                }
+                return false;
             }
         }
 
@@ -110,8 +116,7 @@ namespace BecquerelMonitor
             SetTroubleshootAvailable(false);
             try
             {
-                await TestBT();
-                if (generation != scanGeneration || IsDisposed || Disposing)
+                if (!await TestBT() || generation != scanGeneration || IsDisposed || Disposing)
                 {
                     return;
                 }
@@ -173,24 +178,55 @@ namespace BecquerelMonitor
                 string model = nameParts[0];
                 string serial = nameParts.Length > 1 ? nameParts[1] : model;
                 ulong address = args.BluetoothAddress;
-                comboBox1.Invoke(new Action(() =>
+                PostDiscoveredDevice(sender, deviceName, serial, address, model);
+            }
+            catch (Exception ex)
+            {
+                AppLog.TryTraceError("RadiaCode BLE advertisement", ex);
+            }
+        }
+
+        void PostDiscoveredDevice(BluetoothLEAdvertisementWatcher sender, string name, string serial, ulong address, string model)
+        {
+            if (IsDisposed || Disposing || !comboBox1.IsHandleCreated)
+            {
+                return;
+            }
+
+            try
+            {
+                comboBox1.BeginInvoke(new Action(() =>
                 {
-                    if (sender == null || !ReferenceEquals(sender, watcher) || !AddDiscoveredDevice(serial, address, model))
+                    if (IsDisposed || Disposing || sender == null || !ReferenceEquals(sender, watcher))
                     {
                         return;
                     }
 
-                    Trace.WriteLine(FormattableString.Invariant($"Found {deviceName} with addr {address}"));
-                    TroubleshootText.AppendText(FormattableString.Invariant($"Found device {serial} with BLE addr {address}{Environment.NewLine}"));
-                    if (!comboBox1.DroppedDown)
+                    try
                     {
-                        comboBox1.DroppedDown = true;
+                        if (!AddDiscoveredDevice(serial, address, model))
+                        {
+                            return;
+                        }
+                        TroubleshootText.AppendText(FormattableString.Invariant($"Found device {serial} with BLE addr {address}{Environment.NewLine}"));
+                        if (!comboBox1.DroppedDown)
+                        {
+                            comboBox1.DroppedDown = true;
+                        }
+                        Trace.WriteLine(FormattableString.Invariant($"Found {name} with addr {address}"));
+                    }
+                    catch (Exception ex)
+                    {
+                        AppLog.TryTraceError("RadiaCode BLE device list", ex);
                     }
                 }));
             }
-            catch (Exception)
+            catch (InvalidOperationException ex)
             {
-                // A callback may finish while its settings panel is being disposed.
+                if (!IsDisposed && !Disposing)
+                {
+                    AppLog.TryTraceError("RadiaCode BLE dispatch", ex);
+                }
             }
         }
 

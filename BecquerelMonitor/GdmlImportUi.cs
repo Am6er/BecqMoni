@@ -238,6 +238,7 @@ namespace BecquerelMonitor
         readonly Button applyButton;
         readonly LinkLabel resetLink;
         readonly ToolTip tips = new ToolTip();
+        readonly Font headingFont;
         GdmlChoice guess = new GdmlChoice(), applied;
         bool filling;
         int crystalIndex;
@@ -248,13 +249,31 @@ namespace BecquerelMonitor
         /// <summary>Нажата «Пересчитать».</summary>
         public event EventHandler ApplyRequested;
 
+        protected override void Dispose(bool disposing)
+        {
+            bool release = disposing && !this.IsDisposed;
+            if (release)
+                this.tips.Dispose();
+
+            try
+            {
+                base.Dispose(disposing);
+            }
+            finally
+            {
+                if (release)
+                    this.headingFont?.Dispose();
+            }
+        }
+
         public GdmlMappingPanel(bool withActions)
         {
+            this.headingFont = new Font(this.Font, FontStyle.Bold);
             this.Padding = new Padding(6, 4, 6, 4);
             int y = 4;
             Func<string, Control> head = text =>
             {
-                Label label = new Label { AutoSize = true, Location = new Point(6, y), Text = text, Font = new Font(this.Font, FontStyle.Bold) };
+                Label label = new Label { AutoSize = true, Location = new Point(6, y), Text = text, Font = this.headingFont };
                 this.Controls.Add(label);
                 y += 19;
                 return label;

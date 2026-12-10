@@ -147,9 +147,7 @@ namespace XPTable.Events
             : base()
         {
             this.source = source;
-            this.rowIndex = rowIndex;
-            if (source != null)
-                rowIndex = source.Index;
+            this.rowIndex = source?.Index ?? rowIndex;
             this.cell = cell;
             this.cellFromIndex = cellFromIndex;
             this.cellToIndex = cellToIndex;

@@ -30,6 +30,7 @@
 
 import io
 import os
+from pathlib import Path
 import re
 import sqlite3
 import sys
@@ -62,11 +63,14 @@ def main():
 
     if not os.path.exists(args[0]):
         sys.exit("нет файла базы: %s (куски лежат рядом со сборкой)" % args[0])
-    db = sqlite3.connect(args[0])
+    db = sqlite3.connect(Path(args[0]).resolve().as_uri() + '?mode=ro', uri=True)
 
     path = args[1]
-    with io.open(path, encoding="utf-8-sig") as f:
-        text = f.read()
+    raw = Path(path).read_bytes()
+    encoding = "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"
+    text = raw.decode(encoding)
+    match = re.search(r"\r\n|\n|\r", text)
+    newline = match.group(0) if match is not None else "\n"
 
     blocks = list(re.finditer(r"<Nuclide>.*?</Nuclide>", text, re.S))
     parsed = []
@@ -153,11 +157,11 @@ def main():
                       "\n      <Note>разрез S33а из «%s»</Note>"
                       "\n      <Visible>true</Visible>"
                       "\n      <Intencity>%.4g</Intencity>"
-                      "\n    </Nuclide>"
-                      % (token, line[0],
-                         half_life.group(1) if half_life else "0",
-                         color.group(1) if color else "Violet",
-                         r["name"], line[1]))
+                      "\n    </Nuclide>").replace("\n", newline) % (
+                          token, line[0],
+                          half_life.group(1) if half_life else "0",
+                          color.group(1) if color else "Violet",
+                          r["name"], line[1])
             inserts.setdefault(r["i"], []).append(record)
 
     if not apply_it:
@@ -171,8 +175,8 @@ def main():
             continue
         piece = block.group(0)
         if i in edits:
-            piece = re.sub(r"<Visible>\s*(?:true|false)\s*</Visible>",
-                           "<Visible>%s</Visible>" % edits[i], piece)
+            piece = re.sub(r"(<Visible>\s*)(?:true|false)(\s*</Visible>)",
+                           lambda match: match[1] + edits[i] + match[2], piece)
         if i in inserts:
             piece += "".join(inserts[i])
         out.append(text[last:block.start()])
@@ -180,8 +184,9 @@ def main():
         last = block.end()
     out.append(text[last:])
 
-    with io.open(path, "w", encoding="utf-8-sig", newline="") as f:
-        f.write("".join(out))
+    updated = "".join(out).encode(encoding)
+    if updated != raw:
+        Path(path).write_bytes(updated)
     created = sum(len(v) for v in inserts.values())
     print()
     print("ЗАПИСАНО: погашено сдвоенных %d, зажжено скрытых %d, создано записей %d"

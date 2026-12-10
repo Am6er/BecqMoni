@@ -216,9 +216,8 @@ def run_hidden(args, timeout=180, env=None):
             pass
 
         if timed_out:
-            return None
-        else:
-            return (exit_code.value, text)
+            return (124, text + f"\nHarness did not finish in {timeout:g} seconds.\n")
+        return (exit_code.value, text)
 
     finally:
         # Cleanup in case of exception
@@ -242,4 +241,5 @@ if __name__ == "__main__":
         print("Usage: python module.py <program> [args...]")
         sys.exit(1)
     result = run_hidden(sys.argv[1:])
-    print(result)
+    print(result[1], end="")
+    sys.exit(result[0])

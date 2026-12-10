@@ -7,9 +7,8 @@ u"""D23: измерение расхождений между копиями о�
 гамма (`compare_intensities.py`, D5) и фотоэффекта (`compare_photo.py`, D24).
 Здесь меряются остальные ЧЕТЫРЕ пары.
 
-⚠ Пара «`xcom_cross_sections` против `epics_photo_*`» здесь НЕ считается: она
-закрыта отдельно как D24 инструментом `compare_photo.py` (1145 узлов, 97.8 %
-до 1 %, медиана 0.070 %). Повторять её нечем и незачем.
+Сверка `xcom_cross_sections` с `epics_photo_*` выполняется скриптом
+`compare_photo.py` (D24). В его отчёте указаны узлы вне общей сетки.
 
 У каждой пары правило сопоставления объявляется ЗДЕСЬ, до всяких медиан, —
 потому что вся цена такой сверки в том, что именно с чем сведено. Медиана,
@@ -185,7 +184,6 @@ ENSDF, у которой оба конца попали в соответств�
 import argparse
 import bisect
 import collections
-import io
 import math
 import os
 import re
@@ -203,11 +201,8 @@ ALPHA_CEILING = 1e4          # CascadeAtomicData.AlphaCeiling
 ICC_SHELLS = ("K", "L1", "L2", "L3", "M1", "M2", "M3", "M4", "M5")
 ICC_COLS = ("e1", "e2", "e3", "e4", "m1", "m2", "m3", "m4")
 
-OUT = io.open(1, "w", encoding="utf-8", closefd=False)
-
-
 def w(fmt, *args):
-    OUT.write((fmt % args if args else fmt) + u"\n")
+    print(fmt % args if args else fmt)
 
 
 def ro(path):
@@ -732,7 +727,7 @@ def has_limit_column(nuc):
     return LIMIT_COLUMN in [r[1] for r in nuc.execute("pragma table_info(nuclides)")]
 
 
-def round_limits(nuc, report=None):
+def round_limits(nuc, report=None, on_mismatch=None):
     u"""То же множество `nucid`, но признак берётся ИЗ КОЛОНКИ, если она есть.
 
     ⛔ КОЛОНКА НЕ ОТМЕНЯЕТ ПРАВИЛА, А СВЕРЯЕТСЯ С НИМ. Признак, записанный в
@@ -745,28 +740,30 @@ def round_limits(nuc, report=None):
     `report` — куда писать расхождение (по умолчанию `w`); передаётся, чтобы
     сверку можно было позвать из другого инструмента с его же печатью.
     """
-    mech = set(r[1].upper() for r in round_limit_rows(nuc))
+    mech = {pk: nucid.upper() for pk, nucid, _, _ in round_limit_rows(nuc)}
     if not has_limit_column(nuc):
-        return mech
+        return set(mech.values())
 
-    col = set(nucid.upper() for (nucid,) in nuc.execute(
-        "select nucid from nuclides where %s = 1" % LIMIT_COLUMN))
+    col = {pk: nucid.upper() for pk, nucid in nuc.execute(
+        "select pk, nucid from nuclides where %s = 1" % LIMIT_COLUMN)}
     say = report if report is not None else w
-    only_col = sorted(col - mech)
-    only_mech = sorted(mech - col)
+    only_col = sorted(col.keys() - mech.keys())
+    only_mech = sorted(mech.keys() - col.keys())
     if only_col or only_mech:
+        if on_mismatch is not None:
+            on_mismatch()
         say(u"⛔ `D36`: КОЛОНКА `%s` И ПРАВИЛО РАСХОДЯТСЯ —"
             u" в колонке %d, по правилу %d", LIMIT_COLUMN, len(col), len(mech))
         if only_col:
             say(u"   помечено, а правилу НЕ отвечает (%d): %s",
-                len(only_col), u", ".join(only_col[:12]))
+                len(only_col), u", ".join(u"%s (pk %s)" % (col[pk], pk) for pk in only_col[:12]))
         if only_mech:
             say(u"   правилу отвечает, а НЕ помечено (%d): %s",
-                len(only_mech), u", ".join(only_mech[:12]))
+                len(only_mech), u", ".join(u"%s (pk %s)" % (mech[pk], pk) for pk in only_mech[:12]))
     else:
         say(u"`D36`: признак взят ИЗ КОЛОНКИ `%s`; с механическим правилом"
             u" сошлось до единицы (%d)", LIMIT_COLUMN, len(col))
-    return col
+    return set(col.values())
 
 
 def pair4(nuc, scheme, sym, worst_n):
@@ -795,7 +792,13 @@ def pair4(nuc, scheme, sym, worst_n):
     w(u"основных состояний в nucdb: %d, из них с числом: %d",
       len(base), sum(1 for v in base.values() if v[2] is not None))
 
-    limits = round_limits(nuc)
+    mismatch = False
+
+    def mark_mismatch():
+        nonlocal mismatch
+        mismatch = True
+
+    limits = round_limits(nuc, on_mismatch=mark_mismatch)
     w(u"`D36` круглые пределы: %d нуклидов, из них основных состояний %d",
       len(limits), len(limits & set(base)))
 
@@ -897,6 +900,7 @@ def pair4(nuc, scheme, sym, worst_n):
             par, u"⛔ изомер родителя в `parent_nucid` НЕ помечен: у Ag-110 и"
                  u" Ag-110m там одинаковое «110AG», различие только в тексте"
                  u" `dsid` «(249.76 D)»")
+    return not mismatch
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1074,20 +1078,22 @@ def main():
 
     w(u"# D23: расхождения между копиями одной величины — четыре пары")
     w(u"")
-    w(u"Пара «`xcom_cross_sections` против `epics_photo_*`» здесь НЕ считается:")
-    w(u"закрыта как D24 инструментом `tools/nucdb/compare_photo.py` — 1145")
-    w(u"узлов, 97.8 % сходятся до 1 %, медиана 0.070 %.")
+    w(u"Сверку `xcom_cross_sections` с `epics_photo_*` выполняет `tools/nucdb/compare_photo.py` (D24).")
+    w(u"В отчёте D24 отдельно указаны узлы вне общей сетки.")
 
     if "2" in want:
         pair2(mat, sym, a.worst)
     if "3" in want:
         pair3(mat, scheme, nuc, sym, a.worst)
-    if "4" in want:
-        pair4(nuc, scheme, sym, a.worst)
+    consistent = "4" not in want or pair4(nuc, scheme, sym, a.worst)
     if "5" in want:
         pair5(nuc, scheme, sym, a.level_tol, a.worst)
-    OUT.flush()
+    if sys.stdout is not None:
+        sys.stdout.flush()
+    return 0 if consistent else 1
 
 
 if __name__ == "__main__":
-    main()
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.exit(main())

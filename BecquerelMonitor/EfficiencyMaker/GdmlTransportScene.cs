@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -75,9 +76,69 @@ namespace BecquerelMonitor.EfficiencyMaker
             }
         }
 
-        internal static GdmlTransportScene Restore(GdmlImportInfo info, GeometryMaterial savedSource)
+        internal sealed class RestoreAttempt
         {
-            string copy = GdmlCopyStore.Find(info.Sha256);
+            WeakReference<GeometryModel> lastGeometry;
+            GdmlImportInfo lastChoice;
+            GeometryMaterial lastSource;
+            string lastCopy;
+            DateTime? lastWrite;
+            long retryAfter;
+
+            internal void Update(GeometryModel model, GdmlImportInfo info)
+            {
+                lock (this)
+                {
+                    if (!string.IsNullOrEmpty(model.TransportScene?.Packed))
+                        return;
+
+                    // An unavailable or locked copy must be retried immediately. An
+                    // unchanged, readable copy with no matching parts can wait briefly.
+                    GeometryModel previousModel;
+                    if (lastGeometry != null && lastGeometry.TryGetTarget(out previousModel)
+                        && ReferenceEquals(model, previousModel) && Stopwatch.GetTimestamp() < retryAfter
+                        && info.Sha256 == lastChoice.Sha256 && info.Parts == lastChoice.Parts
+                        && info.CrystalPart == lastChoice.CrystalPart && info.SamplePart == lastChoice.SamplePart
+                        && info.ShieldPart == lastChoice.ShieldPart && info.SampleMaterial == lastChoice.SampleMaterial
+                        && GdmlChoice.SameMaterial(model.Source, lastSource)
+                        && lastCopy == GdmlCopyStore.PathOf(info.Sha256)
+                        && lastWrite == CopyWriteTime(lastCopy)
+                        && model.TransportScene != null)
+                        return;
+
+                    lastGeometry = null;
+                    string copy = GdmlCopyStore.Find(info.Sha256);
+                    DateTime? written = copy == null ? null : CopyWriteTime(copy);
+                    bool mappingFailed;
+                    model.TransportScene = Restore(copy, info, model.Source, out mappingFailed);
+                    if (mappingFailed && written.HasValue)
+                    {
+                        lastChoice = info.Clone();
+                        lastSource = model.Source?.Clone();
+                        lastCopy = copy;
+                        lastWrite = written;
+                        retryAfter = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
+                        lastGeometry = new WeakReference<GeometryModel>(model);
+                    }
+                }
+            }
+
+            static DateTime? CopyWriteTime(string path)
+            {
+                try
+                {
+                    var file = new FileInfo(path);
+                    return file.Exists ? (DateTime?)file.LastWriteTimeUtc : null;
+                }
+                catch (IOException) { return null; }
+                catch (UnauthorizedAccessException) { return null; }
+            }
+        }
+
+        static GdmlTransportScene Restore(string copy, GdmlImportInfo info, GeometryMaterial savedSource,
+            out bool mappingFailed)
+        {
+            mappingFailed = false;
             if (copy != null)
             {
                 try
@@ -90,6 +151,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                     var map = choice.Build(file,overview);
                     if (missing.Count == 0 && (map.Found & choice.Parts) == choice.Parts)
                         return map.Transport(choice.Parts);
+                    mappingFailed = true;
                 }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }

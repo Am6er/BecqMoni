@@ -196,7 +196,7 @@ def main():
             u"   Применение — перезапуск импортёра с другой отсечкой:\n"
             u"       python tools/nucdb/import_sandia_coincidence.py \\\n"
             u"           BecquerelMonitor/nucdb.sqlite <sandia.decay.xml> \\\n"
-            u"           --min-intensity=<%> --min-fraction=<доля>\n"
+            u"           --min-intensity=<%> --min-fraction=<доля> --apply\n"
             u"   ⚠ После пересборки таблиц совпадений заново ставится\n"
             u"   `l_seqno` изомеров (tools/nucdb/link_isomer_parents.py).\n")
         return 2

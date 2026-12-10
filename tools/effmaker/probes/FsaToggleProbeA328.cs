@@ -690,9 +690,8 @@ namespace BecquerelMonitor.Probes
         /// К13, окно → вкладки (замечание З1 критика crit328b): пики, сменённые В ОКНЕ настроек
         /// («OK»/«Применить» — `AcceptFormContents`), приводят ВСЕ открытые вкладки тем же путём,
         /// что кнопка пиков, — вместе с FSA. Образец — мини-проба критика `WindowPeaksCrit`.
-        /// Окно без главной формы: `AcceptFormContents` после приведения вкладок падает на
-        /// `mainForm.RefreshAllView()` (NRE в самом `AcceptFormContents`) — это обвязка, и
-        /// принимается ТОЛЬКО такое исключение. Конфиг окно пишет на диск безусловно
+        /// Окно без главной формы завершает `AcceptFormContents` после приведения вкладок.
+        /// Конфиг окно пишет на диск безусловно
         /// (`SaveConfigFile`), поэтому путь файла менеджера на время раздела отведён во
         /// временный файл: конфиг рядом с exe не трогается (mtime проверяется в конце).
         /// Положительный контроль — мутант V (снят вызов `SetPeakModeEverywhere` в
@@ -724,7 +723,7 @@ namespace BecquerelMonitor.Probes
 
                     // 1. в окне пики ВЫКЛ → «Применить»: все вкладки без пиков и вне FSA, каждая — в свой бывший режим
                     peaks.SelectedIndex = (int)PeakMode.Invisible;
-                    Same("«Применить» с пиками ВЫКЛ в окне: только обвязочное NRE в AcceptFormContents", "NullReferenceException@AcceptFormContents", Accept(accept, form));
+                    Same("«Применить» с пиками ВЫКЛ завершается", "без исключения", Accept(accept, form));
                     SpoilAll(docs);
                     Same("окно: DefaultPeakMode = ВЫКЛ", PeakMode.Invisible, chart.DefaultPeakMode);
                     Same("окно: галочка FSA цела", true, chart.FsaModeEnabled);
@@ -734,12 +733,12 @@ namespace BecquerelMonitor.Probes
 
                     // 2. в окне пики ВКЛ → «Применить»: FSA возвращается на всех (галочка ВКЛ)
                     peaks.SelectedIndex = (int)PeakMode.Visible;
-                    Same("«Применить» с пиками ВКЛ в окне: только обвязочное NRE", "NullReferenceException@AcceptFormContents", Accept(accept, form));
+                    Same("«Применить» с пиками ВКЛ завершается", "без исключения", Accept(accept, form));
                     Same("окно: DefaultPeakMode = ВКЛ", PeakMode.Visible, chart.DefaultPeakMode);
                     Same("окно: ВСЕ вкладки — пики ВКЛ и снова ShowFSA", States(docs, PeakMode.Visible, null), States(docs));
 
                     // 3. «Применить» без смены в окне вкладки не трогает
-                    Same("«Применить» без смены: только обвязочное NRE", "NullReferenceException@AcceptFormContents", Accept(accept, form));
+                    Same("«Применить» без смены завершается", "без исключения", Accept(accept, form));
                     Same("«Применить» без смены в окне: вкладки как были", States(docs, PeakMode.Visible, null), States(docs));
                 }
 
@@ -751,6 +750,7 @@ namespace BecquerelMonitor.Probes
             {
                 pathField.SetValue(manager, keepPath);
                 try { if (File.Exists(tempConfig)) File.Delete(tempConfig); } catch (IOException) { }
+                try { if (File.Exists(tempConfig + ".bak")) File.Delete(tempConfig + ".bak"); } catch (IOException) { }
             }
         }
 
@@ -902,10 +902,11 @@ namespace BecquerelMonitor.Probes
                 Same(who + ": отказ с причиной (упоминает FWHM)", true, refusal != null && refusal.Contains("FWHM"));
                 Console.WriteLine("        текст: {0}", refusal);
                 Same(who + ": отказ — строка ресурса ContinuumNoFwhmRefusal", ResourceText("ContinuumNoFwhmRefusal"), refusal);
-                MethodInfo draw = typeof(EnergySpectrumView).GetMethod("ShowContinuumRefusal", Any);
+                MethodInfo draw = typeof(EnergySpectrumView).GetMethod("ShowBackgroundRefusal", Any)
+                    ?? typeof(EnergySpectrumView).GetMethod("ShowContinuumRefusal", Any);
                 if (draw == null)
                 {
-                    Same(who + ": у вида есть ShowContinuumRefusal", true, false);
+                    Same(who + ": у вида есть отрисовка отказа континуума", true, false);
                     continue;
                 }
                 using (var bmp = new Bitmap(400, 200))

@@ -293,6 +293,7 @@ namespace BecquerelMonitor.FWHMPeakDetector
                 extraVariance = null;
             }
             int nChannels = edges.Length - 1;
+            double referenceWidth = nChannels > 0 ? edges[1] - edges[0] : 0.0;
             double[] peakPlusBkg = new double[nChannels];
             double[] bkg = new double[nChannels];
             double[] signal = new double[nChannels];
@@ -317,6 +318,12 @@ namespace BecquerelMonitor.FWHMPeakDetector
                         {
                             double d = data[j];
                             double value = kernelRow[j];
+                            // Интеграл ядра умножается на плотность отсчётов.
+                            // Для последней неполной группы согласуем её ширину
+                            // с остальной шкалой, иначе ровный фон даёт пик.
+                            double width = edges[j + 1] - edges[j];
+                            if (width > 0.0 && width != referenceWidth)
+                                value *= referenceWidth / width;
                             if (value >= 0.0)
                             {
                                 peak += d * value;

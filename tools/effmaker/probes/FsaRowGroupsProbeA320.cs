@@ -141,8 +141,25 @@ namespace BecquerelMonitor.Probes
             // по умолчанию» подсаживается входом самого окна — проба обязана отказать.
             if (spoil == "expanded")
             {
-                Console.WriteLine("SETUP\t--spoil=expanded: все группы раскрыты до проверок — подсаженный дефект");
-                SetAll(true);
+                if (!SetAll(true))
+                {
+                    Console.Error.WriteLine("--spoil=expanded: у окна нет SetGroupExpanded, подмена не выполнена");
+                    rigFail++;
+                }
+                else
+                {
+                    List<int> affected = Parents();
+                    int expanded = affected.FindAll(p => Rows()[p].ExpandSubRows).Count;
+                    if (affected.Count == 0 || expanded != affected.Count)
+                    {
+                        Console.Error.WriteLine("--spoil=expanded: подмена раскрыла {0} из {1} групп", expanded, affected.Count);
+                        rigFail++;
+                    }
+                    else
+                    {
+                        Console.WriteLine("SETUP\t--spoil=expanded: раскрыто {0} групп до проверок", expanded);
+                    }
+                }
             }
 
             if (png != null) Shot(host, png + "_collapsed.png");
@@ -507,12 +524,13 @@ namespace BecquerelMonitor.Probes
             SetAll(false);
         }
 
-        static void SetAll(bool expanded)
+        static bool SetAll(bool expanded)
         {
             MethodInfo m = typeof(FSAReportView).GetMethod("SetGroupExpanded", BindingFlags.Instance | BindingFlags.Public);
-            if (m == null) return;
+            if (m == null) return false;
             foreach (int p in Parents()) m.Invoke(report, new object[] { p, expanded });
             Pump(50);
+            return true;
         }
 
         /// <summary>`FsaReportRow.Counts` отражением: на сборке «до» свойства нет — NaN.</summary>

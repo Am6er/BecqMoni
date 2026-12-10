@@ -31,6 +31,7 @@ import collections
 import io
 import math
 import os
+from pathlib import Path
 import sqlite3
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -58,7 +59,11 @@ def main():
     p.add_argument("--samples", type=int, default=1,
                    help=u"проб внутри интервала (1 — логарифмическая середина)")
     a = p.parse_args()
-    db = sqlite3.connect(a.matdb)
+    location = Path(a.matdb).resolve().as_uri()
+    if location.startswith("file://") and not location.startswith("file:///"):
+        # SQLite expects the UNC server in the path, with an empty URI authority.
+        location = "file:////" + location[len("file://"):]
+    db = sqlite3.connect(location + "?mode=ro", uri=True)
     out = io.open(1, "w", encoding="utf-8", closefd=False)
 
     buckets = collections.Counter()

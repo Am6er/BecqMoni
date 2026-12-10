@@ -373,7 +373,7 @@ static class CalibrationNanProbeF48
     {
         checks++;
         bool ok = Equals(expected, got);
-        if (!ok) bad++;
+        if (!ok) Interlocked.Increment(ref bad);
         Console.WriteLine("  {0} {1}: ждали {2}, вышло {3}",
                           ok ? "ок  " : "⛔ НЕТ", what, Word(expected), Word(got));
     }
@@ -414,6 +414,7 @@ static class CalibrationNanProbeF48
     [DllImport("user32.dll")]
     static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
+    static readonly object ModalState = new object();
     static volatile bool modalWatchStop;
     static Thread modalWatchThread;
 
@@ -446,9 +447,14 @@ static class CalibrationNanProbeF48
                     long key = h.ToInt64();
                     if (known.ContainsKey(key)) continue;
                     known[key] = true;
-                    bad++;
-                    Console.WriteLine("⛔ БЕЗОКОННЫЙ ПУТЬ УПЁРСЯ В МОДАЛЬНОЕ ОКНО: «" + ModalText(h)
-                        + "» — сторож закрывает его сам, разряд `A245`");
+                    string title = ModalText(h);
+                    lock (ModalState)
+                    {
+                        if (modalWatchStop) break;
+                        Interlocked.Increment(ref bad);
+                        Console.WriteLine("⛔ БЕЗОКОННЫЙ ПУТЬ УПЁРСЯ В МОДАЛЬНОЕ ОКНО: «" + title
+                            + "» — сторож закрывает его сам, разряд `A245`");
+                    }
                     try { PostMessage(h, WM_CLOSE, IntPtr.Zero, IntPtr.Zero); }
                     catch (Exception) { }
                 }
@@ -491,7 +497,8 @@ static class CalibrationNanProbeF48
 
     static void ModalWatchStop()
     {
-        modalWatchStop = true;
+        lock (ModalState)
+            modalWatchStop = true;
         if (modalWatchThread != null) modalWatchThread.Join(2000);
     }
 }

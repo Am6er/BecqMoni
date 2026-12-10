@@ -173,6 +173,23 @@ namespace BecquerelMonitor
             }
         }
 
+        internal NuclideDefinition SnapshotForPeakSearch()
+        {
+            var copy = (NuclideDefinition)MemberwiseClone();
+            copy.sets = sets == null ? new HashSet<Guid>() : new HashSet<Guid>(sets);
+            copy.note = note == null ? null : new CDATA(note.ToString());
+            // Синтетическая линия 511+511 наследует объект цвета исходной линии.
+            // Значение цвета читается только на UI-потоке при отображении.
+            return copy;
+        }
+
+        internal bool HasSamePeakSearchInput(NuclideDefinition copy, Guid? selectedSet)
+        {
+            return Name == copy.Name && Energy.Equals(copy.Energy) && HalfLife.Equals(copy.HalfLife)
+                && Visible == copy.Visible && Intencity.Equals(copy.Intencity) && Chain == copy.Chain
+                && (!selectedSet.HasValue || (sets?.Contains(selectedSet.Value) == true) == copy.sets.Contains(selectedSet.Value));
+        }
+
         /// <summary>
         /// Родитель ряда, на распад которого дан выход <see cref="Intencity"/>:
         /// «Ra-226» у линии Bi-214 из радиевого равновесия. Пусто — линия сама

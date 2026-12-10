@@ -24,8 +24,9 @@ u"""Конвертер спектров ЛСРМ/АСПЕКТ (`.spe`) в XML Be
   * `TLIVE` / `TREAL` — живое и полное время; `MEASBEGIN` — дата съёмки в
     ДД-ММ-ГГ; `COMMENT` — ПАСПОРТ источника («A=106000 Бк dA=3% 19-05-2017»);
   * `SHIFR` — имя источника, `GEOMETRY`/`DISTANCE`/`DETECTOR` — обстановка,
-    `RAWMASS`/`PROBEVOLUME` — масса и объём пробы (в граммах и мл; в XML
-    BecqMoni кладутся килограммами и литрами, как у сторонней конверсии).
+    `SAMPLEMASS`/`SAMPLEVOLUME` — масса и объём пробы в граммах и мл
+    (в XML BecqMoni — в килограммах и литрах). Если значение отсутствует
+    и в заголовке, и в параметрах сцены, записывается 0.
 
 ПОВЕРКА КОНВЕРТЕРА — не на глаз: ключ `--verify` берёт файл, у которого
 СТОРОННЯЯ конверсия уже есть, и сверяет с ней канал в канал плюс времена и
@@ -299,9 +300,9 @@ def to_xml(head, counts, note_extra='', scene=None):
     name = scene.get('name', head.get('SHIFR', ''))
     when = scene.get('time', start_time(head))
     weight = scene.get('weight_kg',
-                       first_number(head.get('PROBEMASS')) / 1000.0)
+                       first_number(head.get('SAMPLEMASS')) / 1000.0)
     volume = scene.get('volume_l',
-                       first_number(head.get('PROBEVOLUME')) / 1000.0)
+                       first_number(head.get('SAMPLEVOLUME')) / 1000.0)
     dev_name, dev_guid = scene.get('device', (DEVICE_NAME, DEVICE_GUID))
 
     out = [u"<?xml version='1.0' encoding='utf-8'?>",

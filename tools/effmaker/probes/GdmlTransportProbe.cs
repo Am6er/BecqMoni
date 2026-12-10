@@ -213,6 +213,11 @@ internal static class GdmlTransportProbe
     [STAThread] static int Main(string[] args)
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        if (args.Length < 1 || args.Length > 2 || args.Any(string.IsNullOrWhiteSpace))
+        {
+            Console.Error.WriteLine("GdmlTransportProbe <каталог для пробных GDML> [файл GDML]");
+            return 2;
+        }
         string dir=args[0];
         Directory.CreateDirectory(dir);
         foreach (bool vacuumWorld in new[] {false,true})

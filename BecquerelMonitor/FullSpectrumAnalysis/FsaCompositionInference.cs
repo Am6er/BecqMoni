@@ -478,14 +478,8 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         }
 
         /// <summary>
-        /// Состав по найденным пикам. Никогда не null: состав, в котором не
-        /// прошёл ни один родитель, — это результат, а не отказ, и он не пуст —
-        /// в нём остаются вездесущие ряды (<see cref="FsaSampleSpec.Room"/>).
-        ///
-        /// ⛔ Правило Amber 18.08.2026 «везде, где не знаешь, суй NORM — из
-        /// базы, а не из `NuclideDefinition`» здесь работает в полную силу:
-        /// именно этот случай — прибор в поле, состав неизвестен, — им и
-        /// закрывается. Незнание закрывается природными рядами, а не пустотой.
+        /// Спецификация состава по найденным пикам. Если проверку не прошёл
+        /// ни один родитель, возвращается спецификация с пустым составом.
         /// </summary>
         public static FsaSampleSpec Infer(IEnumerable<Peak> peaks,
                                           ResultData resultData,
@@ -525,6 +519,13 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             // до того здесь лежала одна из пяти копий этой сборки, и второй
             // источник тех же порогов двигал бы энергию пика вылета.
             FsaSampleSpec spec = FsaSampleSpec.OfSpectrum(resultData);
+            EfficiencyConfigData config = resultData.Efficiency;
+            FsaEfficiency efficiency = FsaEfficiency.FromConfig(config, out string efficiencyRefusal);
+            if (efficiency == null && config?.Curve?.Count > 0)
+            {
+                efficiencyRefusal = efficiencyRefusal ?? "нужно хотя бы две годные точки с разной энергией";
+                report.Notes.Add("кривая эффективности отвергнута, веса рассчитаны по выходам линий. " + efficiencyRefusal);
+            }
 
             // Окно доли считается по тому же диапазону, что и спецификация:
             // у ASN16 низ стоит на 28.6 кэВ, и весь L-рентген ниже него в
@@ -563,7 +564,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             foreach (string nucid in candidates)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                Model model = Build(nucid, declaredRoots.Contains(nucid), spec, resultData, found, report, cancellationToken);
+                Model model = Build(nucid, declaredRoots.Contains(nucid), spec, resultData, efficiency, found, report, cancellationToken);
                 if (model != null)
                 {
                     models.Add(model);
@@ -574,11 +575,10 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             // замечанием на вывод, с диапазоном кривой и числом линий вне его
             if (report.OutOfCurveLines.Count > 0)
             {
-                FsaEfficiency curve = FsaEfficiency.FromConfig(resultData.Efficiency);
                 report.Notes.Add(string.Format(CultureInfo.InvariantCulture,
                     "кривая {0}…{1} кэВ, линий вне: {2} ({3}) — в ожидаемое не взяты",
-                    curve != null ? curve.MinEnergy.ToString("0.#", CultureInfo.InvariantCulture) : "?",
-                    curve != null ? curve.MaxEnergy.ToString("0.#", CultureInfo.InvariantCulture) : "?",
+                    efficiency.MinEnergy.ToString("0.#", CultureInfo.InvariantCulture),
+                    efficiency.MaxEnergy.ToString("0.#", CultureInfo.InvariantCulture),
                     report.OutOfCurveLines.Count,
                     string.Join(", ", report.OutOfCurveLines.Take(8)
                                           .Select(e => e.ToString("0.#", CultureInfo.InvariantCulture)))
@@ -1070,7 +1070,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         }
 
-        static Model Build(string nucid, bool declaredRoot, FsaSampleSpec spec, ResultData resultData,
+        static Model Build(string nucid, bool declaredRoot, FsaSampleSpec spec, ResultData resultData, FsaEfficiency efficiency,
                            List<Peak> peaks, Report report, CancellationToken cancellationToken)
         {
             var model = new Model();
@@ -1152,7 +1152,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             }
 
             lines.Sort((a, b) => a.Energy.CompareTo(b.Energy));
-            Collect(model, lines, resultData, peaks, report.OutOfCurveLines, cancellationToken);
+            Collect(model, lines, resultData, efficiency, peaks, report.OutOfCurveLines, cancellationToken);
             return model;
         }
 
@@ -1173,10 +1173,9 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// — тогда эффективность единица для всех, и вес вырождается в выход;
         /// это допущение, а не умолчание, и оно названо здесь.
         /// </summary>
-        static void Collect(Model model, List<Line> lines, ResultData resultData,
+        static void Collect(Model model, List<Line> lines, ResultData resultData, FsaEfficiency efficiency,
                             List<Peak> peaks, SortedSet<double> outOfCurve, CancellationToken cancellationToken)
         {
-            FsaEfficiency efficiency = FsaEfficiency.FromConfig(resultData.Efficiency);
             EnergySpectrum spectrum = resultData.EnergySpectrum;
             EnergyCalibration energyCalibration = spectrum != null ? spectrum.EnergyCalibration : null;
             FwhmCalibration fwhmCalibration = resultData.FwhmCalibration;
@@ -1271,6 +1270,11 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 foreach (Peak peak in peaks)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (double.IsNaN(peak.SNR) || double.IsInfinity(peak.SNR))
+                    {
+                        continue;
+                    }
+
                     // (`AMBER221`) сдвиг пика от линии судил допуск при подписи;
                     // здесь — линия подписи против линий группы
                     double away = Away(peak, group);
@@ -1926,8 +1930,11 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                     ? (double)evidence.HeadMatched / evidence.HeadExpected : 0.0;
             }
 
-            report.Notes.Add("оборванный ряд: подцепочка разобрана у "
-                             + CountHeads(models) + " кандидатов");
+            int countHeads = CountHeads(models);
+            if (countHeads > 0)
+            {
+                report.Notes.Add("оборванный ряд: подцепочка разобрана у " + countHeads + " кандидатов");
+            }
         }
 
         /// <summary>(`AMBER236`) Отрезок <paramref name="to"/> питается отрезком <paramref name="from"/> (через любые промежуточные).</summary>
@@ -2283,7 +2290,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (definition == null || definition.Sets == null || !definition.Sets.Contains(set.Id)
-                    || !definition.Visible || definition.Energy == 0.0
+                    || !definition.Visible || !(definition.Energy > 0.0) || double.IsInfinity(definition.Energy)
                     || string.IsNullOrEmpty(definition.Name)
                     || NuclideDefinition.IsElementXrayName(definition.Name))
                 {

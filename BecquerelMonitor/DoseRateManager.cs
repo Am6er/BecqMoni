@@ -452,10 +452,10 @@ namespace BecquerelMonitor
         static double MatrixStep(ResponseMatrix matrix)
         {
             double step = matrix.BinKev;
-            if (!(step > 0.0))
+            if (!(step > 0.0) || double.IsInfinity(step))
             {
                 throw new DoseRateRefusalException(DoseRateCoefficients.Text(
-                    "DoseRateEmptyMatrix", "Dose rate: the response matrix of the curve has no rows."));
+                    "DoseRateInvalidResponseStep", "Dose rate: the response matrix must have a finite, positive energy step."));
             }
 
             return step;
@@ -1333,10 +1333,22 @@ namespace BecquerelMonitor
             return energy;
         }
 
+        // A projection preallocates several buffers proportional to the row length.
+        const int MaxDoseResponseCells = 1000000;
+
         /// <summary>Длина строки отклика, накрывающая сетку, с запасом на верхний бин.</summary>
         static int Cells(DoseRateRange[] ranges, double step)
         {
-            return (int)Math.Ceiling(ranges[ranges.Length - 1].HighKev / step) + 2;
+            double cells = Math.Ceiling(ranges[ranges.Length - 1].HighKev / step) + 2.0;
+            if (!(cells >= 2.0 && cells <= MaxDoseResponseCells))
+            {
+                throw new DoseRateRefusalException(string.Format(CultureInfo.CurrentCulture,
+                    DoseRateCoefficients.Text("DoseRateResponseRowLimit",
+                        "Dose rate: the response row exceeds the supported size of {0} bins."),
+                    MaxDoseResponseCells));
+            }
+
+            return (int)cells;
         }
 
         /// <summary>

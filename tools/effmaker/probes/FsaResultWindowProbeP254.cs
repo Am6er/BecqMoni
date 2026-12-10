@@ -79,7 +79,15 @@ namespace BecquerelMonitor.Probes
                 else if (a.StartsWith("--timeout=", StringComparison.Ordinal)) timeoutS = int.Parse(a.Substring(10), CultureInfo.InvariantCulture);
                 else if (a.StartsWith("--shots=", StringComparison.Ordinal)) shots = a.Substring(8);
                 else if (a.StartsWith("--dump=", StringComparison.Ordinal)) dump = a.Substring(7);
-                else if (a.StartsWith("--force-kalpha=", StringComparison.Ordinal)) forcedKAlpha = double.Parse(a.Substring(15), CultureInfo.InvariantCulture);
+                else if (a.StartsWith("--force-kalpha=", StringComparison.Ordinal))
+                {
+                    if (!double.TryParse(a.Substring(15), NumberStyles.Float, CultureInfo.InvariantCulture, out forcedKAlpha)
+                        || double.IsNaN(forcedKAlpha) || double.IsInfinity(forcedKAlpha))
+                    {
+                        Console.Error.WriteLine("--force-kalpha требует конечное число");
+                        return 2;
+                    }
+                }
                 else if (a.StartsWith("--force-labels-share=", StringComparison.Ordinal)) forcedLabelsShare = double.Parse(a.Substring(21), CultureInfo.InvariantCulture);
                 else if (a.StartsWith("--ui=", StringComparison.Ordinal)) Thread.CurrentThread.CurrentUICulture = CultureInfo.GetCultureInfo(a.Substring(5));
                 else { Console.Error.WriteLine("неизвестный ключ: " + a); return 2; }
@@ -166,19 +174,23 @@ namespace BecquerelMonitor.Probes
                     l => string.Equals(l.Name, name, StringComparison.OrdinalIgnoreCase));
 
                 // независимый счёт: скорость, корень, доля ветвления
-                double rate, mda, sigma, r = 1.0;
-                string root;
+                double rate, mda, numerator, divisor, r = 1.0;
+                string root, divisorName;
                 if (chainMember != null)
                 {
                     rate = chainMember.CountRate;
-                    sigma = rate / chainMember.Z;
+                    numerator = rate;
+                    divisor = chainMember.Z;
+                    divisorName = "значимость Z корня";
                     mda = limit != null ? limit.DetectionLimitRate : double.NaN;
                     root = null;                                      // строка — сам корень
                 }
                 else if (free != null)
                 {
                     rate = free.CountRate;
-                    sigma = rate / free.Z;
+                    numerator = rate;
+                    divisor = free.Z;
+                    divisorName = "значимость Z";
                     mda = free.DetectionLimitRate;
                     root = free.DecayChainRoot;
                 }
@@ -187,10 +199,20 @@ namespace BecquerelMonitor.Probes
                     rate = 0.0;
                     // не обнаружен: σ нулевой оценки — порог решения на ЕГО квантиль k_α (`AMBER299`:
                     // литерал 1.6449 разошёлся с окном с 03.11.2026, где порог окна k_α = 3)
-                    sigma = limit != null ? limit.DecisionThresholdRate / KAlphaOf(limit) : double.NaN;
+                    numerator = limit != null ? limit.DecisionThresholdRate : double.NaN;
+                    divisor = limit != null ? KAlphaOf(limit) : double.NaN;
+                    divisorName = "квантиль k_α";
                     mda = limit != null ? limit.DetectionLimitRate : double.NaN;
                     root = limit != null ? limit.DecayChainRoot : null;
                 }
+                bool divisorDefined = divisor > 0.0 && !double.IsInfinity(divisor);
+                bool numeratorDefined = numerator >= 0.0 && !double.IsInfinity(numerator);
+                double sigma = divisorDefined && numeratorDefined ? numerator / divisor : double.NaN;
+                if (!divisorDefined)
+                    Console.WriteLine("  {0}: σ не определена, {1} = {2}", name, divisorName, F(divisor));
+                else if (!numeratorDefined)
+                    Console.WriteLine("  {0}: σ не определена, числитель = {1}", name, F(numerator));
+
                 string rootNucid = FsaSampleLibrary.NucidOf(root ?? "");
                 string nucid = FsaSampleLibrary.NucidOf(name);
                 bool byLabels = false;
@@ -229,7 +251,10 @@ namespace BecquerelMonitor.Probes
                     r = double.IsNaN(forcedLabelsShare) ? 1.0 : forcedLabelsShare;
                 }
                 double expBq = rate * r;
-                double expErr = double.IsNaN(sigma) ? 0.0 : sigma * r;
+                double expErr = sigma * r;
+                bool sigmaDefined = expErr >= 0.0 && !double.IsInfinity(expErr);
+                if (divisorDefined && numeratorDefined && !sigmaDefined)
+                    Console.WriteLine("  {0}: σ не определена после пересчёта, значение {1}", name, F(expErr));
                 double expMda = double.IsNaN(mda) ? 0.0 : mda * r;
                 // ⛔ (П278) Период строки СВОБОДНОГО члена ряда — период КОРНЯ: решение Amber
                 // 14.10.2026 вопросником, дословно «Периодом корня (Рекомендую)» (находка П254 №10;
@@ -243,7 +268,7 @@ namespace BecquerelMonitor.Probes
                 bool okBq = Close(row.ResultValue, expBq, 1e-3);
                 bool okMda = Close(row.MDA, expMda, 1e-3);
                 bool okFactor = Close(factor, expFactor, 1e-6);
-                bool okErr = Close(row.ResultError, expErr, 1e-3);
+                bool okErr = sigmaDefined && Close(row.ResultError, expErr, 1e-3);
                 Dump(path, dbLookups, equilibrium, row, corr.ResultList[i], factor, member);
                 Console.WriteLine("  {0,-9} {1,11} {2,10} {3,10} | {4,11} {5,-12} {6,7} | {7,12} {8,12} {9,12}  {10}",
                                   name, F(row.ResultValue), F(row.ResultError), F(row.MDA), F(expBq), root ?? "—",

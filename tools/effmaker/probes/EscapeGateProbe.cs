@@ -279,7 +279,7 @@ static class EscapeGateProbe
             }
         }
 
-        return histogram[at] > 0.0 ? (at + 0.5) * binKev : energyKev;
+        return histogram[at] > 0.0 ? at * binKev : energyKev;
     }
 
     /// <summary>Площадь в окне ±<paramref name="half"/> бинов вокруг энергии.</summary>

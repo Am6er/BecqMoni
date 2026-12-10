@@ -198,9 +198,7 @@ namespace RestHarness
                     Check(false, "gzip form test threw " + ex);
                 }
             });
-            sta.SetApartmentState(ApartmentState.STA);
-            sta.Start();
-            sta.Join();
+            StartStaFormProbe(sta);
 
             return true;
         }

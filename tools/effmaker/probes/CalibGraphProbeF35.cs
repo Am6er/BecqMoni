@@ -60,6 +60,7 @@ using BecquerelMonitor.Utils;
 
 static class CalibGraphProbeF35
 {
+    static readonly object LogSync = new object();
     static readonly StringBuilder Log = new StringBuilder();
     static int failures;
 
@@ -92,11 +93,11 @@ static class CalibGraphProbeF35
         if (modalControl)
         {
             ModalControl();
+            ModalWatchStop();
             Say("");
             Say(failures == 0
                 ? "⛔ КОНТРОЛЬ НЕ СРАБОТАЛ: сторож не засчитал ни одного окна"
                 : "РАСХОЖДЕНИЙ: " + failures + " (так и надо: это контроль сторожа)");
-            ModalWatchStop();
             Finish(outPath);
             return failures == 0 ? 3 : 1;
         }
@@ -132,13 +133,13 @@ static class CalibGraphProbeF35
             Say("");
             Say("⛔ ЗАМЕР ОБОРВАЛСЯ: " + ex.GetType().Name + ": " + ex.Message);
             Say(ex.StackTrace);
-            failures++;
+            Interlocked.Increment(ref failures);
         }
 
+        ModalWatchStop();
         Say("");
         Say("модальных окон за прогон: " + modalSeen);
         Say(failures == 0 ? "СОШЛОСЬ, расхождений нет" : "НЕ СОШЛОСЬ: " + failures);
-        ModalWatchStop();
         Finish(outPath);
         return failures == 0 ? 0 : 1;
     }
@@ -168,16 +169,17 @@ static class CalibGraphProbeF35
             using (Font f = new Font("Segoe UI", 9f))
             {
                 g.DrawString("1,234.50", f, Brushes.Black, new RectangleF(0, 0, 200, 20));
-                StringFormat sf = new StringFormat();
-                sf.Alignment = StringAlignment.Far;
-                g.DrawString("хвост 1234.50", f, Brushes.Red, new RectangleF(0, 20, 200, 20), sf);
+                using (var sf = new StringFormat { Alignment = StringAlignment.Far })
+                {
+                    g.DrawString("хвост 1234.50", f, Brushes.Red, new RectangleF(0, 20, 200, 20), sf);
+                }
                 g.DrawString("простая", f, Brushes.Blue, 3f, 40f);
             }
         });
         bool ok = got.Count == 3 && got[0] == "1,234.50" && got[1] == "хвост 1234.50" && got[2] == "простая";
         Say("  снято " + got.Count + " строк: «" + string.Join("» | «", got.ToArray()) + "»"
             + (ok ? " — снятие работает" : "  ⛔ СНЯТИЕ НЕ РАБОТАЕТ, весь замер недействителен"));
-        if (!ok) failures++;
+        if (!ok) Interlocked.Increment(ref failures);
     }
 
     static List<string> Capture(Action<Graphics> draw)
@@ -532,7 +534,7 @@ static class CalibGraphProbeF35
         Thread.CurrentThread.CurrentCulture = cultureName == "invariant"
             ? CultureInfo.InvariantCulture : CultureInfo.GetCultureInfo(cultureName);
         Shot s = Run();
-        if (s.Err != null) { Say("  ⛔ не снят: " + s.Err); failures++; return; }
+        if (s.Err != null) { Say("  ⛔ не снят: " + s.Err); Interlocked.Increment(ref failures); return; }
         Say("  [полож. контроль] `(1.5).ToString()` = «" + s.Bare
             + "», разделитель культуры = «" + s.Sep + "»");
         Dump(s);
@@ -568,7 +570,7 @@ static class CalibGraphProbeF35
         if (want.Err != null)
         {
             Say("⛔ ЭТАЛОН НЕ СНЯТ: " + want.Err);
-            failures++;
+            Interlocked.Increment(ref failures);
             return;
         }
 
@@ -605,7 +607,7 @@ static class CalibGraphProbeF35
         if (live.Err != null)
         {
             Say("  ⛔ не снят: " + live.Err);
-            failures++;
+            Interlocked.Increment(ref failures);
         }
         else
         {
@@ -632,7 +634,7 @@ static class CalibGraphProbeF35
         Say("  поймано " + caught + " из 4 порченых, чистая строка не тронута: "
             + (viewArmOk ? "проверка вида работает"
                          : "⛔ ПРОВЕРКА ВИДА НЕ РАБОТАЕТ, её вердикты ничего не значат"));
-        if (!viewArmOk) failures++;
+        if (!viewArmOk) Interlocked.Increment(ref failures);
 
         Shot cross = null;
 
@@ -648,7 +650,7 @@ static class CalibGraphProbeF35
             if (got.Err != null)
             {
                 Say("  ⛔ плечо не отработало: " + got.Err);
-                failures++;
+                Interlocked.Increment(ref failures);
                 continue;
             }
 
@@ -660,12 +662,12 @@ static class CalibGraphProbeF35
                 + "», разделитель культуры = «" + got.Sep + "»"
                 + (armOk ? " — плечо воспроизводит культуру, костыля нет"
                          : " ⛔ ОЖИДАЛОСЬ «" + wantBare + "»: ПЛЕЧО НЕ МЕРИТ"));
-            if (!armOk) failures++;
+            if (!armOk) Interlocked.Increment(ref failures);
 
             bool ctlDiffers = comma ? got.Control != want.Control : got.Control == want.Control;
             Say("  [полож. контроль] нарочно культурная строка = «" + got.Control + "»"
                 + (ctlDiffers ? " — плечо разводит культуры" : " ⛔ ПЛЕЧО НЕ РАЗВОДИТ КУЛЬТУРЫ"));
-            if (!ctlDiffers) failures++;
+            if (!ctlDiffers) Interlocked.Increment(ref failures);
 
             // ── ПРЯМОЕ: посимвольное сравнение с эталоном.
             Same("  ПЕЧАТЬ  калибровка энергии: оси", got.CalibAxis, want.CalibAxis);
@@ -718,14 +720,14 @@ static class CalibGraphProbeF35
         if (got == null || want == null)
         {
             Say(title + "  ⛔ НЕ СНЯТО");
-            failures++;
+            Interlocked.Increment(ref failures);
             return;
         }
 
         if (got.Length != want.Length)
         {
             Say(title + "  ⛔ СЛОТОВ " + got.Length + ", ЭТАЛОН " + want.Length);
-            failures++;
+            Interlocked.Increment(ref failures);
             return;
         }
 
@@ -736,7 +738,7 @@ static class CalibGraphProbeF35
                 Say(title);
                 Say("    ⛔ слот " + i + " ПОЛУЧЕНО «" + Show(got[i]) + "»");
                 Say("                ЭТАЛОН   «" + Show(want[i]) + "»");
-                failures++;
+                Interlocked.Increment(ref failures);
                 return;
             }
         }
@@ -749,7 +751,7 @@ static class CalibGraphProbeF35
         if (slots == null)
         {
             Say(title + ": ⛔ НЕ СНЯТО");
-            failures++;
+            Interlocked.Increment(ref failures);
             return;
         }
 
@@ -764,7 +766,7 @@ static class CalibGraphProbeF35
 
         Say(title + ": " + (dirty == null ? "ни запятой, ни разделителя разрядов"
                                           : "⛔ " + dirty));
-        if (dirty != null) failures++;
+        if (dirty != null) Interlocked.Increment(ref failures);
     }
 
     static string Join(string[] a)
@@ -854,10 +856,15 @@ static class CalibGraphProbeF35
                     long key = h.ToInt64();
                     if (known.ContainsKey(key)) continue;
                     known[key] = true;
-                    modalSeen++;
-                    failures++;
-                    Say("⛔ БЕЗОКОННЫЙ ПУТЬ УПЁРСЯ В МОДАЛЬНОЕ ОКНО: «" + ModalText(h)
-                        + "» — сторож закрывает его сам, разряд `A245`");
+                    string title = ModalText(h);
+                    lock (LogSync)
+                    {
+                        if (modalWatchStop) break;
+                        Interlocked.Increment(ref modalSeen);
+                        Interlocked.Increment(ref failures);
+                        Say("⛔ БЕЗОКОННЫЙ ПУТЬ УПЁРСЯ В МОДАЛЬНОЕ ОКНО: «" + title
+                            + "» — сторож закрывает его сам, разряд `A245`");
+                    }
                     try { PostMessage(h, WM_CLOSE, IntPtr.Zero, IntPtr.Zero); }
                     catch (Exception) { }
                 }
@@ -900,7 +907,8 @@ static class CalibGraphProbeF35
 
     static void ModalWatchStop()
     {
-        modalWatchStop = true;
+        lock (LogSync)
+            modalWatchStop = true;
         if (modalWatchThread != null) modalWatchThread.Join(2000);
     }
 
@@ -908,7 +916,7 @@ static class CalibGraphProbeF35
     {
         Say("");
         Say("ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ СТОРОЖА ОКОН (`--modal-control`)");
-        int before = modalSeen;
+        int before = Volatile.Read(ref modalSeen);
         DateTime t0 = DateTime.UtcNow;
         Thread th = new Thread(delegate()
         {
@@ -922,18 +930,21 @@ static class CalibGraphProbeF35
         double sec = (DateTime.UtcNow - t0).TotalSeconds;
         Say("  окно поднято нарочно, закрыто сторожем: " + (closed ? "ДА" : "НЕТ")
             + ", секунд " + sec.ToString("F1", CultureInfo.InvariantCulture)
-            + ", окон назвал сторож: " + (modalSeen - before));
+            + ", окон назвал сторож: " + (Volatile.Read(ref modalSeen) - before));
         if (!closed)
         {
             Say("  ⛔ СТОРОЖ НЕ РАБОТАЕТ: окно не закрыто за 20 с");
-            failures++;
+            Interlocked.Increment(ref failures);
         }
     }
 
     static void Say(string line)
     {
-        Console.WriteLine(line);
-        Log.AppendLine(line);
+        lock (LogSync)
+        {
+            Console.WriteLine(line);
+            Log.AppendLine(line);
+        }
     }
 
     static void Finish(string outPath)
@@ -943,7 +954,10 @@ static class CalibGraphProbeF35
         {
             string dir = Path.GetDirectoryName(Path.GetFullPath(outPath));
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(outPath, Log.ToString(), new UTF8Encoding(false));
+            string snapshot;
+            lock (LogSync)
+                snapshot = Log.ToString();
+            File.WriteAllText(outPath, snapshot, new UTF8Encoding(false));
             Console.WriteLine("вывод: " + Path.GetFullPath(outPath));
         }
         catch (Exception ex)

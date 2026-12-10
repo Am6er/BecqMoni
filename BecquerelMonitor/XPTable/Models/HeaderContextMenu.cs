@@ -26,6 +26,7 @@
 
 
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
 using System.Windows.Forms;
@@ -42,11 +43,6 @@ namespace XPTable.Models
         #region Class Data
 
         /// <summary>
-        /// The ColumnModel that owns the menu
-        /// </summary>
-        private ColumnModel model;
-
-        /// <summary>
         /// Specifies whether the menu is enabled
         /// </summary>
         private bool enabled;
@@ -60,6 +56,7 @@ namespace XPTable.Models
         /// Seperator menuitem
         /// </summary>
         private MenuItem separator;
+        private readonly List<MenuItem> columnItems = new List<MenuItem>();
 
         #endregion
 
@@ -72,7 +69,6 @@ namespace XPTable.Models
         /// </summary>
         public HeaderContextMenu() : base()
         {
-            this.model = null;
             this.enabled = true;
 
             this.moreMenuItem = new MenuItem("More...", new EventHandler(moreMenuItem_Click));
@@ -110,12 +106,6 @@ namespace XPTable.Models
                 throw new InvalidOperationException("The specified Table does not have an associated ColumnModel");
             }
 
-            //
-            this.model = ((Table)control).ColumnModel;
-
-            //
-            this.MenuItems.Clear();
-
             base.Show(control, pos);
         }
 
@@ -147,23 +137,40 @@ namespace XPTable.Models
         /// <param name="e">An EventArgs that contains the event data</param>
         protected override void OnPopup(EventArgs e)
         {
-            if (this.model.Columns.Count > 0)
+            foreach (MenuItem item in this.columnItems)
             {
-                MenuItem item;
+                if (item.Parent == this)
+                    this.MenuItems.Remove(item);
+                item.Dispose();
+            }
 
-                for (int i = 0; i < this.model.Columns.Count; i++)
+            this.columnItems.Clear();
+            if (this.separator.Parent == this)
+                this.MenuItems.Remove(this.separator);
+            if (this.moreMenuItem.Parent == this)
+                this.MenuItems.Remove(this.moreMenuItem);
+
+            ColumnModel model = (this.SourceControl as Table)?.ColumnModel;
+            if (model != null)
+            {
+                for (int i = 0; i < model.Columns.Count; i++)
                 {
                     if (i == 10)
                     {
                         this.MenuItems.Add(this.separator);
                         this.MenuItems.Add(this.moreMenuItem);
-
                         break;
                     }
 
-                    item = new MenuItem(this.model.Columns[i].Text, new EventHandler(menuItem_Click));
-                    item.Checked = this.model.Columns[i].Visible;
+                    Column column = model.Columns[i];
+                    var item = new MenuItem(column.Text) { Checked = column.Visible };
+                    item.Click += (sender, args) =>
+                    {
+                        if (ReferenceEquals((this.SourceControl as Table)?.ColumnModel, model) && model.Columns.IndexOf(column) >= 0)
+                            column.Visible = !item.Checked;
+                    };
 
+                    this.columnItems.Add(item);
                     this.MenuItems.Add(item);
                 }
             }
@@ -177,24 +184,17 @@ namespace XPTable.Models
         /// </summary>
         /// <param name="sender"></param>
         /// <param name="e"></param>
-        private void menuItem_Click(object sender, EventArgs e)
-        {
-            MenuItem item = (MenuItem)sender;
-
-            this.model.Columns[item.Index].Visible = !item.Checked;
-        }
-
-
-        /// <summary>
-        /// 
-        /// </summary>
-        /// <param name="sender"></param>
-        /// <param name="e"></param>
         private void moreMenuItem_Click(object sender, EventArgs e)
         {
-            ShowColumnsDialog scd = new ShowColumnsDialog();
-            scd.AddColumns(this.model);
-            scd.ShowDialog(this.SourceControl);
+            ColumnModel model = (this.SourceControl as Table)?.ColumnModel;
+            if (model == null)
+                return;
+
+            using (var dialog = new ShowColumnsDialog())
+            {
+                dialog.AddColumns(model);
+                dialog.ShowDialog(this.SourceControl);
+            }
         }
 
         #endregion

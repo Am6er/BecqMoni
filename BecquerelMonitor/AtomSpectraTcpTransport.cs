@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net.Sockets;
+using System.Threading;
 
 namespace BecquerelMonitor
 {
@@ -52,7 +53,9 @@ namespace BecquerelMonitor
         private readonly int port;
         private readonly int connectTimeoutMs;
         private readonly Stopwatch clock = Stopwatch.StartNew();
+        private readonly object lifecycleLock = new object();
         private TcpClient client;
+        private bool disposed;
 
         public AtomSpectraTcpTransport(string host, int port, int connectTimeoutMs)
         {
@@ -75,7 +78,8 @@ namespace BecquerelMonitor
         {
             get
             {
-                return client != null && client.Client != null && client.Connected;
+                Socket socket = client?.Client;
+                return socket != null && socket.Connected;
             }
         }
 
@@ -99,7 +103,13 @@ namespace BecquerelMonitor
                     "port " + port.ToString(CultureInfo.InvariantCulture) + " is outside 1..65535", null);
             }
 
-            TcpClient created = new TcpClient();
+            TcpClient created;
+            lock (lifecycleLock)
+            {
+                if (disposed) throw new ObjectDisposedException(nameof(AtomSpectraTcpTransport));
+                created = new TcpClient();
+                client = created;
+            }
             try
             {
                 // BeginConnect + bounded wait because TcpClient.Connect has no timeout of its own.
@@ -117,31 +127,31 @@ namespace BecquerelMonitor
             }
             catch (SocketException ex)
             {
+                Interlocked.CompareExchange(ref client, null, created);
                 created.Close();
                 throw AtomSpectraTcpLinkException.Network(Resources.AtomSpectraTcpErrNetwork, "TCP connect failed", ex);
             }
             catch (Exception)
             {
+                Interlocked.CompareExchange(ref client, null, created);
                 created.Close();
                 throw;
             }
-
-            client = created;
         }
 
         public void Close()
         {
-            if (client != null)
+            TcpClient local = Interlocked.Exchange(ref client, null);
+            if (local != null)
             {
                 try
                 {
-                    client.Close();
+                    local.Close();
                 }
                 catch
                 {
                     // ignore
                 }
-                client = null;
             }
         }
 
@@ -211,17 +221,21 @@ namespace BecquerelMonitor
 
         public void Dispose()
         {
+            lock (lifecycleLock)
+            {
+                disposed = true;
+            }
             Close();
         }
 
         private Socket OpenSocket()
         {
-            TcpClient local = client;
-            if (local == null || local.Client == null)
+            Socket socket = client?.Client;
+            if (socket == null)
             {
                 throw new AtomSpectraTcpLinkException(Resources.AtomSpectraTcpErrClosed, "the TCP connection is closed", null);
             }
-            return local.Client;
+            return socket;
         }
     }
 }

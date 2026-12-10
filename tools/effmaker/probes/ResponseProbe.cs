@@ -389,8 +389,9 @@ namespace ResponseProbe
 
         /// <summary>
         /// Отклик за ОДИН прогон (`Response`) против отклика, снятого
-        /// сканированием порога. Оба должны дать одно и то же: гистограмма не
-        /// тянет случайных чисел, значит истории у них общие. Расхождение здесь
+        /// сканированием порога по поглощённой энергии во взвешенной ветви. При аналоговом континууме
+        /// часть строки считается другим розыгрышем, поэтому его здесь отключаем.
+        /// Гистограмма не тянет случайных чисел, значит истории у обеих проб общие. Расхождение здесь
         /// означало бы, что раскладывание по бинам считает не ту величину,
         /// которую отсекает порог, — а это единственное, что новый метод делает
         /// самостоятельно.
@@ -400,33 +401,46 @@ namespace ResponseProbe
         {
             const double Bin = 10.0;
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            double relErr;
-            sim.PeakHalfWidthKev = 0.0;
-            sim.ResetStream((ulong)sim.Seed);
-            double[] fastHistogram = sim.Response(energyKev, Bin, out relErr);
-            double fastMs = sw.Elapsed.TotalMilliseconds;
-
-            sw.Restart();
-            int bins = fastHistogram.Length;
-            double[] scanned = new double[bins];
-
-            // Порог идёт по ВЫЛЕТЕВШЕЙ энергии, бин — по ПОГЛОЩЁННОЙ, поэтому
-            // разность между соседними порогами кладётся в зеркальный бин.
-            double previous = 0.0;
-            for (int b = 0; b < bins; b++)
+            double[] fastHistogram, scanned;
+            double fastMs, scanMs;
+            bool originalContinuum = sim.AnalogContinuum;
+            bool originalLight = sim.LightNonproportionality;
+            double originalWidth = sim.PeakHalfWidthKev;
+            try
             {
-                double threshold = b * Bin;
-                double f = At(sim, energyKev, threshold);
-                int target = (int)((energyKev - threshold) / Bin + 0.5);
-                if (target >= 0 && target < bins)
+                sim.AnalogContinuum = false;
+                sim.LightNonproportionality = false;
+                sim.PeakHalfWidthKev = 0.0;
+                sim.ResetStream((ulong)sim.Seed);
+                fastHistogram = sim.Response(energyKev, Bin, out _);
+                fastMs = sw.Elapsed.TotalMilliseconds;
+
+                sw.Restart();
+                scanned = new double[fastHistogram.Length];
+                int peak = scanned.Length - 1;
+                // Полный вылет не даёт отсчёта. Если бин один, в нём все истории с положительным вкладом.
+                double positiveDeposit = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(energyKev) - 1);
+                scanned[peak] = At(sim, energyKev, peak == 0 ? positiveDeposit - 1e-9 : 0.0);
+                double previous = scanned[peak];
+                // Накопленная доля по недобору. Границы округляющих бинов
+                // лежат на полубинах; из последнего бина недобор вне допуска
+                // отправляется в соседний.
+                for (int b = peak - 1; b >= 0; b--)
                 {
-                    scanned[target] = f - previous;
+                    double loss = b == 0 ? positiveDeposit : energyKev - (b - 0.5) * Bin;
+                    double cumulative = At(sim, energyKev, loss - 1e-9); // InPeak прибавляет тот же допуск.
+                    scanned[b] = cumulative - previous;
+                    previous = cumulative;
                 }
-
-                previous = f;
+                scanMs = sw.Elapsed.TotalMilliseconds;
             }
-
-            double scanMs = sw.Elapsed.TotalMilliseconds;
+            finally
+            {
+                sim.AnalogContinuum = originalContinuum;
+                sim.LightNonproportionality = originalLight;
+                sim.PeakHalfWidthKev = originalWidth;
+            }
+            int bins = fastHistogram.Length;
 
             double sumFast = 0.0, sumScan = 0.0, worst = 0.0;
             int worstBin = -1;

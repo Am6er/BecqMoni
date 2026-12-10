@@ -214,7 +214,7 @@ namespace MaterialNameProbeF67
             // 1. Перепись дерева
             // ------------------------------------------------------------------
             var files = new List<string>();
-            Walk(root, files);
+            int directoryFailures = Walk(root, files);
             files.Sort(StringComparer.OrdinalIgnoreCase);
 
             var byName = new Dictionary<string, List<Variant>>(StringComparer.OrdinalIgnoreCase);
@@ -284,9 +284,9 @@ namespace MaterialNameProbeF67
             }
 
             Say(string.Format(CultureInfo.InvariantCulture,
-                              "ДЕРЕВО: файлов .in {0}, отказов чтения {1}, слотов с составом {2}, "
-                              + "без имени {3}, РАЗЛИЧНЫХ ИМЁН {4}",
-                              files.Count, failed, slotsFilled, unnamed, byName.Count));
+                              "ДЕРЕВО: файлов .in {0}, отказов чтения файлов {1}, недоступных каталогов {2}, "
+                              + "слотов с составом {3}, без имени {4}, РАЗЛИЧНЫХ ИМЁН {5}",
+                              files.Count, failed, directoryFailures, slotsFilled, unnamed, byName.Count));
 
             var names = new List<string>(byName.Keys);
             names.Sort(StringComparer.Ordinal);
@@ -747,7 +747,8 @@ namespace MaterialNameProbeF67
             Say("");
             Say(bad == 0 ? "ОТКАЗОВ ПРОВЕРКИ НЕТ" : "ОТКАЗОВ ПРОВЕРКИ: "
                 + bad.ToString(CultureInfo.InvariantCulture));
-            return bad == 0 ? 0 : 2;
+            if (directoryFailures > 0) Say("ПЕРЕПИСЬ НЕПОЛНАЯ: недоступных каталогов " + directoryFailures);
+            return bad > 0 ? 2 : directoryFailures > 0 ? 1 : 0;
         }
 
         static int Check(string title, string was, string now, bool expectSame)
@@ -867,23 +868,30 @@ namespace MaterialNameProbeF67
             }
         }
 
-        static void Walk(string dir, List<string> files)
+        static int Walk(string dir, List<string> files)
         {
             string name = Path.GetFileName(dir);
             if (string.Equals(name, ".git", StringComparison.OrdinalIgnoreCase))
             {
-                return;
+                return 0;
             }
 
-            foreach (string f in Directory.GetFiles(dir, "*.in"))
+            string[] children;
+            try
             {
-                files.Add(f);
+                files.AddRange(Directory.GetFiles(dir, "*.in"));
+                children = Directory.GetDirectories(dir);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Say("ОТКАЗ ОБХОДА " + dir + ": " + ex.Message);
+                return 1;
             }
 
-            foreach (string d in Directory.GetDirectories(dir))
-            {
-                Walk(d, files);
-            }
+            int failures = 0;
+            foreach (string child in children)
+                failures += Walk(child, files);
+            return failures;
         }
 
         static string Rel(string root, string path)

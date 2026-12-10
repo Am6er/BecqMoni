@@ -45,7 +45,7 @@ namespace BecquerelMonitor.EfficiencyMaker
         {
             CheckVersion();
             long[] locations = { part.VolumeSourcePosition, part.PlacementSourcePosition,
-                part.Material == null ? 0 : part.Material.SourcePosition, part.Solid.SourcePosition };
+                part.Material?.SourcePosition ?? 0, part.Solid?.SourcePosition ?? 0 };
             var wanted = new HashSet<long>(locations);
             wanted.Remove(0);
             var found = new Dictionary<long, string>();

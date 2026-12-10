@@ -111,6 +111,7 @@ namespace ColorComboBox
 				set
 				{
 					this.colors.ExtendedColors = value;
+					this.popupWnd?.FitContent();
 				}
 			}
 
@@ -146,11 +147,15 @@ namespace ColorComboBox
 				{
 					return;
 				}
-				this.popupWnd = new ColorComboBox.ColorComboButton.PopupWindow(this.colors);
+				if (this.popupWnd == null)
+				{
+					this.popupWnd = new ColorComboBox.ColorComboButton.PopupWindow(this.colors);
+					this.popupWnd.ColorChanged += this.OnColorChanged;
+				}
+				this.popupWnd.FitContent();
 				Rectangle r = base.Bounds;
 				r = base.Parent.RectangleToScreen(r);
 				Point screenLocation = new Point(r.Left, r.Bottom);
-				this.popupWnd.ColorChanged += this.OnColorChanged;
 				this.popupWnd.Show(screenLocation);
 				base.Enabled = false;
 			}
@@ -188,17 +193,20 @@ namespace ColorComboBox
 				array[1].Y = num2 - 2;
 				array[2].X = num;
 				array[2].Y = num2 + 2;
-				SolidBrush brush = new SolidBrush(Color.FromArgb(base.Enabled ? 255 : 100, Color.Black));
-				dc.FillPolygon(brush, array);
+				using (var brush = new SolidBrush(Color.FromArgb(base.Enabled ? 255 : 100, Color.Black)))
+				{
+					dc.FillPolygon(brush, array);
+				}
 			}
 
 			// Token: 0x06001942 RID: 6466 RVA: 0x00077144 File Offset: 0x00075344
 			void DrawColor(Graphics dc, Rectangle rect, Color color)
 			{
-				SolidBrush solidBrush = new SolidBrush(color);
-				dc.FillRectangle(solidBrush, rect);
+				using (var brush = new SolidBrush(color))
+				{
+					dc.FillRectangle(brush, rect);
+				}
 				dc.DrawRectangle(Pens.Black, rect);
-				solidBrush.Dispose();
 			}
 
 			// Token: 0x06001943 RID: 6467 RVA: 0x00077178 File Offset: 0x00075378
@@ -225,7 +233,9 @@ namespace ColorComboBox
 					this.timer.Dispose();
 					if (this.popupWnd != null && !this.popupWnd.IsDisposed)
 					{
+						this.popupWnd.ColorChanged -= this.OnColorChanged;
 						this.popupWnd.Dispose();
+						this.popupWnd = null;
 					}
 					if (!this.colors.IsDisposed)
 					{
@@ -271,8 +281,11 @@ namespace ColorComboBox
 				void OnPaintButton(object sender, PaintEventArgs e)
 				{
 					Rectangle rect = new Rectangle(base.ClientRectangle.Left + 4, base.ClientRectangle.Top + 4, base.ClientRectangle.Width - 9, base.ClientRectangle.Height - 9);
-					e.Graphics.FillRectangle(new SolidBrush(this.ForeColor), rect);
-					e.Graphics.DrawRectangle(new Pen(Color.Black), rect);
+					using (var brush = new SolidBrush(this.ForeColor))
+					{
+						e.Graphics.FillRectangle(brush, rect);
+					}
+					e.Graphics.DrawRectangle(Pens.Black, rect);
 				}
 			}
 
@@ -305,15 +318,21 @@ namespace ColorComboBox
 					this.AutoSize = false;
 					this.DoubleBuffered = true;
 					base.ResizeRedraw = true;
-					this.host = new ToolStripControlHost(content);
+					this.host = new ToolStripControlHost(content) { AutoSize = false };
 					base.Padding = (base.Margin = (this.host.Padding = (this.host.Margin = Padding.Empty)));
-					this.MinimumSize = content.MinimumSize;
-					content.MinimumSize = content.Size;
-					this.MaximumSize = new Size(content.Size.Width + 1, content.Size.Height + 1);
-					content.MaximumSize = new Size(content.Size.Width + 1, content.Size.Height + 1);
-					base.Size = new Size(content.Size.Width + 1, content.Size.Height + 1);
 					content.Location = Point.Empty;
 					this.Items.Add(this.host);
+				}
+
+				public void FitContent()
+				{
+					Size contentSize = this.content.Size;
+					Size popupSize = new Size(contentSize.Width + 1, contentSize.Height + 1);
+					base.MinimumSize = System.Drawing.Size.Empty;
+					base.MaximumSize = popupSize;
+					base.MinimumSize = popupSize;
+					this.host.Size = contentSize;
+					base.Size = popupSize;
 				}
 
 				// Token: 0x06001A90 RID: 6800 RVA: 0x0007E188 File Offset: 0x0007C388
@@ -391,7 +410,10 @@ namespace ColorComboBox
 				// Token: 0x06001A97 RID: 6807 RVA: 0x0007E738 File Offset: 0x0007C938
 				void SetupButtons()
 				{
-					base.Controls.Clear();
+					while (base.Controls.Count != 0)
+					{
+						base.Controls[base.Controls.Count - 1].Dispose();
+					}
 					int num = 3;
 					int num2 = 3;
 					int num3 = this.extended ? 8 : 4;
@@ -434,7 +456,7 @@ namespace ColorComboBox
 				// Token: 0x06001A98 RID: 6808 RVA: 0x0007E930 File Offset: 0x0007CB30
 				void OnPaintBorder(object sender, PaintEventArgs e)
 				{
-					e.Graphics.DrawRectangle(new Pen(Color.Black), base.ClientRectangle);
+					e.Graphics.DrawRectangle(Pens.Black, base.ClientRectangle);
 				}
 
 				// Token: 0x06001A99 RID: 6809 RVA: 0x0007E950 File Offset: 0x0007CB50

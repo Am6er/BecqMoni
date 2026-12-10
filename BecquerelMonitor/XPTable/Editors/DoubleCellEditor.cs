@@ -210,11 +210,9 @@ namespace XPTable.Editors
         /// </summary>
         protected override void SetEditValue()
         {
-            // make sure we start with a valid value
-            this.Value = this.Minimum;
-
-            // attempt to get the cells data
-            this.Value = Convert.ToDouble(this.EditingCell.Data, CultureInfo.InvariantCulture);
+            this.UserEdit = false;
+            this.currentValue = Convert.ToDouble(this.EditingCell.Data, CultureInfo.InvariantCulture);
+            this.UpdateEditText();
         }
 
 
@@ -236,6 +234,7 @@ namespace XPTable.Editors
             this.TextBox.MouseWheel += new MouseEventHandler(OnMouseWheel);
             this.TextBox.KeyDown += new KeyEventHandler(OnTextBoxKeyDown);
             this.TextBox.KeyPress += new KeyPressEventHandler(OnTextBoxKeyPress);
+            this.TextBox.TextChanged += this.OnTextBoxTextChanged;
             this.TextBox.LostFocus += new EventHandler(OnTextBoxLostFocus);
 
             base.StartEditing();
@@ -252,6 +251,7 @@ namespace XPTable.Editors
             this.TextBox.MouseWheel -= new MouseEventHandler(OnMouseWheel);
             this.TextBox.KeyDown -= new KeyEventHandler(OnTextBoxKeyDown);
             this.TextBox.KeyPress -= new KeyPressEventHandler(OnTextBoxKeyPress);
+            this.TextBox.TextChanged -= this.OnTextBoxTextChanged;
             this.TextBox.LostFocus -= new EventHandler(OnTextBoxLostFocus);
 
             base.StopEditing();
@@ -266,6 +266,7 @@ namespace XPTable.Editors
             this.TextBox.MouseWheel -= new MouseEventHandler(OnMouseWheel);
             this.TextBox.KeyDown -= new KeyEventHandler(OnTextBoxKeyDown);
             this.TextBox.KeyPress -= new KeyPressEventHandler(OnTextBoxKeyPress);
+            this.TextBox.TextChanged -= this.OnTextBoxTextChanged;
             this.TextBox.LostFocus -= new EventHandler(OnTextBoxLostFocus);
 
             base.CancelEditing();
@@ -389,8 +390,14 @@ namespace XPTable.Editors
             }
 
             this.ChangingText = true;
-
-            this.Control.Text = this.currentValue.ToString(this.Format, CultureInfo.InvariantCulture);
+            try
+            {
+                this.Control.Text = this.currentValue.ToString(this.Format, CultureInfo.InvariantCulture);
+            }
+            finally
+            {
+                this.ChangingText = false;
+            }
         }
 
 
@@ -409,25 +416,14 @@ namespace XPTable.Editors
         /// </summary>
         protected void ParseEditText()
         {
-            try
+            this.UserEdit = false;
+            // Keep the invariant decimal separator and allow scientific notation.
+            if (double.TryParse(this.Control.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value)
+                && !double.IsNaN(value) && !double.IsInfinity(value))
             {
-                // (A244) Printed with a dot -> read back with a dot. NumberStyles.Float is
-                //   what double.Parse(string) uses MINUS AllowThousands: under the
-                //   invariant culture the group separator is a comma, and allowing it
-                //   would turn a typed "1,5" into 15 without a word.
-                this.Value = this.Constrain(double.Parse(this.Control.Text,
-                                                         NumberStyles.Float, CultureInfo.InvariantCulture));
-            }
-            catch (Exception)
-            {
-                return;
-            }
-            finally
-            {
-                this.UserEdit = false;
+                this.Value = this.Constrain(value);
             }
         }
-
 
         /// <summary>
         /// Ensures that the specified value is between the editors Maximun and 
@@ -719,7 +715,7 @@ namespace XPTable.Editors
                 }
             }
 
-            if (e.KeyCode == Keys.Return)
+            if (e.KeyCode == Keys.Return && this.UserEdit)
                 this.ValidateEditText();
         }
 
@@ -771,10 +767,11 @@ namespace XPTable.Editors
                     }
                 }
             }
-            else
-            {
-                this.userEdit = true;
-            }
+        }
+
+        private void OnTextBoxTextChanged(object sender, EventArgs e)
+        {
+            if (!this.ChangingText) this.UserEdit = true;
         }
 
         /// <summary>
@@ -798,7 +795,6 @@ namespace XPTable.Editors
         /// <param name="e">A CellMouseEventArgs that contains the event data</param>
         public void OnEditorButtonMouseDown(object sender, CellMouseEventArgs e)
         {
-            this.ParseEditText();
 
             if (e.Y < this.buttonBounds.Top + (this.buttonBounds.Height / 2))
             {

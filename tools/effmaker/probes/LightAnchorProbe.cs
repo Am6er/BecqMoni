@@ -176,6 +176,11 @@ namespace LightAnchorProbe
             }
             Console.WriteLine("кривая света: {0}",
                 probe.LightYieldName == "" ? "НЕТ (шкала пропорциональна, замерять нечего)" : probe.LightYieldName);
+            if (binof && string.IsNullOrEmpty(probe.LightYieldName))
+            {
+                Console.Error.WriteLine("--binof: нет кривой света, сравнение якорей не выполнено");
+                return 1;
+            }
             Console.WriteLine("историй {0}, бин {1} кэВ, ПШПВ(662) геометрии {2} %",
                 histories.ToString(CultureInfo.InvariantCulture),
                 binKev.ToString("F2", CultureInfo.InvariantCulture),
@@ -190,7 +195,7 @@ namespace LightAnchorProbe
             Console.WriteLine();
             Console.WriteLine("     E, кэВ   допуск   свет/E     единое     сдвиг %   класс: историй    вес/пик %");
 
-            int nonEmpty = 0;
+            int nonEmpty = 0, anchorsSeen = 0;
             double worstShift = 0.0, worstAt = 0.0;
             foreach (double e in energies)
             {
@@ -226,7 +231,9 @@ namespace LightAnchorProbe
                 double[] response = sim.Response(e, binKev, out err);
                 double now = sim.LastPhotonLightScale;
                 double one = sim.LastPhotonLightScaleSplit;
-                double shift = now > 0.0 && one > 0.0 ? (now / one - 1.0) * 100.0 : 0.0;
+                bool measured = now > 0.0 && one > 0.0 && !double.IsInfinity(now) && !double.IsInfinity(one);
+                if (measured) anchorsSeen++;
+                double shift = measured ? (now / one - 1.0) * 100.0 : double.NaN;
                 double peakWeight = response != null && response.Length > 0
                     ? response[response.Length - 1] * Math.Max(1000, histories)
                     : 0.0;
@@ -256,6 +263,12 @@ namespace LightAnchorProbe
                 worstShift, worstAt, nonEmpty, energies.Count));
             if (binof)
             {
+                if (anchorsSeen != energies.Count || anchorsSeen == 0)
+                {
+                    Console.Error.WriteLine("--binof: обе оценки якоря получены на {0} из {1} узлов", anchorsSeen, energies.Count);
+                    return 1;
+                }
+
                 // ⛔ (П23) С ключом обе оценки якоря обязаны совпасть ДО БИТА —
                 // это свойство самого ключа (`lightBinSplit` при нём не
                 // копится), и его нарушение значило бы, что ключ не доехал

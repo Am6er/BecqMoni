@@ -17,7 +17,9 @@ namespace MineProbe
     ///    порядку, поэтому пропавший слой не исчезает, а ЗАМЕЩАЕТСЯ слоем
     ///    снаружи: у отражателя на месте ПТФЭ оказывался алюминий корпуса, и
     ///    «убранный» отражатель давал МИНУС к эффективности вместо плюса.
-    ///    Признак починки — смена знака.
+    ///    Файл с пропавшей плотностью должен дать предупреждение и отказ
+    ///    расчёта. Отдельная сцена с воздухом той же толщины проверяет, что
+    ///    корпус не занял место отражателя.
     ///
     /// 2. `FractionType = ATOM`. Атомные доли, прочитанные как массовые, дают
     ///    правдоподобный, но неверный состав. Признак починки — пересчёт
@@ -44,9 +46,12 @@ namespace MineProbe
             string source = args[0];
             string temp = Path.Combine(Path.GetTempPath(), "mineprobe");
             Directory.CreateDirectory(temp);
+            GeometryModel baseline = Load(source, out _);
+            if (baseline == null) return 2;
+
             int bad = 0;
-            bad += CheckMissingDensity(source, temp) ? 0 : 1;
-            bad += CheckAtomFractions(source, temp) ? 0 : 1;
+            bad += CheckMissingDensity(source, temp, baseline) ? 0 : 1;
+            bad += CheckAtomFractions(source, temp, baseline) ? 0 : 1;
             Console.WriteLine();
             Console.WriteLine(bad == 0 ? "ОБЕ ЛОВУШКИ ЗАКРЫТЫ" : string.Format("НЕ ЗАКРЫТО: {0}", bad));
             return bad == 0 ? 0 : 2;
@@ -54,44 +59,57 @@ namespace MineProbe
 
         // ------------------------------------------------------------------
 
-        static bool CheckMissingDensity(string source, string temp)
+        static bool CheckMissingDensity(string source, string temp, GeometryModel baseline)
         {
             Console.WriteLine("=== 1. слой без плотности");
-            GeometryModel baseline = GeometryModel.Load(source);
+            if (baseline.MissingMaterialProblem() != null || baseline.Reflector == null
+                || !(baseline.Reflector.Density > 0.0) || baseline.Reflector.Fractions.Count == 0
+                || !(baseline.FrontReflectorThickness > 0.0 || baseline.SideReflectorThickness > 0.0))
+            {
+                Console.WriteLine("    НЕ ПРОВЕРЕНО: нужна пригодная сцена с отражателем ненулевой толщины и плотности");
+                return false;
+            }
             string broken = Path.Combine(temp, "no_reflector_density.in");
             File.WriteAllText(broken,
                 Replace(File.ReadAllText(source, Encoding.GetEncoding(1251)),
                         "DS_RoCrystalReflector", "0"),
                 Encoding.GetEncoding(1251));
 
-            GeometryModel hurt = GeometryModel.Load(broken);
-            bool warned = hurt.Warnings.Count > 0;
-            Console.WriteLine("    предупреждений: {0}", hurt.Warnings.Count);
-            foreach (string w in hurt.Warnings)
+            bool rejected;
+            GeometryModel hurt = Load(broken, out rejected);
+            if (hurt != null)
             {
-                Console.WriteLine("      {0}", w);
+                List<string> warnings = hurt.Warnings;
+                Console.WriteLine("    предупреждений: {0}", warnings.Count);
+                foreach (string warning in warnings) Console.WriteLine("      {0}", warning);
+
+                string problem = hurt.MissingMaterialProblem();
+                var result = EfficiencyCalculation.Run(hurt, 1, null, () => true);
+                rejected = hurt.Reflector?.Density == 0.0 && hurt.CheckLayers().Count > 0
+                    && problem != null && result.Error == problem;
+                Console.WriteLine(rejected ? "    отказ расчёта: " + result.Error
+                    : "    НЕ ЗАКРЫТО: расчёт не подтвердил отказ из-за плотности отражателя");
             }
 
+            GeometryModel airLayer = baseline.Clone();
+            airLayer.Reflector = GeometryMaterialLibrary.SeedAir();
             double a = Efficiency(baseline, 50.0);
-            double b = Efficiency(hurt, 50.0);
+            double b = Efficiency(airLayer, 50.0);
             double delta = (b / a - 1.0) * 100.0;
-            Console.WriteLine("    50 кэВ: {0:E4} -> {1:E4}  ({2:+0.0;-0.0} %)", a, b, delta);
+            Console.WriteLine("    50 кэВ, отражатель → воздух: {0:E4} -> {1:E4}  ({2:+0.0;-0.0} %)", a, b, delta);
 
-            // Отражатель поглощает, значит без него эффективность обязана
-            // ВЫРАСТИ. Минус означал бы, что его место занял корпус.
-            bool ok = warned && delta > 0.0;
+            bool ok = rejected && delta > 0.0;
             Console.WriteLine(ok
-                ? "    закрыто: слой стал пустотой, о пропаже сказано"
-                : "    НЕ ЗАКРЫТО: " + (warned ? "знак не тот — слой чем-то замещён" : "молчит"));
+                ? "    закрыто: неполный файл получил отказ, расчёт с воздухом сохранил геометрию слоя"
+                : "    НЕ ЗАКРЫТО: ожидались отказ для неполного файла и рост эффективности с воздухом");
             return ok;
         }
 
         // ------------------------------------------------------------------
 
-        static bool CheckAtomFractions(string source, string temp)
+        static bool CheckAtomFractions(string source, string temp, GeometryModel baseline)
         {
             Console.WriteLine("=== 2. FractionType = ATOM");
-            GeometryModel baseline = GeometryModel.Load(source);
             string text = File.ReadAllText(source, Encoding.GetEncoding(1251));
 
             // Иодид цезия: атомные доли ровно 0.5/0.5, массовые в файле —
@@ -102,7 +120,9 @@ namespace MineProbe
             string atom = Path.Combine(temp, "atom_fractions.in");
             File.WriteAllText(atom, text, Encoding.GetEncoding(1251));
 
-            GeometryModel converted = GeometryModel.Load(atom);
+            GeometryModel converted = Load(atom, out _);
+            if (converted == null) return false;
+
             Console.WriteLine("    предупреждений: {0}", converted.Warnings.Count);
             foreach (string w in converted.Warnings)
             {
@@ -139,6 +159,21 @@ namespace MineProbe
             }
 
             return Regex.Replace(text, pattern, replacement);
+        }
+
+        static GeometryModel Load(string path, out bool invalidData)
+        {
+            invalidData = false;
+            try
+            {
+                return GeometryModel.Load(path);
+            }
+            catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException)
+            {
+                invalidData = ex is InvalidDataException;
+                Console.Error.WriteLine("    отказ чтения {0}: {1}", path, ex.Message);
+                return null;
+            }
         }
 
         static double Efficiency(GeometryModel g, double energy)

@@ -61,6 +61,7 @@ import re
 import shutil
 import sys
 import tempfile
+import tokenize
 
 ROOT = u'tools'
 
@@ -86,8 +87,7 @@ READER = u'tools/check_all.py'
 
 # Литерал-ключ столбца: 'net' / "net" — но не часть другого слова ('netto',
 # 'network') и не имя параметра (`net=`): ровно строка из трёх букв в кавычках.
-KEY_NET = re.compile(u'''(['"])net\\1''')
-KEY_MODEL = re.compile(u'''(['"])model\\1''')
+KEY_LITERAL = re.compile(r"(?i:[ru]?)(\"{3}|'{3}|['\"])(net|model)\1")
 
 
 def _utf8_console():
@@ -124,6 +124,21 @@ def read_text(path):
         return f.read()
 
 
+def key_lines(text):
+    source = io.StringIO(text, newline=None)
+    keys = {'net': set(), 'model': set()}
+    try:
+        for token in tokenize.generate_tokens(source.readline):
+            if token.type == tokenize.STRING:
+                literal = KEY_LITERAL.fullmatch(token.string)
+                if literal:
+                    keys[literal.group(2)].add(token.start[0])
+    except (tokenize.TokenError, IndentationError):
+        # An incomplete statement does not erase the tokens already examined.
+        pass
+    return sorted(keys['net']), sorted(keys['model'])
+
+
 def judge(root, allowed=ALLOWED, skip=(SELF, READER)):
     u"""Список нарушений: (путь, [строки с net], [строки с model])."""
     bad = []
@@ -131,14 +146,7 @@ def judge(root, allowed=ALLOWED, skip=(SELF, READER)):
         if rel in skip or rel in allowed:
             continue
         text = read_text(full)
-        net_lines = []
-        model_lines = []
-        for i, line in enumerate(text.splitlines(), 1):
-            code = line.split(u'#', 1)[0]
-            if KEY_NET.search(code):
-                net_lines.append(i)
-            if KEY_MODEL.search(code):
-                model_lines.append(i)
+        net_lines, model_lines = key_lines(text)
         if net_lines and model_lines:
             bad.append((rel, net_lines, model_lines))
     return bad
@@ -162,6 +170,10 @@ def selftest():
             u"def load(p):\n    return row['net'], row['model']\n",
         u'tools/commented.py':
             u"# 'net' и 'model' только в комментарии\nx = 1\n",
+        u'tools/hash_reader.py':
+            u"def load(row):\n    return 'FSA#1', row['net'], row['model']\n",
+        u'tools/quoted_example.py':
+            u'''example = "# row['net'], row['model']"\n''',
     }
     try:
         for rel, text in stand.items():
@@ -176,8 +188,8 @@ def selftest():
         shutil.rmtree(tmp, ignore_errors=True)
 
     missed = []
-    want_bad = [u'tools/bad_reader.py', u'tools/elsewhere/wave_shape.py']
-    want_ok = [u'tools/good_reader.py', u'tools/net_only.py', u'tools/commented.py']
+    want_bad = [u'tools/bad_reader.py', u'tools/elsewhere/wave_shape.py', u'tools/hash_reader.py']
+    want_ok = [u'tools/good_reader.py', u'tools/net_only.py', u'tools/commented.py', u'tools/quoted_example.py']
     for rel in want_bad:
         if rel not in found:
             missed.append(u'не пойман плохой читатель: %s' % rel)

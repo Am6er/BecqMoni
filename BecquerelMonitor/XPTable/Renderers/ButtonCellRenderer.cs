@@ -222,6 +222,9 @@ namespace XPTable.Renderers
         {
             base.OnKeyDown(e);
 
+            if (e.Cell == null)
+                return;
+
             // get the button renderer data
             ButtonRendererData rendererData = this.GetButtonRendererData(e.Cell);
 
@@ -242,6 +245,9 @@ namespace XPTable.Renderers
         public override void OnKeyUp(CellKeyEventArgs e)
         {
             base.OnKeyUp(e);
+
+            if (e.Cell == null)
+                return;
 
             // get the button renderer data
             ButtonRendererData rendererData = this.GetButtonRendererData(e.Cell);
@@ -269,6 +275,9 @@ namespace XPTable.Renderers
         public override void OnMouseEnter(CellMouseEventArgs e)
         {
             base.OnMouseEnter(e);
+
+            if (e.Cell == null)
+                return;
 
             // get the button renderer data
             ButtonRendererData rendererData = this.GetButtonRendererData(e.Cell);
@@ -307,6 +316,9 @@ namespace XPTable.Renderers
         {
             base.OnMouseLeave(e);
 
+            if (e.Cell == null)
+                return;
+
             // get the button renderer data
             ButtonRendererData rendererData = this.GetButtonRendererData(e.Cell);
 
@@ -330,6 +342,9 @@ namespace XPTable.Renderers
         public override void OnMouseUp(CellMouseEventArgs e)
         {
             base.OnMouseUp(e);
+
+            if (e.Cell == null)
+                return;
 
             // get the button renderer data
             ButtonRendererData rendererData = this.GetButtonRendererData(e.Cell);
@@ -383,6 +398,9 @@ namespace XPTable.Renderers
         {
             base.OnMouseDown(e);
 
+            if (e.Cell == null)
+                return;
+
             // get the button renderer data
             ButtonRendererData rendererData = this.GetButtonRendererData(e.Cell);
 
@@ -413,6 +431,9 @@ namespace XPTable.Renderers
         public override void OnMouseMove(CellMouseEventArgs e)
         {
             base.OnMouseMove(e);
+
+            if (e.Cell == null)
+                return;
 
             // get the button renderer data
             ButtonRendererData rendererData = this.GetButtonRendererData(e.Cell);

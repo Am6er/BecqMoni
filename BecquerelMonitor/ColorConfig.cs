@@ -372,11 +372,21 @@ namespace BecquerelMonitor
         // Token: 0x06000FA2 RID: 4002 RVA: 0x000572CC File Offset: 0x000554CC
         public void InitializeSpectrumColor()
         {
-            this.spectrumColorList = this.initialSpectrumColorList;
+            this.spectrumColorList = new List<SerializableColor>(initialSpectrumColors.Length);
+            this.EnsureSpectrumColors(initialSpectrumColors.Length);
+        }
+
+        internal void EnsureSpectrumColors(int count)
+        {
+            if (this.spectrumColorList == null) this.spectrumColorList = new List<SerializableColor>(count);
+            for (int i = this.spectrumColorList.Count; i < count; i++)
+            {
+                this.spectrumColorList.Add(initialSpectrumColors[i % initialSpectrumColors.Length]);
+            }
         }
 
         // Token: 0x040008DD RID: 2269
-        List<SerializableColor> initialSpectrumColorList = new List<SerializableColor>
+        static readonly Color[] initialSpectrumColors =
         {
             Color.DarkBlue,
             Color.FromArgb(215, 13, 18),

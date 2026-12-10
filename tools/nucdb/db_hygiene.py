@@ -31,7 +31,11 @@ u"""Гигиена ядерной части базы: D15, D16, D17, D20, D22.
 различающие же поля (родитель, уровень, энергия, выход) заполнены у всех
 66 290 строк.
 
-**D15.** То же для `decay_radiations` (все колонки, кроме `dr_pk`).
+**D15.** Поиск дублей в `decay_radiations` на рабочей копии. Снимаемые
+номера резервируются в соседнем реестре `<копия>.retired.tsv` до фиксации удаления.
+В поставочной базе D15 доступен только на чтение.
+После принудительного завершения между записью реестра и фиксацией SQLite
+повторите D15 на той же копии до других правок.
 
 **D16.** Две пары строк `nuclides` с одинаковыми (`nucid`, `l_seqno` = 0):
 `161PM` и `35NA`. В каждой паре одна строка без спина, вторая со спином —
@@ -54,8 +58,11 @@ seq). Проверено на известных: 99TCm → уровень 2, 14
 import argparse
 import os
 import re
+import shutil
 import sqlite3
 import sys
+import tempfile
+import dr_pk_ledger as ledger
 
 # T137: cp1251-консоль не роняет печать знаков вне неё (⛔, →, σ): приговор кодом важнее вида.
 for _stream in (sys.stdout, sys.stderr):
@@ -117,7 +124,7 @@ def step_fake_dataset(scheme, dry):
 
 # ------------------------------------------------------- D15 и D22 (дубли)
 
-def step_exact_duplicates(con, table, key, label, dry):
+def step_exact_duplicates(con, table, key, label, dry, retired_path=None):
     u"""Снести строки, совпадающие по всем колонкам, КРОМЕ ключа и полей
     неопределённости (`*_unc`).
 
@@ -136,8 +143,13 @@ def step_exact_duplicates(con, table, key, label, dry):
     group = ", ".join('"%s"' % c for c in cols)
     # Порядок предпочтения внутри группы: числовая неопределённость выхода
     # раньше словесной и пустой.
-    rank = ("case when %s then 0 else 1 end" %
-            " and ".join('"%s" glob "*[0-9]*"' % c for c in unc)) if unc else "0"
+    rank = "0"
+    if "intensity_unc" in unc:
+        numeric = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+        con.create_function("numeric_intensity_unc", 1,
+                            lambda value: int(value is not None and numeric.fullmatch(str(value).strip()) is not None),
+                            deterministic=True)
+        rank = 'case when numeric_intensity_unc("intensity_unc") then 0 else 1 end'
     total_before = one(con, 'select count(*) from "%s"' % table)
     extra = one(con,
                 'select ifnull(sum(c - 1), 0) from (select count(*) c from "%s"'
@@ -145,11 +157,19 @@ def step_exact_duplicates(con, table, key, label, dry):
     print(u"%s: %s — строк %d, дублей (без учёта %s) %d"
           % (label, table, total_before, "/".join(unc) or u"—", extra))
     if not extra or dry:
-        return
-    con.execute('delete from "%s" where "%s" not in'
-                ' (select "%s" from (select "%s", row_number() over'
-                '   (partition by %s order by %s, "%s") rn from "%s") where rn = 1)'
-                % (table, key, key, key, group, rank, key, table))
+        return []
+    duplicate_keys = ('select "%s" from (select "%s", row_number() over'
+                      ' (partition by %s order by %s, "%s") rn from "%s") where rn > 1'
+                      % (key, key, group, rank, key, table))
+    retired_rows = []
+    if table == "decay_radiations":
+        if retired_path is None:
+            sys.exit(u"D15: дубли в поставочной базе можно проверить с --dry. Для удаления укажите рабочую копию в --nucdb.")
+        retired_rows = rows(con, 'select %s, dr_pk from decay_radiations where dr_pk in (%s)'
+                            % (", ".join(ledger.COLUMNS), duplicate_keys))
+        if len(retired_rows) != extra:
+            sys.exit(u"D15: набор снимаемых номеров изменился во время проверки.")
+    con.execute('delete from "%s" where "%s" in (%s)' % (table, key, duplicate_keys))
     total_after = one(con, 'select count(*) from "%s"' % table)
     left = one(con,
                'select ifnull(sum(c - 1), 0) from (select count(*) c from "%s"'
@@ -158,6 +178,44 @@ def step_exact_duplicates(con, table, key, label, dry):
         sys.exit(u"%s: сверка не сошлась (стало %d, ждали %d, дублей осталось %d)"
                  % (label, total_after, total_before - extra, left))
     print(u"     снято %d, осталось %d" % (extra, total_after))
+    return retired_rows
+
+
+def commit_retirements(con, retired_path, retired_rows):
+    if not retired_rows:
+        con.commit()
+        return
+
+    parent = os.path.dirname(os.path.abspath(retired_path))
+    if os.path.islink(retired_path):
+        raise OSError("D15 requires a local retirement file for the database copy: " + retired_path)
+    with ledger.locked_registry(retired_path), tempfile.TemporaryDirectory(prefix=".d15-retirement-", dir=parent) as staging:
+        if os.path.islink(retired_path):
+            raise OSError("D15 requires a local retirement file for the database copy: " + retired_path)
+        previous = os.path.join(staging, "previous.tsv")
+        updated = os.path.join(staging, "updated.tsv")
+        had_registry = os.path.isfile(retired_path)
+        if had_registry:
+            shutil.copyfile(retired_path, previous)
+            shutil.copyfile(previous, updated)
+        ledger.append_retired_locked(updated, retired_rows, u"db_hygiene.py: D15, дубль")
+        # Publish the reservation before making the deleted IDs available to other writers.
+        os.replace(updated, retired_path)
+        try:
+            con.commit()
+        except BaseException:
+            rolled_back = not con.in_transaction and any(
+                con.execute("select 1 from decay_radiations where dr_pk = ?", (row[-1],)).fetchone()
+                for row in retired_rows)
+            if con.in_transaction or rolled_back:
+                try:
+                    if had_registry:
+                        os.replace(previous, retired_path)
+                    else:
+                        os.remove(retired_path)
+                finally:
+                    con.rollback()
+            raise
 
 
 # ------------------------------------------------------------------ D16
@@ -311,7 +369,12 @@ def main():
 
     step_fake_dataset(scheme, a.dry)
     step_exact_duplicates(scheme, "ensdf_gammas", "id", u"D22", a.dry)
-    step_exact_duplicates(nuc, "decay_radiations", "dr_pk", u"D15", a.dry)
+    tree_nucdb = os.path.isfile(DEFAULT_NUCDB) and os.path.samefile(a.nucdb, DEFAULT_NUCDB)
+    retired_path = None if tree_nucdb else ledger.retired_path_for(os.path.realpath(a.nucdb))
+    if not a.dry:
+        # Keep the inspected duplicate rows stable until their retirement and deletion.
+        nuc.execute("begin immediate")
+    retired_rows = step_exact_duplicates(nuc, "decay_radiations", "dr_pk", u"D15", a.dry, retired_path)
     step_duplicate_nuclides(nuc, a.dry)
     step_orphans(nuc, scheme, a.dry)
 
@@ -320,7 +383,7 @@ def main():
         print(u"(--dry: ничего не изменено)")
         return
 
-    nuc.commit()
+    commit_retirements(nuc, retired_path, retired_rows)
     scheme.commit()
     nuc.execute("vacuum")
     scheme.execute("vacuum")

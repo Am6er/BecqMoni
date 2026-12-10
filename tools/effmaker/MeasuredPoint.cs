@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Globalization;
+using System.Linq;
 using BecquerelMonitor;
 using BecquerelMonitor.EfficiencyMaker;
 using BecquerelMonitor.Utils;
@@ -9,7 +10,7 @@ using BecquerelMonitor.Utils;
 /// паспортной активностью — и она же по расчёту. Единственная точка, где обе
 /// модели можно поверить действительностью.
 ///
-///   real spectrum.xml активность_Бк [geometry.in] [расстояние_см]
+///   real spectrum.xml активность_Бк [geometry.in] [расстояние_мм]
 /// </summary>
 static class Real
 {
@@ -24,12 +25,18 @@ static class Real
         //    Инвариант ЦЕЛИКОМ, а не клон с подменённым разделителем: клон
         //    чинит печать и оставляет РАЗБОР системным (`T245`).
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        GlobalConfigManager.GetInstance();
-        DeviceConfigManager.GetInstance();
-        NuclideDefinitionManager.GetInstance();
+        string[] positional = args.Where(a => !a.StartsWith("--", StringComparison.Ordinal)).ToArray();
+        double distance = 0.0;
+        if ((positional.Length != 2 && positional.Length != 4)
+            || !double.TryParse(positional[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double activity)
+            || (positional.Length == 4 && !double.TryParse(positional[3], NumberStyles.Float, CultureInfo.InvariantCulture, out distance)))
+        {
+            Console.Error.WriteLine("Использование: real spectrum.xml активность_Бк [geometry.in расстояние_мм] [--line=энергия:выход]");
+            Environment.ExitCode = 2;
+            return;
+        }
 
-        string path = args[0];
-        double activity = double.Parse(args[1], CultureInfo.InvariantCulture);
+        string path = positional[0];
         // --line=энергия:выход  --keep-source (не подменять источник точечным)
         bool keepSource = false;
         bool electron = false, brems = true;
@@ -41,8 +48,14 @@ static class Real
             if (a.StartsWith("--line="))
             {
                 string[] pp = a.Substring(7).Split(':');
-                Energy = double.Parse(pp[0], CultureInfo.InvariantCulture);
-                Intensity = double.Parse(pp[1], CultureInfo.InvariantCulture);
+                if (pp.Length != 2
+                    || !double.TryParse(pp[0], NumberStyles.Float, CultureInfo.InvariantCulture, out Energy)
+                    || !double.TryParse(pp[1], NumberStyles.Float, CultureInfo.InvariantCulture, out Intensity))
+                {
+                    Console.Error.WriteLine("--line требует чисел в формате энергия:выход.");
+                    Environment.ExitCode = 2;
+                    return;
+                }
             }
             else if (a == "--keep-source") keepSource = true;
             else if (a == "--electron") electron = true;
@@ -64,6 +77,9 @@ static class Real
             }
         }
 
+        GlobalConfigManager.GetInstance();
+        DeviceConfigManager.GetInstance();
+        NuclideDefinitionManager.GetInstance();
         ResultData rd = EfficiencyCurveIo.LoadResultData(path, 0);
         EnergySpectrum spec = rd.EnergySpectrum;
         EnergyCalibration cal = spec.EnergyCalibration;
@@ -130,13 +146,13 @@ static class Real
         Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
                           "ИЗМЕРЕНО:  eps({2:F0}) = {0:E4}   при активности {1:F0} Бк", eps, activity, Energy));
 
-        if (args.Length >= 4)
+        if (positional.Length == 4)
         {
-            GeometryModel g = GeometryModel.Load(args[2]);
+            GeometryModel g = GeometryModel.Load(positional[2]);
             if (!keepSource)
             {
                 g.SourceType = GeometrySourceType.Point;
-                g.PointDistance = double.Parse(args[3], CultureInfo.InvariantCulture);
+                g.PointDistance = distance;
             }
             double fwhmKev = fwhm * perCh;
             EfficiencySimulator sim = new EfficiencySimulator(g)

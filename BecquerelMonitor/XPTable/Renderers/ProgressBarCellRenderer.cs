@@ -147,17 +147,15 @@ namespace XPTable.Renderers
 
             Rectangle progressRect = this.ClientRectangle;
 
-            // draw the border
+            // The themed enabled border is inset so it leaves room for focus.
+            if (e.Enabled && ThemeManager.VisualStylesEnabled)
+                progressRect.Inflate(-1, -1);
+
+            if (progressRect.Width <= 0 || progressRect.Height <= 0)
+                return;
+
             if (e.Enabled)
             {
-                // if xp themes are enabled, shrink the size of the 
-                // progress bar as otherwise the focus rect appears 
-                // to go awol if the cell has focus
-                if (ThemeManager.VisualStylesEnabled)
-                {
-                    progressRect.Inflate(-1, -1);
-                }
-
                 ThemeManager.DrawProgressBar(e.Graphics, progressRect);
             }
             else
@@ -221,20 +219,23 @@ namespace XPTable.Renderers
 
             chunkRect.Width = (int)((((double)intVal) / 100d) * ((double)chunkRect.Width));
 
-            if (e.Enabled)
+            if (chunkRect.Width > 0 && chunkRect.Height > 0)
             {
-                ThemeManager.DrawProgressBarChunks(e.Graphics, chunkRect);
-            }
-            else
-            {
-                using (Bitmap b = new Bitmap(chunkRect.Width, chunkRect.Height))
+                if (e.Enabled)
                 {
-                    using (Graphics g = Graphics.FromImage(b))
+                    ThemeManager.DrawProgressBarChunks(e.Graphics, chunkRect);
+                }
+                else
+                {
+                    using (Bitmap b = new Bitmap(chunkRect.Width, chunkRect.Height))
                     {
-                        ThemeManager.DrawProgressBarChunks(g, new Rectangle(0, 0, chunkRect.Width, chunkRect.Height));
-                    }
+                        using (Graphics g = Graphics.FromImage(b))
+                        {
+                            ThemeManager.DrawProgressBarChunks(g, new Rectangle(0, 0, chunkRect.Width, chunkRect.Height));
+                        }
 
-                    ControlPaint.DrawImageDisabled(e.Graphics, b, chunkRect.X, chunkRect.Y, this.BackBrush.Color);
+                        ControlPaint.DrawImageDisabled(e.Graphics, b, chunkRect.X, chunkRect.Y, this.BackBrush.Color);
+                    }
                 }
             }
 
@@ -255,22 +256,24 @@ namespace XPTable.Renderers
 
                     if (!ThemeManager.VisualStylesEnabled)
                     {
-                        // remember the old clip area
-                        Region oldClip = e.Graphics.Clip;
+                        GraphicsState state = e.Graphics.Save();
+                        try
+                        {
+                            Rectangle clipRect = this.ClientRectangle;
+                            clipRect.Width = chunkRect.Width + 2;
+                            e.Graphics.SetClip(clipRect, CombineMode.Intersect);
 
-                        Rectangle clipRect = this.ClientRectangle;
-                        clipRect.Width = chunkRect.Width + 2;
-                        e.Graphics.SetClip(clipRect);
-
-                        e.Graphics.DrawString(
-                            progressText,
-                            font,
-                            e.Table.Enabled ? SystemBrushes.HighlightText : Brushes.White,
-                            this.ClientRectangle,
-                            this.StringFormat);
-
-                        // restore the old clip area
-                        e.Graphics.SetClip(oldClip, CombineMode.Replace);
+                            e.Graphics.DrawString(
+                                progressText,
+                                font,
+                                e.Table.Enabled ? SystemBrushes.HighlightText : Brushes.White,
+                                this.ClientRectangle,
+                                this.StringFormat);
+                        }
+                        finally
+                        {
+                            e.Graphics.Restore(state);
+                        }
                     }
                 }
             }

@@ -16,7 +16,9 @@ namespace BecquerelMonitor
         private SerialPort port = null;
         private Thread readerThread;
         private volatile bool thread_alive = true;
-        private ManualResetEvent onDataReceivedEvent = new ManualResetEvent(false);
+        private int disposed;
+        private readonly object portCleanupLock = new object();
+        private readonly ManualResetEvent onDataReceivedEvent = new ManualResetEvent(false);
         private byte[] input_buffer = new byte[1024];
         private int[] hystogram = new int[8192];
         private int[] hystogram_buffered = new int[8192];
@@ -33,6 +35,7 @@ namespace BecquerelMonitor
         private const byte SHPROTO_ESC = (0xFD | 0x80);
         private const byte SHPROTO_FINISH = (0xA5 | 0x80);
         private const int MAX_DATA_COUNT = 65535;
+        private bool inPacket;
         private bool rx_esc = false;
         private ushort rx_crc = 0;
         private int packet_cmd;
@@ -113,6 +116,16 @@ namespace BecquerelMonitor
             Trace.WriteLine("Instance " + guid + " removed!");
         }
 
+        internal static void CleanUpInstance(AtomSpectraVCPIn instance)
+        {
+            if (instance == null) return;
+            lock (instancesLock)
+            {
+                if (!instances.Remove(instance)) return;
+            }
+            instance.Dispose();
+        }
+
         public static List<AtomSpectraVCPIn> getAllInstances()
         {
             lock (instancesLock)
@@ -144,7 +157,7 @@ namespace BecquerelMonitor
                 foreach (AtomSpectraVCPIn s in instances)
                 {
                     if (s == null) continue;
-                    if (comPort.Equals(s.COMPort))
+                    if (comPort != null && string.Equals(comPort, s.COMPort, StringComparison.OrdinalIgnoreCase))
                     {
                         return s;
                     }
@@ -287,6 +300,11 @@ namespace BecquerelMonitor
 
         public static AtomSpectraVCPIn getInstance(string guid)
         {
+            return getInstance(guid, out _);
+        }
+
+        internal static AtomSpectraVCPIn getInstance(string guid, out bool created)
+        {
             lock (instancesLock)
             {
                 foreach (AtomSpectraVCPIn s in instances)
@@ -294,12 +312,14 @@ namespace BecquerelMonitor
                     if (s == null) continue;
                     if (guid.Equals(s.GUID))
                     {
+                        created = false;
                         return s;
                     }
                 }
 
                 AtomSpectraVCPIn instance = new AtomSpectraVCPIn(guid);
                 instances.Add(instance);
+                created = true;
                 return instance;
             }
         }
@@ -336,21 +356,19 @@ namespace BecquerelMonitor
             readerThread.IsBackground = true;
             readerThread.Start();
 
-            timer = new Timer(timer_Elapsed, null, 0, Timeout.Infinite);
+            timer = new Timer(timer_Elapsed, null, Timeout.Infinite, Timeout.Infinite);
+            timer.Change(0, Timeout.Infinite);
         }
 
         private void timer_Elapsed(object state)
         {
             lock (Lock)
             {
+                if (!thread_alive) return;
                 outcomming.Enqueue(0xff);
-                onDataReceivedEvent.Set();
-            }
-            try
-            {
+                WakeReader();
                 timer.Change(1000, Timeout.Infinite);
-            } catch { }
-            
+            }
         }
 
         public string GUID
@@ -376,7 +394,7 @@ namespace BecquerelMonitor
             {
 
             }
-            this.onDataReceivedEvent.Set();
+            WakeReader();
         }
 
         public void updateConfig(InputDeviceConfig conf)
@@ -433,7 +451,19 @@ namespace BecquerelMonitor
 
         private void Port_DataReceived(object sender, SerialDataReceivedEventArgs e)
         {
-            onDataReceivedEvent.Set();
+            WakeReader();
+        }
+
+        private void WakeReader()
+        {
+            try
+            {
+                onDataReceivedEvent.Set();
+            }
+            catch (ObjectDisposedException) when (!thread_alive)
+            {
+                // A notification can already be in flight when the reader exits.
+            }
         }
 
         public ushort crc16(ushort crc, byte data)
@@ -451,9 +481,11 @@ namespace BecquerelMonitor
 
         public bool search_packet(byte rx_byte)
         {
+            if (rx_byte != SHPROTO_START && !inPacket) return false;
             switch (rx_byte)
             {
                 case SHPROTO_START: // clear all buffers
+                    inPacket = true;
                     packet.Clear();
                     rx_esc = false;
                     rx_crc = 0xFFFF;
@@ -463,12 +495,9 @@ namespace BecquerelMonitor
                     rx_esc = true; // set esc status, skip esc byte
                     break;
                 case SHPROTO_FINISH: // got packet, mark it to be parsed
+                    inPacket = false;
+                    if (packet_length < 3 || rx_esc || rx_crc != 0) return false;
                     packet_length -= 3;
-                    if (rx_crc != 0)
-                    {
-                        // crc16 with data and crc itself gives zero result
-                        return false;
-                    }
                     return true;
                 default: // just add byte to packet
                     if (rx_esc)
@@ -476,18 +505,14 @@ namespace BecquerelMonitor
                         rx_esc = false;
                         rx_byte = (byte)(~rx_byte);
                     }
-                    if (packet.Count < MAX_DATA_COUNT)
+                    if (packet.Count == MAX_DATA_COUNT)
                     {
-                        if (packet_length == 0)
-                        {
-                            packet_cmd = rx_byte;
-                        }
-                        else
-                        {
-                            packet.Add(rx_byte);
-                        }
-                        packet_length++;
+                        inPacket = false;
+                        return false;
                     }
+                    if (packet_length == 0) packet_cmd = rx_byte;
+                    else packet.Add(rx_byte);
+                    packet_length++;
                     rx_crc = crc16(rx_crc, rx_byte);
                     break;
             }
@@ -495,6 +520,35 @@ namespace BecquerelMonitor
         }
 
         public void run()
+        {
+            if (Thread.CurrentThread != readerThread) return;
+            try
+            {
+                ReadPort();
+            }
+            finally
+            {
+                try
+                {
+                    lock (portCleanupLock)
+                    {
+                        port.DataReceived -= Port_DataReceived;
+                        port.Dispose();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Trace.WriteLine(ex);
+                }
+                finally
+                {
+                    onDataReceivedEvent.Dispose();
+                    Trace.WriteLine("AtomSpectraVCPIn thread stopped " + guid);
+                }
+            }
+        }
+
+        private void ReadPort()
         {
             byte[] tx_buffer = new byte[1024];
             State state = State.Connecting;
@@ -508,6 +562,7 @@ namespace BecquerelMonitor
 
                 if (state == State.Connecting)
                 {
+                    inPacket = false;
                     try
                     {
                         if (port.IsOpen) port.Close();
@@ -560,15 +615,17 @@ namespace BecquerelMonitor
                         if (incoming == 0)
                         {
                             onDataReceivedEvent.Reset();
-                            onDataReceivedEvent.WaitOne();
+                            if (thread_alive) onDataReceivedEvent.WaitOne();
                         }
+                        if (!thread_alive) break;
                         if (incoming > input_buffer.Length) incoming = input_buffer.Length;
                         port.Read(input_buffer, 0, incoming);
-                        for (int i = 0; i < incoming; i++)
+                        for (int i = 0; i < incoming && thread_alive; i++)
                         {
                             if (!search_packet(input_buffer[i])) continue;
                             if (packet_cmd == 0x01) //hystogram
                             {
+                                if (packet_length < 2) continue;
                                 int offset = packet[0] | (packet[1] << 8);
                                 int count = (packet_length - 2) / 4;
                                 for (int j = 0; j < count; j++)
@@ -583,11 +640,13 @@ namespace BecquerelMonitor
                             }
                             else if (packet_cmd == 0x04) //elapsed time
                             {
+                                if (packet_length < 10) continue;
                                 int elapsed_time = (packet[0] | (packet[1] << 8) | (packet[2] << 16) | (packet[3] << 24));
                                 elapsed_time &= 0x7FFFFFF;
                                 cpu_load = packet[4] | (packet[5] << 8);
                                 cps = packet[6] | (packet[7] << 8) | (packet[8] << 16) | (packet[9] << 24);
-                                if (packet.Count > 10)
+                                // packet_length excludes both CRC bytes.
+                                if (packet_length >= 14)
                                 {
                                     invalid_pulses = (packet[10] | (packet[11] << 8) | (packet[12] << 16) | (packet[13] << 24));
                                 }
@@ -603,7 +662,13 @@ namespace BecquerelMonitor
                                     continue;
                                 }
                                 int channels = deviceConfigInfo.NumberOfChannels;
-                                if (hystogram_buffered.Length > channels)
+                                if (!AtomSpectraRestSpectrum.ChannelsSupported(channels))
+                                {
+                                    // The controller stops on an incompatible snapshot length.
+                                    DataReady?.Invoke(this, new AtomSpectraVCPInDataReadyArgs(Array.Empty<int>(), cpu_load, elapsed_time, invalid_pulses));
+                                    continue;
+                                }
+                                if (channels < hystogram_buffered.Length)
                                 {
                                     int[] hystogram_compress = new int[channels];
                                     int mul = hystogram_buffered.Length / channels;
@@ -652,13 +717,13 @@ namespace BecquerelMonitor
                     }
                 }
             }
-            Trace.WriteLine("AtomSpectraVCPIn thread stopped " + guid);
         }
 
         private void send_packet(byte[] data)
         {
             lock (Lock)
             {
+                if (!thread_alive) return;
                 ushort packet_crc = 0xFFFF;
                 outcomming.Enqueue(0xFF);
                 outcomming.Enqueue(SHPROTO_START);
@@ -670,7 +735,7 @@ namespace BecquerelMonitor
                 add2buff_escape((byte)(packet_crc & 0xff));
                 add2buff_escape((byte)(packet_crc >> 8));
                 outcomming.Enqueue(SHPROTO_FINISH);
-                onDataReceivedEvent.Set();
+                WakeReader();
             }
         }
 
@@ -699,35 +764,37 @@ namespace BecquerelMonitor
 
         public void Dispose()
         {
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
             lock (instancesLock)
             {
                 instances.Remove(this);
             }
-            if (timer != null) timer.Dispose();
-            if (readerThread != null)
+            lock (Lock)
             {
-                Trace.WriteLine("Try to close port...");
+                thread_alive = false;
+                timer.Dispose();
+                WakeReader();
+            }
+            if (Thread.CurrentThread == readerThread) return;
+            ThreadPool.QueueUserWorkItem(_ => InterruptPortIo());
+            // If I/O takes longer to unwind, the reader still owns its wait handle.
+            if (!readerThread.Join(5000))
+            {
+                Trace.WriteLine("AtomSpectraVCPIn reader thread did not stop within 5s");
+            }
+        }
+
+        private void InterruptPortIo()
+        {
+            lock (portCleanupLock)
+            {
                 try
                 {
-                    if (port.IsOpen)
-                    {
-                        port.DiscardInBuffer();
-                        port.DiscardOutBuffer();
-                        port.Close();
-                    }
+                    if (port.IsOpen) port.Close();
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
-
-                }
-                Trace.WriteLine("AtomSpectraVCPIn thread termination request");
-                thread_alive = false;
-                onDataReceivedEvent.Set();
-                // Bounded join: Dispose is called from the UI thread; an unbounded Join()
-                // used to hang application shutdown when the reader was stuck in port I/O.
-                if (!readerThread.Join(5000))
-                {
-                    Trace.WriteLine("AtomSpectraVCPIn reader thread did not stop within 5s (background thread, will die with the process)");
+                    Trace.WriteLine(ex);
                 }
             }
         }

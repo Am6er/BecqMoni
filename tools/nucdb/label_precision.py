@@ -40,6 +40,7 @@
 
 import io
 import os
+from pathlib import Path
 import re
 import sqlite3
 import sys
@@ -128,15 +129,16 @@ def main():
                  "После разреза (D25) куски лежат рядом со сборкой —\n"
                  "например BecquerelMonitor/nucdb.sqlite." % args[0])
 
-    db = sqlite3.connect(args[0])
+    db = sqlite3.connect(Path(args[0]).resolve().as_uri() + '?mode=ro', uri=True)
     if db.execute("select count(*) from sqlite_master"
                   " where type = 'table' and name = 'nuclides'").fetchone()[0] == 0:
         sys.exit("в %s нет таблицы `nuclides` — это не тот кусок базы.\n"
                  "Нуклиды и линии лежат в nucdb.sqlite." % args[0])
 
     path = args[1]
-    with io.open(path, encoding="utf-8-sig") as f:
-        text = f.read()
+    raw = Path(path).read_bytes()
+    encoding = "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"
+    text = raw.decode(encoding)
 
     records = read_records(text)
     visible = [r for r in records if r.visible]
@@ -336,28 +338,29 @@ def main():
         print("   гашу выдуманную %s %.2f, зажигаю %s %.3f"
               % (v.name, v.energy, h.name, h.energy))
 
-    if not edits:
-        print("править нечего: выдуманных подписей, ворующих чужую линию, нет")
-        return
-
     for r, line, twin in swap:
         edits[r.index] = "false"
         edits[twin.index] = "true"
+
+    if not edits:
+        print("править нечего: нет ни выдуманных подписей, ни пар с точными близнецами")
+        return
 
     out, last = [], 0
     for i, block in enumerate(blocks):
         if i not in edits:
             continue
         piece = block.group(0)
-        fixed = re.sub(r"<Visible>\s*(?:true|false)\s*</Visible>",
-                       "<Visible>%s</Visible>" % edits[i], piece)
+        fixed = re.sub(r"(<Visible>\s*)(?:true|false)(\s*</Visible>)",
+                       lambda match: match[1] + edits[i] + match[2], piece)
         out.append(text[last:block.start()])
         out.append(fixed)
         last = block.end()
     out.append(text[last:])
 
-    with io.open(path, "w", encoding="utf-8-sig", newline="") as f:
-        f.write("".join(out))
+    updated = "".join(out).encode(encoding)
+    if updated != raw:
+        Path(path).write_bytes(updated)
     print()
     print("ЗАПИСАНО: пар переставлено %d, записей тронуто %d"
           % (len(swap), len(edits)))

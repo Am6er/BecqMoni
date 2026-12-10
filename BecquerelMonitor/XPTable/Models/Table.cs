@@ -626,6 +626,8 @@ namespace XPTable.Models
         /// topmost row, but the index of the topmost *visible* row.
         /// </summary>
         private VScrollBar vScrollBar;
+        private bool horizontalScrollRequired;
+        private bool verticalScrollRequired;
 
         /// <summary>
         /// Holds the index of the topmost row.
@@ -1376,10 +1378,7 @@ namespace XPTable.Models
             {
                 // If this cell belongs to a row that is in fact a sub row, and this subrow is hidden, then return false.
                 Cell cell = this.TableModel[row, column];
-                if (cell.Row.Parent != null)
-                {
-                    ok = cell.Row.Parent.ExpandSubRows;
-                }
+                ok = !cell.Row.IsHiddenByCollapsedAncestor();
             }
 
             return ok;
@@ -1641,7 +1640,7 @@ namespace XPTable.Models
             if (cell.ColSpan > 1)
             {
                 // Just in case the colspan goes over the end of the table
-                int maxcolindex = Math.Min(cell.ColSpan + column - 1, columns.Count - 1);
+                int maxcolindex = column + Math.Min(cell.ColSpan, columns.Count - column) - 1;
 
                 for (int i = column + 1; i <= maxcolindex; i++)
                 {
@@ -1696,7 +1695,7 @@ namespace XPTable.Models
             {
                 // Don't count this row if it is currently a hidden subrow
                 Row row = rows[i];
-                if ((row.Parent == null || row.Parent.ExpandSubRows) && (row.Cells.Count > column))
+                if ((!row.IsHiddenByCollapsedAncestor()) && (row.Cells.Count > column))
                 {
                     int w = row.Cells[column].ContentWidth;
                     if (w > maxwidth)
@@ -1889,7 +1888,7 @@ namespace XPTable.Models
                 Row row = rows[i];
                 if (row != null)
                 {
-                    if (row.Parent == null || row.Parent.ExpandSubRows)
+                    if (!row.IsHiddenByCollapsedAncestor())
                         ydiff += row.Height;
                 }
             }
@@ -1927,7 +1926,7 @@ namespace XPTable.Models
             for (int i = rows.Count - 1; i >= 0; i--)
             {
                 Row row = rows[i];
-                if (row != null && (row.Parent == null || row.Parent.ExpandSubRows))
+                if (row != null && (!row.IsHiddenByCollapsedAncestor()))
                 {
                     ydiff += row.Height;
                     if (ydiff <= visibleHeight)
@@ -1959,7 +1958,7 @@ namespace XPTable.Models
             {
                 // Don't count this row if it is currently a hidden subrow
                 Row row = rows[i];
-                if (row != null && (row.Parent == null || row.Parent.ExpandSubRows))
+                if (row != null && (!row.IsHiddenByCollapsedAncestor()))
                 {
                     ydiff += row.Height;
 
@@ -2099,6 +2098,17 @@ namespace XPTable.Models
         {
             if (disposing)
             {
+                if (this.curentCellEditor is NumberCellEditor numberEditor) numberEditor.OnOwnerDisposing();
+                this.DisconnectDataManager();
+
+                if (this.columnModel?.Table == this)
+                    this.columnModel.InternalTable = null;
+                if (this.tableModel?.Table == this)
+                    this.tableModel.InternalTable = null;
+
+                this.columnModel = null;
+                this.tableModel = null;
+
                 if (components != null)
                     components.Dispose();
             }
@@ -2202,7 +2212,7 @@ namespace XPTable.Models
                 if (this.EditingCell == cellPos)
                     return;
                 else
-                    this.EditingCellEditor.StopEditing();
+                    this.StopEditing();
             }
 
             Cell cell = this.TableModel[cellPos];
@@ -2565,9 +2575,9 @@ namespace XPTable.Models
 
                 this.PerformLayout();
 
-                this.ColumnModel.Columns.RecalcWidthCache();
+                this.ColumnModel?.Columns.RecalcWidthCache();
 
-                if (this.EnableWordWrap)
+                if (this.EnableWordWrap && this.ColumnModel != null && this.TableModel != null)
                 {
                     if (autoCalculateRowHeights)
                         this.CalculateAllRowHeights();
@@ -2640,9 +2650,35 @@ namespace XPTable.Models
             }
             set
             {
-                this.hScrollBar.Value = value.HorizontalValue;
-                this.vScrollBar.Value = value.VerticalValue;
+                if (value == null)
+                    throw new ArgumentNullException(nameof(value));
+
+                bool canScroll = this.Scrollable && this.ColumnModel != null
+                    && this.Width > 0 && this.Height > 0;
+                int horizontalMax = canScroll && this.horizontalScrollRequired
+                    ? Math.Max(this.hScrollBar.Minimum, this.hScrollBar.Maximum - this.hScrollBar.LargeChange)
+                    : this.hScrollBar.Minimum;
+                int verticalMax = canScroll && this.TableModel != null && this.verticalScrollRequired
+                    ? this.VerticalScrollMaximum : this.vScrollBar.Minimum;
+                int horizontal = Math.Max(this.hScrollBar.Minimum, Math.Min(value.HorizontalValue, horizontalMax));
+                int vertical = Math.Max(this.vScrollBar.Minimum, Math.Min(value.VerticalValue, verticalMax));
+
+                if (this.IsEditing && (horizontal != this.hScrollBar.Value || vertical != this.vScrollBar.Value))
+                    this.StopEditing();
+
+                if (horizontal != this.hScrollBar.Value)
+                {
+                    this.hScrollBar.Value = horizontal;
+                    this.Invalidate();
+                }
+
+                this.vScrollBar.Value = vertical;
             }
+        }
+
+        private int VerticalScrollMaximum
+        {
+            get { return Math.Max(this.vScrollBar.Minimum, this.vScrollBar.Maximum - Math.Max(0, this.vScrollBar.LargeChange - 1)); }
         }
 
         /// <summary>
@@ -2663,6 +2699,9 @@ namespace XPTable.Models
 
             if (vscroll)
                 hscroll = (this.ColumnModel.VisibleColumnsWidth > this.Width - (this.BorderWidth * 2) - SystemInformation.VerticalScrollBarWidth);
+
+            this.horizontalScrollRequired = hscroll;
+            this.verticalScrollRequired = vscroll;
 
             if (hscroll)
             {
@@ -2886,7 +2925,13 @@ namespace XPTable.Models
                 }
             }
 
-            if (this.VScroll)
+            bool wrapScroll = this.VScroll && this.EnableWordWrap && row >= 0 && row < this.RowCount;
+            if (wrapScroll)
+            {
+                if (this.ShownRowHeight(row) > 0)
+                    vscrollVal = this.GetWrappedScrollPosition(row, vscrollVal);
+            }
+            else if (this.VScroll)
             {
                 if (row < 0)
                 {
@@ -2921,33 +2966,7 @@ namespace XPTable.Models
                 }
             }
 
-            if (this.EnableWordWrap && this.VScroll && row >= 0 && row < this.RowCount)
-            {
-                // (AMBER26, 14.09.2026) Variable row heights: how many whole rows fit
-                // depends on WHICH rows they are, so `GetVisibleRowCount()` (counted from
-                // the CURRENT top row) and the single `vscrollVal++` below could leave a
-                // tall target row partly below the viewport. Walk back from the target
-                // row, summing heights, until the viewport is full: that is the top row.
-                // Scrolling UP (row < vscrollVal) is already exact above.
-                int available = this.CellDataRect.Height;
-                int top = row;
-                int used = this.ShownRowHeight(row);
-                while (top > 0)
-                {
-                    int h = this.ShownRowHeight(top - 1);
-                    if (used + h > available)
-                    {
-                        break;
-                    }
-                    used += h;
-                    top--;
-                }
-                if (top > vscrollVal)
-                {
-                    vscrollVal = top;
-                }
-            }
-            else if (this.RowRect(row).Bottom > this.CellDataRect.Bottom)
+            if (!wrapScroll && this.RowRect(row).Bottom > this.CellDataRect.Bottom)
             {
                 vscrollVal++;
             }
@@ -2964,6 +2983,30 @@ namespace XPTable.Models
             return moved;
         }
 
+        private int GetWrappedScrollPosition(int row, int currentPosition)
+        {
+            RowCollection rows = this.tableModel.Rows;
+            int targetPosition = row - rows.HiddenRowCountBefore(row);
+            if (targetPosition < currentPosition)
+                return Math.Min(targetPosition, this.VerticalScrollMaximum);
+
+            // With variable heights, walk back from the target until the viewport is full.
+            int available = this.CellDataRect.Height;
+            int top = row;
+            int used = this.ShownRowHeight(row);
+            while (top > 0)
+            {
+                int height = this.ShownRowHeight(top - 1);
+                if (used + height > available)
+                    break;
+                used += height;
+                top--;
+            }
+
+            int topPosition = top - rows.HiddenRowCountBefore(top);
+            return Math.Min(Math.Max(currentPosition, topPosition), this.VerticalScrollMaximum);
+        }
+
         /// <summary>
         /// Height the row takes on screen: its own height, or 0 for a hidden sub-row
         /// (same rule as <see cref="RowYDifference"/>).
@@ -2971,7 +3014,7 @@ namespace XPTable.Models
         private int ShownRowHeight(int index)
         {
             Row r = this.tableModel.Rows[index];
-            if (r == null || (r.Parent != null && !r.Parent.ExpandSubRows))
+            if (r == null || r.IsHiddenByCollapsedAncestor())
             {
                 return 0;
             }
@@ -3325,29 +3368,33 @@ namespace XPTable.Models
             sorter.SecondaryComparers = this.GetSecondaryComparers(this.ColumnModel.SecondarySortOrders);
 
             // don't let the table redraw
+            bool suspended = this.IsHandleCreated;
             this.BeginUpdate();
-
-            this.OnBeginSort(new ColumnEventArgs(column, index, ColumnEventType.Sorting, null));
-
-            // Added by -= Micronn =- on 22 dec 2005
-            Row focusedRow = null;
-
-            if (this.FocusedCell != CellPos.Empty)
-                focusedRow = this.tableModel.Rows[this.FocusedCell.Row];
-
-            sorter.Sort();
-
-            // Added by -= Micronn =- on 22 dec 2005
-            if (focusedRow != null)
+            try
             {
-                this.FocusedCell = new CellPos(focusedRow.Index, this.FocusedCell.Column);
-                this.EnsureVisible(this.FocusedCell);
+                this.OnBeginSort(new ColumnEventArgs(column, index, ColumnEventType.Sorting, null));
+
+                // Added by -= Micronn =- on 22 dec 2005
+                Row focusedRow = null;
+
+                if (this.FocusedCell != CellPos.Empty)
+                    focusedRow = this.tableModel.Rows[this.FocusedCell.Row];
+
+                sorter.Sort();
+
+                // Added by -= Micronn =- on 22 dec 2005
+                if (focusedRow != null)
+                {
+                    this.FocusedCell = new CellPos(focusedRow.Index, this.FocusedCell.Column);
+                    this.EnsureVisible(this.FocusedCell);
+                }
+
+                this.OnEndSort(new ColumnEventArgs(column, index, ColumnEventType.Sorting, null));
             }
-
-            this.OnEndSort(new ColumnEventArgs(column, index, ColumnEventType.Sorting, null));
-
-            // redraw any changes
-            this.EndUpdate();
+            finally
+            {
+                if (suspended) this.EndUpdate();
+            }
         }
 
         /// <summary>
@@ -3593,12 +3640,7 @@ namespace XPTable.Models
 
             set
             {
-                if (!this.IsValidCell(value))
-                {
-                    return;
-                }
-
-                if (!this.TableModel[value].Enabled)
+                if (value != CellPos.Empty && (!this.IsValidCell(value) || !this.TableModel[value].Enabled))
                 {
                     return;
                 }
@@ -5084,7 +5126,7 @@ namespace XPTable.Models
 
             set
             {
-                if (!this.noItemsText.Equals(value))
+                if (!string.Equals(this.noItemsText, value, StringComparison.Ordinal))
                 {
                     this.noItemsText = value;
 
@@ -6032,7 +6074,7 @@ namespace XPTable.Models
 
             if (this.CanRaiseEvents)
             {
-                ICellRenderer renderer = this.ColumnModel.GetCellRenderer(this.LastMouseCell.Column);
+                ICellRenderer renderer = this.ColumnModel.GetCellRenderer(e.Column);
 
                 if (renderer != null)
                     renderer.OnClick(e);
@@ -6053,7 +6095,7 @@ namespace XPTable.Models
 
             if (this.CanRaiseEvents)
             {
-                ICellRenderer renderer = this.ColumnModel.GetCellRenderer(this.LastMouseCell.Column);
+                ICellRenderer renderer = this.ColumnModel.GetCellRenderer(e.Column);
 
                 if (renderer != null)
                     renderer.OnDoubleClick(e);
@@ -7056,26 +7098,16 @@ namespace XPTable.Models
                         // Get the active cell.
                         Cell cell = this.TableModel.Rows[this.FocusedCell.Row].Cells[this.FocusedCell.Column];
 
-                        // If the cell is in a sub-row, determine its starting column including ColSpan.
-                        if (cell.Row.SubRows.Count == 0)
+                        if (cell != null && cell.Editable &&
+                            cell.Row.GetRenderedCellIndex(this.FocusedCell.Column) == this.FocusedCell.Column)
                         {
-                            // This is a sub-row. Get the actual cell start index (in case it spans multiple columns).
-                            int originatingColumn = cell.Row.GetRenderedCellIndex(this.FocusedCell.Column);
-                            if (originatingColumn != this.FocusedCell.Column)
+                            CellPos position = this.FocusedCell;
+                            this.EditCell(position);
+                            if (this.EditingCell == position && ReferenceEquals(this.EditingCellEditor, cellEditor))
                             {
-                                // Focus is on a non-visible cell within the ColSpan of a cell (do not allow editing).
-                                // If you prefer to allow editing of the originating cell, use: cell = this.TableModel.Rows[this.FocusedCell.Row].Cells[originatingColumn];
-                                cell = null;
+                                ((CellEditor)cellEditor).InsertInitialCharacter(e.KeyChar);
+                                e.Handled = true;
                             }
-                        }
-
-                        if (cell != null && cell.Editable)
-                        {
-                            // Start editing upon key press.
-                            this.EditCell(this.FocusedCell);
-
-                            // Re-send the key code press so it appears in the editor.
-                            NativeMethods.PressKey(e.KeyChar);
                         }
                     }
                 }
@@ -8431,7 +8463,7 @@ namespace XPTable.Models
                     right += columns[i].Width;
 
                     var flags = row.InternalGridLineFlags;
-                    if (i != columnCount - 1 && !flags[i])
+                    if (i != columnCount - 1 && flags != null && i < flags.Length && !flags[i])
                     {
                         continue;
                     }
@@ -8501,7 +8533,7 @@ namespace XPTable.Models
                     else
                     {
                         // if row is a subrow,if is visible then increment yline	
-                        if (this.tableModel.Rows[irow].Parent.ExpandSubRows)
+                        if (!this.tableModel.Rows[irow].IsHiddenByCollapsedAncestor())
                             yline += this.TableModel.Rows[irow].Height;
                     }
                     //	e.Graphics.DrawLine(gridPen, e.ClipRectangle.Left, yline, e.ClipRectangle.Right, yline);	
@@ -8879,7 +8911,7 @@ namespace XPTable.Models
                     continue;
                 }
 
-                if (row.Parent != null && !row.Parent.ExpandSubRows)
+                if (row.IsHiddenByCollapsedAncestor())
                 {
                     continue;
                 }
@@ -8995,10 +9027,7 @@ namespace XPTable.Models
                     // the spanned columns too.
                     if (cell.ColSpan > 1)
                     {
-                        for (int span = 1; span < cell.ColSpan; span++)
-                        {
-                            cellRect.Width += this.ColumnModel.Columns[i + span].Width;
-                        }
+                        cellRect.Width = this.GetColumnWidth(i, cell);
                     }
 
                     if (cellRect.IntersectsWith(e.ClipRectangle))
@@ -9017,11 +9046,7 @@ namespace XPTable.Models
                             throw;
                         }
                     }
-                    else if (cellRect.Left > e.ClipRectangle.Right)
-                    {
-                        break;
-                    }
-
+                    // Continue across the row so the grid receives flags for every column.
                     // Ignore the cells that this cell span over
                     if (cell.ColSpan > 1)
                     {
@@ -9038,11 +9063,7 @@ namespace XPTable.Models
                 cellRect.X += this.ColumnModel.Columns[i].Width;
             }
 
-            Row r = this.TableModel.Rows[row];
-            if (r.InternalGridLineFlags == null)
-            {
-                r.InternalGridLineFlags = gridLineFlags;
-            }
+            this.TableModel.Rows[row].InternalGridLineFlags = gridLineFlags;
         }
 
         #endregion
@@ -9276,6 +9297,12 @@ namespace XPTable.Models
 
         private void vScrollBar_ValueChanged(object sender, EventArgs e)
         {
+            if (this.TableModel == null || this.ColumnModel == null)
+            {
+                this.topIndex = this.lastVScrollValue = 0;
+                return;
+            }
+
             int newtopIndex = GetNewTopRowIndex(topIndex, vScrollBar.Value - lastVScrollValue);
 
             topIndex = newtopIndex;
@@ -9445,16 +9472,6 @@ namespace XPTable.Models
             {
                 this.PerformLayout();
                 this.Invalidate();
-
-                // Removing a parent row should also remove the child rows...
-                // Fix (Colby Dillion)
-                if (e.Row != null && e.Row.SubRows != null)
-                {
-                    foreach (Row row in e.Row.SubRows)
-                    {
-                        e.TableModel.Rows.Remove(row);
-                    }
-                }
 
                 if (RowRemoved != null)
                 {
@@ -9658,7 +9675,10 @@ namespace XPTable.Models
         private void TryDataBinding()
         {
             if (this.DataSource == null || base.BindingContext == null)
+            {
+                this.DisconnectDataManager();
                 return;
+            }
 
             CurrencyManager cm;
             try
@@ -9673,14 +9693,7 @@ namespace XPTable.Models
 
             if (this.dataManager != cm)
             {
-                // Unwire the old CurrencyManager
-                if (this.dataManager != null)
-                {
-                    //                    this.dataManager.ListChanged -= listChangedHandler;	// only in .Net 2.0
-                    this.dataManager.PositionChanged -= positionChangedHandler;
-                    if (this.dataManager.List is IBindingList)
-                        ((IBindingList)this.dataManager.List).ListChanged -= listChangedHandler;	// OK for .Net 1.1
-                }
+                this.DisconnectDataManager();
                 this.dataManager = cm;
 
                 // Wire the new CurrencyManager
@@ -9697,6 +9710,18 @@ namespace XPTable.Models
 
                 UpdateAllData();
             }
+        }
+
+        private void DisconnectDataManager()
+        {
+            if (this.dataManager == null)
+                return;
+
+            this.dataManager.PositionChanged -= this.positionChangedHandler;
+            if (this.dataManager.List is IBindingList list)
+                list.ListChanged -= this.listChangedHandler;
+
+            this.dataManager = null;
         }
 
         /// <summary>
@@ -9776,7 +9801,10 @@ namespace XPTable.Models
             if (index >= 0 && index < this.TableModel.Rows.Count)
             {
                 Row item = GetRowFromDataSource(index);
-                this.TableModel.Rows.SetRow(index, item);
+                if (this.EditingCell.Row == index)
+                    this.CancelEditing();
+
+                this.TableModel.Rows.ReplaceBoundRow(index, item);
             }
         }
 

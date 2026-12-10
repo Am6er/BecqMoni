@@ -216,8 +216,7 @@ class CorpusMatrixProbe
         throw new ArgumentException(
             "ключ " + key + " понимает только "
             + (alsoNamed == null ? "0 и 1" : "0, 1 и " + alsoNamed)
-            + ", а получил «" + value + "». Разбор строгий с 03.09.2026 (`A77`): "
-            + "прежний считал ЛЮБОЕ неизвестное значение истиной и молчал.");
+            + ", а получил «" + value + "».");
     }
 
     /// <summary>
@@ -315,13 +314,13 @@ class CorpusMatrixProbe
                 options.JointHistoriesPerPoint = int.Parse(a.Substring(7), CultureInfo.InvariantCulture);
             else if (a.StartsWith("--clambda=", StringComparison.Ordinal))
                 // (`AMBER274`/`AMBER315`, a315u) ключ λ: тело фото от него не зависит, ставится ради единого набора ключей склада
-                BecquerelMonitor.FullSpectrumAnalysis.FsaBetaLibrary.CoulombLambda = a.Substring(10) == "1";
+                BecquerelMonitor.FullSpectrumAnalysis.FsaBetaLibrary.CoulombLambda = Flag(a, 10);
             else if (a.StartsWith("--l0=", StringComparison.Ordinal))
                 // (`AMBER274`/`AMBER315`, a315u) ключ L0 — то же
-                BecquerelMonitor.FullSpectrumAnalysis.FsaBetaLibrary.FermiFiniteSize = a.Substring(5) == "1";
+                BecquerelMonitor.FullSpectrumAnalysis.FsaBetaLibrary.FermiFiniteSize = Flag(a, 5);
             else if (a.StartsWith("--screening=", StringComparison.Ordinal))
                 // (`AMBER274`, a274s 13.11.2026) ключ экранирования в функции Ферми — то же, что `--l0=`
-                BecquerelMonitor.FullSpectrumAnalysis.FsaBetaLibrary.FermiScreening = a.Substring(12) == "1";
+                BecquerelMonitor.FullSpectrumAnalysis.FsaBetaLibrary.FermiScreening = Flag(a, 12);
             else if (a.StartsWith("--crystal-own=", StringComparison.Ordinal))
                 // (`AMBER274`, полоса `a274m` 14.11.2026) РАЗДЕЛ СЛОЯ собственной активности кристалла (`CWNA`) —
                 // в файл матрицы сцен, чей кристалл её имеет (La, Ce, Lu — по составу вещества, без имён в ключе).
@@ -1318,6 +1317,13 @@ static class CrystalLayer
             }
 
             Console.WriteLine("   прибор   : " + deviceNote);
+            have.ElectronSectionFor(geometry, out ElectronSectionRefusal electronRefusal);
+            if (electronRefusal == ElectronSectionRefusal.OtherPhysics)
+            {
+                Console.WriteLine("   слой     : ⛔ ОТКАЗ — существующий ELSC посчитан с другой физикой. Требуется согласованный пересчёт разделов.");
+                Console.WriteLine("   клеймо ELSC: " + have.ElectronSection.Stamp);
+                return 1;
+            }
         }
 
         if (have.CrystalSectionFor(geometry, device, out refusal, out detail) != null)
@@ -1338,11 +1344,17 @@ static class CrystalLayer
                           ResponseCrystalSection.RefusalText(refusal, detail));
 
         // Эталон сохранности: исходный файл БЕЗ раздела слоя. Если раздела в нём не было — это он сам.
-        string before = Sha256(path);
-        string baseline = before;
-        string scratch = path + ".tmp";
+        string work = path + "." + Guid.NewGuid().ToString("N");
+        string scratch = work + ".check";
+        string candidate = work + ".new";
+        ResponseCrystalSection originalSection = have.CrystalSection;
+        string originalDamage = have.CrystalSectionDamage;
+        int originalAttached = attached;
+        bool published = false;
         try
         {
+            string before = Sha256(path);
+            string baseline = before;
             if (have.CrystalSection != null && have.CrystalSection.Count > 0)
             {
                 // (Д2 критика `crit274m`) И в ветви замены: запись прочитанного обязана вернуть тот же файл —
@@ -1393,12 +1405,10 @@ static class CrystalLayer
                 return 1;
             }
 
-            string backup = path + ".bak";
-            File.Copy(path, backup, true);
-            have.Save(path);
+            have.Save(candidate);
 
             // Сверка: прочитать записанное, снять раздел, записать — обязан выйти эталон.
-            ResponseMatrix back = ResponseMatrix.Load(path);
+            ResponseMatrix back = ResponseMatrix.Load(candidate);
             ResponseCrystalSection read = back != null ? back.CrystalSectionFor(geometry, device, out refusal, out detail) : null;
             string stripped = null;
             if (back != null)
@@ -1410,26 +1420,46 @@ static class CrystalLayer
 
             if (read == null || stripped != baseline)
             {
-                File.Copy(backup, path, true);
-                File.Delete(backup);
-                attached--;
-                Console.WriteLine("   слой     : ⛔ ОТКАЗ — {0}; исходный файл возвращён (sha256 {1})",
+                Console.WriteLine("   слой     : ⛔ ОТКАЗ — {0}; исходный файл сохранён (sha256 {1})",
                                   read == null ? "записанный раздел не читается годным: " + ResponseCrystalSection.RefusalText(refusal, detail)
                                                : "файл без раздела слоя перестал равняться исходному (" + stripped + " против " + baseline + ")",
-                                  Sha256(path));
+                                  before);
                 return 1;
             }
 
-            File.Delete(backup);
+            string replacementHash = Sha256(candidate);
+            long replacementLength = new FileInfo(candidate).Length;
+            if (Sha256(path) != before)
+            {
+                Console.WriteLine("   слой     : ⛔ ОТКАЗ — исходная матрица изменилась во время подготовки");
+                return 1;
+            }
+            File.Replace(candidate, path, null);
+            published = true;
             Console.WriteLine("   слой     : дописан; без раздела слоя файл побайтно прежний (sha256 {0}); новый sha256 {1}, {2:F1} МБ",
-                              baseline, Sha256(path), new FileInfo(path).Length / 1048576.0);
+                              baseline, replacementHash, replacementLength / 1048576.0);
             return 0;
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine("   слой     : ⛔ ОТКАЗ — " + ex.Message);
+            return 1;
         }
         finally
         {
-            if (File.Exists(scratch))
+            if (!published)
             {
-                File.Delete(scratch);
+                have.CrystalSection = originalSection;
+                have.CrystalSectionDamage = originalDamage;
+                attached = originalAttached;
+            }
+            foreach (string temporary in new[] { scratch, candidate, scratch + ".tmp", candidate + ".tmp" })
+            {
+                try { File.Delete(temporary); }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    Console.Error.WriteLine("   временный файл остался — " + ex.Message);
+                }
             }
         }
     }

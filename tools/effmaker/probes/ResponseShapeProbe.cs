@@ -215,13 +215,14 @@ namespace ResponseShapeProbe
             // кинематики, вылет — из энергий K-линий иода и цезия (28.6 и 30.9),
             // окна расширены на полторы ПШПВ в обе стороны.
             double fwhm = resolution * Math.Sqrt(662.0 * lineEnergy);
-            double edge = lineEnergy / (1.0 + 2.0 * lineEnergy / 511.0);
+            double backscatter = lineEnergy / (1.0 + 2.0 * lineEnergy / 511.0);
+            double edge = lineEnergy - backscatter;
             Console.WriteLine();
             Console.WriteLine("{0,-22} {1,10} {2,10} {3,10}", "окно", "Δ, % от Σ", "|Δ|, %", "шум |Δ|, %");
             Named("пик полного погл.", lineEnergy - 1.5 * fwhm, lineEnergy + 1.5 * fwhm);
             Named("вылет K-рентгена", lineEnergy - 33.2 - 1.5 * fwhm, lineEnergy - 28.0 + 1.5 * fwhm);
             Named("комптоновский край", edge - 1.5 * fwhm, edge + 1.5 * fwhm);
-            Named("обратное рассеяние", lineEnergy - edge - 1.5 * fwhm, lineEnergy - edge + 1.5 * fwhm);
+            Named("обратное рассеяние", backscatter - 1.5 * fwhm, backscatter + 1.5 * fwhm);
             Named("ниже 30 кэВ", 0.0, 30.0);
             Named("всё", 0.0, lineEnergy * 2.0);
 

@@ -48,9 +48,12 @@
     python tools/nucdb/split_db.py --merge <каталог с тремя> <куда.sqlite>
 """
 
+from contextlib import closing
 import os
+from pathlib import Path
 import sqlite3
 import sys
+import tempfile
 
 # T137: cp1251-консоль не роняет печать знаков вне неё (⛔, →, σ): приговор кодом важнее вида.
 for _stream in (sys.stdout, sys.stderr):
@@ -92,10 +95,13 @@ PIECES = {
 }
 
 
+def read_uri(path):
+    return Path(path).resolve().as_uri() + "?mode=ro"
+
+
 def ro(path):
-    """Источник открывается только на чтение — и никак иначе."""
-    return sqlite3.connect(
-        "file:%s?mode=ro" % path.replace("\\", "/"), uri=True)
+    """Источник открывается только на чтение."""
+    return sqlite3.connect(read_uri(path), uri=True)
 
 
 def table_digest(con, table, cols):
@@ -118,7 +124,22 @@ def table_digest(con, table, cols):
     return total
 
 
+def check_output_sidecars(target):
+    for suffix in ("-journal", "-wal", "-shm"):
+        path = os.fspath(target) + suffix
+        if os.path.lexists(path):
+            raise SystemExit("нельзя заменять целевую базу при наличии файлов SQLite: %s" % path)
+
+
+def check_split_target(source, target):
+    if os.path.exists(target) and os.path.samefile(source, target):
+        raise SystemExit("целевой файл совпадает с исходной базой: %s" % target)
+    check_output_sidecars(target)
+
+
 def split(source, outdir):
+    for name in PIECES:
+        check_split_target(source, os.path.join(outdir, name))
     src = ro(source)
     everything = set(r[0] for r in src.execute(
         "select name from sqlite_master where type='table'"
@@ -140,10 +161,11 @@ def split(source, outdir):
     report = []
     for name, tables in PIECES.items():
         target = os.path.join(outdir, name)
+        check_split_target(source, target)
         if os.path.exists(target):
             os.remove(target)
-        dst = sqlite3.connect(target)
-        dst.execute("attach database ? as src", (source,))
+        dst = sqlite3.connect(target, uri=True)
+        dst.execute("attach database ? as src", (read_uri(source),))
 
         # Схема переносится ДОСЛОВНО из sqlite_master, а не пересобирается:
         # так сохраняются первичные ключи, типы и порядок колонок.
@@ -268,28 +290,43 @@ def verify(source, outdir, report):
 
 def merge(indir, target):
     """Обратная сборка — для сверки и на случай отката."""
-    if os.path.exists(target):
-        os.remove(target)
-    dst = sqlite3.connect(target)
-    for i, name in enumerate(PIECES):
-        path = os.path.join(indir, name)
-        dst.execute("attach database ? as p%d" % i, (path,))
-        src = ro(path)
-        for (tname, sql) in src.execute(
-                "select name, sql from sqlite_master where type='table'"
-                " and name not like 'sqlite_%'"):
-            dst.execute(sql)
-            dst.execute('insert into main."%s" select * from p%d."%s"'
-                        % (tname, i, tname))
-        for (sql,) in src.execute(
-                "select sql from sqlite_master where type in ('index','view')"
-                " and sql is not null"):
-            dst.execute(sql)
-        src.close()
-        dst.commit()
-        dst.execute("detach database p%d" % i)
-    dst.execute("vacuum")
-    dst.close()
+    sources = [os.path.join(indir, name) for name in PIECES]
+    target_exists = os.path.exists(target)
+    for path in sources:
+        if not os.path.isfile(path):
+            raise SystemExit("нет входного файла: %s" % path)
+        if target_exists and os.path.samefile(path, target):
+            raise SystemExit("целевой файл совпадает с исходной базой: %s" % path)
+    check_output_sidecars(target)
+    fd, temp = tempfile.mkstemp(prefix=".merge-", suffix=".sqlite", dir=Path(target).absolute().parent)
+    os.close(fd)
+    try:
+        # Публикуем результат только после сборки и проверки на том же диске.
+        with closing(sqlite3.connect(temp, uri=True)) as dst:
+            for i, path in enumerate(sources):
+                schema = "p%d" % i
+                dst.execute("attach database ? as " + schema, (read_uri(path),))
+                catalog = schema + ".sqlite_master"
+                for tname, sql in dst.execute(
+                        "select name, sql from " + catalog + " where type='table'"
+                        " and name not like 'sqlite_%'").fetchall():
+                    dst.execute(sql)
+                    dst.execute('insert into main."%s" select * from %s."%s"' % (tname, schema, tname))
+                for (sql,) in dst.execute(
+                        "select sql from " + catalog + " where type in ('index','view')"
+                        " and sql is not null").fetchall():
+                    dst.execute(sql)
+                dst.commit()
+                dst.execute("detach database " + schema)
+            dst.execute("vacuum")
+            if dst.execute("pragma quick_check").fetchall() != [("ok",)]:
+                raise SystemExit("сборка SQLite не прошла проверку: %s" % target)
+        check_output_sidecars(target)
+        os.replace(temp, target)
+    except (OSError, sqlite3.Error) as exc:
+        raise SystemExit("не удалось собрать %s: %s" % (target, exc)) from None
+    finally:
+        Path(temp).unlink(missing_ok=True)
     print("собрано: %s (%.1f МБ)" % (target, os.path.getsize(target) / 1048576.0))
 
 

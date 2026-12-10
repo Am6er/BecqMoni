@@ -1,10 +1,12 @@
 using BecquerelMonitor;
+using BecquerelMonitor.Properties;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace FwhmVoiceProbeF54
@@ -50,7 +52,11 @@ namespace FwhmVoiceProbeF54
                 else if (a.StartsWith("--dir=")) dir = a.Substring(6);
                 else if (a.StartsWith("--expect-open="))
                 {
-                    expectOpen = int.Parse(a.Substring(14), CultureInfo.InvariantCulture);
+                    if (!int.TryParse(a.Substring(14), NumberStyles.None, CultureInfo.InvariantCulture, out expectOpen))
+                    {
+                        Console.Error.WriteLine("--expect-open= ждёт неотрицательное целое число: " + a);
+                        return 2;
+                    }
                 }
                 else { Console.Error.WriteLine("неизвестный ключ: " + a); return 2; }
             }
@@ -121,7 +127,7 @@ namespace FwhmVoiceProbeF54
                 {
                     Console.SetError(realErr);
                 }
-                string said = Flat(caught.ToString()).Trim();
+                List<string> fileVoices = ReadFwhmVoices(f, caught.ToString());
 
                 if (refusal != null || doc == null) failed++;
                 else opened++;
@@ -137,10 +143,10 @@ namespace FwhmVoiceProbeF54
                     }
                 }
 
-                if (said.Length > 0)
+                if (fileVoices.Count > 0)
                 {
                     spoke++;
-                    voices.Add(Path.GetFileName(f) + " | " + said);
+                    voices.Add(Path.GetFileName(f) + " | " + string.Join(" | ", fileVoices));
                 }
             }
 
@@ -235,9 +241,10 @@ namespace FwhmVoiceProbeF54
             TextWriter realErr = Console.Error;
             StringWriter caught = new StringWriter();
             Console.SetError(caught);
-            try { report.Invoke(DocumentManager.GetInstance(), new object[] { doc, "проба-A240.xml" }); }
+            const string samplePath = "проба-A240.xml";
+            try { report.Invoke(DocumentManager.GetInstance(), new object[] { doc, samplePath }); }
             finally { Console.SetError(realErr); }
-            string spoken = Flat(caught.ToString()).Trim();
+            string spoken = string.Join(" | ", ReadFwhmVoices(samplePath, caught.ToString()));
             Console.WriteLine("  сказано: " + (spoken.Length == 0 ? "(МОЛЧА — контроль СЛЕП)" : spoken));
 
             bool ok = badCurve == null && !string.IsNullOrEmpty(badRefusal) && spoken.Length > 0;
@@ -245,6 +252,26 @@ namespace FwhmVoiceProbeF54
             Console.WriteLine(ok ? "ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ СОШЁЛСЯ."
                                  : "ОТКАЗ: положительный контроль НЕ сработал.");
             return ok ? 0 : 1;
+        }
+
+        static List<string> ReadFwhmVoices(string path, string stderr)
+        {
+            // AppUi.Report also uses the same prefix for date and device warnings.
+            string template = Resources.ERRNoFwhmCalibrationImport.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
+            string pattern = @"\ABecqMoni: " + Regex.Escape(template)
+                .Replace(@"\{1}", "[0-9]+")
+                .Replace(@"\{2}", "[0-9]+")
+                .Replace(@"\{3}", ".+")
+                .Replace(@"\{0}", Regex.Escape(path)) + @"\z";
+            var voices = new List<string>();
+            foreach (string line in stderr.Split('\n'))
+            {
+                string record = line.Trim();
+                if (record.Length == 0) continue;
+                if (Regex.IsMatch(record, pattern)) voices.Add(record);
+                else Console.WriteLine("  stderr ({0}): {1}", Path.GetFileName(path), record);
+            }
+            return voices;
         }
 
         static string Flat(string s)

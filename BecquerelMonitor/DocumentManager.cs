@@ -77,7 +77,8 @@ namespace BecquerelMonitor
                 ").xml"
             });
             DocEnergySpectrum docEnergySpectrum = this.CreateDocument(filename);
-            docEnergySpectrum.IsNamed = false;
+            if (docEnergySpectrum != null)
+                docEnergySpectrum.IsNamed = false;
             return docEnergySpectrum;
         }
 
@@ -92,7 +93,11 @@ namespace BecquerelMonitor
                 // Вопрос идёт через ЕДИНСТВЕННУЮ дверь: без окон отвечать за
                 // человека нельзя — «Да» правит калибровку так, как сказано в
                 // окне (`AMBER269`), «Нет» возвращает null. См. AppUi.AskYesNo.
-                if (!AppUi.AskYesNo(text, Resources.ResetCalibrationQuestion)) return null;
+                if (!AppUi.AskYesNo(text, Resources.ResetCalibrationQuestion))
+                {
+                    docEnergySpectrum.Dispose();
+                    return null;
+                }
                 this.CheckDocument(docEnergySpectrum.ResultDataFile, doCorrections: true);
                 docEnergySpectrum.Dirty = true;
             }
@@ -157,32 +162,8 @@ namespace BecquerelMonitor
                         data.EnergySpectrum.NumberOfChannels = data.EnergySpectrum.Spectrum.Length;
                     }
 
-                    //Check Calibration
-                    if (data.EnergySpectrum.EnergyCalibration == null)
-                    {
-                        if (doCorrections)
-                        {
-                            data.EnergySpectrum.EnergyCalibration = new PolynomialEnergyCalibration();
-                        }
-                        else
-                        {
-                            return false;
-                        }
-                    }
-                    PolynomialEnergyCalibration pol = (PolynomialEnergyCalibration)data.EnergySpectrum.EnergyCalibration;
-                    if (!pol.CheckCalibration(channels: data.EnergySpectrum.NumberOfChannels))
-                    {
-                        if (doCorrections)
-                        {
-                            // (`AMBER269`, дефект 3) Чем заменить — решает ОДИН метод,
-                            //   его же спрашивает вопрос перед правкой (RepairQuestion):
-                            //   окно говорит ровно то, что сделает «Да».
-                            data.EnergySpectrum.EnergyCalibration = RepairedCalibration(pol, data.EnergySpectrum.NumberOfChannels);
-                        } else
-                        {
-                            return false;
-                        }
-                    }
+                    if (!CheckSpectrumCalibration(data.EnergySpectrum, doCorrections))
+                        return false;
 
                     //Same checks for Background
                     // (`AMBER269`) Фон без гистограммы снимается, и проверка спектра идёт
@@ -206,31 +187,8 @@ namespace BecquerelMonitor
                             data.BackgroundEnergySpectrum.NumberOfChannels = data.BackgroundEnergySpectrum.Spectrum.Length;
                         }
 
-                        //Check Calibration
-                        if (data.BackgroundEnergySpectrum.EnergyCalibration == null)
-                        {
-                            if (doCorrections)
-                            {
-                                data.BackgroundEnergySpectrum.EnergyCalibration = new PolynomialEnergyCalibration();
-                            }
-                            else
-                            {
-                                return false;
-                            }
-                        }
-                        pol = (PolynomialEnergyCalibration)data.BackgroundEnergySpectrum.EnergyCalibration;
-                        if (!pol.CheckCalibration(channels: data.BackgroundEnergySpectrum.NumberOfChannels))
-                        {
-                            if (doCorrections)
-                            {
-                                // См. ветвь спектра выше: тот же метод, тот же вопрос.
-                                data.BackgroundEnergySpectrum.EnergyCalibration = RepairedCalibration(pol, data.BackgroundEnergySpectrum.NumberOfChannels);
-                            }
-                            else
-                            {
-                                return false;
-                            }
-                        }
+                        if (!CheckSpectrumCalibration(data.BackgroundEnergySpectrum, doCorrections))
+                            return false;
 
                         // (`AMBER256`) Обе калибровки проверены — фон с другим
                         // числом каналов перекладывается в шкалу спектра. Дверь
@@ -289,6 +247,18 @@ namespace BecquerelMonitor
             {
                 return false;
             }
+            return true;
+        }
+
+        static bool CheckSpectrumCalibration(EnergySpectrum spectrum, bool doCorrections)
+        {
+            var calibration = spectrum.EnergyCalibration as PolynomialEnergyCalibration;
+            if (calibration != null && calibration.CheckCalibration(channels: spectrum.NumberOfChannels))
+                return true;
+            if (!doCorrections)
+                return false;
+
+            spectrum.EnergyCalibration = RepairedCalibration(calibration, spectrum.NumberOfChannels);
             return true;
         }
 
@@ -400,6 +370,9 @@ namespace BecquerelMonitor
             PolynomialEnergyCalibration pol = spectrum.EnergyCalibration as PolynomialEnergyCalibration;
             if (pol == null)
             {
+                string unsupported = Resources.ResourceManager.GetString("CalcRepairUnsupportedCalibration", CultureInfo.CurrentUICulture);
+                lines.Add(string.Format(Resources.CalcRepairCalibrationLine, who, unsupported,
+                                        FormulaOf(new PolynomialEnergyCalibration())));
                 return;
             }
             if (pol.Coefficients == null)
@@ -777,6 +750,7 @@ namespace BecquerelMonitor
                 }
             }
             DocEnergySpectrum docEnergySpectrum2 = new DocEnergySpectrum(filename);
+            Cursor previousCursor = Cursor.Current;
             Cursor.Current = Cursors.WaitCursor;
             int unknownStarts = 0;
             string deviceAmbiguity = null;
@@ -846,10 +820,28 @@ namespace BecquerelMonitor
                 }
                 AppUi.Report(text, Resources.ErrorDialogTitle, MessageBoxIcon.Error); // П319 Н6: отказ — с заголовком
 
-                Cursor.Current = Cursors.Default;
                 return null;
             }
-            Cursor.Current = Cursors.Default;
+            finally
+            {
+                Cursor.Current = previousCursor;
+            }
+            // An empty result list passes CheckDocument but cannot create a tab.
+            if (docEnergySpectrum2.ResultDataFile.ResultDataList.Count == 0)
+            {
+                docEnergySpectrum2.Dispose();
+                // ОТКАЗ без окон: файл разобрался, но спектров в нём нет —
+                // считать нечего, и наружу опять уходит null.
+                string empty = string.Format(Resources.ERRFileOpenFailure, filename, "");
+                if (!AppUi.HasWindows)
+                {
+                    throw new InvalidOperationException(
+                        "BecqMoni: " + empty + " (" + AppUi.Where(filename)
+                        + "): в файле нет ни одного спектра (<ResultDataList/> пуст).");
+                }
+                AppUi.Report(empty, Resources.ErrorDialogTitle, MessageBoxIcon.Error); // П319 Н6: отказ — с заголовком
+                return null;
+            }
             docEnergySpectrum2.IsNamed = true;
             this.documentList.Add(docEnergySpectrum2);
             this.PrepareEfficiency(docEnergySpectrum2.ResultDataFile);
@@ -882,22 +874,6 @@ namespace BecquerelMonitor
                 resultDataStatus.TimeInSamples = resultData2.EnergySpectrum.NumberOfSamples;
                 resultData2.ResultDataStatus = resultDataStatus;
                 resultData2.MeasurementController = new MeasurementController(docEnergySpectrum2, resultData2);
-            }
-            // A file with an empty <ResultDataList/> passes CheckDocument (empty loop);
-            // indexing [0] here used to crash outside any try/catch.
-            if (docEnergySpectrum2.ResultDataFile.ResultDataList.Count == 0)
-            {
-                // ОТКАЗ без окон: файл разобрался, но спектров в нём нет —
-                // считать нечего, и наружу опять уходит null.
-                string empty = string.Format(Resources.ERRFileOpenFailure, filename, "");
-                if (!AppUi.HasWindows)
-                {
-                    throw new InvalidOperationException(
-                        "BecqMoni: " + empty + " (" + AppUi.Where(filename)
-                        + "): в файле нет ни одного спектра (<ResultDataList/> пуст).");
-                }
-                AppUi.Report(empty, Resources.ErrorDialogTitle, MessageBoxIcon.Error); // П319 Н6: отказ — с заголовком
-                return null;
             }
             docEnergySpectrum2.ResultDataFile.ResultDataList[0].Selected = true;
             docEnergySpectrum2.UpdateEnergySpectrum();
@@ -1220,6 +1196,7 @@ namespace BecquerelMonitor
         // Token: 0x0600026F RID: 623 RVA: 0x000099F4 File Offset: 0x00007BF4
         public ResultDataFile LoadDocument(DocEnergySpectrum doc, string pathname)
         {
+            Cursor previousCursor = Cursor.Current;
             Cursor.Current = Cursors.WaitCursor;
             ResultDataFile resultDataFile;
             int unknownStarts = 0;
@@ -1254,10 +1231,12 @@ namespace BecquerelMonitor
                         "BecqMoni: " + text + " (" + AppUi.Where(pathname) + ")", ex);
                 }
                 AppUi.Report(text, Resources.ErrorDialogTitle, MessageBoxIcon.Error); // П319 Н6: отказ — с заголовком
-                Cursor.Current = Cursors.Default;
                 return null;
             }
-            Cursor.Current = Cursors.Default;
+            finally
+            {
+                Cursor.Current = previousCursor;
+            }
             this.PrepareEfficiency(resultDataFile);
             foreach (ResultData resultData2 in resultDataFile.ResultDataList)
             {
@@ -1856,7 +1835,9 @@ namespace BecquerelMonitor
                 doc.ActiveResultData.BackgroundSpectrumFile = null;
 
 
+                const int maxSpectrumEntries = 16;
                 int list_count = 0;
+                int skippedAtEntryLimit = 0;
                 // ⛔ `A175`: ЧТО ВЫБРОШЕНО ИЗ ФАЙЛА И СКОЛЬКО ОСТАЛОСЬ.
                 //    До 05.09.2026 этот импорт пропускал калибровочные измерения
                 //    МОЛЧА, а разбор N42 после `A160` — говорил вслух. Одно и то
@@ -1896,8 +1877,11 @@ namespace BecquerelMonitor
                 HashSet<ResultData> foregroundFilled = new HashSet<ResultData>();
                 for (int m = 0; m < measurements_count; m++)
                 {
-                    // 16 spectrum MAX
-                    if (list_count >= 15) break;
+                    if (list_count >= maxSpectrumEntries - 1)
+                    {
+                        skippedAtEntryLimit = measurements_count - m;
+                        break;
+                    }
 
                     int sourcetype = SpecUtilsNative.GetSourceType(file_h, m);
                     int numberOfChannels = SpecUtilsNative.GetChannelCount(file_h, m);
@@ -2380,6 +2364,15 @@ namespace BecquerelMonitor
 
                     // `A175`: сколько измерений действительно легло в документ.
                     imported++;
+                }
+
+                if (skippedAtEntryLimit > 0)
+                {
+                    string limitMessage = Resources.ResourceManager.GetString(
+                        "ERRSpecUtilsSpectrumEntryLimit", CultureInfo.CurrentUICulture);
+                    AppUi.Report(string.Format(CultureInfo.CurrentCulture, limitMessage,
+                                               AppUi.Where(filepath), skippedAtEntryLimit, maxSpectrumEntries),
+                                 "", MessageBoxIcon.None);
                 }
 
                 // ⛔ ГОЛОС ЗВУЧИТ ОДИН РАЗ НА ФАЙЛ, а не по числу измерений —
@@ -3062,24 +3055,25 @@ namespace BecquerelMonitor
                     {
                         n42object = (RadInstrumentData)ser.Deserialize(reader);
                     }
-                    energySpectrum.Initialize();
-                    // (`AMBER201`, подозрение полосы 2) другое число каналов — сброс
-                    // под файл, как у дверей CSV, SPE и Atom Spectra (`A260`).
-                    // ⛔ (П319, 15.10.2026; находка П311) Число каналов файла читается
-                    //    ОДИН раз и через ChannelsOrZero во ВСЕХ ветках. Прежде при
-                    //    «импорт с пустой конфигурацией» (`importWithEmtyConfig`)
-                    //    сверка замыкалась накоротко, и сброс звал чтение каналов
-                    //    напрямую: файл без RadMeasurement (или без Spectrum) ронял
-                    //    импорт NullReferenceException — причина «Object reference not
-                    //    set…» вместо названного отказа разбора (`A176`), а пустой
-                    //    ChannelData сбрасывал настройку под спектр из НУЛЯ каналов.
-                    //    Ноль — «не сбрасывать»: разбор ниже откажет своими словами.
                     int fileChannels2012 = ChannelsOrZero(() => util.N42_2012_getChannels(n42object));
+                    ResultData template = doc.ActiveResultData;
                     if ((importWithEmtyConfig && fileChannels2012 > 0) || this.ResetForChannelMismatch(doc, fileChannels2012))
                     {
-                        this.ResetSpectrumConfig(doc.ActiveResultData, fileChannels2012);
+                        template = NewResultDataLike(template);
+                        this.ResetSpectrumConfig(template, fileChannels2012);
                     }
-                    util.ImportFromN42(n42object, doc, filename);
+                    ResultDataFile prepared = util.ReadN42Spectra(n42object, filename, template);
+                    bool corrected = !this.CheckDocument(prepared);
+                    if (corrected)
+                    {
+                        string text = RepairQuestion(prepared, filename);
+                        if (!AppUi.AskYesNo(text, Resources.ResetCalibrationQuestion))
+                            return;
+                        this.CheckDocument(prepared, doCorrections: true);
+                    }
+                    Util.CommitN42Spectra(doc, filename, prepared);
+                    if (corrected)
+                        doc.Dirty = true;
                 } else if (n42Type == typeof(RadiologicalInstrumentData))
                 {
                     RadiologicalInstrumentData n42object = new RadiologicalInstrumentData();
@@ -3102,6 +3096,7 @@ namespace BecquerelMonitor
                     {
                         n42object = (N42InstrumentData)ser.Deserialize(reader);
                     }
+                    Util.ValidateN42_2006Fields(n42object);
                     energySpectrum.Initialize();
                     // (П319) то же правило, что у 2012 выше: каналы — один раз и через ChannelsOrZero.
                     int fileChannels2006 = ChannelsOrZero(() => util.N42_2006_getChannels(n42object));
@@ -3113,7 +3108,7 @@ namespace BecquerelMonitor
                 }
 
 
-                if (!this.CheckDocument(doc.ResultDataFile))
+                if (n42Type != typeof(RadInstrumentData) && !this.CheckDocument(doc.ResultDataFile))
                 {
                     string text = RepairQuestion(doc.ResultDataFile, filename);
                     // Дверь та же (AppUi.AskYesNo): без окон отвечать некому.
@@ -3124,8 +3119,6 @@ namespace BecquerelMonitor
 
                 // `A234`: та же дверь, что у импорта через SpecUtils — одна на обе.
                 this.ReportMissingFwhmCalibration(doc, filename);
-
-                Cursor.Current = Cursors.Default;
             }
             catch (Exception ex)
             {
@@ -3158,6 +3151,10 @@ namespace BecquerelMonitor
                 }
                 AppUi.Report(text, Resources.ErrorDialogTitle, MessageBoxIcon.Error); // П319 Н6: отказ — с заголовком
                 return;
+            }
+            finally
+            {
+                Cursor.Current = Cursors.Default;
             }
         }
 
@@ -3461,25 +3458,46 @@ namespace BecquerelMonitor
             doc.Dispose();
         }
 
-        static bool CanSaveAfterAudioStop(DocEnergySpectrum doc)
+        static bool CanSaveAfterDeviceStop(DocEnergySpectrum doc)
         {
-            if (!doc.ResultDataFile.ResultDataList.Any(r => r.ResultDataStatus.AudioStopRequestedAt.HasValue))
+            string message;
+            if (doc.ResultDataFile.ResultDataList.Any(r => r.ResultDataStatus.AudioStopRequestedAt.HasValue))
+            {
+                message = Resources.ERRAudioStopPending;
+            }
+            else if (doc.ResultDataFile.ResultDataList.Any(r => r.MeasurementController?.DeferredStopPending == true))
+            {
+                message = Resources.ERRAmplitudaSerialSaveWhileStopping;
+            }
+            else
             {
                 return true;
             }
             if (!AppUi.HasWindows)
             {
-                throw new InvalidOperationException(Resources.ERRAudioStopPending);
+                throw new InvalidOperationException(message);
             }
 
-            AppUi.Report(Resources.ERRAudioStopPending, Resources.ErrorDialogTitle, MessageBoxIcon.Error);
+            AppUi.Report(message, Resources.ErrorDialogTitle, MessageBoxIcon.Error);
             return false;
+        }
+
+        internal void SaveAfterMeasurementStop(DocEnergySpectrum doc, bool requested)
+        {
+            doc.SaveAfterPendingMeasurements |= requested;
+            if (!doc.SaveAfterPendingMeasurements || doc.ResultDataFile.ResultDataList.Any(r =>
+                r.MeasurementController?.DeferredStopPending == true || r.ResultDataStatus.AudioStopRequestedAt.HasValue))
+            {
+                return;
+            }
+            doc.SaveAfterPendingMeasurements = false;
+            this.SaveDocument(doc);
         }
 
         // Token: 0x06000273 RID: 627 RVA: 0x00009FF4 File Offset: 0x000081F4
         public bool SaveDocument(DocEnergySpectrum doc)
         {
-            if (!CanSaveAfterAudioStop(doc))
+            if (!CanSaveAfterDeviceStop(doc))
             {
                 return false;
             }
@@ -3544,7 +3562,7 @@ namespace BecquerelMonitor
         // Token: 0x06000274 RID: 628 RVA: 0x0000A0A4 File Offset: 0x000082A4
         public bool SaveDocumentWithName(DocEnergySpectrum doc)
         {
-            if (!CanSaveAfterAudioStop(doc))
+            if (!CanSaveAfterDeviceStop(doc))
             {
                 return false;
             }
@@ -3973,7 +3991,9 @@ namespace BecquerelMonitor
         {
             ResultData resultData = doc.ActiveResultData.Clone();
             resultData.EnergySpectrum = resultData.BackgroundEnergySpectrum.Clone();
-            resultData.SampleInfo.Name = Path.GetFileNameWithoutExtension(resultData.BackgroundSpectrumFile);
+            string backgroundName = ResultData.BackgroundFileLabel(resultData.BackgroundSpectrumFile);
+            int dot = backgroundName?.LastIndexOf('.') ?? -1;
+            resultData.SampleInfo.Name = dot < 0 ? backgroundName : backgroundName.Substring(0, dot);
             // ⛔ `AMBER173` (05.10.2026): отделённый фон получал контроллер
             //   АКТИВНОГО спектра — «Пуск» на нём писал в активный, «Стоп» не
             //   действовал. Теперь свой: брат контроллера активного спектра
@@ -4179,21 +4199,30 @@ namespace BecquerelMonitor
                         throw new ArgumentException("Wrong header format");
                     }
 
-                    while (streamReader.Peek() != -1)
+                    int lineNumber = 1;
+                    string line;
+                    while ((line = streamReader.ReadLine()) != null)
                     {
-                        string[] array = streamReader.ReadLine().Split(new char[] { ',' });
-                        if (array.Length >= 2)
-                        {
-                            if (!int.TryParse(array[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int channel)) {
-                                throw new ArgumentException(String.Format("Wrong channel format: {0}", array[0]));
-                            }
-                            if (!int.TryParse(array[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int count))
-                            {
-                                throw new ArgumentException(String.Format("Wrong count format: {0}", array[1]));
-                            }
-                            list.Add(count);
-                            totalpulsecount += count;
-                        }
+                        lineNumber++;
+                        if (string.IsNullOrWhiteSpace(line))
+                            continue;
+
+                        string[] fields = line.Split(',');
+                        if (fields.Length < 2)
+                            throw new ArgumentException(string.Format(CultureInfo.InvariantCulture,
+                                "CSV line {0}: expected a channel and a count.", lineNumber));
+
+                        if (!int.TryParse(fields[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int channel)
+                            || channel != list.Count)
+                            throw new ArgumentException(string.Format(CultureInfo.InvariantCulture,
+                                "CSV line {0}: expected channel {1}, found '{2}'.", lineNumber, list.Count, fields[0]));
+
+                        if (!int.TryParse(fields[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int count))
+                            throw new ArgumentException(string.Format(CultureInfo.InvariantCulture,
+                                "CSV line {0}: invalid count '{1}'.", lineNumber, fields[1]));
+
+                        list.Add(count);
+                        totalpulsecount += count;
                     }
                     // ⛔ (П319, 15.10.2026) ФАЙЛ БЕЗ СТРОК ДАННЫХ — ОТКАЗ, а не спектр.
                     //    Одна шапка проходила разбор без слова: при «импорте с пустой

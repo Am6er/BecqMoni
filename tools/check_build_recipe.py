@@ -14,7 +14,7 @@ u"""Сторож рецепта сборки: находит КАЖДУЮ коп
 
 Что считается копией: строка с `MSBuild.exe` или с переменной `$msbuild`, у
 которой в пределах восьми следующих строк упомянут `BecquerelMonitor.csproj`.
-Ключ ищется в том же окне — рецепт пишут в несколько строк через продолжение.
+Ключ `/p:` или `-p:` ищется до следующего вызова в том же окне.
 
   python tools/check_build_recipe.py [<корень или файл> ...]
 
@@ -49,9 +49,9 @@ import re
 import subprocess
 import sys
 
-RE_START = re.compile(r'MSBuild\.exe|\$msbuild\b', re.IGNORECASE)
+RE_START = re.compile(r'MSBuild\.exe(?![\w.])|\$msbuild\b', re.IGNORECASE)
 RE_PROJ = re.compile(r'BecquerelMonitor\.csproj', re.IGNORECASE)
-RE_KEY = re.compile(r'/p:GenerateManifests\s*=\s*false', re.IGNORECASE)
+RE_KEY = re.compile(r'''(?<![\w./:=\\-])[/-]p:GenerateManifests\s*=\s*false(?=$|[\s'";,`])''', re.IGNORECASE)
 
 WINDOW = 8
 EXTS = ('.md', '.ps1', '.py', '.cs', '.cmd', '.bat', '.txt', '.json')
@@ -120,16 +120,18 @@ def git_ignored(repo, rels):
 def find_copies(lines):
     u"""Список (номер строки, текст, есть ли ключ) по копиям рецепта в файле."""
     out = []
-    i = 0
-    while i < len(lines):
-        if RE_START.search(lines[i]):
-            window = lines[i:i + WINDOW]
-            if any(RE_PROJ.search(w) for w in window):
-                out.append((i + 1, lines[i].strip()[:110],
-                            any(RE_KEY.search(w) for w in window)))
-                i += WINDOW
-                continue
-        i += 1
+    starts = []
+    continued = False
+    for i, line in enumerate(lines):
+        candidate = bool(RE_START.search(line))
+        if candidate and not continued:
+            starts.append(i)
+        continued = ((candidate or continued) and not line.lstrip().startswith(('#', '//', '```'))
+                     and line.rstrip().endswith(('`', '\\', '^')))
+    for i, following in zip(starts, starts[1:] + [len(lines)]):
+        window = lines[i:min(i + WINDOW, following)]
+        if any(RE_PROJ.search(w) for w in window):
+            out.append((i + 1, lines[i].strip()[:110], any(RE_KEY.search(w) for w in window)))
     return out
 
 

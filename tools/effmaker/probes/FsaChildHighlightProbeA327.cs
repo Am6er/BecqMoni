@@ -216,18 +216,18 @@ namespace BecquerelMonitor.Probes
             }
 
             // ---- кадры ----
-            Bitmap[] fc = Frames();                                  // как поставил щелчок
+            int[][] fc = Frames();                                  // как поставил щелчок
             SetHighlight(null);
-            Bitmap[] f0 = Frames();
+            int[][] f0 = Frames();
             SetHighlight(layer);
-            Bitmap[] fp = Frames();                                  // выбран слой родителя: прочие — невыбранные
+            int[][] fp = Frames();                                  // выбран слой родителя: прочие — невыбранные
             SetHighlight(Stack()[other].Name);
-            Bitmap[] fo = Frames();                                  // выбран другой: родитель — невыбранный
+            int[][] fo = Frames();                                  // выбран другой: родитель — невыбранный
             SetHighlight(null);
 
-            Bitmap layerMask = LayerMask();
-            Bitmap partAll = PartMask(k, model.Kind, -1, -1);
-            Bitmap partSel = leaf ? PartMask(k, model.Kind, first, last) : partAll;
+            int[] layerMask = LayerMask();
+            int[] partAll = PartMask(k, model.Kind, -1, -1);
+            int[] partSel = leaf ? PartMask(k, model.Kind, first, last) : partAll;
             Region R = Regions(layerMask, partAll, partSel, k);
             Console.WriteLine("    области (px): родитель {0}, выбранное {1}, та же часть вне окна {2}, прочие слои {3}",
                               R.ParentRest.Count, R.Selected.Count, R.PartOutside.Count, R.Others.Count);
@@ -295,9 +295,9 @@ namespace BecquerelMonitor.Probes
             int g = FindRow(Model(g0));
             string layer = Model(g).Layer.Name;
             SetHighlight(null);
-            Bitmap[] f0 = Frames();
+            int[][] f0 = Frames();
             SetHighlight(layer);
-            Bitmap[] fp = Frames();
+            int[][] fp = Frames();
             SetHighlight(null);
 
             SetExpanded(g, true);
@@ -306,7 +306,7 @@ namespace BecquerelMonitor.Probes
             ClickText(leaf);
             Judge(PartOf() != null && PartOf() != "None", "потомок выбран — часть на графике: " + (PartOf() ?? "НЕТ ВХОДА"));
             SelectNone();
-            Bitmap[] f = Frames();
+            int[][] f = Frames();
             Judge(HighlightOf() == null && Same(f, f0), string.Format("выбор снят: подсветка «{0}», часть {1}, кадр побитово как без выбора: {2}",
                                                                        HighlightOf(), PartOf(), Same(f, f0)));
             int layerRow = RowOfLayer(layer);
@@ -368,10 +368,10 @@ namespace BecquerelMonitor.Probes
         /// Области кадра по маскам: родитель без своей части; выбранное (часть в окне); та же часть вне
         /// окна; прочие слои — без пикселей, соседних по вертикали с родителем (там краска смешана).
         /// </summary>
-        static Region Regions(Bitmap layers, Bitmap partAll, Bitmap partSel, int k)
+        static Region Regions(int[] layers, int[] partAll, int[] partSel, int k)
         {
             var r = new Region();
-            int w = layers.Width, h = layers.Height;
+            const int w = Width, h = Height;
             for (int x = 0; x < w; x++)
             {
                 for (int y = 0; y < h; y++)
@@ -396,18 +396,26 @@ namespace BecquerelMonitor.Probes
             return r;
         }
 
-        static readonly Dictionary<Bitmap, int[]> pixels = new Dictionary<Bitmap, int[]>();
+        static int[] Capture(Action<Graphics> draw)
+        {
+            using (var image = new Bitmap(Width, Height))
+            {
+                using (Graphics graphics = Graphics.FromImage(image))
+                {
+                    draw(graphics);
+                }
+                return ReadPixels(image);
+            }
+        }
 
         /// <summary>Пиксели кадра ARGB построчно (LockBits; GetPixel на 0.7 Мпикс в цикле — секунды).</summary>
-        static int[] Px(Bitmap b)
+        static int[] ReadPixels(Bitmap b)
         {
-            int[] a;
-            if (pixels.TryGetValue(b, out a)) return a;
+            int[] a = new int[b.Width * b.Height];
             var rect = new Rectangle(0, 0, b.Width, b.Height);
             BitmapData d = b.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
             try
             {
-                a = new int[b.Width * b.Height];
                 for (int y = 0; y < b.Height; y++)
                 {
                     System.Runtime.InteropServices.Marshal.Copy(IntPtr.Add(d.Scan0, y * d.Stride), a, y * b.Width, b.Width);
@@ -417,19 +425,18 @@ namespace BecquerelMonitor.Probes
             {
                 b.UnlockBits(d);
             }
-            pixels[b] = a;
             return a;
         }
 
-        static int At(Bitmap b, Point p)
+        static int At(int[] pixels, Point p)
         {
-            return Px(b)[p.Y * b.Width + p.X];
+            return pixels[p.Y * Width + p.X];
         }
 
         /// <summary>Номер в маске: красный канал − 1; −1 — пусто (поле маски чёрное).</summary>
-        static int Id(Bitmap mask, int x, int y)
+        static int Id(int[] mask, int x, int y)
         {
-            return ((Px(mask)[y * mask.Width + x] >> 16) & 0xFF) - 1;
+            return ((mask[y * Width + x] >> 16) & 0xFF) - 1;
         }
         static double Contrast(Color c, Color g)
         {
@@ -437,7 +444,7 @@ namespace BecquerelMonitor.Probes
             return Math.Sqrt(dr * dr + dg * dg + db * db);
         }
 
-        static double Sum(Bitmap f, List<Point> pts, Color g)
+        static double Sum(int[] f, List<Point> pts, Color g)
         {
             double s = 0.0;
             foreach (Point p in pts) s += Contrast(Color.FromArgb(At(f, p)), g);
@@ -449,7 +456,7 @@ namespace BecquerelMonitor.Probes
         /// «невыбран» и «выбран» различаются заметно (≥ 6 уровней контраста; белая линия модели и метки
         /// одинаковы во всех кадрах и в мерку не идут).
         /// </summary>
-        static double Ratio(Bitmap f, Bitmap muted, Bitmap bright, List<Point> pts, Color g)
+        static double Ratio(int[] f, int[] muted, int[] bright, List<Point> pts, Color g)
         {
             double a = 0.0, m = 0.0, b = 0.0;
             foreach (Point p in pts)
@@ -463,26 +470,25 @@ namespace BecquerelMonitor.Probes
             return Math.Abs(b - m) < 1e-9 ? double.NaN : (a - m) / (b - m);
         }
 
-        static bool Same(Bitmap[] a, Bitmap[] b)
+        static bool Same(int[][] a, int[][] b)
         {
             for (int i = 0; i < a.Length; i++)
             {
-                int[] pa = Px(a[i]), pb = Px(b[i]);
+                int[] pa = a[i], pb = b[i];
                 for (int j = 0; j < pa.Length; j++) if (pa[j] != pb[j]) return false;
             }
             return true;
         }
 
         /// <summary>Кадр стопки настоящим методом вида на чёрном и белом поле.</summary>
-        static Bitmap[] Frames()
+        static int[][] Frames()
         {
             return new[] { Frame(Color.Black), Frame(Color.White) };
         }
 
-        static Bitmap Frame(Color ground)
+        static int[] Frame(Color ground)
         {
-            var image = new Bitmap(Width, Height);
-            using (Graphics g = Graphics.FromImage(image))
+            return Capture(g =>
             {
                 g.Clear(ground);
                 object drawn = typeof(EnergySpectrumView).GetMethod("ShowFsaOverlay", Any).Invoke(view, new object[] { g });
@@ -491,19 +497,17 @@ namespace BecquerelMonitor.Probes
                     Console.WriteLine("  ⛔ обвязка: ShowFsaOverlay не нарисовал стопку");
                     rigFail++;
                 }
-            }
-            return image;
+            });
         }
 
         /// <summary>Маска слоёв стопки кадра (R = номер + 1) той же <c>DrawFsaBand</c>, приём F16.</summary>
-        static Bitmap LayerMask()
+        static int[] LayerMask()
         {
-            var image = new Bitmap(Width, Height);
-            var cumulative = (double[][])Field(typeof(EnergySpectrumView), "fsaCumulative").GetValue(view);
-            var zero = (double[])Field(typeof(EnergySpectrumView), "fsaZeroLevel").GetValue(view);
-            MethodInfo band = typeof(EnergySpectrumView).GetMethod("DrawFsaBand", Any);
-            using (Graphics g = Graphics.FromImage(image))
+            return Capture(g =>
             {
+                var cumulative = (double[][])Field(typeof(EnergySpectrumView), "fsaCumulative").GetValue(view);
+                var zero = (double[])Field(typeof(EnergySpectrumView), "fsaZeroLevel").GetValue(view);
+                MethodInfo band = typeof(EnergySpectrumView).GetMethod("DrawFsaBand", Any);
                 g.Clear(Color.Black);
                 for (int k = 0; k < cumulative.Length; k++)
                 {
@@ -513,30 +517,28 @@ namespace BecquerelMonitor.Probes
                         band.Invoke(view, new object[] { g, brush, lower, cumulative[k] });
                     }
                 }
-            }
-            return image;
+            });
         }
 
         /// <summary>
         /// Маска подслоя рода строки у k-го слоя — по кадровым массивам вида (поля есть и в сборке
         /// «до», `AMBER311`), в окне каналов (−1 — целиком); низ — тот же, от которого подслой нарисован.
         /// </summary>
-        static Bitmap PartMask(int k, FsaReportRowKind kind, int first, int last)
+        static int[] PartMask(int k, FsaReportRowKind kind, int first, int last)
         {
-            var image = new Bitmap(Width, Height);
-            var cumulative = (double[][])Field(typeof(EnergySpectrumView), "fsaCumulative").GetValue(view);
-            var zero = (double[])Field(typeof(EnergySpectrumView), "fsaZeroLevel").GetValue(view);
-            string levelName, baseName;
-            if (kind == FsaReportRowKind.SumPeaks || kind == FsaReportRowKind.SumPeakLine) { levelName = "fsaSumPeakLevel"; baseName = null; }
-            else if (kind == FsaReportRowKind.EscapePeaks || kind == FsaReportRowKind.EscapePeakLine) { levelName = "fsaEscapeLevel"; baseName = "fsaEscapeBase"; }
-            else { levelName = "fsaBackscatterLevel"; baseName = "fsaBackscatterBase"; }
-            double[] level = ((double[][])Field(typeof(EnergySpectrumView), levelName).GetValue(view))[k];
-            double[] from = baseName == null ? (k > 0 ? cumulative[k - 1] : zero)
-                                             : ((double[][])Field(typeof(EnergySpectrumView), baseName).GetValue(view))[k];
-            using (Graphics g = Graphics.FromImage(image))
+            return Capture(g =>
             {
+                var cumulative = (double[][])Field(typeof(EnergySpectrumView), "fsaCumulative").GetValue(view);
+                var zero = (double[])Field(typeof(EnergySpectrumView), "fsaZeroLevel").GetValue(view);
+                string levelName, baseName;
+                if (kind == FsaReportRowKind.SumPeaks || kind == FsaReportRowKind.SumPeakLine) { levelName = "fsaSumPeakLevel"; baseName = null; }
+                else if (kind == FsaReportRowKind.EscapePeaks || kind == FsaReportRowKind.EscapePeakLine) { levelName = "fsaEscapeLevel"; baseName = "fsaEscapeBase"; }
+                else { levelName = "fsaBackscatterLevel"; baseName = "fsaBackscatterBase"; }
+                double[] level = ((double[][])Field(typeof(EnergySpectrumView), levelName).GetValue(view))[k];
+                double[] from = baseName == null ? (k > 0 ? cumulative[k - 1] : zero)
+                                                 : ((double[][])Field(typeof(EnergySpectrumView), baseName).GetValue(view))[k];
                 g.Clear(Color.Black);
-                if (level == null || from == null) return image;
+                if (level == null || from == null) return;
                 double[] top = (double[])level.Clone();
                 if (first >= 0)
                 {
@@ -547,8 +549,7 @@ namespace BecquerelMonitor.Probes
                 {
                     band.Invoke(view, new object[] { g, brush, from, top });
                 }
-            }
-            return image;
+            });
         }
 
         /// <summary>
@@ -587,8 +588,8 @@ namespace BecquerelMonitor.Probes
                 FsaReportRow m = c.Tag as FsaReportRow;
                 int first, last;
                 if (m == null || m.Layer == null || !WindowOf(m, out first, out last)) continue;
-                Bitmap mask = PartMask(k, m.Kind, first, last);
-                Bitmap layers = LayerMask();
+                int[] mask = PartMask(k, m.Kind, first, last);
+                int[] layers = LayerMask();
                 int n = 0;
                 for (int x = 0; x < Width; x++)
                     for (int y = 0; y < Height; y++)
@@ -598,16 +599,35 @@ namespace BecquerelMonitor.Probes
             return -1;
         }
 
-        static void Save(Bitmap[] fc, Bitmap[] f0, int row, bool leaf)
+        static void Save(int[][] fc, int[][] f0, int row, bool leaf)
         {
             if (outDir == null) return;
             Directory.CreateDirectory(outDir);
             string name = string.Format(CultureInfo.InvariantCulture, "{0}_{1}", leaf ? "leaf" : "group", PartName(Model(row).Kind));
-            fc[1].Save(Path.Combine(outDir, name + "_white.png"), ImageFormat.Png);
-            fc[0].Save(Path.Combine(outDir, name + "_black.png"), ImageFormat.Png);
+            SaveFrame(fc[1], Path.Combine(outDir, name + "_white.png"));
+            SaveFrame(fc[0], Path.Combine(outDir, name + "_black.png"));
             string none = Path.Combine(outDir, "none_white.png");
-            if (!File.Exists(none)) f0[1].Save(none, ImageFormat.Png);
+            if (!File.Exists(none)) SaveFrame(f0[1], none);
             Console.WriteLine("SHOT\t{0}_white.png / _black.png", Path.Combine(outDir, name));
+        }
+
+        static void SaveFrame(int[] pixels, string path)
+        {
+            using (var image = new Bitmap(Width, Height))
+            {
+                BitmapData data = image.LockBits(new Rectangle(0, 0, Width, Height),
+                                                ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                try
+                {
+                    for (int y = 0; y < Height; y++)
+                        System.Runtime.InteropServices.Marshal.Copy(pixels, y * Width, IntPtr.Add(data.Scan0, y * data.Stride), Width);
+                }
+                finally
+                {
+                    image.UnlockBits(data);
+                }
+                image.Save(path, ImageFormat.Png);
+            }
         }
 
         // ==================================================================

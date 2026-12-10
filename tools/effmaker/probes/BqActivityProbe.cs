@@ -686,15 +686,13 @@ namespace BqActivityProbe
 
             // ⛔ Якорь строкой: число обязано быть ТЕМ ЖЕ до и после любой
             //    правки ветки (05.09.2026 ветка переписана двумя помощниками).
-            //    «G6» — как в журнале, «n2» — как рисует панель
-            //    (`EnergySpectrumView`, floatFormat = "n2"; культура здесь
-            //    инвариантная, у человека — своя, отличается разделителями).
-            string panel = a.Activity.ToString("n2", CultureInfo.InvariantCulture);
-            Console.WriteLine("  строкой: G6 = {0}; панель (n2) = {1}", N(a.Activity), panel);
+            //    «G6» — как в журнале, «n2» — формат панели исторической сборки B9.
+            string b9Panel = a.Activity.ToString("n2", CultureInfo.InvariantCulture);
+            Console.WriteLine("  строкой: G6 = {0}; панель B9 (n2) = {1}", N(a.Activity), b9Panel);
             Same("A строкой G6", "1.41755E+06", N(a.Activity));
             // Якорь снят с ПРЕЖНЕЙ сборки (bin\Debug_B9_old, 05.09.2026), а не
             // посчитан: ε в узле 662 кэВ у лог-лог интерполятора не ровно 1e-3.
-            Same("A строкой панели n2", "1,417,553.47", panel);
+            Same("A строкой панели B9 (n2)", "1,417,553.47", b9Panel);
 
             // ⚠ Заголовок строки `S96` пишет `A = N·100/(ε·I%)`, БЕЗ времени.
             //    На деле в `ROIAriphmetics.CalculateActivity` стоит cps, то есть

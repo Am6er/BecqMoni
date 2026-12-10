@@ -147,10 +147,13 @@ static class PeakCentroidProbe
         int clamped = 0;
         foreach (double e in energies)
         {
+            if (!TryBracket(matrix, e, out int lo, out int hi))
+            {
+                Console.Error.WriteLine("линия {0:R} кэВ вне сетки матрицы", e);
+                return 2;
+            }
             int peakBin = EfficiencySimulator.PeakBin(e, h);
             double delta = e - peakBin * h;
-            int lo, hi;
-            Bracket(matrix, e, out lo, out hi);
             Console.WriteLine("линия {0} кэВ: бин пика {1} (центр {2}), δ = {3} кэВ; узлы {4} … {5}",
                               F(e, 4), peakBin, F(peakBin * h, 3), F(delta, 4),
                               F(matrix.Energies[lo], 3), F(matrix.Energies[hi], 3));
@@ -472,20 +475,36 @@ static class PeakCentroidProbe
         return top > 0.0 ? gap / top : 0.0;
     }
 
-    static void Bracket(ResponseMatrix matrix, double e, out int lo, out int hi)
+    static bool TryBracket(ResponseMatrix matrix, double e, out int lo, out int hi)
     {
         double[] grid = matrix.Energies;
-        lo = 0;
-        hi = grid.Length - 1;
+        lo = hi = -1;
+        if (grid.Length == 0 || !(e > 0) || double.IsInfinity(e))
+            return false;
+
+        // Math.Exp(Math.Log(E)) can shift a generated endpoint by a few ULPs.
+        // Energy nodes and e are positive, so their signed bit patterns preserve order.
+        const long endpointRoundoffUlps = 8;
+        double bounded = Math.Max(grid[0], Math.Min(grid[grid.Length - 1], e));
+        if (!(bounded > 0) || double.IsInfinity(bounded)
+            || Math.Abs(BitConverter.DoubleToInt64Bits(e) - BitConverter.DoubleToInt64Bits(bounded)) > endpointRoundoffUlps)
+            return false;
+
+        if (grid.Length == 1)
+        {
+            lo = hi = 0;
+            return true;
+        }
         for (int i = 0; i + 1 < grid.Length; i++)
         {
-            if (e >= grid[i] && e <= grid[i + 1])
+            if (bounded >= grid[i] && bounded <= grid[i + 1])
             {
                 lo = i;
                 hi = i + 1;
-                return;
+                return true;
             }
         }
+        return false;
     }
 
     static string F(double v, int digits)

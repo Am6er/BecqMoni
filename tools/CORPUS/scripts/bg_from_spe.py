@@ -38,7 +38,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from corpus_paths import resolve                     # noqa: E402
+from corpus_paths import atomic_output, resolve                     # noqa: E402
 from spe_import import read_spe                      # noqa: E402
 
 if hasattr(sys.stdout, 'reconfigure'):
@@ -67,7 +67,8 @@ def main():
     fixed = 0
     for path in sorted(glob.glob(os.path.join(args.spectra, '*.xml'))):
         key = os.path.splitext(os.path.basename(path))[0]
-        text = io.open(path, encoding='utf-8-sig').read()
+        with io.open(path, encoding='utf-8-sig', newline='') as source_file:
+            text = source_file.read()
         start = text.find('<BackgroundEnergySpectrum>')
         if start < 0:
             continue
@@ -106,7 +107,8 @@ def main():
         if not args.apply:
             continue
 
-        points = u'\n'.join(u'          <DataPoint>%d</DataPoint>' % c for c in counts)
+        newline = '\r\n' if '\r\n' in block else '\n'
+        points = newline.join(u'          <DataPoint>%d</DataPoint>' % c for c in counts)
         block2 = re.sub(r'<NumberOfChannels>\d+</NumberOfChannels>',
                         '<NumberOfChannels>%d</NumberOfChannels>' % main_channels,
                         block, count=1)
@@ -114,10 +116,11 @@ def main():
             block2 = re.sub(r'<%s>\d+</%s>' % (tag, tag),
                             '<%s>%d</%s>' % (tag, sum(counts), tag), block2, count=1)
         block2 = re.sub(r'<Spectrum>.*?</Spectrum>',
-                        u'<Spectrum>\n%s\n        </Spectrum>' % points,
+                        u'<Spectrum>%s%s%s        </Spectrum>' % (newline, points, newline),
                         block2, count=1, flags=re.S)
-        io.open(path, 'w', encoding='utf-8', newline='').write(
-            u'\ufeff' + text[:start] + block2 + text[end:])
+        with atomic_output(path) as staged:
+            with io.open(staged, 'w', encoding='utf-8-sig', newline='') as fh:
+                fh.write(text[:start] + block2 + text[end:])
 
     print()
     print('спектров с обрезанным фоном: %d%s'

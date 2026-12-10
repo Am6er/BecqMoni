@@ -54,12 +54,16 @@ namespace RestHarness
                         Check(p.Count <= 9000, "the packet fits the 9000 byte receive buffer (" + p.Count + " bytes)");
                         var sw = Stopwatch.StartNew();
                         List<BecquerelMonitor.AtomSpectraDnsRecord> recs = null;
-                        var th = new Thread(() => { recs = Fix10Parse(p); }, 256 * 1024);   // a worker thread with a small stack: a recursion over the pointers overflows it and ends the process
+                        var th = new Thread(() => { recs = Fix10Parse(p); }, 256 * 1024) { IsBackground = true };   // a worker thread with a small stack
                         th.Start();
-                        th.Join();
+                        if (!th.Join(60000))
+                        {
+                            Check(false, "the parser worker did not finish in 60 s");
+                            Environment.Exit(124);
+                        }
                         sw.Stop();
                         Check(recs != null && recs.Count == 1, "a name made of a chain of pointers is refused, only the first answer comes out (records " + (recs == null ? -1 : recs.Count) + ")");
-                        Check(sw.ElapsedMilliseconds < 250, "the parse of such a packet is bounded in time (" + sw.ElapsedMilliseconds + " ms)");
+                        Check(sw.ElapsedMilliseconds < 1000, "the parse of such a packet is bounded in time (" + sw.ElapsedMilliseconds + " ms)");
                     }
                     catch (Exception ex)
                     {

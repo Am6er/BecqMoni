@@ -131,13 +131,12 @@ LIMIT_MARKS = ("LT", "LE", "GT", "GE")
 # мода набора ENSDF → допустимые `dec_type` поставки (0 α, 1 EC+β⁺, 7 EC, 2 β⁻, 3 IT)
 MODES = {"B-": ("2",), "EC": ("1", "7"), "B+": ("1", "7"), "A": ("0",), "IT": ("3",)}
 
-OUT = io.open(1, "w", encoding="utf-8", closefd=False)
 sys.path.insert(0, HERE)
 import dr_pk_ledger as ledger  # noqa: E402  (`AMBER281`: номера dr_pk не перенумеровываются)
 
 
 def w(fmt, *args):
-    OUT.write((fmt % args if args else fmt) + u"\n")
+    print(fmt % args if args else fmt)
 
 
 def connect(path, write):
@@ -634,4 +633,6 @@ def prune(nuc, rows, apply, n0, fp0, retired_path):
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

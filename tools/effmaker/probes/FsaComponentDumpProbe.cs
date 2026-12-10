@@ -212,6 +212,11 @@ namespace FsaComponentDumpProbe
             ResultData rd = Load(spectrumPath);
             Console.WriteLine("спектр : {0}", Path.GetFileName(spectrumPath));
             Console.WriteLine("прибор : {0}", ProbeDeviceConfig.Attach(rd));
+            if (rd.FwhmCalibration == null)
+            {
+                Console.Error.WriteLine("⛔ нет калибровки ПШПВ для выделения пиков");
+                return 1;
+            }
 
             MatrixRefusal refusal;
             int fileFormat;
@@ -757,12 +762,6 @@ namespace FsaComponentDumpProbe
 
                 s.TotalPulseCount = total;
                 s.ValidPulseCount = total;
-            }
-
-            if (rd.FwhmCalibration == null
-                && rd.PeakDetectionMethodConfig is FWHMPeakDetectionMethodConfig cfg)
-            {
-                rd.FwhmCalibration = cfg.FwhmCalibration;
             }
 
             return rd;

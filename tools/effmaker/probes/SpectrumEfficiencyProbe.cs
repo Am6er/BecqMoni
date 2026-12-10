@@ -21,7 +21,7 @@ namespace SpectrumEfficiencyProbe
     ///
     /// Проверяются три вещи, и каждая молчит у компилятора:
     ///
-    /// 1. РАСКЛАДКА панели. Ряд вставлен между «Device Config» и «ROI Config»,
+    /// 1. РАСКЛАДКА панели. Ряд вставлен между настройками прибора и фоном,
     ///    а все ряды ниже сдвинуты на 26 точек — и координаты живут не в коде, а
     ///    в `DCControlPanel.resx`. Забытый сдвиг даёт не ошибку сборки, а два
     ///    контрола друг на друге; на глаз это видно, только если открыть панель.
@@ -110,14 +110,21 @@ namespace SpectrumEfficiencyProbe
                 }
             }
 
-            foreach (string name in new string[] { "efficiencyLbl", "efficiencyComboBox", "clearEfficiencyBtn" })
+            foreach (string name in new string[]
+            {
+                "efficiencyLbl", "efficiencyComboBox", "clearEfficiencyBtn",
+                "deviceConfigLbl", "bachgroundLbl"
+            })
             {
                 if (!bounds.ContainsKey(name))
                 {
                     Console.WriteLine("!! контрола {0} на панели нет", name);
                     bad++;
                 }
+            }
 
+            foreach (string name in new[] { "efficiencyLbl", "efficiencyComboBox", "clearEfficiencyBtn" })
+            {
                 if (typeof(DCControlPanel).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic) == null)
                 {
                     Console.WriteLine("!! поля {0} в панели нет: ресурс есть, контрола нет", name);
@@ -130,13 +137,13 @@ namespace SpectrumEfficiencyProbe
                 return bad;
             }
 
-            Console.WriteLine("ряды: прибор y={0}, эффективность y={1}, зоны y={2}, фон y={3}",
+            Console.WriteLine("ряды: прибор y={0}, эффективность y={1}, фон y={2}",
                               bounds["deviceConfigLbl"].Top, bounds["efficiencyLbl"].Top,
-                              bounds["roiConfigLbl"].Top, bounds["bachgroundLbl"].Top);
+                              bounds["bachgroundLbl"].Top);
             if (!(bounds["deviceConfigLbl"].Top < bounds["efficiencyLbl"].Top
-                  && bounds["efficiencyLbl"].Top < bounds["roiConfigLbl"].Top))
+                  && bounds["efficiencyLbl"].Top < bounds["bachgroundLbl"].Top))
             {
-                Console.WriteLine("!! ряд «Efficiency» стоит не между прибором и зонами");
+                Console.WriteLine("!! ряд «Efficiency» стоит не между прибором и фоном");
                 bad++;
             }
 

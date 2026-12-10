@@ -134,7 +134,7 @@ namespace BecquerelMonitor.EfficiencyMaker
         public void CaptureFrom(GeometryModel g)
         {
             this.SourceType = g.SourceType;
-            this.SampleMesh = g.SourceType == GeometrySourceType.Mesh ? g.SampleMesh : null;
+            this.SampleMesh = g.SourceType == GeometrySourceType.Mesh ? g.SampleMesh?.Clone() : null;
             this.Scene = g.Scene;
             this.InShield = g.InShield;
 
@@ -188,7 +188,7 @@ namespace BecquerelMonitor.EfficiencyMaker
         public void Apply(GeometryModel g)
         {
             g.SourceType = this.SourceType;
-            g.SampleMesh = this.SampleMesh;
+            g.SampleMesh = this.SampleMesh?.Clone();
             g.Scene = this.Scene;
             g.InShield = this.InShield;
 
@@ -237,6 +237,7 @@ namespace BecquerelMonitor.EfficiencyMaker
         public SampleTemplate Clone()
         {
             SampleTemplate copy = (SampleTemplate)this.MemberwiseClone();
+            copy.SampleMesh = this.SampleMesh?.Clone();
             copy.BeakerWall = Copy(this.BeakerWall);
             copy.Source = Copy(this.Source);
             copy.ShieldLayers = CopyLayers(this.ShieldLayers);
@@ -317,7 +318,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                   .Append('/').Append(g.ShieldFloorGap.ToString("R", ic));
                 for (int i = 0; i < g.ShieldLayers.Count; i++)
                 {
-                    GeometryShieldLayer layer = g.ShieldLayers[i];
+                    GeometryShieldLayer layer = g.ShieldLayerOrEmpty(i);
                     sb.Append(";layer").Append(i.ToString(ic)).Append('=')
                       .Append(layer.SideThickness.ToString("R", ic)).Append('/')
                       .Append(layer.FloorThickness.ToString("R", ic)).Append('/')
@@ -404,7 +405,16 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// Чем кончилась загрузка файла: пусто — в порядке (и когда файла нет
         /// вовсе), непусто — своих шаблонов сейчас НЕТ, и запись отказывается.
         /// </summary>
-        public static string LoadError { get; private set; }
+        public static string LoadError
+        {
+            get
+            {
+                lock (Gate)
+                    return loadError;
+            }
+        }
+
+        static string loadError;
 
         public static string FilePath
         {
@@ -420,35 +430,27 @@ namespace BecquerelMonitor.EfficiencyMaker
         {
             get
             {
-                EnsureLoaded();
-                return items;
-            }
-        }
-
-        /// <summary>Перечитать с диска — после правки файла снаружи.</summary>
-        public static void Reload()
-        {
-            items = null;
-            LoadError = null;
-        }
-
-        static readonly object Gate = new object();
-
-        static void EnsureLoaded()
-        {
-            if (items != null)
-            {
-                return;
-            }
-
-            lock (Gate)
-            {
-                if (items == null)
+                lock (Gate)
                 {
-                    LoadLocked();
+                    if (items == null)
+                        LoadLocked();
+
+                    return items;
                 }
             }
         }
+
+        /// <summary>Перечитать с диска после внешней правки файла.</summary>
+        public static void Reload()
+        {
+            lock (Gate)
+            {
+                items = null;
+                loadError = null;
+            }
+        }
+
+        static readonly object Gate = new object();
 
         static void LoadLocked()
         {
@@ -469,7 +471,7 @@ namespace BecquerelMonitor.EfficiencyMaker
             {
                 // Пустой список с НАЗВАННОЙ причиной: молча показать список без
                 // шаблонов человека значит сказать ему, что они пропали.
-                LoadError = e.Message;
+                loadError = e.Message;
                 config = null;
             }
 
@@ -532,30 +534,35 @@ namespace BecquerelMonitor.EfficiencyMaker
                 stem = "sample";
             }
 
-            if (NameConflict(stem, null) == GeometryTemplateStore.NameProblem.None)
-            {
-                return stem;
-            }
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (SampleTemplate template in Items)
+                names.Add(template.Name);
 
-            for (int i = 2; i < 1000; i++)
-            {
-                string candidate = stem + " " + i.ToString(CultureInfo.InvariantCulture);
-                if (NameConflict(candidate, null) == GeometryTemplateStore.NameProblem.None)
-                {
-                    return candidate;
-                }
-            }
+            string candidate = stem;
+            for (int i = 2; names.Contains(candidate); i++)
+                candidate = stem + " " + i.ToString(CultureInfo.InvariantCulture);
 
-            return stem;
+            return candidate;
         }
 
         /// <summary>Новый свой шаблон из части образца геометрии — и сразу в файл.</summary>
         public static SampleTemplate Add(string name, GeometryModel g)
         {
-            SampleTemplate t = SampleTemplate.FromModel((name ?? "").Trim(), g);
-            List<SampleTemplate> next = new List<SampleTemplate>(Items) { t };
-            Write(next);
-            return t;
+            lock (Gate)
+            {
+                string trimmed = (name ?? "").Trim();
+                GeometryTemplateStore.NameProblem problem = NameConflict(trimmed, null);
+                if (problem == GeometryTemplateStore.NameProblem.Empty)
+                    throw new ArgumentException(Properties.Resources.GeometryEditorTemplateNameEmpty, nameof(name));
+                if (problem == GeometryTemplateStore.NameProblem.Taken)
+                    throw new ArgumentException(string.Format(CultureInfo.CurrentCulture,
+                        Properties.Resources.GeometryEditorTemplateNameTaken, trimmed), nameof(name));
+
+                SampleTemplate t = SampleTemplate.FromModel(trimmed, g);
+                List<SampleTemplate> next = new List<SampleTemplate>(Items) { t };
+                Write(next);
+                return t;
+            }
         }
 
         /// <summary>
@@ -565,41 +572,47 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// </summary>
         public static void Replace(SampleTemplate t, GeometryModel g)
         {
-            SampleTemplate before = t.Clone();
-            t.CaptureFrom(g);
-            try
+            lock (Gate)
             {
-                List<SampleTemplate> next = new List<SampleTemplate>(Items);
-                int i = IndexOf(next, t.Name);
-                if (i >= 0)
+                SampleTemplate before = t.Clone();
+                t.CaptureFrom(g);
+                try
                 {
-                    next[i] = t;
-                }
-                else
-                {
-                    next.Add(t);
-                }
+                    List<SampleTemplate> next = new List<SampleTemplate>(Items);
+                    int i = IndexOf(next, t.Name);
+                    if (i >= 0)
+                    {
+                        next[i] = t;
+                    }
+                    else
+                    {
+                        next.Add(t);
+                    }
 
-                Write(next);
-            }
-            catch (Exception)
-            {
-                t.CopyFrom(before);
-                throw;
+                    Write(next);
+                }
+                catch (Exception)
+                {
+                    t.CopyFrom(before);
+                    throw;
+                }
             }
         }
 
         /// <summary>Убрать свой шаблон — и из файла тоже, по имени.</summary>
         public static void Remove(SampleTemplate t)
         {
-            List<SampleTemplate> next = new List<SampleTemplate>(Items);
-            int i = IndexOf(next, t.Name);
-            if (i >= 0)
+            lock (Gate)
             {
-                next.RemoveAt(i);
-            }
+                List<SampleTemplate> next = new List<SampleTemplate>(Items);
+                int i = IndexOf(next, t.Name);
+                if (i >= 0)
+                {
+                    next.RemoveAt(i);
+                }
 
-            Write(next);
+                Write(next);
+            }
         }
 
         static int IndexOf(List<SampleTemplate> list, string name)
@@ -622,6 +635,9 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// </summary>
         static void Write(List<SampleTemplate> next)
         {
+            if (!string.IsNullOrEmpty(loadError))
+                throw new InvalidOperationException(loadError);
+
             SampleTemplateConfig config = new SampleTemplateConfig
             {
                 Templates = next.ToArray(),
@@ -637,11 +653,7 @@ namespace BecquerelMonitor.EfficiencyMaker
             XmlSerializer serializer = new XmlSerializer(typeof(SampleTemplateConfig));
             Utils.AtomicFileWriter.Write(path, stream => serializer.Serialize(stream, config));
 
-            lock (Gate)
-            {
-                items = next;
-                LoadError = null;
-            }
+            items = next;
         }
     }
 }

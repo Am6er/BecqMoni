@@ -607,8 +607,8 @@ def main(argv):
         print(u'⚠ поставочная DLL собрана до закрепления (cudart=%s), принята по отпечатку исходников; '
               u'следующая пересборка build_gpu.cmd даст %s' % (got_cudart, cw))
     if os.path.isfile(BUILT):
-        a = io.open(SHIPPED, 'rb').read()
-        b = io.open(BUILT, 'rb').read()
+        with io.open(SHIPPED, 'rb') as shipped, io.open(BUILT, 'rb') as built:
+            a, b = shipped.read(), built.read()
         if a != b:
             problems.append(u'%s и %s — разные файлы (%d и %d байт): одна из них собрана мимо скрипта'
                             % (os.path.relpath(SHIPPED, REPO), os.path.relpath(BUILT, REPO), len(a), len(b)))

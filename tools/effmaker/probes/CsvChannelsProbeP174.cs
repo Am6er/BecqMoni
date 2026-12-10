@@ -26,6 +26,7 @@ namespace CsvChannelsProbeP174
     {
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
         static int lost = 0;
+        static int calibrationFailures;
 
         [STAThread]
         static int Main(string[] args)
@@ -75,13 +76,16 @@ namespace CsvChannelsProbeP174
             }
 
             Console.WriteLine(lost == 0 ? "ИТОГ: отсчёты не теряются ни одной дверью" : "ИТОГ: ПОТЕРЯ ОТСЧЁТОВ МОЛЧА — строк " + lost.ToString(Inv));
-            return lost == 0 ? 0 : 1;
+            if (calibrationFailures > 0)
+                Console.WriteLine("ИТОГ: ошибки шкалы энергий — " + calibrationFailures.ToString(Inv));
+            return lost == 0 && calibrationFailures == 0 ? 0 : 1;
         }
 
         static double Poly(int k, int n)
         {
-            // шкала 0…3000 кэВ на любом числе каналов
-            return 1.0 + 3000.0 * k / n + 1.0e-6 * k * 3000.0 / n;
+            // Квадратичная шкала с одинаковой относительной кривизной при любом n.
+            double t = (double)k / n;
+            return 1.0 + 2970.0 * t + 30.0 * t * t;
         }
 
         static int Count(int k)
@@ -143,6 +147,26 @@ namespace CsvChannelsProbeP174
                               eLast, door == "csve" ? Poly(n - 1, n).ToString("F2", Inv) : "—",
                               loss ? (silentLoss ? "  ⛔ ПОТЕРЯ МОЛЧА" : "  ⛔ ПОТЕРЯ") : "",
                               refusal != null ? "  ОТКАЗ: " + refusal : (said.Length > 0 ? "  сказано: " + said : ""));
+
+            if (door == "csve")
+            {
+                if (refusal != null || es.NumberOfChannels != n || es.EnergyCalibration == null)
+                {
+                    calibrationFailures++;
+                    Console.WriteLine("  ⛔ квадратичная шкала не проверена");
+                    return;
+                }
+                double worst = 0.0;
+                foreach (int k in new[] { 0, n / 2, n - 1 })
+                {
+                    double difference = Math.Abs(es.EnergyCalibration.ChannelToEnergy(k) - Poly(k, n));
+                    worst = Math.Max(worst, difference);
+                }
+                bool ok = worst <= 1e-6;
+                if (!ok) calibrationFailures++;
+                Console.WriteLine("  квадратичная шкала в первом, среднем и последнем каналах — |Δ|max {0:G6} кэВ {1}",
+                    worst, ok ? "СОШЛОСЬ" : "⛔ РАСХОЖДЕНИЕ");
+            }
         }
     }
 }

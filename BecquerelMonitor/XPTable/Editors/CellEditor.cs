@@ -334,6 +334,15 @@ namespace XPTable.Editors
 
         #region Properties
 
+        internal void InsertInitialCharacter(char character)
+        {
+            if (this.control is TextBox textBox && !textBox.ReadOnly &&
+                (textBox.MaxLength == 0 || textBox.TextLength - textBox.SelectionLength < textBox.MaxLength))
+            {
+                textBox.SelectedText = character.ToString();
+            }
+        }
+
         /// <summary>
         /// Gets or sets the Control that is being used to edit the Cell
         /// </summary>

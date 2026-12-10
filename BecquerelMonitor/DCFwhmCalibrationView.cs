@@ -71,6 +71,7 @@ namespace BecquerelMonitor
         bool peakPickupProcessing = false;
 
         EnergySpectrumView pickupSubscribedView;
+        ResultData pickupResult;
 
         /// <summary>Таблица и вид кривой не менялись после последнего расчёта (или документа ещё не трогали).</summary>
         bool calibrationDone = true;
@@ -209,6 +210,7 @@ namespace BecquerelMonitor
 
         public void UpdateFwhmCalibration(bool reset_state = false)
         {
+            ResultData activeResultData = ActiveResultData;
             if (reset_state)
             {
                 calibrationDone = true;
@@ -217,7 +219,10 @@ namespace BecquerelMonitor
                 freshLines.Clear();
                 ClearPeakPickupState();
             }
-            ResultData activeResultData = ActiveResultData;
+            else if (peakPickupProcessing && !ReferenceEquals(activeResultData, pickupResult))
+            {
+                ClearPeakPickupState();
+            }
             if (activeResultData == null)
             {
                 fwhmCalibration = null;
@@ -696,11 +701,12 @@ namespace BecquerelMonitor
 
         private void AddPeakButton_Click(object sender, EventArgs e)
         {
-            if (mainForm.ActiveDocument != null)
+            DocEnergySpectrum document = mainForm.ActiveDocument;
+            if (!peakPickupProcessing && document?.ActiveResultData != null && document.EnergySpectrumView != null)
             {
                 peakPickupProcessing = true;
-                // Remember the subscribed view - see ClearPeakPickupState.
-                this.pickupSubscribedView = mainForm.ActiveDocument.EnergySpectrumView;
+                this.pickupResult = document.ActiveResultData;
+                this.pickupSubscribedView = document.EnergySpectrumView;
                 this.pickupSubscribedView.PeakPickuped += this.EnergySpectrumView_PeakPickuped;
             }
             UpdateCalibrateButtonState();
@@ -714,14 +720,15 @@ namespace BecquerelMonitor
             }
 
             // Сторож по образцу `GetAllPeaksButton_Click` (`A236`).
-            ResultData pickupResultData = ActiveResultData;
-            EnsureFwhmCalibration(pickupResultData);
-            if (pickupResultData == null || pickupResultData.EnergySpectrum == null)
+            ResultData pickupResultData = pickupResult;
+            if (!ReferenceEquals(sender, pickupSubscribedView) || !ReferenceEquals(pickupResultData, ActiveResultData)
+                || pickupResultData?.EnergySpectrum == null)
             {
                 ClearPeakPickupState();
                 UpdateCalibrateButtonState();
                 return;
             }
+            EnsureFwhmCalibration(pickupResultData);
 
             CalibrationPeak newPeak = e.CalibrationPeak;
             foreach (CalibrationPeak peak in pickupResultData.CalibrationLines)
@@ -910,6 +917,7 @@ namespace BecquerelMonitor
                 this.pickupSubscribedView.PeakPickuped -= this.EnergySpectrumView_PeakPickuped;
                 this.pickupSubscribedView = null;
             }
+            this.pickupResult = null;
             peakPickupProcessing = false;
             UpdateCalibrateButtonState();
         }
@@ -2471,9 +2479,15 @@ namespace BecquerelMonitor
             {
                 e0 = double.NaN;
             }
-            double scale = (energies[top] - e0) / (lights[top] - zeroLight);
-            double kappa = 1000.0 * p[2] / (slope * scale);
-            if (!(slope > 0.0) || !(scale > 0.0) || double.IsNaN(kappa) || double.IsInfinity(kappa))
+            double lightSpan = lights[top] - zeroLight;
+            double energySpan = energies[top] - e0;
+            double scale = energySpan / lightSpan;
+            double denominator = slope * scale;
+            double kappa = 1000.0 * p[2] / denominator;
+            double upperSlope = slope + 2.0 * p[2] * (lights.Max() - zeroLight);
+            if (zeroLight > lights.Min() || !(upperSlope > 0.0) || double.IsInfinity(upperSlope)
+                || !(lightSpan > 0.0) || !(energySpan > 0.0) || !(denominator > 0.0) || double.IsInfinity(denominator)
+                || double.IsNaN(kappa) || double.IsInfinity(kappa) || (p[2] != 0.0 && kappa == 0.0))
             {
                 fit.Refusal = Resources.MSGTractCurvatureFailed;
                 return fit;
@@ -3752,9 +3766,11 @@ namespace BecquerelMonitor
 
             // ── вид кривой FWHM: кривая вида и документа и шкала энергии спектра ──
             FWHMCalibrationGraph fwhmGraph = null;
+            var graphEnergyCalibration = resultData.EnergySpectrum?.EnergyCalibration;
             if (fwhmCalibration != null
                 && resultData.FwhmCalibration != null
-                && resultData.EnergySpectrum.EnergyCalibration != null)
+                && graphEnergyCalibration != null
+                && graphEnergyCalibration.GetType() != typeof(NonlinearEnergyCalibration))
             {
                 fwhmGraph = new FWHMCalibrationGraph(this.mainForm);
                 fwhmGraph.Init(fwhmCalibration, resultData.EnergySpectrum.NumberOfChannels);

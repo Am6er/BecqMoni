@@ -13,14 +13,16 @@
 не двоятся, каждая таблица лежит ровно в одном куске.
 """
 
+from contextlib import closing, contextmanager
 import os
+from pathlib import Path
 import sqlite3
 
 
 PIECE_FILES = ("matdb.sqlite", "schemedb.sqlite", "nucdb.sqlite")
 
 
-def attach(connection, db_path, needed):
+def attach(connection, db_path, needed, read_only=False):
     """Присоединить перечисленные куски из каталога рядом с `db_path`.
 
     `needed` — имена файлов. Отсутствие файла — ошибка, а не повод молча
@@ -36,7 +38,8 @@ def attach(connection, db_path, needed):
                 "База разрезана на три файла (tools/nucdb/split_db.py);\n"
                 "импортёру нужен ещё и этот — положите их в один каталог."
                 % (os.path.basename(db_path), name))
-        connection.execute("attach database ? as piece%d" % i, (path,))
+        location = Path(path).resolve().as_uri() + "?mode=ro" if read_only else path
+        connection.execute("attach database ? as piece%d" % i, (location,))
     return connection
 
 
@@ -44,3 +47,38 @@ def open_with(db_path, needed):
     """Открыть свой кусок на запись и присоединить соседние на чтение."""
     connection = sqlite3.connect(db_path)
     return attach(connection, db_path, needed)
+
+
+@contextmanager
+def import_database(path, apply, needed=(), create=False, vacuum=False):
+    """Транзакционный импорт. Без --apply используется копия в памяти."""
+    path = Path(path).resolve()
+    uri = path.as_uri()
+    if not create and not path.is_file():
+        raise SystemExit("нет базы: %s" % path)
+
+    mode = "rwc" if create else "rw"
+    target = uri + "?mode=" + mode if apply else ":memory:"
+    with closing(sqlite3.connect(target, uri=True)) as db:
+        if not apply and path.is_file():
+            with closing(sqlite3.connect(uri + "?mode=ro", uri=True)) as source:
+                source.backup(db)
+        attach(db, path, needed, read_only=True)
+
+        with db:
+            db.execute("begin immediate" if apply else "begin")
+            yield db
+
+        if vacuum and apply:
+            db.execute("vacuum")
+
+
+def apply_schema(db, sql):
+    """Выполняет DDL внутри уже открытой транзакции без commits из executescript."""
+    start = 0
+    for end, char in enumerate(sql):
+        if char == ";" and sqlite3.complete_statement(sql[start:end + 1]):
+            db.execute(sql[start:end + 1])
+            start = end + 1
+    if sql[start:].strip():
+        db.execute(sql[start:])

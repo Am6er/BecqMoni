@@ -200,6 +200,16 @@ namespace WinMM
         }
 
         // Token: 0x060014E8 RID: 5352 RVA: 0x0006AF88 File Offset: 0x00069188
+        const int BufferStopTimeoutMs = 5000;
+
+        void WaitForBufferRelease()
+        {
+            if (this.bufferMaintainerThread != null && !this.bufferMaintainerThread.Join(BufferStopTimeoutMs))
+            {
+                throw new TimeoutException("The audio output driver did not return all buffers.");
+            }
+        }
+
         public void Close()
         {
             lock (this.startStopLock)
@@ -212,7 +222,7 @@ namespace WinMM
                         this.buffering = false;
                         Monitor.Pulse(this.bufferingLock);
                     }
-                    this.bufferMaintainerThread.Join();
+                    this.WaitForBufferRelease();
                     this.ReleasePendingBuffers();
                     this.handle.Close();
                     this.handle = null;

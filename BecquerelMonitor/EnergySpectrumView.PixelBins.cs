@@ -379,22 +379,14 @@ namespace BecquerelMonitor
 
         void FlushCompressedLine(System.Drawing.Graphics g, System.Drawing.Pen pen)
         {
-            try
+            if (this.compressedLineBuffer.Count >= 2)
             {
-                if (this.compressedLineBuffer.Count >= 2)
-                {
-                    g.DrawLines(pen, this.compressedLineBuffer.ToArray());
-                }
-                else if (this.compressedLineBuffer.Count == 1)
-                {
-                    System.Drawing.Point only = this.compressedLineBuffer[0];
-                    g.DrawLine(pen, only, only);
-                }
+                g.DrawLines(pen, this.compressedLineBuffer.ToArray());
             }
-            catch (Exception)
+            else if (this.compressedLineBuffer.Count == 1)
             {
-                // Те же плохие координаты (NaN/бесконечность при испорченной
-                // калибровке), что глотает прежний путь DrawLineChart.
+                System.Drawing.Point only = this.compressedLineBuffer[0];
+                g.DrawLine(pen, only, only);
             }
             this.compressedLineBuffer.Clear();
         }

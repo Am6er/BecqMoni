@@ -20,7 +20,7 @@ using System.Xml.Serialization;
 //   * `DescribeScene()` симулятора — области сцены, их радиусы и вещества;
 //   * эффективность пика и полная на 30, 122 и 662 кэВ при одном зерне и малом числе
 //     историй, числа — `R` (все разряды): перенос ЦП до бита.
-// ISO-сцены считаются так же (на ЦП они есть). Код 0 — всегда, если всё прочиталось;
+// ISO-сцены считаются так же (на ЦП они есть). Код 0 — все выбранные сцены измерены;
 // судит сравнение двух выводов.
 //
 //   shieldbitsprobea323 --dir=<каталог *.in> [--store=<каталог *.rmx>] [--n=20000] [--only=a,b]
@@ -56,36 +56,42 @@ static class ShieldBitsProbeA323
             files.RemoveAll(f => !wanted.Contains(Path.GetFileNameWithoutExtension(f)));
         }
 
+        if (files.Count == 0)
+        {
+            Console.Error.WriteLine("нет сцен для сверки");
+            return 2;
+        }
+
         var xml = new XmlSerializer(typeof(GeometryModel));
-        int valid = 0, withMatrix = 0;
+        int valid = 0, withMatrix = 0, failed = 0;
         foreach (string path in files)
         {
             string key = Path.GetFileNameWithoutExtension(path);
-            GeometryModel g = GeometryModel.Load(path);
             Console.WriteLine("== " + key);
-            Console.WriteLine("render " + Sha(Encoding.UTF8.GetBytes(GeometryWriter.Render(g))));
-            Console.WriteLine("stamp " + ResponseMatrix.ComputeStamp(g, new ResponseMatrixOptions()));
-            using (var sw = new StringWriter(CultureInfo.InvariantCulture))
-            {
-                xml.Serialize(sw, g);
-                Console.WriteLine("xml " + Sha(Encoding.UTF8.GetBytes(sw.ToString())));
-            }
-
-            if (store != null)
-            {
-                string rmx = Path.Combine(store, key + ".rmx");
-                if (File.Exists(rmx))
-                {
-                    withMatrix++;
-                    ResponseMatrix m = ResponseMatrix.Load(rmx);
-                    bool ok = m != null && m.IsValidFor(g);
-                    if (ok) valid++;
-                    Console.WriteLine("store " + (ok ? "годна" : "НЕ ГОДНА"));
-                }
-            }
-
             try
             {
+                GeometryModel g = GeometryModel.Load(path);
+                Console.WriteLine("render " + Sha(Encoding.UTF8.GetBytes(GeometryWriter.Render(g))));
+                Console.WriteLine("stamp " + ResponseMatrix.ComputeStamp(g, new ResponseMatrixOptions()));
+                using (var sw = new StringWriter(CultureInfo.InvariantCulture))
+                {
+                    xml.Serialize(sw, g);
+                    Console.WriteLine("xml " + Sha(Encoding.UTF8.GetBytes(sw.ToString())));
+                }
+
+                if (store != null)
+                {
+                    string rmx = Path.Combine(store, key + ".rmx");
+                    if (File.Exists(rmx))
+                    {
+                        withMatrix++;
+                        ResponseMatrix m = ResponseMatrix.Load(rmx);
+                        bool ok = m != null && m.IsValidFor(g);
+                        if (ok) valid++;
+                        Console.WriteLine("store " + (ok ? "годна" : "НЕ ГОДНА"));
+                    }
+                }
+
                 var sim = new EfficiencySimulator(g) { Histories = n };
                 sim.ResetStream(20261113UL);
                 Console.WriteLine(sim.DescribeScene().Replace("\r", ""));
@@ -101,13 +107,15 @@ static class ShieldBitsProbeA323
             }
             catch (Exception ex)
             {
+                failed++;
                 Console.WriteLine("сцена: " + ex.GetType().Name + ": " + ex.Message);
             }
         }
 
         Console.WriteLine();
         Console.WriteLine("сцен {0}; матриц склада рядом {1}, годных {2}", files.Count, withMatrix, valid);
-        return 0;
+        if (failed > 0) Console.WriteLine("отказов сцен: {0}", failed);
+        return failed == 0 ? 0 : 1;
     }
 
     static string Sha(byte[] data)

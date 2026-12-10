@@ -1681,6 +1681,11 @@ static class GdmlFieldLayoutProbeA322
             else if (a == "--no-sample") shotParts = GdmlParts.Detector | GdmlParts.Shield;
             else if (a.StartsWith("--spoil=", StringComparison.Ordinal)) spoil = a.Substring(8);
             else if (a == "--only=a332") only332 = true;
+            else
+            {
+                Console.Error.WriteLine("неизвестный ключ: " + a);
+                return 2;
+            }
         }
 
         if (spoil.Length > 0 && spoil != "drop" && spoil != "part" && spoil != "lostname" && spoil != "norefill")
@@ -1692,6 +1697,27 @@ static class GdmlFieldLayoutProbeA322
         if (string.IsNullOrEmpty(tmp))
         {
             Console.Error.WriteLine("нужен --tmp=<каталог>");
+            return 2;
+        }
+        if (lang != "ru" && lang != "en")
+        {
+            Console.Error.WriteLine("--lang принимает ru или en");
+            return 2;
+        }
+        if (shots != null && (string.IsNullOrWhiteSpace(shots) || shotFiles.Count == 0 || shotFiles.Exists(string.IsNullOrWhiteSpace)))
+        {
+            Console.Error.WriteLine("--shots требует каталог и непустой путь в каждом --file=<GDML>");
+            return 2;
+        }
+        if (shots == null && shotFiles.Count != 0)
+        {
+            Console.Error.WriteLine("--file используется вместе с --shots");
+            return 2;
+        }
+        string missingShotFile = shotFiles.Find(file => !File.Exists(file));
+        if (missingShotFile != null)
+        {
+            Console.Error.WriteLine("Нет файла для съёмки " + missingShotFile);
             return 2;
         }
 

@@ -11,6 +11,8 @@ param(
     [string]$RunUrl
 )
 
+. (Join-Path $PSScriptRoot 'Write-BoundedReleaseNotes.ps1')
+
 $releaseBody = @()
 $generatedAtUtc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss 'UTC'")
 
@@ -23,12 +25,7 @@ function Get-CommitLines {
         return @()
     }
 
-    if ($RevisionRange -like '*..*') {
-        $lines = git log $RevisionRange --pretty=format:"- %h %s"
-    }
-    else {
-        $lines = git log -1 $RevisionRange --pretty=format:"- %h %s"
-    }
+    $lines = git log --pretty=format:"- %h %s" $RevisionRange --
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to collect commit messages for range '$RevisionRange'."
     }
@@ -63,7 +60,7 @@ function Get-PublishedReleaseTags {
     while ($page -le $maxPages) {
         $uri = "https://api.github.com/repos/$Repo/releases?per_page=100&page=$page"
         $releases = Invoke-RestMethod -Headers $headers -Uri $uri
-        if ($releases.Count -eq 0) {
+        if ($null -eq $releases -or @($releases).Count -eq 0) {
             break
         }
 
@@ -92,19 +89,21 @@ function Get-NearestPublishedReleaseTag {
     }
 
     foreach ($tagName in $publishedTags) {
-        $tagCommitOutput = @(git rev-list -n 1 $tagName 2>$null)
+        $tagRef = "refs/tags/${tagName}^{commit}"
+        $tagCommitOutput = @(git rev-parse --verify $tagRef 2>$null)
         if ($LASTEXITCODE -ne 0 -or $tagCommitOutput.Count -eq 0) {
+            Write-Warning "Published release tag '$tagName' cannot be resolved in this checkout."
             continue
         }
 
         $tagCommit = $tagCommitOutput[0].ToString().Trim()
-        if ([string]::IsNullOrWhiteSpace($tagCommit)) {
-            continue
-        }
-
         git merge-base --is-ancestor $tagCommit $Commit | Out-Null
-        if ($LASTEXITCODE -eq 0) {
+        $status = $LASTEXITCODE
+        if ($status -eq 0) {
             return $tagName
+        }
+        if ($status -ne 1) {
+            throw "Could not check ancestry of published release tag '$tagName' at '$Commit' (git exit $status)."
         }
     }
 
@@ -124,16 +123,21 @@ $nearestPublishedReleaseTag = Get-NearestPublishedReleaseTag -Repo $Repository -
 if ($nearestPublishedReleaseTag) {
     $releaseBody += "Changes since published release tag ${nearestPublishedReleaseTag}:"
     $releaseBody += ''
-    $commitLines = Get-CommitLines -RevisionRange "${nearestPublishedReleaseTag}..${AfterSha}"
+    $commitLines = @(Get-CommitLines -RevisionRange "${nearestPublishedReleaseTag}..${AfterSha}")
+    $historyPath = "compare/${nearestPublishedReleaseTag}...${AfterSha}"
 }
 else {
-    $releaseBody += 'Changes in this prerelease:'
+    $releaseBody += 'Commit history (no reachable published release tag):'
     $releaseBody += ''
-    $commitLines = Get-CommitLines -RevisionRange $AfterSha
+    $commitLines = @(Get-CommitLines -RevisionRange $AfterSha)
+    $historyPath = "commits/$AfterSha"
 }
 
 if (-not $commitLines -or $commitLines.Count -eq 0) {
     $commitLines = @('- No commit messages found.')
 }
 
-($releaseBody + $commitLines) | Set-Content -Path $OutputPath -Encoding utf8
+$historyUrl = if ($env:GITHUB_SERVER_URL -and $Repository) {
+    "$($env:GITHUB_SERVER_URL)/$Repository/$historyPath"
+}
+Write-BoundedReleaseNotes -Header $releaseBody -CommitLines $commitLines -OutputPath $OutputPath -HistoryUrl $historyUrl

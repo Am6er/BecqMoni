@@ -118,10 +118,12 @@ u"""Сторож ВИТРИНЫ FSA (`T260`): картинка разбора н
 """
 
 import argparse
+from contextlib import contextmanager
 import csv
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -142,6 +144,7 @@ APPWD_PLAN = os.path.join(REPO, u'tools', u'CORPUS', u'scripts', u'appwd_plan.ps
 BUILD_HINT = u'   собрать: pwsh tools\\effmaker\\probes\\build_all.ps1 -Bin BecquerelMonitor\\bin\\Debug_Codex'
 REL_DEFAULT = 1e-9
 ABS_DEFAULT = 1e-6
+SHOT_TIMEOUT_SECONDS = 120
 # Столбцы дампа, которые не слои: свёртываются по полосам как есть.
 DUMP_FIXED = (u'net', u'model', u'continuum_raw', u'untied_tail', u'fit')
 # Разделы `--rates=`, чьи числа сравниваются; `meta` — целиком.
@@ -327,7 +330,7 @@ $out = [ordered]@{ bad = @($bad); note = @($note) }
 
 def mirror_probes(probes, wd):
     u"""Копия каталога проб в `wd` без его `config\\device` и `config\\NuclideDefinition.xml`
-    (их даёт витрина). Копируется то, что изменилось по размеру/времени; лишнее в `wd`
+    (их даёт витрина). Копируется то, что изменилось по размеру или SHA-256; лишнее в `wd`
     (кроме `out\\` и `config\\device\\`) снимается — иначе чужой exe пережил бы пересборку."""
     copied = 0
     wanted = set()
@@ -336,7 +339,7 @@ def mirror_probes(probes, wd):
         if rel_root == u'.':
             rel_root = u''
         low = rel_root.lower()
-        if low == u'config\\device' or low.startswith(u'config\\device\\'):
+        if low in (u'out', u'config\\device') or low.startswith((u'out\\', u'config\\device\\')):
             dirs[:] = []
             continue
         for name in files:
@@ -349,7 +352,7 @@ def mirror_probes(probes, wd):
             st = os.stat(src)
             try:
                 dt = os.stat(dst)
-                same = dt.st_size == st.st_size and abs(dt.st_mtime - st.st_mtime) < 2.0
+                same = dt.st_size == st.st_size and sha256_file(dst) == sha256_file(src)
             except OSError:
                 same = False
             if same:
@@ -483,23 +486,47 @@ def run_shot(manifest, member, mode, args, extra, tag):
     cmd = [os.path.join(WD, u'FsaStackShot.exe'), u'--spectrum=' + spectrum_path(member)]
     cmd += list(args) + list(extra) + list(manifest.get(u'common_args', []))
     cmd += [u'--dump=' + dump, u'--rates=' + rates, u'--out=' + png]
-    t0 = time.time()
+    t0 = time.monotonic()
     try:
-        proc = subprocess.run(cmd, cwd=WD, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        with open(log, 'w+b') as fh:
+            fh.write((u'# ' + u' '.join(cmd) + u'\n').encode('utf-8'))
+            fh.flush()
+            output_start = fh.tell()
+            try:
+                proc = subprocess.run(cmd, cwd=WD, stdout=fh, stderr=subprocess.STDOUT,
+                                      timeout=SHOT_TIMEOUT_SECONDS)
+                code = proc.returncode
+            except subprocess.TimeoutExpired:
+                code = 124
+                fh.seek(0, os.SEEK_END)
+                fh.write((u'\nпроба не завершилась за %g с\n' % SHOT_TIMEOUT_SECONDS).encode('utf-8'))
+            fh.seek(output_start)
+            text = fh.read().decode('utf-8', 'replace')
     except OSError as e:
-        return 99, u'проба не запустилась: %s' % e, None, None, 0.0
-    text = proc.stdout.decode('utf-8', 'replace')
-    with io.open(log, 'w', encoding='utf-8') as fh:
-        fh.write(u'# ' + u' '.join(cmd) + u'\n' + text)
-    return proc.returncode, text, dump, rates, time.time() - t0
+        return 99, u'проба или её журнал недоступны: %s' % e, None, None, time.monotonic() - t0
+    return code, text, dump, rates, time.monotonic() - t0
+
+
+@contextmanager
+def open_shot_csv(path):
+    with io.open(path, encoding='utf-8', newline='') as stream:
+        try:
+            yield stream
+        except (csv.Error, UnicodeDecodeError) as error:
+            raise ValueError(u'%s: ошибка формата CSV: %s' % (path, error)) from error
 
 
 def summarize(text, dump, rates, bands):
     u"""Дамп → полосы; rates → словарь; лог → строки ROW/SCREEN и числа шапки."""
     result = {u'bands': {}, u'rates': {}, u'rows': [], u'screen': [], u'head': {}}
-    with io.open(dump, encoding='utf-8') as fh:
-        reader = csv.reader(fh)
-        header = next(reader)
+    with open_shot_csv(dump) as fh:
+        reader = csv.reader(fh, strict=True)
+        header = next(reader, [])
+        if header[:2] != [u'ch', u'keV'] or any(name not in header[2:] for name in DUMP_FIXED):
+            raise ValueError(u'%s: неполный заголовок дампа, ожидаются ch, keV, %s'
+                             % (dump, u', '.join(DUMP_FIXED)))
+        if len(set(header)) != len(header):
+            raise ValueError(u'%s: повторяющиеся столбцы дампа' % dump)
         cols = header[2:]
         acc = dict((b, dict((c, 0.0) for c in cols)) for b in bands)
         miss = dict((b, {u'missing_fit': 0.0, u'excess_fit': 0.0, u'missing_net': 0.0, u'excess_net': 0.0,
@@ -507,9 +534,18 @@ def summarize(text, dump, rates, bands):
         i_model = cols.index(u'model')
         i_fit = cols.index(u'fit')
         i_net = cols.index(u'net')
+        channels = 0
         for row in reader:
-            kev = float(row[1])
-            vals = [float(v) for v in row[2:]]
+            if len(row) != len(header):
+                raise ValueError(u'%s:%d: число полей не совпадает с заголовком' % (dump, reader.line_num))
+            try:
+                kev = float(row[1])
+                vals = [float(v) for v in row[2:]]
+            except ValueError as error:
+                raise ValueError(u'%s:%d: %s' % (dump, reader.line_num, error)) from error
+            if not math.isfinite(kev) or not all(math.isfinite(value) for value in vals):
+                raise ValueError(u'%s:%d: неконечное число в дампе' % (dump, reader.line_num))
+            channels += 1
             for b in bands:
                 if b[0] <= kev < b[1]:
                     a = acc[b]
@@ -522,15 +558,21 @@ def summarize(text, dump, rates, bands):
                     m[u'missing_net' if d > 0 else u'excess_net'] += abs(d)
                     m[u'channels'] += 1
                     break
+        if not channels:
+            raise ValueError(u'%s: в дампе нет каналов' % dump)
     for b in bands:
         key = u'%g-%g' % b
         entry = dict(acc[b])
         entry.update(miss[b])
         result[u'bands'][key] = entry
     result[u'layers'] = [c for c in cols if c not in DUMP_FIXED]
-    with io.open(rates, encoding='utf-8') as fh:
-        reader = csv.DictReader(fh)
+    with open_shot_csv(rates) as fh:
+        reader = csv.DictReader(fh, strict=True)
+        if not {u'section', u'name', u'count_rate'}.issubset(reader.fieldnames or []):
+            raise ValueError(u'%s: в таблице не хватает section, name или count_rate' % rates)
         for row in reader:
+            if None in row or None in row.values():
+                raise ValueError(u'%s:%d: число полей не совпадает с заголовком' % (rates, reader.line_num))
             section = row[u'section']
             name = row[u'name']
             if section == u'meta':
@@ -591,7 +633,7 @@ def _num(text):
 
 def close(a, b, rel, abs_tol):
     if isinstance(a, float) and isinstance(b, float):
-        return abs(a - b) <= abs_tol + rel * max(abs(a), abs(b))
+        return math.isfinite(a) and math.isfinite(b) and abs(a - b) <= abs_tol + rel * max(abs(a), abs(b))
     return a == b
 
 
@@ -729,7 +771,10 @@ def run_pairs(manifest, members, rel, abs_tol, extra_by_member=None, tag=u''):
             if code != 0 or not (dump and os.path.isfile(dump) and os.path.isfile(rates)):
                 tail = u'\n'.join(u'      ' + l for l in text.strip().splitlines()[-15:])
                 return None, (u'%s / %s: FsaStackShot вернул код %d (%.1f с):\n%s' % (member[u'key'], mode, code, dt, tail))
-            summary = summarize(text, dump, rates, bands)
+            try:
+                summary = summarize(text, dump, rates, bands)
+            except (OSError, ValueError) as error:
+                return None, u'%s / %s: не удалось разобрать вывод FsaStackShot: %s' % (member[u'key'], mode, error)
             fmt_seen = summary.pop(u'_screen_format', None)
             if summary[u'screen'] and fmt_seen != SCREEN_FORMAT:
                 # (gc5) Строки окна без метки вида — проба печатает их не тем видом,

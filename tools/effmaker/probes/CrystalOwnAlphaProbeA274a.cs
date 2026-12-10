@@ -292,16 +292,35 @@ namespace CrystalOwnAlphaProbeA274a
             var outText = new StringBuilder();
             outText.Append("tag;live_s;A_Bq;sigma_Bq;Z;chi2ndf;counts;baseline;tmpl_per_Bqs;win_lo;win_hi;cut_above;A_top_Bq;sigma_top_Bq;chi2_top;win_hi_top;A_noknown_Bq;side_lo;note\n");
             bool first = true;
+            int line = 0;
             foreach (string raw in File.ReadAllLines(spectra))
             {
+                line++;
                 if (string.IsNullOrWhiteSpace(raw) || raw.StartsWith("#", StringComparison.Ordinal)) continue;
                 string[] f = raw.Split(';');
+                if (f.Length < 6)
+                    return Fail(string.Format(CultureInfo.InvariantCulture, "{0}, строка {1}: ожидалось не менее 6 полей, получено {2}", spectra, line, f.Length));
                 string tag = f[0];
-                double[] counts = File.ReadAllLines(f[1]).Where(l => l.Length > 0).Select(l => double.Parse(l, CultureInfo.InvariantCulture)).ToArray();
-                double live = double.Parse(f[2], CultureInfo.InvariantCulture);
-                double[] c = f[3].Split(' ').Select(x => double.Parse(x, CultureInfo.InvariantCulture)).ToArray();
-                double fwhm662 = double.Parse(f[4], CultureInfo.InvariantCulture) / 100.0 * 661.657;
-                double top = double.Parse(f[5], CultureInfo.InvariantCulture);
+                double[] counts, c;
+                double live, fwhm662, top;
+                string field = "отсчёты из " + f[1];
+                try
+                {
+                    counts = File.ReadAllLines(f[1]).Where(l => l.Length > 0).Select(l => double.Parse(l, CultureInfo.InvariantCulture)).ToArray();
+                    field = "живое время";
+                    live = double.Parse(f[2], CultureInfo.InvariantCulture);
+                    field = "коэффициенты шкалы";
+                    c = f[3].Split(' ').Select(x => double.Parse(x, CultureInfo.InvariantCulture)).ToArray();
+                    field = "FWHM";
+                    fwhm662 = double.Parse(f[4], CultureInfo.InvariantCulture) / 100.0 * 661.657;
+                    field = "верхняя граница";
+                    top = double.Parse(f[5], CultureInfo.InvariantCulture);
+                }
+                catch (Exception ex) when (ex is FormatException || ex is OverflowException)
+                {
+                    return Fail(string.Format(CultureInfo.InvariantCulture,
+                        "{0}, строка {1} ({2}): поле «{3}»: {4}", spectra, line, tag, field, ex.Message));
+                }
                 Func<double, double> energyAt = ch => { double e = 0.0, p = 1.0; foreach (double k in c) { e += k * p; p *= ch; } return e; };
                 Func<double, double> fwhmAt = e => fwhm662 * Math.Sqrt(Math.Max(e, 1.0) / 661.657);
                 CrystalOwnActivityBuilder.AlphaCount full = CrystalOwnActivityBuilder.CountByAlphas(ac, bin, counts, live, energyAt, fwhmAt, 0.0, known);

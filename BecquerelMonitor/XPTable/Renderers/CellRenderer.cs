@@ -180,10 +180,10 @@ namespace XPTable.Renderers
                 e.Data.Add("canWrap", canWrap);
                 throw;
             }
-
-            if (!canWrap)
+            finally
             {
-                StringFormat.FormatFlags = orig;
+                if (!canWrap)
+                    StringFormat.FormatFlags = orig;
             }
         }
         #endregion

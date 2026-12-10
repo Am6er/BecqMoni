@@ -2,6 +2,7 @@
 // (silence >= max(3 x period in force, 15 s), no count of failures) and the retry of a poll inside its period (the retry rule).
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using BecquerelMonitor;
@@ -32,6 +33,33 @@ namespace RestHarness
         static int F5fSpecRequests()
         {
             return Requests().Count(r => Str(r, "path") == "/api/spectrum.json");
+        }
+
+        static int LoggedSpectrumRequests(int? deadlineMs = null)
+        {
+            string marker = deadlineMs.HasValue
+                ? ", deadline " + deadlineMs.Value.ToString(CultureInfo.InvariantCulture) + " ms"
+                : null;
+            return AtomSpectraTcpLog.Snapshot().Count(line => line.Text.StartsWith("GET ", StringComparison.Ordinal)
+                && line.Text.Contains("/api/spectrum.json") && (marker == null || line.Text.Contains(marker)));
+        }
+
+        static bool RetryBudgetExhausted(int periodMs, int deadlineMs)
+        {
+            const int pauseMs = 200;
+            const string prefix = "poll retry skipped: ";
+            string suffix = string.Format(CultureInfo.InvariantCulture,
+                " ms elapsed, pause {0} ms and deadline {1} ms exceed period {2} ms", pauseMs, deadlineMs, periodMs);
+            var reasons = AtomSpectraTcpLog.Snapshot().Where(line => line.Text.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
+            if (reasons.Length != 1 || !reasons[0].Text.EndsWith(suffix, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            string reason = reasons[0].Text;
+            string elapsed = reason.Substring(prefix.Length, reason.Length - prefix.Length - suffix.Length);
+            return long.TryParse(elapsed, NumberStyles.None, CultureInfo.InvariantCulture, out long elapsedMs)
+                && elapsedMs > periodMs - pauseMs - deadlineMs;
         }
 
         // Case 5: a snapshot that is Stale (the cache after our Clear) is not data: it does not end the "no data" series, so the
@@ -116,7 +144,7 @@ namespace RestHarness
         }
 
         // Budget: period 6 s, the board hangs. Attempt 2 s, pause 0.2 s: the second attempt ends at 4.2 s, a third would end at 6.4 s, over
-        // the period, so it is not made. The poll takes 4.2 s, never more than the period.
+        // the period, so it is not made. Check the actual requests rather than timing the caller's return.
         static void F5fRetryBudget()
         {
             var a = new AtomSpectraRestAcquisition(Client(), 6, 8192);
@@ -125,13 +153,15 @@ namespace RestHarness
             long took = sw.ElapsedMilliseconds;
             Console.WriteLine("hanging board, period 6 s: " + p + " in " + took + " ms");
             Check(!p && a.Failures == 1 && a.EffectivePeriodMs == 12000, "a period of timeouts is one skipped poll");
-            Check(took >= 4000, "a timed-out attempt is repeated (took " + took + " ms)");
-            Check(took <= 6100, "the attempts together stay within the period (took " + took + " ms)");
+            int requests = LoggedSpectrumRequests();
+            Check(a.Retries == requests - 1 && (requests == 2 || (requests == 1 && RetryBudgetExhausted(6000, 2000))),
+                "the period never starts a third attempt (" + requests + " requests)");
+            Check(requests > 0 && LoggedSpectrumRequests(2000) == requests, "each attempt has a 2 s deadline");
             a.Dispose();
         }
 
         // Period 10 s, the board hangs: the attempt is max(2 s, 0.3 x period) = 3 s and all THREE attempts fit the period with the pauses
-        // (3 x 3 s + 2 x 0.2 s = 9.4 s). On period/4 (2.5 s) the poll takes 8.2 s; on period/3 (3.33 s) the third attempt does not start
+        // (3 x 3 s + 2 x 0.2 s = 9.4 s). On period/4 the configured deadline would be 2.5 s; on period/3 (3.33 s) the third attempt does not start
         // (6.9 s + 0.2 s + 3.33 s > 10 s): only 1 repeat.
         static void F5fRetrySlow()
         {
@@ -140,10 +170,11 @@ namespace RestHarness
             bool p = a.PollOnce();
             long took = sw.ElapsedMilliseconds;
             Console.WriteLine("hanging board, period 10 s: " + p + " in " + took + " ms, retries " + a.Retries);
-            Check(!p && a.Failures == 1, "a period of timeouts is one skipped poll");
-            Check(a.Retries == 2, "three attempts at a period of 10 s = two repeats (" + a.Retries + ")");
-            Check(took >= 9000, "each attempt lasts 3 s: 3 x 3 s + the pauses (took " + took + " ms)");
-            Check(took <= 10000, "three attempts together stay within the period (took " + took + " ms)");
+            Check(!p && a.Failures == 1 && a.EffectivePeriodMs == 20000, "a period of timeouts is one skipped poll");
+            int requests = LoggedSpectrumRequests();
+            Check(a.Retries == requests - 1 && (requests == 3 || (requests >= 1 && requests < 3 && RetryBudgetExhausted(10000, 3000))),
+                "up to three attempts, with a reason if the period ran out (" + requests + " requests)");
+            Check(requests > 0 && LoggedSpectrumRequests(3000) == requests, "each attempt has a 3 s deadline");
             a.Dispose();
         }
 

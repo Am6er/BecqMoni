@@ -493,7 +493,7 @@ namespace XPTable.Models
 
             set
             {
-                if (this.text == null || !this.text.Equals(value))
+                if (!string.Equals(this.text, value, StringComparison.Ordinal))
                 {
                     string oldText = this.Text;
 
@@ -523,17 +523,29 @@ namespace XPTable.Models
 
             set
             {
-                if (this.data != value)
-                {
-                    object oldData = this.Data;
+                if (ReferenceEquals(this.data, value))
+                    return;
 
-                    this.data = value;
+                object oldData = this.data;
+                this.data = value;
 
-                    this._widthSet = false; // Need to re-calc the width
+                if (HasSameDataValue(oldData, value))
+                    return;
 
-                    this.OnPropertyChanged(new CellEventArgs(this, CellEventType.ValueChanged, oldData));
-                }
+                this._widthSet = false; // Need to re-calc the width
+                this.OnPropertyChanged(new CellEventArgs(this, CellEventType.ValueChanged, oldData));
             }
+        }
+
+
+        private static bool HasSameDataValue(object oldData, object newData)
+        {
+            if (oldData is double oldDouble)
+                return newData is double newDouble
+                    && BitConverter.DoubleToInt64Bits(oldDouble) == BitConverter.DoubleToInt64Bits(newDouble);
+
+            return (oldData is string || (oldData != null && oldData.GetType().IsPrimitive && !(oldData is float)))
+                && Equals(oldData, newData);
         }
 
 
@@ -1227,7 +1239,7 @@ namespace XPTable.Models
         }
 
         /// <summary>
-        /// Gets or sets how many columns this cell occupies
+        /// Gets or sets how many columns this cell occupies. Set the span before adding the cell to a row.
         /// </summary>
         [Category("Appearance"),
         DefaultValue(1),
@@ -1241,6 +1253,12 @@ namespace XPTable.Models
 
             set
             {
+                if (value < 1)
+                    throw new ArgumentOutOfRangeException(nameof(value), value, "ColSpan must be at least one.");
+
+                if (this.colspan != value && this.InternalRow != null)
+                    throw new InvalidOperationException("Set ColSpan before adding the cell to a row.");
+
                 this.colspan = value;
             }
         }

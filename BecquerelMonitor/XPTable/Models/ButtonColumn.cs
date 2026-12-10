@@ -200,7 +200,14 @@ namespace XPTable.Models
         public bool FlatStyle
         {
             get { return this.flatStyle; }
-            set { this.flatStyle = value; }
+            set
+            {
+                if (this.flatStyle != value)
+                {
+                    this.flatStyle = value;
+                    this.OnPropertyChanged(new ColumnEventArgs(this, ColumnEventType.RendererChanged, null));
+                }
+            }
         }
 
         /// <summary>

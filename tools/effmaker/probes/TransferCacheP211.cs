@@ -81,6 +81,11 @@ namespace TransferCacheP211
 
             if (spectrumPath != null)
             {
+                if (ulp)
+                {
+                    Console.Error.WriteLine("--ulp проверяет сравнение матриц, нужен --store");
+                    return 2;
+                }
                 return Analysis(spectrumPath, chains, nuclides);
             }
 
@@ -159,7 +164,7 @@ namespace TransferCacheP211
                     {
                         for (int i = 0; i < tb[c].Length; i++)
                         {
-                            if (tb[c][i] > 0.0)
+                            if (tb[c][i] > 0.0 && !double.IsInfinity(tb[c][i]))
                             {
                                 tb[c][i] = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(tb[c][i]) + 1);
                                 Console.WriteLine("КОНТРОЛЬ: +1 ulp в {0}, приёмник {1}, бин {2}", name, c - 1, i);
@@ -202,6 +207,11 @@ namespace TransferCacheP211
 
             Console.WriteLine("ИТОГ: матриц {0}, вызовов {1}, бинов {2}, расходится {3}; перенос A {4:F0} мс, Б {5:F0} мс (×{6:F2})",
                               matrices, totalCalls, totalBins, totalDiffer, sumA, sumB, sumB > 0.0 ? sumA / sumB : 0.0);
+            if (ulp && !planted)
+            {
+                Console.Error.WriteLine("контроль --ulp не поставлен: нет положительного конечного бина");
+                return 2;
+            }
             if (matrices == 0)
             {
                 return 2;

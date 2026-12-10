@@ -103,6 +103,23 @@ namespace SumPeakProbe
             EnergySpectrum es = rd.EnergySpectrum;
             EnergyCalibration cal = es.EnergyCalibration;
             int[] raw = es.Spectrum;
+            if (cal is PolynomialEnergyCalibration polynomial && !polynomial.CheckCalibration(raw.Length))
+            {
+                Console.Error.WriteLine("нужна монотонная энергетическая калибровка");
+                return 2;
+            }
+            double previousEnergy = double.NegativeInfinity;
+            for (int i = 0; i < raw.Length; i++)
+            {
+                double energy = cal.ChannelToEnergy(i);
+                if (!(energy >= previousEnergy) || double.IsInfinity(energy))
+                {
+                    Console.Error.WriteLine("нужна монотонная энергетическая калибровка");
+                    return 2;
+                }
+                previousEnergy = energy;
+            }
+
             double live = es.LiveTime > 0.0 ? es.LiveTime : es.MeasurementTime;
             double real = es.MeasurementTime;
             long total = 0;
@@ -147,14 +164,23 @@ namespace SumPeakProbe
             }
 
             // Аффинная шкала по двум пикам: куда падает канал суммы относительно E1+E2.
-            double gainCh = (e2 - e1) / (w2.CentroidCh - w1.CentroidCh);
-            double zeroKev = e1 - gainCh * w1.CentroidCh;
-            double sumByAffine = zeroKev + gainCh * ws.CentroidCh;
-            double sumChByCal = cal.EnergyToChannel(e1 + e2, raw.Length);
-            Console.WriteLine("  аффинная шкала по E1/E2: {0:F4} кэВ/кан, ноль {1:F2}; сумм-пик по ней {2:F1} кэВ = E1+E2 {3:+0.0;-0.0} кэВ; "
-                              + "канал суммы {4:F2} против канала E1+E2 по калибровке спектра {5:F2} ({6:+0.00;-0.00} кан, {7:+0.0;-0.0} кэВ по калибровке)",
-                              gainCh, zeroKev, sumByAffine, sumByAffine - (e1 + e2), ws.CentroidCh, sumChByCal,
-                              ws.CentroidCh - sumChByCal, ws.CentroidKev - (e1 + e2));
+            double separation = w2.CentroidCh - w1.CentroidCh;
+            double gainCh = Math.Abs(separation) > 0.5 ? (e2 - e1) / separation : double.NaN;
+            if (!(gainCh > 0.0) || double.IsInfinity(gainCh))
+            {
+                Console.WriteLine("  аффинная шкала не определена: E1/E2 {0:G}/{1:G} кэВ, центроиды {2:F2}/{3:F2} кан",
+                                  e1, e2, w1.CentroidCh, w2.CentroidCh);
+            }
+            else
+            {
+                double zeroKev = e1 - gainCh * w1.CentroidCh;
+                double sumByAffine = zeroKev + gainCh * ws.CentroidCh;
+                double sumChByCal = cal.EnergyToChannel(e1 + e2, raw.Length);
+                Console.WriteLine("  аффинная шкала по E1/E2: {0:F4} кэВ/кан, ноль {1:F2}; сумм-пик по ней {2:F1} кэВ = E1+E2 {3:+0.0;-0.0} кэВ; "
+                                  + "канал суммы {4:F2} против канала E1+E2 по калибровке спектра {5:F2} ({6:+0.00;-0.00} кан, {7:+0.0;-0.0} кэВ по калибровке)",
+                                  gainCh, zeroKev, sumByAffine, sumByAffine - (e1 + e2), ws.CentroidCh, sumChByCal,
+                                  ws.CentroidCh - sumChByCal, ws.CentroidKev - (e1 + e2));
+            }
 
             double epsMeas1 = 0.0, epsMeas2 = 0.0;
             if (aPass > 0.0)
@@ -346,8 +372,9 @@ namespace SumPeakProbe
 
             Console.WriteLine();
             Console.WriteLine("=== РАЗБОР: пять плеч (окна те же, что у данных, вычет подложки тот же) ===");
-            Console.WriteLine("  {0,-26} {1,8} {2,9} {3,7} {4,9} {5,7} {6,9} {7,7} {8,9} {9,10} {10,9} {11,8}",
-                              "плечо", "chi2/ndf", "A_fit,Бк", "A/пасп", "M1 net", "M1/N1", "M2 net", "M2/N2", "MΣ net", "подслой Σ", "MΣ/NΣ", "П49");
+            Console.WriteLine("  {0,-26} {1,8} {2,9} {3,7} {4,9} {5,7} {6,9} {7,7} {8,9} {9,16} {10,9} {11,12} {12,12}",
+                              "плечо", "chi2/ndf", "A_fit,Бк", "A/пасп", "M1 net", "M1/N1", "M2 net", "M2/N2", "MΣ net", "полный подслой Σ", "MΣ/NΣ", "подслой/NΣ", "П49");
+            Window p49Window = ComparisonWindow(cal, raw.Length, winLo, winHi);
             foreach (Arm arm in arms)
             {
                 FsaResult r = arm.Result;
@@ -361,7 +388,8 @@ namespace SumPeakProbe
                 double c1m, c2m, csm;
                 double m1 = NetOf(r.Model, w1, out c1m), m2 = NetOf(r.Model, w2, out c2m), ms = NetOf(r.Model, ws, out csm);
                 double sub = 0.0, subC = 0.0;
-                if (comp != null && comp.SumPeakCurve != null)
+                bool hasSub = comp != null && comp.SumPeakCurve != null;
+                if (hasSub)
                 {
                     for (int i = 0; i < comp.SumPeakCurve.Length; i++)
                     {
@@ -371,22 +399,24 @@ namespace SumPeakProbe
                 }
 
                 // мерка П49: окно winLo..winHi по калибровке, «данные» = измерено − модель без каскада
-                double p49 = double.NaN;
+                string p49 = "нет покрытия";
+                if (CoversWindow(arms[0].Result, p49Window) && CoversWindow(r, p49Window))
                 {
                     double meas = 0.0, a = 0.0, b = 0.0;
-                    for (int i = r.FirstChannel; i <= r.LastChannel && i < raw.Length; i++)
+                    for (int i = p49Window.Lo; i < p49Window.Hi; i++)
                     {
-                        double e = cal.ChannelToEnergy(i);
-                        if (e < winLo || e > winHi) continue;
                         meas += raw[i]; a += arms[0].Result.Model[i]; b += r.Model[i];
                     }
 
-                    if (meas != a) p49 = (b - a) / (meas - a);
+                    p49 = FormatRatio(b - a, meas - a);
                 }
 
-                Console.WriteLine("  {0,-26} {1,8:F3} {2,9:F0} {3,7:F3} {4,9:F0} {5,7:F3} {6,9:F0} {7,7:F3} {8,9:F0} {9,10:F0} {10,9:F3} {11,8:F3}",
+                bool canCompareSum = ws.Net > 0.0 && !double.IsInfinity(ws.Net);
+                string modelRatio = canCompareSum ? (ms / ws.Net).ToString("F3", CultureInfo.InvariantCulture) : "—";
+                string subRatio = canCompareSum && hasSub ? (sub / ws.Net).ToString("F3", CultureInfo.InvariantCulture) : "—";
+                Console.WriteLine("  {0,-26} {1,8:F3} {2,9:F0} {3,7:F3} {4,9:F0} {5,7:F3} {6,9:F0} {7,7:F3} {8,9:F0} {9,16:F0} {10,9} {11,12} {12,12}",
                                   arm.Name, r.Chi2Ndf, aFit, aPass > 0 ? aFit / aPass : double.NaN, m1, m1 / w1.Net, m2, m2 / w2.Net,
-                                  ms, sub, sub > 0 ? sub / ws.Net : ms / ws.Net, p49);
+                                  ms, sub, modelRatio, subRatio, p49);
                 Console.WriteLine("      центроиды модели − данных, кан: E1 {0:+0.00;-0.00} ({1:F2} − {2:F2}), E2 {3:+0.00;-0.00} ({4:F2} − {5:F2}), Σ {6:+0.00;-0.00} ({7:F2} − {8:F2}); усиление фита {9:F5}, ноль {10:F2} кан",
                                   c1m - w1.CentroidCh, c1m, w1.CentroidCh, c2m - w2.CentroidCh, c2m, w2.CentroidCh, csm - ws.CentroidCh, csm, ws.CentroidCh, r.Gain, r.OffsetChannels);
                 if (sub > 0.0)
@@ -434,24 +464,53 @@ namespace SumPeakProbe
 
                 double[] sub = comp != null && comp.SumPeakCurve != null ? comp.SumPeakCurve : new double[raw.Length];
                 double[] m1 = arms[0].Result.Model, m3 = arms[2].Result.Model;
-                int nws = ws.Hi - ws.Lo;
+                int firstUsableChannel = OverflowChannel.IsOverflow(raw, 0) ? 1 : 0;
+                int lastUsableChannel = raw.Length - 1;
+                if (OverflowChannel.IsOverflow(raw, lastUsableChannel))
+                    lastUsableChannel--;
                 Console.WriteLine();
                 Console.WriteLine("=== мерка П49 по окнам: данные = изм − (модель без каскада | линейная подложка); модель = (с каскадом − без | подслой сумм) ===");
                 Console.WriteLine("  {0,-22} {1,9} {2,9} {3,9} {4,9} {5,9} {6,9} {7,9} {8,9}", "окно, кэВ", "изм", "без каск", "подложка", "Σ(с−без)", "подслой", "П49 (a)", "(б) подл", "(в) подсл/подл");
-                foreach (double[] win in new[] { new[] { winLo, winHi }, new[] { winLo + 40.0, winHi + 40.0 }, new[] { 2400.0, 2700.0 }, new[] { ws.LoKev, ws.HiKev } })
+                Window[] windows =
                 {
-                    double meas = 0.0, a = 0.0, b = 0.0, bg = 0.0, s = 0.0;
-                    for (int i = Math.Max(1, ws.Lo - 40); i < Math.Min(raw.Length, ws.Hi + 40); i++)
+                    p49Window,
+                    ComparisonWindow(cal, raw.Length, winLo + 40.0, winHi + 40.0),
+                    ComparisonWindow(cal, raw.Length, 2400.0, 2700.0),
+                    ws
+                };
+                foreach (Window window in windows)
+                {
+                    string label = string.Format(CultureInfo.InvariantCulture, "{0:F0}–{1:F0}", window.LoKev, window.HiKev);
+                    if (!CoversWindow(arms[0].Result, window) || !CoversWindow(arms[2].Result, window) || window.Hi > sub.Length)
                     {
-                        double e = cal.ChannelToEnergy(i);
-                        if (e < win[0] || e > win[1]) continue;
-                        meas += raw[i]; a += m1[i]; b += m3[i]; s += sub[i];
-                        bg += ws.BgLeft + (ws.BgRight - ws.BgLeft) * (i - ws.Lo + 0.5) / nws;
+                        Console.WriteLine("  {0,-22} нет полного покрытия моделью", label);
+                        continue;
+                    }
+                    if (window.Lo - ws.BwSave < firstUsableChannel || window.Hi - 1 + ws.BwSave > lastUsableChannel)
+                    {
+                        Console.WriteLine("  {0,-22} нет двух полных боковых полос для оценки подложки", label);
+                        continue;
+                    }
+                    long gross = 0;
+                    double a = 0.0, b = 0.0, s = 0.0;
+                    for (int i = window.Lo; i < window.Hi; i++)
+                    {
+                        gross += raw[i];
+                        a += m1[i]; b += m3[i]; s += sub[i];
                     }
 
-                    Console.WriteLine("  {0,-22} {1,9:F0} {2,9:F0} {3,9:F0} {4,9:F0} {5,9:F0} {6,9:F3} {7,9:F3} {8,9:F3}",
-                                      string.Format(CultureInfo.InvariantCulture, "{0:F0}–{1:F0}", win[0], win[1]), meas, a, bg, b - a, s,
-                                      (b - a) / (meas - a), (b - a) / (meas - bg), s / (meas - bg));
+                    // Интеграл линейной подложки пропорционален среднему двух боковых полос.
+                    // До деления вычитаем целочисленные суммы в одном масштабе.
+                    long sidebandCounts = 0;
+                    for (int k = 0; k < ws.BwSave; k++)
+                        sidebandCounts += (long)raw[window.Lo - 1 - k] + raw[window.Hi + k];
+                    decimal sidebandChannels = 2m * ws.BwSave;
+                    decimal backgroundNumerator = (decimal)sidebandCounts * (window.Hi - window.Lo);
+                    double bg = (double)(backgroundNumerator / sidebandChannels);
+                    double net = (double)((gross * sidebandChannels - backgroundNumerator) / sidebandChannels);
+                    Console.WriteLine("  {0,-22} {1,9:F0} {2,9:F0} {3,9:F0} {4,9:F0} {5,9:F0} {6,9} {7,9} {8,9}",
+                                      label, gross, a, bg, b - a, s,
+                                      FormatRatio(b - a, gross - a), FormatRatio(b - a, net), FormatRatio(s, net));
                 }
             }
 
@@ -475,65 +534,85 @@ namespace SumPeakProbe
                 if (nuc != null && nuc.ChannelCurves != null && nuc.ChannelCurves[0] != null && comp != null)
                 {
                     double[] full = nuc.ChannelCurves[0];
+                    double leftEnergy = e1 - 2.5 * w1.FwhmKev;
                     double mid = 0.5 * (e1 + e2);
-                    int a0 = (int)cal.EnergyToChannel(e1 - 2.5 * w1.FwhmKev, raw.Length), a1 = (int)cal.EnergyToChannel(mid, raw.Length);
-                    int b1 = (int)cal.EnergyToChannel(e2 + 2.5 * w2.FwhmKev, raw.Length);
-                    double f1 = SumOf(full, a0, a1), f2 = SumOf(full, a1, b1);
-                    double sub = 0.0;
-                    foreach (double v in comp.SumPeakCurve ?? new double[0]) sub += v;
-                    // сумм-пик тоже лежит в канале 0 — вычесть его из f2, если окно E2 его задевает (не задевает: 2.5 ПШПВ)
-                    double m1 = NetOf(arms[2].Result.Model, w1), m2 = NetOf(arms[2].Result.Model, w2), msn = NetOf(arms[2].Result.Model, ws);
-                    double c1 = m1 / f1, c2 = m2 / f2, cs = msn / sub;
-                    double n1 = w1.Net / c1, n2 = w2.Net / c2, ns = ws.Net / cs;
-                    Console.WriteLine();
-                    Console.WriteLine("=== ЗАХВАТ ОКНА (по модели плеча 3) и ПОЛНЫЕ площади данных ===");
-                    Console.WriteLine("  полный пик модели (канал 0): E1 {0:F0} [{1}..{2}), E2 {3:F0} [{2}..{4}), Σ {5:F0}; окно ловит E1 {6:F3}, E2 {7:F3}, Σ {8:F3}",
-                                      f1, a0, a1, f2, b1, sub, c1, c2, cs);
-                    Console.WriteLine("  данные, полные площади: N1 {0:F0}, N2 {1:F0}, NΣ {2:F0}; модель/данные по полным: E1 {3:F3}, E2 {4:F3}, Σ {5:F3}",
-                                      n1, n2, ns, f1 / n1, f2 / n2, sub / ns);
-                    double aFit = comp.CountRate;
-                    Console.WriteLine("  ε_p модели через полный пик: E1 {0:F5} (матрица {1:F5}/CF = {2:F5}), E2 {3:F5} (матрица {4:F5}/CF = {5:F5})",
-                                      f1 / (aFit * live * i1 / 100.0), epsP1, epsP1 / 1.0302, f2 / (aFit * live * i2 / 100.0), epsP2, epsP2 / 1.0316);
-                    if (aPass > 0.0)
+                    double rightEnergy = e2 + 2.5 * w2.FwhmKev;
+                    double first = double.NaN, middle = double.NaN, last = double.NaN;
+                    if (w1.FwhmKev > 0.0 && w2.FwhmKev > 0.0
+                        && leftEnergy >= -double.MaxValue && leftEnergy < mid
+                        && mid < rightEnergy && rightEnergy <= double.MaxValue)
                     {
-                        double eo1 = n1 / (aPass * live * i1 / 100.0), eo2 = n2 / (aPass * live * i2 / 100.0);
-                        Console.WriteLine("  по паспорту (полные): ε_p(E1) набл {0:F5}, ε_p(E2) набл {1:F5}; матрица набл/паспорт: E1 {2:F3}, E2 {3:F3}",
-                                          eo1, eo2, f1 / (aFit * live * i1 / 100.0) / eo1, f2 / (aFit * live * i2 / 100.0) / eo2);
-                        double aSum = n1 * n2 / (ns * live);
-                        double wAng = sumAreaIso > 0.0 && sumAreaAng > 0.0 ? sumAreaAng / sumAreaIso : double.NaN;
-                        Console.WriteLine("  метод сумм-пика (полные): A = {0:F0} Бк = {1:F3} паспорта; ×W {2:F4} (сумматор ВКЛ/ВЫКЛ) → {3:F3}; Бринкман (+T/t) {4:F3}",
-                                          aSum, aSum / aPass, wAng, aSum * wAng / aPass, (aSum + total / live) / aPass);
-                        Console.WriteLine("  A_fit/паспорт {0:F3}; NΣ/N1 = {1:F5} = ε_p(E2)·W·(1+pu)/(1−L1); модели MΣ/M1 = {2:F5} = ε_p(E2)·κ/(1−L1)",
-                                          aFit / aPass, ns / n1, sub / f1);
+                        first = cal.EnergyToChannel(leftEnergy, raw.Length);
+                        middle = cal.EnergyToChannel(mid, raw.Length);
+                        last = cal.EnergyToChannel(rightEnergy, raw.Length);
+                    }
+                    if (!(first >= 0.0 && middle > first && last > middle && last <= full.Length)
+                        || (int)first >= (int)middle || (int)middle >= (int)last)
+                    {
+                        Console.WriteLine("ЗАХВАТ ОКНА: нет допустимых границ для полных пиков, ПШПВ {0:G}/{1:G} кэВ, границы {2:G}/{3:G}/{4:G} канала",
+                                          w1.FwhmKev, w2.FwhmKev, first, middle, last);
+                    }
+                    else
+                    {
+                        int a0 = (int)first, a1 = (int)middle, b1 = (int)last;
+                        double f1 = SumOf(full, a0, a1), f2 = SumOf(full, a1, b1);
+                        double sub = 0.0;
+                        foreach (double v in comp.SumPeakCurve ?? new double[0]) sub += v;
+                        // сумм-пик тоже лежит в канале 0 — вычесть его из f2, если окно E2 его задевает (не задевает: 2.5 ПШПВ)
+                        double m1 = NetOf(arms[2].Result.Model, w1), m2 = NetOf(arms[2].Result.Model, w2), msn = NetOf(arms[2].Result.Model, ws);
+                        double c1 = m1 / f1, c2 = m2 / f2, cs = msn / sub;
+                        double n1 = w1.Net / c1, n2 = w2.Net / c2, ns = ws.Net / cs;
+                        Console.WriteLine();
+                        Console.WriteLine("=== ЗАХВАТ ОКНА (по модели плеча 3) и ПОЛНЫЕ площади данных ===");
+                        Console.WriteLine("  полный пик модели (канал 0): E1 {0:F0} [{1}..{2}), E2 {3:F0} [{2}..{4}), Σ {5:F0}; окно ловит E1 {6:F3}, E2 {7:F3}, Σ {8:F3}",
+                                          f1, a0, a1, f2, b1, sub, c1, c2, cs);
+                        Console.WriteLine("  данные, полные площади: N1 {0:F0}, N2 {1:F0}, NΣ {2:F0}; модель/данные по полным: E1 {3:F3}, E2 {4:F3}, Σ {5:F3}",
+                                          n1, n2, ns, f1 / n1, f2 / n2, sub / ns);
+                        double aFit = comp.CountRate;
+                        Console.WriteLine("  ε_p модели через полный пик: E1 {0:F5} (матрица {1:F5}/CF = {2:F5}), E2 {3:F5} (матрица {4:F5}/CF = {5:F5})",
+                                          f1 / (aFit * live * i1 / 100.0), epsP1, epsP1 / 1.0302, f2 / (aFit * live * i2 / 100.0), epsP2, epsP2 / 1.0316);
+                        if (aPass > 0.0)
+                        {
+                            double eo1 = n1 / (aPass * live * i1 / 100.0), eo2 = n2 / (aPass * live * i2 / 100.0);
+                            Console.WriteLine("  по паспорту (полные): ε_p(E1) набл {0:F5}, ε_p(E2) набл {1:F5}; матрица набл/паспорт: E1 {2:F3}, E2 {3:F3}",
+                                              eo1, eo2, f1 / (aFit * live * i1 / 100.0) / eo1, f2 / (aFit * live * i2 / 100.0) / eo2);
+                            double aSum = n1 * n2 / (ns * live);
+                            double wAng = sumAreaIso > 0.0 && sumAreaAng > 0.0 ? sumAreaAng / sumAreaIso : double.NaN;
+                            Console.WriteLine("  метод сумм-пика (полные): A = {0:F0} Бк = {1:F3} паспорта; ×W {2:F4} (сумматор ВКЛ/ВЫКЛ) → {3:F3}; Бринкман (+T/t) {4:F3}",
+                                              aSum, aSum / aPass, wAng, aSum * wAng / aPass, (aSum + total / live) / aPass);
+                            Console.WriteLine("  A_fit/паспорт {0:F3}; NΣ/N1 = {1:F5} = ε_p(E2)·W·(1+pu)/(1−L1); модели MΣ/M1 = {2:F5} = ε_p(E2)·κ/(1−L1)",
+                                              aFit / aPass, ns / n1, sub / f1);
+                        }
                     }
                 }
             }
 
             // ---- чей континуум под сумм-пиком: слои и каналы исхода ----
             Console.WriteLine();
+            int sideStart = Math.Max(0, ws.Lo - ws.BwSave), sideEnd = Math.Min(raw.Length, ws.Hi + ws.BwSave);
             Console.WriteLine("=== кто стоит на участке: сумма по полосе слева [{0}..{1}) кан / в окне суммы [{2}..{3}) / справа [{4}..{5}) ===",
-                              ws.Lo - ws.BwSave, ws.Lo, ws.Lo, ws.Hi, ws.Hi, ws.Hi + ws.BwSave);
-            Console.WriteLine("  измерено: {0:F0} / {1:F0} / {2:F0}", SumOf(ToDouble(raw), ws.Lo - ws.BwSave, ws.Lo), SumOf(ToDouble(raw), ws.Lo, ws.Hi), SumOf(ToDouble(raw), ws.Hi, ws.Hi + ws.BwSave));
+                              sideStart, ws.Lo, ws.Lo, ws.Hi, ws.Hi, sideEnd);
+            Console.WriteLine("  измерено: {0:F0} / {1:F0} / {2:F0}", SumOf(ToDouble(raw), sideStart, ws.Lo), SumOf(ToDouble(raw), ws.Lo, ws.Hi), SumOf(ToDouble(raw), ws.Hi, sideEnd));
             foreach (Arm arm in arms)
             {
                 Console.WriteLine("  плечо «{0}»: модель {1:F0} / {2:F0} / {3:F0}", arm.Name,
-                                  SumOf(arm.Result.Model, ws.Lo - ws.BwSave, ws.Lo), SumOf(arm.Result.Model, ws.Lo, ws.Hi), SumOf(arm.Result.Model, ws.Hi, ws.Hi + ws.BwSave));
+                                  SumOf(arm.Result.Model, sideStart, ws.Lo), SumOf(arm.Result.Model, ws.Lo, ws.Hi), SumOf(arm.Result.Model, ws.Hi, sideEnd));
                 foreach (FsaStackLayer layer in arm.Result.BuildStackedLayers(FsaResult.DefaultMaxNamedLayers))
                 {
                     if (layer.Curve == null) continue;
                     var sb = new StringBuilder();
                     sb.AppendFormat(CultureInfo.InvariantCulture, "      слой {0,-14} {1,8:F1} / {2,8:F1} / {3,8:F1}", layer.Name,
-                                    SumOf(layer.Curve, ws.Lo - ws.BwSave, ws.Lo), SumOf(layer.Curve, ws.Lo, ws.Hi), SumOf(layer.Curve, ws.Hi, ws.Hi + ws.BwSave));
+                                    SumOf(layer.Curve, sideStart, ws.Lo), SumOf(layer.Curve, ws.Lo, ws.Hi), SumOf(layer.Curve, ws.Hi, sideEnd));
                     if (layer.ContinuumCurve != null)
                     {
                         sb.AppendFormat(CultureInfo.InvariantCulture, "; подложка слоя {0:F1} / {1:F1} / {2:F1}",
-                                        SumOf(layer.ContinuumCurve, ws.Lo - ws.BwSave, ws.Lo), SumOf(layer.ContinuumCurve, ws.Lo, ws.Hi), SumOf(layer.ContinuumCurve, ws.Hi, ws.Hi + ws.BwSave));
+                                        SumOf(layer.ContinuumCurve, sideStart, ws.Lo), SumOf(layer.ContinuumCurve, ws.Lo, ws.Hi), SumOf(layer.ContinuumCurve, ws.Hi, sideEnd));
                     }
 
                     if (layer.SumPeakCurve != null)
                     {
                         sb.AppendFormat(CultureInfo.InvariantCulture, "; подслой сумм {0:F1} / {1:F1} / {2:F1}",
-                                        SumOf(layer.SumPeakCurve, ws.Lo - ws.BwSave, ws.Lo), SumOf(layer.SumPeakCurve, ws.Lo, ws.Hi), SumOf(layer.SumPeakCurve, ws.Hi, ws.Hi + ws.BwSave));
+                                        SumOf(layer.SumPeakCurve, sideStart, ws.Lo), SumOf(layer.SumPeakCurve, ws.Lo, ws.Hi), SumOf(layer.SumPeakCurve, ws.Hi, sideEnd));
                     }
 
                     if (layer.ChannelCurves != null)
@@ -541,7 +620,7 @@ namespace SumPeakProbe
                         for (int k = 0; k < layer.ChannelCurves.Length; k++)
                         {
                             if (layer.ChannelCurves[k] == null) continue;
-                            double a = SumOf(layer.ChannelCurves[k], ws.Lo - ws.BwSave, ws.Lo), b = SumOf(layer.ChannelCurves[k], ws.Lo, ws.Hi), c = SumOf(layer.ChannelCurves[k], ws.Hi, ws.Hi + ws.BwSave);
+                            double a = SumOf(layer.ChannelCurves[k], sideStart, ws.Lo), b = SumOf(layer.ChannelCurves[k], ws.Lo, ws.Hi), c = SumOf(layer.ChannelCurves[k], ws.Hi, sideEnd);
                             if (a + b + c > 0.05)
                             {
                                 sb.AppendFormat(CultureInfo.InvariantCulture, "; канал {0} {1:F1} / {2:F1} / {3:F1}", k, a, b, c);
@@ -562,7 +641,7 @@ namespace SumPeakProbe
                 if (string.Equals(c.Name, target.Name, StringComparison.Ordinal)) comp3 = c;
             }
 
-            for (int i = ws.Lo - 8; i < ws.Hi + 8 && i < raw.Length; i++)
+            for (int i = Math.Max(0, ws.Lo - 8); i < ws.Hi + 8 && i < raw.Length; i++)
             {
                 var sb = new StringBuilder();
                 sb.AppendFormat(CultureInfo.InvariantCulture, "  {0,5} {1,8:F1} {2,8}", i, cal.ChannelToEnergy(i), raw[i]);
@@ -623,6 +702,39 @@ namespace SumPeakProbe
             w.CentroidKev = cal.ChannelToEnergy(w.CentroidCh);
             w.BwSave = bw;
             return w;
+        }
+
+        static string FormatRatio(double numerator, double denominator)
+        {
+            double ratio = numerator / denominator;
+            return double.IsNaN(ratio) || double.IsInfinity(ratio) || double.IsInfinity(denominator)
+                ? "—"
+                : ratio.ToString("F3", CultureInfo.InvariantCulture);
+        }
+
+        static bool CoversWindow(FsaResult result, Window window)
+        {
+            return window.Lo < window.Hi && window.Lo >= result.FirstChannel
+                && window.Hi - 1 <= result.LastChannel && result.Model != null && window.Hi <= result.Model.Length;
+        }
+
+        static Window ComparisonWindow(EnergyCalibration cal, int channelCount, double loKev, double hiKev)
+        {
+            var window = new Window { LoKev = loKev, HiKev = hiKev };
+            if (channelCount == 0 || !(loKev <= hiKev) || loKev < cal.ChannelToEnergy(0)
+                || hiKev > cal.ChannelToEnergy(channelCount - 1))
+                return window;
+
+            // Отбор по центрам каналов. Hi — первый канал за окном, как в Measure.
+            int lo = 0;
+            while (lo < channelCount && cal.ChannelToEnergy(lo) < loKev)
+                lo++;
+            int hi = lo;
+            while (hi < channelCount && cal.ChannelToEnergy(hi) <= hiKev)
+                hi++;
+            window.Lo = lo;
+            window.Hi = hi;
+            return window;
         }
 
         static void Fill(double[] d, Window w, int bw)
@@ -701,7 +813,7 @@ namespace SumPeakProbe
         static double SumOf(double[] v, int lo, int hi)
         {
             double s = 0.0;
-            for (int i = lo; i < hi && i < v.Length; i++) s += v[i];
+            for (int i = Math.Max(0, lo); i < hi && i < v.Length; i++) s += v[i];
             return s;
         }
 

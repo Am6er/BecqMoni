@@ -14,6 +14,8 @@ param(
 )
 
 $zeroSha = '0000000000000000000000000000000000000000'
+. (Join-Path $PSScriptRoot 'Write-BoundedReleaseNotes.ps1')
+
 $releaseBody = @()
 $range = $null
 
@@ -26,12 +28,7 @@ function Get-CommitLines {
         return @()
     }
 
-    if ($RevisionRange -like '*..*') {
-        $lines = git log $RevisionRange --pretty=format:"- %h %s"
-    }
-    else {
-        $lines = git log -1 $RevisionRange --pretty=format:"- %h %s"
-    }
+    $lines = git log --pretty=format:"- %h %s" $RevisionRange --
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to collect commit messages for range '$RevisionRange'."
     }
@@ -41,7 +38,8 @@ function Get-CommitLines {
 
 function Get-PreviousVersionTag {
     param(
-        [string]$CurrentTag
+        [string]$CurrentTag,
+        [string]$Commit
     )
 
     $versionTags = @(git tag --list | Where-Object { $_ -match '^\d{4}\.\d{1,2}\.\d{1,2}\.\d+$' })
@@ -51,10 +49,19 @@ function Get-PreviousVersionTag {
 
     $currentVersion = [version]$CurrentTag
 
-    return $versionTags |
+    $previousTags = $versionTags |
         Where-Object { $_ -ne $CurrentTag -and ([version]$_ -lt $currentVersion) } |
-        Sort-Object { [version]$_ } -Descending |
-        Select-Object -First 1
+        Sort-Object { [version]$_ } -Descending
+    foreach ($tag in $previousTags) {
+        git merge-base --is-ancestor "refs/tags/${tag}^{commit}" $Commit | Out-Null
+        $status = $LASTEXITCODE
+        if ($status -eq 0) {
+            return $tag
+        }
+        if ($status -ne 1) {
+            throw "Could not check ancestry of release tag '$tag' at '$Commit' (git exit $status)."
+        }
+    }
 }
 
 $releaseBody += "Release build for tag $TagName."
@@ -72,7 +79,7 @@ if ($BeforeSha -and $BeforeSha -ne $zeroSha) {
     $range = "${BeforeSha}...${AfterSha}"
 }
 else {
-    $previousTag = Get-PreviousVersionTag -CurrentTag $TagName
+    $previousTag = Get-PreviousVersionTag -CurrentTag $TagName -Commit $AfterSha
     if ($previousTag) {
         $releaseBody += "Changes since previous release tag ${previousTag}:"
         $releaseBody += ''
@@ -80,7 +87,7 @@ else {
         $range = "${previousTag}...${AfterSha}"
     }
     else {
-        $releaseBody += 'Changes in this release:'
+        $releaseBody += 'Commit history (no previous release tag):'
         $releaseBody += ''
         $commitLines = Get-CommitLines -RevisionRange $AfterSha
     }
@@ -90,27 +97,8 @@ if (-not $commitLines -or $commitLines.Count -eq 0) {
     $commitLines = @('- No commit messages found.')
 }
 
-# GitHub refuses a release body longer than 125000 characters (HTTP 422,
-# "Validation Failed"); release 2026.10.05.01 had 999 commits / 135987 chars.
-# Keep the newest commits that fit and link the full comparison instead.
-$bodyLimit = 120000
-$used = (($releaseBody -join "`n").Length) + 1
-$kept = @()
-foreach ($line in $commitLines) {
-    if ($used + $line.Length + 1 -gt $bodyLimit) {
-        break
-    }
-    $kept += $line
-    $used += $line.Length + 1
+$historyPath = if ($range) { "compare/$range" } else { "commits/$AfterSha" }
+$historyUrl = if ($env:GITHUB_SERVER_URL -and $env:GITHUB_REPOSITORY) {
+    "$($env:GITHUB_SERVER_URL)/$($env:GITHUB_REPOSITORY)/$historyPath"
 }
-
-$omitted = $commitLines.Count - $kept.Count
-if ($omitted -gt 0) {
-    $kept += ''
-    $kept += "...and $omitted older commits not listed (release body limit)."
-    if ($env:GITHUB_SERVER_URL -and $env:GITHUB_REPOSITORY -and $range) {
-        $kept += "Full list: $($env:GITHUB_SERVER_URL)/$($env:GITHUB_REPOSITORY)/compare/$range"
-    }
-}
-
-($releaseBody + $kept) | Set-Content -Path $OutputPath -Encoding utf8
+Write-BoundedReleaseNotes -Header $releaseBody -CommitLines $commitLines -OutputPath $OutputPath -HistoryUrl $historyUrl

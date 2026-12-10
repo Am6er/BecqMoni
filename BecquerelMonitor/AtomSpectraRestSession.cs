@@ -488,7 +488,8 @@ namespace BecquerelMonitor
                 long[] first = { -1, 0 };   // board time and moment (ms) of the first answer after Stop
                 Stopwatch watch = Stopwatch.StartNew();
 
-                Timer timer = new Timer(delegate(object stateObj)
+                Timer timer = null;
+                timer = new Timer(delegate(object stateObj)
                 {
                     int[] s = (int[])stateObj;
                     if (Interlocked.CompareExchange(ref s[1], 1, 0) != 0) return;
@@ -497,7 +498,7 @@ namespace BecquerelMonitor
                         if (watch.ElapsedMilliseconds >= RetryStopForMinutes * 60000L)
                         {
                             AtomSpectraTcpLog.Error("Session", AtomSpectraTcpLog.Format("deferred -sto given up after {0} min", RetryStopForMinutes));
-                            CancelStopRetryKey(key);
+                            CancelStopRetryKey(key, timer);
                             return;
                         }
 
@@ -509,7 +510,7 @@ namespace BecquerelMonitor
                         if (!now.HasData || now.Time < stopTime || now.HistOk < stopHist)
                         {
                             AtomSpectraTcpLog.Warn("Session", AtomSpectraTcpLog.Format("deferred -sto cancelled: the board was reset or restarted since our Stop (time {0} -> {1} s)", stopTime, now.HasData ? now.Time : 0));
-                            CancelStopRetryKey(key);
+                            CancelStopRetryKey(key, timer);
                             return;
                         }
 
@@ -524,30 +525,41 @@ namespace BecquerelMonitor
                         if (!counted)
                         {
                             AtomSpectraTcpLog.Info("Session", AtomSpectraTcpLog.Format("deferred -sto cancelled: the board stopped since our Stop (time {0} -> {1} s)", first[0], now.Time));
-                            CancelStopRetryKey(key);
+                            CancelStopRetryKey(key, timer);
                             return;
                         }
 
-                        AtomSpectraRestResponse r = client.Command("-sto", ProbeTimeoutMs * 2);
+                        AtomSpectraRestResponse r;
+                        // Serialize sending with Begin's cancellation for this board.
+                        // A read already in flight is allowed to finish without sending.
+                        lock (timer)
+                        {
+                            lock (retryLock)
+                            {
+                                if (!stopRetries.TryGetValue(key, out Timer current) || current != timer) return;
+                            }
+                            r = client.Command("-sto", ProbeTimeoutMs * 2);
+                        }
                         if (r.Accepted)
                         {
                             AtomSpectraTcpLog.Info("Session", "deferred -sto delivered");
-                            CancelStopRetryKey(key);
+                            CancelStopRetryKey(key, timer);
                         }
                         else if (!r.NotSent && !r.Ok)
                         {
                             // this one got through without a clear answer - never send a second one
                             AtomSpectraTcpLog.Warn("Session", "deferred -sto reached the board, result unknown (" + (r.Error ?? r.Status.ToString(CultureInfo.InvariantCulture)) + "); not repeated");
-                            CancelStopRetryKey(key);
+                            CancelStopRetryKey(key, timer);
                         }
                     }
                     finally
                     {
                         Interlocked.Exchange(ref s[1], 0);
                     }
-                }, state, RetryStopEveryMs, RetryStopEveryMs);
+                }, state, Timeout.Infinite, Timeout.Infinite);
 
                 stopRetries[key] = timer;
+                timer.Change(RetryStopEveryMs, RetryStopEveryMs);
             }
         }
 
@@ -556,16 +568,30 @@ namespace BecquerelMonitor
             CancelStopRetryKey(RetryKey(client.Host, client.Port));
         }
 
-        private static void CancelStopRetryKey(string key)
+        private static void CancelStopRetryKey(string key, Timer expected = null)
         {
-            lock (retryLock)
+            while (true)
             {
-                Timer t;
-                if (stopRetries.TryGetValue(key, out t))
+                Timer timer;
+                lock (retryLock)
                 {
-                    t.Dispose();
-                    stopRetries.Remove(key);
+                    if (!stopRetries.TryGetValue(key, out timer) || (expected != null && timer != expected)) return;
                 }
+                // Drain a command already in flight before Begin probes the board.
+                lock (timer)
+                {
+                    lock (retryLock)
+                    {
+                        if (stopRetries.TryGetValue(key, out Timer current) && current == timer)
+                        {
+                            timer.Dispose();
+                            stopRetries.Remove(key);
+                            return;
+                        }
+                    }
+                }
+                // A callback only cancels its own timer. Begin also checks a replacement.
+                if (expected != null) return;
             }
         }
 

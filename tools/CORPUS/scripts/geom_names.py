@@ -26,6 +26,8 @@ import io
 import os
 import re
 
+from corpus_paths import atomic_output
+
 #: Материалы геометрии: тег в XML узла -> ключ имени в `.in`.
 #: Соответствие взято из `GeometryModel.Load` (`BecquerelMonitor/EfficiencyMaker`),
 #: а не придумано: там же выбирается приставка источника.
@@ -176,5 +178,6 @@ def has_bom(path):
 def write_spectrum(path, text, bom):
     u"""Записать спектр: UTF-8, переводы строк не трогаются (`newline=''`),
     признак порядка байтов — такой же, каким был."""
-    with io.open(path, 'w', encoding='utf-8', newline='') as fh:
-        fh.write((u'﻿' if bom else u'') + text)
+    with atomic_output(path) as staged:
+        with io.open(staged, 'w', encoding='utf-8', newline='') as fh:
+            fh.write((u'﻿' if bom else u'') + text)

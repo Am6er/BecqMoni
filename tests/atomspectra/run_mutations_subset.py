@@ -11,6 +11,6 @@ if missing:
     print("unknown mutation ids:", missing)
     sys.exit(2)
 rest_suite.REAL_MUTATIONS = []
-ok = rest_suite.run_rest_suite(sys.argv[1], sys.argv[2], sys.argv[3])
+ok = rest_suite.run_rest_suite(sys.argv[1], sys.argv[2], sys.argv[3], skip_base=True)
 print("SUBSET " + ("OK" if ok else "NOT OK"))
 sys.exit(0 if ok else 1)

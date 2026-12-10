@@ -25,7 +25,9 @@ u"""Обслуживание `nucdb.sqlite`: индексы совпадений
     python nucdb_maintenance.py [--db=.../BecquerelMonitor/nucdb.sqlite] [--dry]
 """
 import argparse
+from contextlib import closing
 import os
+from pathlib import Path
 import sqlite3
 import sys
 
@@ -84,9 +86,24 @@ def main():
     if not os.path.isfile(a.db):
         sys.exit(u"нет базы: %s" % a.db)
 
-    con = sqlite3.connect(a.db)
     size0 = os.path.getsize(a.db)
+    mode = "ro" if a.dry else "rw"
+    with closing(sqlite3.connect(Path(a.db).resolve().as_uri() + "?mode=" + mode, uri=True)) as con:
+        with con:
+            if not a.dry:
+                con.execute("begin immediate")
+            maintain(con, a, size0)
+        if not a.dry:
+            con.execute("vacuum")
+    if not a.dry:
+        size1 = os.path.getsize(a.db)
+        print(u"")
+        print(u"Размер: %.2f -> %.2f МБ (после vacuum)"
+              % (size0 / 1048576.0, size1 / 1048576.0))
+        print(u"Сверка: строки и содержимое остальных колонок сошлись.")
 
+
+def maintain(con, a, size0):
     # ---- снимок «до» -------------------------------------------------
     before = {}
     for table, drop in DROP.items():
@@ -129,8 +146,6 @@ def main():
         for c in drop:
             con.execute('alter table "%s" drop column "%s"' % (table, c))
 
-    con.commit()
-
     # ---- сверка ------------------------------------------------------
     bad = []
     for table, (n0, d0, keep) in before.items():
@@ -157,13 +172,6 @@ def main():
         print(u"    %-20s %s (строк %d, все значения были пусты)"
               % (table, ", ".join(drop), n0))
 
-    con.execute("vacuum")
-    con.close()
-    size1 = os.path.getsize(a.db)
-    print(u"")
-    print(u"Размер: %.2f -> %.2f МБ (после vacuum)"
-          % (size0 / 1048576.0, size1 / 1048576.0))
-    print(u"Сверка: строки и содержимое остальных колонок сошлись.")
 
 
 if __name__ == "__main__":

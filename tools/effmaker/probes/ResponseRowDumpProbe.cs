@@ -602,7 +602,7 @@ namespace ResponseRowDumpProbe
                                      double energyKev)
         {
             int channels = matrix.ChannelRows.Length;
-            int length = (int)(energyKev / matrix.BinKev + 0.5) + 1;
+            int length = ResponseMatrix.ImageBins(energyKev, matrix.BinKev);
             double[][] parts = new double[channels][];
             for (int c = 0; c < channels; c++)
             {

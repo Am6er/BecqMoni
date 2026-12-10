@@ -870,6 +870,7 @@ namespace DoseRateProbe
             string[] files = Directory.GetFiles(spectra, "*.xml");
             Array.Sort(files, StringComparer.Ordinal);
             int high = 0, low = 0, read = 0;
+            int unreadable = 0, tooShort = 0;
             double smallestHigh = double.MaxValue, largestPlain = 0.0;
             string smallestHighName = "", largestPlainName = "";
             foreach (string file in files)
@@ -879,19 +880,32 @@ namespace DoseRateProbe
                 {
                     data = LoadSpectrum(file);
                 }
-                catch (Exception)
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException)
                 {
+                    unreadable++;
+                    Console.WriteLine("  не прочитан {0}: {1}", Path.GetFileName(file), ex.GetBaseException().Message);
                     continue;
                 }
 
                 if (data == null || data.EnergySpectrum == null || data.EnergySpectrum.Spectrum == null)
                 {
+                    unreadable++;
+                    Console.WriteLine("  пропущен {0}: нет данных спектра", Path.GetFileName(file));
                     continue;
                 }
 
                 int[] v = data.EnergySpectrum.Spectrum;
+                if (data.EnergySpectrum.NumberOfChannels != v.Length)
+                {
+                    unreadable++;
+                    Console.WriteLine("  пропущен {0}: заявлено {1} каналов, записано {2}",
+                                      Path.GetFileName(file), data.EnergySpectrum.NumberOfChannels, v.Length);
+                    continue;
+                }
                 if (v.Length < 70)
                 {
+                    tooShort++;
+                    Console.WriteLine("  пропущен {0}: {1} каналов, для замера нужно не менее 70", Path.GetFileName(file), v.Length);
                     continue;
                 }
 
@@ -920,8 +934,9 @@ namespace DoseRateProbe
             }
 
             Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
-                "  корпус: прочитано {0} спектров; переполнение в ПОСЛЕДНЕМ канале у {1}, в НУЛЕВОМ у {2}",
-                read, high, low));
+                "  корпус: в расчёте {0} из {1} файлов; не прочитано {2}, коротких {3}; переполнение в ПОСЛЕДНЕМ канале у {4}, в НУЛЕВОМ у {5}",
+                read, files.Length, unreadable, tooShort, high, low));
+            Ok(unreadable == 0, "все файлы корпуса прочитаны");
             Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
                 "  наименьшее принятое: {0} отсчётов ({1}); наибольшее отвергнутое: {2:f0} ({3})",
                 smallestHigh, smallestHighName, largestPlain, largestPlainName));

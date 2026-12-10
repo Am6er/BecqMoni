@@ -57,6 +57,9 @@ namespace XPTable.Editors
         /// </summary>
         private decimal currentValue;
 
+        // Preserve the original value until the user supplies a representable replacement.
+        private bool keepOriginalValue;
+
         /// <summary>
         /// The value to increment or decrement when the up or down buttons are clicked
         /// </summary>
@@ -122,6 +125,7 @@ namespace XPTable.Editors
         /// a button is pressed
         /// </summary>
         private Timer timer;
+        private int editVersion;
         #endregion
 
         #region Events
@@ -197,6 +201,7 @@ namespace XPTable.Editors
             this.Maximum = ((NumberColumn)table.ColumnModel.Columns[cellPos.Column]).Maximum;
             this.Increment = ((NumberColumn)table.ColumnModel.Columns[cellPos.Column]).Increment;
 
+            this.keepOriginalValue = false;
             return base.PrepareForEditing(cell, table, cellPos, cellRect, userSetEditorValues);
         }
 
@@ -207,11 +212,17 @@ namespace XPTable.Editors
         /// </summary>
         protected override void SetEditValue()
         {
-            // make sure we start with a valid value
-            this.Value = this.Minimum;
-
-            // attempt to get the cells data
-            this.Value = Convert.ToDecimal(this.EditingCell.Data, CultureInfo.InvariantCulture);
+            this.UserEdit = false;
+            try
+            {
+                this.currentValue = Convert.ToDecimal(this.EditingCell.Data, CultureInfo.InvariantCulture);
+            }
+            catch (Exception ex) when (ex is OverflowException || ex is FormatException || ex is InvalidCastException)
+            {
+                this.keepOriginalValue = true;
+                this.currentValue = this.minimum;
+            }
+            this.UpdateEditText();
         }
 
 
@@ -221,7 +232,11 @@ namespace XPTable.Editors
         /// </summary>
         protected override void SetCellValue()
         {
-            this.EditingCell.Data = this.Value;
+            decimal value = this.Value;
+            if (!this.keepOriginalValue)
+            {
+                this.EditingCell.Data = value;
+            }
         }
 
 
@@ -230,9 +245,11 @@ namespace XPTable.Editors
         /// </summary>
         public override void StartEditing()
         {
+            this.editVersion++;
             this.TextBox.MouseWheel += new MouseEventHandler(OnMouseWheel);
             this.TextBox.KeyDown += new KeyEventHandler(OnTextBoxKeyDown);
             this.TextBox.KeyPress += new KeyPressEventHandler(OnTextBoxKeyPress);
+            this.TextBox.TextChanged += this.OnTextBoxTextChanged;
             this.TextBox.LostFocus += new EventHandler(OnTextBoxLostFocus);
 
             base.StartEditing();
@@ -246,9 +263,12 @@ namespace XPTable.Editors
         /// </summary>
         public override void StopEditing()
         {
+            this.editVersion++;
+            this.EndButtonRepeat();
             this.TextBox.MouseWheel -= new MouseEventHandler(OnMouseWheel);
             this.TextBox.KeyDown -= new KeyEventHandler(OnTextBoxKeyDown);
             this.TextBox.KeyPress -= new KeyPressEventHandler(OnTextBoxKeyPress);
+            this.TextBox.TextChanged -= this.OnTextBoxTextChanged;
             this.TextBox.LostFocus -= new EventHandler(OnTextBoxLostFocus);
 
             base.StopEditing();
@@ -260,9 +280,12 @@ namespace XPTable.Editors
         /// </summary>
         public override void CancelEditing()
         {
+            this.editVersion++;
+            this.EndButtonRepeat();
             this.TextBox.MouseWheel -= new MouseEventHandler(OnMouseWheel);
             this.TextBox.KeyDown -= new KeyEventHandler(OnTextBoxKeyDown);
             this.TextBox.KeyPress -= new KeyPressEventHandler(OnTextBoxKeyPress);
+            this.TextBox.TextChanged -= this.OnTextBoxTextChanged;
             this.TextBox.LostFocus -= new EventHandler(OnTextBoxLostFocus);
 
             base.CancelEditing();
@@ -325,9 +348,10 @@ namespace XPTable.Editors
                 this.cellPos.Column, this.cellRect, this.currentValue);
             e.NewValue = num;
 
+            int version = this.editVersion;
             OnBeforeChange(e);
 
-            if (!e.Cancel)
+            if (!e.Cancel && version == this.editVersion && this.HasActiveEditor)
                 this.Value = e.NewValue;
         }
 
@@ -362,9 +386,10 @@ namespace XPTable.Editors
                 this.cellPos.Column, this.cellRect, this.currentValue);
             e.NewValue = num;
 
+            int version = this.editVersion;
             OnBeforeChange(e);
 
-            if (!e.Cancel)
+            if (!e.Cancel && version == this.editVersion && this.HasActiveEditor)
                 this.Value = e.NewValue;
         }
 
@@ -380,8 +405,16 @@ namespace XPTable.Editors
             }
 
             this.ChangingText = true;
-
-            this.Control.Text = this.currentValue.ToString(this.Format, CultureInfo.InvariantCulture);
+            try
+            {
+                this.Control.Text = this.keepOriginalValue
+                    ? string.Empty
+                    : this.currentValue.ToString(this.Format, CultureInfo.InvariantCulture);
+            }
+            finally
+            {
+                this.ChangingText = false;
+            }
         }
 
 
@@ -400,6 +433,7 @@ namespace XPTable.Editors
         /// </summary>
         protected void ParseEditText()
         {
+            this.UserEdit = false;
             try
             {
                 // (A244) Printed with a dot -> read back with a dot. The styles are the ones
@@ -413,10 +447,6 @@ namespace XPTable.Editors
             catch (Exception)
             {
                 return;
-            }
-            finally
-            {
-                this.UserEdit = false;
             }
         }
 
@@ -504,8 +534,9 @@ namespace XPTable.Editors
 
             set
             {
-                if (value != this.currentValue)
+                if (this.keepOriginalValue || value != this.currentValue)
                 {
+                    this.keepOriginalValue = false;
                     if (value < this.minimum)
                         value = this.minimum;
 
@@ -711,7 +742,7 @@ namespace XPTable.Editors
                 }
             }
 
-            if (e.KeyCode == Keys.Return)
+            if (e.KeyCode == Keys.Return && this.UserEdit)
                 this.ValidateEditText();
         }
 
@@ -763,10 +794,11 @@ namespace XPTable.Editors
                     }
                 }
             }
-            else
-            {
-                this.userEdit = true;
-            }
+        }
+
+        private void OnTextBoxTextChanged(object sender, EventArgs e)
+        {
+            if (!this.ChangingText) this.UserEdit = true;
         }
 
         /// <summary>
@@ -790,7 +822,8 @@ namespace XPTable.Editors
         /// <param name="e">A CellMouseEventArgs that contains the event data</param>
         public void OnEditorButtonMouseDown(object sender, CellMouseEventArgs e)
         {
-            this.ParseEditText();
+            if (!this.HasActiveEditor || e.Button != MouseButtons.Left) return;
+            int version = this.editVersion;
 
             if (e.Y < this.buttonBounds.Top + (this.buttonBounds.Height / 2))
             {
@@ -805,7 +838,7 @@ namespace XPTable.Editors
                 this.DownButton();
             }
 
-            this.StartTimer();
+            if (version == this.editVersion && this.HasActiveEditor) this.StartTimer();
         }
 
         /// <summary>
@@ -814,6 +847,19 @@ namespace XPTable.Editors
         /// <param name="sender">The object that raised the event</param>
         /// <param name="e">A CellMouseEventArgs that contains the event data</param>
         public void OnEditorButtonMouseUp(object sender, CellMouseEventArgs e)
+        {
+            this.EndButtonRepeat();
+        }
+
+        internal void OnOwnerDisposing()
+        {
+            this.editVersion++;
+            this.EndButtonRepeat();
+        }
+
+        private bool HasActiveEditor => this.IsEditing && !this.EditingTable.IsDisposed && !this.EditingTable.Disposing;
+
+        private void EndButtonRepeat()
         {
             this.StopTimer();
 
@@ -827,9 +873,11 @@ namespace XPTable.Editors
         /// <param name="e">An EventArgs that contains the event data</param>
         private void TimerHandler(object sender, EventArgs e)
         {
-            if (buttonID == 0)
+            if (!ReferenceEquals(sender, this.timer) || this.timer == null) return;
+            if (buttonID == 0 || !this.HasActiveEditor
+                || (System.Windows.Forms.Control.MouseButtons & MouseButtons.Left) == 0)
             {
-                this.StopTimer();
+                this.EndButtonRepeat();
 
                 return;
             }
@@ -839,6 +887,12 @@ namespace XPTable.Editors
             else
                 this.DownButton();
 
+            if (!ReferenceEquals(sender, this.timer)) return;
+            if (!this.HasActiveEditor)
+            {
+                this.EndButtonRepeat();
+                return;
+            }
             this.interval *= 7;
             this.interval /= 10;
 

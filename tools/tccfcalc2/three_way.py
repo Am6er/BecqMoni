@@ -27,6 +27,7 @@ Geant4. Считает пик полного поглощения и полну�
 """
 import argparse
 import io
+import math
 import os
 import re
 import subprocess
@@ -87,6 +88,13 @@ def num(s):
     return float(s.replace(",", "."))
 
 
+def decode_effsim(data):
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp866")
+
+
 OUR_FLAGS = []
 
 
@@ -95,10 +103,10 @@ def run_ours(geometry, energies, n, out_csv):
             "--energies=" + ",".join("%g" % e for e in energies),
             "--out=" + out_csv] + OUR_FLAGS
     started = time.time()
-    p = subprocess.run(args, cwd=EFFSIM_DIR, capture_output=True,
-                       encoding="cp866", errors="replace")
+    p = subprocess.run(args, cwd=EFFSIM_DIR, capture_output=True)
+    stdout = decode_effsim(p.stdout)
     if p.returncode != 0:
-        sys.stderr.write(p.stdout + p.stderr)
+        sys.stderr.write(stdout + decode_effsim(p.stderr))
         raise SystemExit(u"effsim вернул %d" % p.returncode)
     peak = {}
     for line in io.open(out_csv, encoding="utf-8"):
@@ -110,7 +118,7 @@ def run_ours(geometry, energies, n, out_csv):
         except ValueError:
             continue
     total = {}
-    for line in p.stdout.splitlines():
+    for line in stdout.splitlines():
         m = re.match(r"^\s*(\d+)\s+\S+\s+([\d.,]+E[+-]\d+)\s+\S?([\d.,]+)\s*%",
                      line)
         if m:
@@ -135,16 +143,21 @@ def run_g4(scene, energies, n):
                            capture_output=True, encoding="cp866",
                            errors="replace", env=env)
         peak = totalv = None
-        for line in p.stdout.splitlines():
-            m = re.match(r"RESULT any=(\d+) eps_total=([\deE.+-]+)", line)
-            if m:
-                totalv = (float(m.group(2)), 100.0 / max(1.0, float(m.group(1))) ** 0.5)
-            m = re.match(r"RESULT window=[\d.]+ counts=(\d+) eps=([\deE.+-]+)", line)
-            if m:
-                peak = (float(m.group(2)), 100.0 / max(1.0, float(m.group(1))) ** 0.5)
-        if peak is None:
+        if p.returncode == 0:
+            try:
+                for line in p.stdout.splitlines():
+                    m = re.match(r"RESULT any=(\d+) eps_total=(\S+)", line)
+                    if m:
+                        totalv = (float(m.group(2)), 100.0 / max(1.0, float(m.group(1))) ** 0.5)
+                    m = re.match(r"RESULT window=[\d.]+ counts=(\d+) eps=(\S+)", line)
+                    if m:
+                        peak = (float(m.group(2)), 100.0 / max(1.0, float(m.group(1))) ** 0.5)
+            except ValueError:
+                peak = totalv = None
+        if (p.returncode != 0 or peak is None or totalv is None
+                or not math.isfinite(peak[0]) or not math.isfinite(totalv[0])):
             sys.stderr.write(p.stdout[-2000:] + p.stderr[-2000:])
-            raise SystemExit(u"g4cf не дал результата на %g кэВ" % e)
+            raise SystemExit(u"g4cf: нет полного результата на %g кэВ (код %d)" % (e, p.returncode))
         out[round(e, 1)] = (peak, totalv)
         sys.stderr.write(u"  g4 %.0f кэВ: пик %.4e, полная %.4e\n"
                          % (e, peak[0], totalv[0]))
@@ -238,9 +251,14 @@ def main():
         strip_box(src, cyl)
         scene = os.path.join(args.out, g + ".scene")
         sp = subprocess.run([EFFSIM, "--geometry=" + cyl, "--dump-scene"],
-                            cwd=EFFSIM_DIR, capture_output=True,
-                            encoding="cp866", errors="replace")
-        io.open(scene, "w", encoding="utf-8", newline="\n").write(sp.stdout)
+                            cwd=EFFSIM_DIR, capture_output=True)
+        stdout = decode_effsim(sp.stdout)
+        if sp.returncode != 0 or not stdout.strip():
+            sys.stderr.write(stdout[-2000:] + decode_effsim(sp.stderr)[-2000:])
+            raise SystemExit(u"effsim --dump-scene не вернул геометрию %s (код %d)"
+                             % (g, sp.returncode))
+        with io.open(scene, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(stdout)
 
         ours = g4 = lsrm = None
         if "our" not in skip:

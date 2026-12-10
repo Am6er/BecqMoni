@@ -731,9 +731,29 @@ static class FwhmSourceProbeA321
             return 2;
         }
 
+        Dictionary<string, Dictionary<string, string>> manifest;
+        var groupModels = new Dictionary<string, double>(StringComparer.Ordinal);
+        try
+        {
+            manifest = Csv(Path.Combine(corpus, "manifest.csv"), "key", "det", "chains", "nuclides");
+            string groupsPath = Path.Combine(corpus, "detectors.csv");
+            foreach (var group in Csv(groupsPath, "det", "fwhm_662_pct"))
+            {
+                if (!double.TryParse(group.Value["fwhm_662_pct"], NumberStyles.Float, Inv, out double model)
+                    || !(model > 0) || double.IsInfinity(model))
+                {
+                    throw new InvalidDataException(groupsPath + " — неверная графа fwhm_662_pct для группы " + group.Key);
+                }
+                groupModels.Add(group.Key, model);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidDataException || ex is IOException || ex is UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 2;
+        }
+
         Directory.CreateDirectory(outDir);
-        Dictionary<string, Dictionary<string, string>> manifest = Csv(Path.Combine(corpus, "manifest.csv"), "key");
-        Dictionary<string, Dictionary<string, string>> groups = Csv(Path.Combine(corpus, "detectors.csv"), "det");
         Dictionary<string, DeviceConfigInfo> devices = LoadDevices(Path.Combine(corpus, "devices"));
 
         // --- 1. Кнопка против пика по спектрам корпуса ---
@@ -776,7 +796,7 @@ static class FwhmSourceProbeA321
                 int n = s.Spectrum.Length;
                 double specAtLine = PercentAt(rd.FwhmCalibration, ecal, n, line);
                 DeviceConfigInfo dev = FindDevice(devices, rd);
-                double button = dev == null ? 0.0 : Button(dev);
+                double button = dev == null ? double.NaN : Button(dev);
                 string devKind = dev == null ? "нет прибора" : Kind(dev);
                 double guess = specAtLine > 0 ? specAtLine : 7.0;
                 Fit fit = FitPeak(s.Spectrum, ecal, line, guess / 100.0 * line);
@@ -819,7 +839,7 @@ static class FwhmSourceProbeA321
             map.TryGetValue(p.Name, out grp);
             foreach (string one in (grp ?? "").Split(';'))
             {
-                double model = one.Length > 0 && groups.ContainsKey(one) ? double.Parse(groups[one]["fwhm_662_pct"], Inv) : double.NaN;
+                double model = groupModels.TryGetValue(one, out double value) ? value : double.NaN;
                 double med = one.Length > 0 && peaks662.ContainsKey(one) ? Median(peaks662[one]) : double.NaN;
                 templ.Add(string.Join(",", "\"" + p.Name + "\"", G(g.FwhmAt662Percent), "\"" + g.Crystal.Name + "\"", one.Length > 0 ? one : "нет группы",
                                       G(model), G(g.FwhmAt662Percent - model), G(med), G(g.FwhmAt662Percent - med)));
@@ -992,17 +1012,26 @@ static class FwhmSourceProbeA321
         return (energy.ChannelToEnergy(ch + w / 2) - energy.ChannelToEnergy(ch - w / 2)) / e * 100.0;
     }
 
-    static Dictionary<string, Dictionary<string, string>> Csv(string path, string keyColumn)
+    static Dictionary<string, Dictionary<string, string>> Csv(string path, string keyColumn, params string[] requiredColumns)
     {
         var result = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
         string[] lines = File.ReadAllLines(path, Encoding.UTF8);
+        if (lines.Length == 0) throw new InvalidDataException(path + " — нет заголовка CSV");
         string[] head = Split(lines[0].TrimStart('﻿'));
+        foreach (string column in new[] { keyColumn }.Concat(requiredColumns))
+            if (!head.Contains(column, StringComparer.Ordinal))
+                throw new InvalidDataException(path + " — нет графы " + column);
+
         for (int i = 1; i < lines.Length; i++)
         {
             if (lines[i].Trim().Length == 0) continue;
             string[] cells = Split(lines[i]);
             var row = new Dictionary<string, string>(StringComparer.Ordinal);
             for (int j = 0; j < head.Length; j++) row[head[j]] = j < cells.Length ? cells[j] : "";
+            if (string.IsNullOrWhiteSpace(row[keyColumn]))
+                throw new InvalidDataException(path + " — пустая графа " + keyColumn + " в строке " + (i + 1).ToString(Inv));
+            if (string.IsNullOrWhiteSpace(row["det"]))
+                throw new InvalidDataException(path + " — пустая графа det в строке " + (i + 1).ToString(Inv));
             result[row[keyColumn]] = row;
         }
 

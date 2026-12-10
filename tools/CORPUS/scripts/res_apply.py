@@ -96,6 +96,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import corpus_calib
+from corpus_paths import atomic_output
 from res_low import measured_points
 from spectrum import Spectrum
 
@@ -353,7 +354,8 @@ def write_tree(tree, dest, tries=5, pause=0.4):
     import time
     for attempt in range(tries):
         try:
-            tree.write(dest, encoding='utf-8', xml_declaration=True)
+            with atomic_output(dest) as staged:
+                tree.write(staged, encoding='utf-8', xml_declaration=True)
             return attempt
         except OSError:
             if attempt == tries - 1:

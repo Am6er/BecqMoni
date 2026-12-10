@@ -180,6 +180,12 @@ namespace BecquerelMonitor
                 answer);
         }
 
+        private static bool HasCompleteAnswer(string answer)
+        {
+            string[] lines = answer.Split(new[] { "\r\n" }, StringSplitOptions.None);
+            return lines.Length > 11 || (lines.Length == 11 && lines[10].Trim().Length >= 8);
+        }
+
         public static AtomSpectraTcpCalibrationResult Read(Func<IAtomSpectraTcpTransport> transportFactory, int timeoutMs)
         {
             IAtomSpectraTcpTransport transport = transportFactory();
@@ -220,7 +226,7 @@ namespace BecquerelMonitor
                     }
                     catch (IOException ex)
                     {
-                        if (last != null)
+                        if (last != null && HasCompleteAnswer(last.RawAnswer))
                         {
                             return last;
                         }
@@ -228,7 +234,7 @@ namespace BecquerelMonitor
                             AtomSpectraTcpCalibrationFailure.Connect,
                             ex.Message,
                             null,
-                            null);
+                            last?.RawAnswer);
                     }
 
                     for (int i = 0; i < n; i++)

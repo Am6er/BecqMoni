@@ -19,6 +19,6 @@ for mid, desc, replacements, target in [m for m in rs.REAL_MUTATIONS if (m[0].st
         print(f"MUTATION {mid}: BUILD FAIL {e}", flush=True)
         continue
     res = rs.run_many(bdir, scn)
-    failed = sorted(n for n, (ok, _) in res.items() if not ok)
-    print(f"MUTATION {mid} ({desc}): {'RED' if target in failed else 'GREEN'}; red tests: {', '.join(failed) or 'none'}; exactly one: {'yes' if failed == [target] else 'NO'}", flush=True)
+    failed = rs.failed_scenarios(res)
+    print(f"MUTATION {mid} ({desc}): {rs.mutation_label(res, target)}; red tests: {', '.join(failed) or 'none'}; exactly one: {'yes' if failed == [target] else 'NO'}", flush=True)
     shutil.rmtree(mdir, ignore_errors=True)

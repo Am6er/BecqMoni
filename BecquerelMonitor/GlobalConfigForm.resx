@@ -5404,7 +5404,7 @@
     <value />
   </data>
   <data name="saveResponseMatrixInSpectrumCheckBox.ToolTip" xml:space="preserve">
-    <value>Puts the response matrix of the selected efficiency curve into the saved spectrum file (compressed): whoever receives the file analyses the spectrum with the matrix without computing it again. Off — the file carries the curve and its geometry only.</value>
+    <value>Adds the selected efficiency curve’s response matrix from the local store to the saved spectrum file. A compatible response matrix loaded when opening the spectrum is kept when this option is off.</value>
   </data>
   <data name="&gt;&gt;label61.Parent" xml:space="preserve">
     <value>groupBox4</value>
@@ -5428,7 +5428,7 @@
     <value>76, 13</value>
   </data>
   <data name="confidenceLevelcomboBox.Size" type="System.Drawing.Size, System.Drawing">
-    <value>50, 21</value>
+    <value>150, 21</value>
   </data>
   <data name="textBox1.ToolTip" xml:space="preserve">
     <value />

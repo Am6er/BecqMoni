@@ -47,6 +47,9 @@ tools/CORPUS/corpus/geometries/build-*.log
 # `A75`: замки пересборки и приёмки. Живут секунды, но оборванный заход
 # оставляет метку, и она не должна выглядеть новым файлом корпуса.
 tools/CORPUS/corpus/.lock-read
+tools/CORPUS/corpus/.lock-read.*
+tools/CORPUS/corpus/.lock-state
+tools/CORPUS/corpus/.lock-tmp-*
 tools/CORPUS/corpus/.lock-write
 
 tools/CORPUS/scripts/*.log
@@ -80,3 +83,4 @@ tools/AmplitudaUsbTests/*.exe
 tools/AmplitudaUsbTests/*.pdb
 tools/AmplitudaSerialTests/*.exe
 tools/AmplitudaSerialTests/*.pdb
+tools/nucdb/data/nucdb_dr_pk_retired.tsv.lock

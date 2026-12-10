@@ -179,7 +179,7 @@ namespace SpecUtilsPathProbe
             if (snapC != null && snapL != null)
             {
                 bool same = snapC == snapL;
-                Console.WriteLine("  ⛔ ПОБИТОВОЕ СРАВНЕНИЕ РАЗБОРА: слепки "
+                Console.WriteLine((same ? "  " : "  ⛔ ") + "ПОБИТОВОЕ СРАВНЕНИЕ РАЗБОРА: слепки "
                                   + (same ? "СОВПАЛИ" : "РАЗОШЛИСЬ"));
                 if (!same)
                 {

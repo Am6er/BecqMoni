@@ -55,9 +55,16 @@ namespace BecquerelMonitor.Probes
                 else if (a.StartsWith("--dump=", StringComparison.Ordinal))
                 {
                     string[] p = a.Substring(7).Split(',');
-                    dumpLo = int.Parse(p[0], CultureInfo.InvariantCulture);
-                    dumpHi = int.Parse(p[1], CultureInfo.InvariantCulture);
-                    if (p.Length > 2) dumpStep = int.Parse(p[2], CultureInfo.InvariantCulture);
+                    dumpStep = 1;
+                    if (p.Length < 2 || p.Length > 3
+                        || !int.TryParse(p[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out dumpLo)
+                        || !int.TryParse(p[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out dumpHi)
+                        || (p.Length == 3 && !int.TryParse(p[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out dumpStep))
+                        || dumpLo < 0 || dumpHi < dumpLo || dumpStep <= 0)
+                    {
+                        Console.Error.WriteLine("--dump требует lo,hi[,шаг] с 0 ≤ lo ≤ hi и положительным шагом");
+                        return 2;
+                    }
                 }
                 else if (a.StartsWith("--lines=", StringComparison.Ordinal))
                 {
@@ -187,8 +194,9 @@ namespace BecquerelMonitor.Probes
             if (dumpLo >= 0)
             {
                 Console.WriteLine("{0,6} {1,9} {2,12} {3,12} {4,9}", "кан.", "E файла", "данные-фон", "модель", "pull");
-                for (int i = dumpLo; i <= dumpHi && i < channels; i += dumpStep)
+                for (long channel = dumpLo; channel <= dumpHi && channel < channels; channel += dumpStep)
                 {
+                    int i = (int)channel;
                     double y = rd.EnergySpectrum.Spectrum[i] - (result.Background != null && i < result.Background.Length ? result.Background[i] : 0.0);
                     double m = result.Model != null ? result.Model[i] : double.NaN;
                     double sd = Math.Sqrt(Math.Max(1.0, rd.EnergySpectrum.Spectrum[i]));

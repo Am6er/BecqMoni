@@ -410,7 +410,7 @@ namespace AmplitudaSerialTests
             Rig rig = Make(null, 0, 0);
             rig.Block.Silent = true;
             rig.Acq.Start();
-            rig.Until(() => rig.Fake.NowMs >= 10000);
+            T.True(rig.Until(() => rig.Fake.NowMs >= 10000), "10 s elapsed before the block answered");
             rig.Block.Silent = false;
             T.True(rig.Until(() => rig.Acq.Running), "running after a late answer");
             rig.Acq.Abort();
@@ -725,7 +725,7 @@ namespace AmplitudaSerialTests
             Rig rig = Make(null, 0, 0);
             rig.Block.Silent = true;
             rig.Acq.Start();
-            rig.Until(() => rig.Fake.NowMs >= 2000);
+            T.True(rig.Until(() => rig.Fake.NowMs >= 2000), "waited 2 s before requesting stop");
             T.True(!rig.Acq.Finished, "still waiting for the first answer");
             rig.Acq.RequestStop();
             T.True(rig.Acq.Finished, "finished at once");

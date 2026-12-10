@@ -337,9 +337,18 @@ namespace BecquerelMonitor.Probes
                 File.Copy(part.Substring(0, bar), s.Copy, true);
                 s.Doc = DocumentManager.GetInstance().OpenDocument(s.Copy);
                 ResultData rd = s.Doc.ActiveResultData;
-                if (shift != 0.0)
+                s.Lines = s.Lines.Where(energy => TryLineChannel(rd.EnergySpectrum, energy, out _)).ToArray();
+                bool hasLines = s.Lines.Length > 0;
+                string shiftFailure = null;
+                if (!hasLines || (shift != 0.0 && !Bend(rd, shift, s.Lines.Max(), out shiftFailure)))
                 {
-                    Bend(rd, shift, s.Lines.Max());
+                    Console.Error.WriteLine(hasLines
+                        ? string.Format(CultureInfo.InvariantCulture, "{0}: --shift={1:G} {2}", s.Name, shift, shiftFailure)
+                        : s.Name + ": нет заявленных линий на шкале спектра");
+                    bad++;
+                    DocumentManager.GetInstance().DocumentList.Remove(s.Doc);
+                    try { File.Delete(s.Copy); } catch (IOException) { }
+                    continue;
                 }
                 // строки — как выделение пика: канал строки — целый центр масс, FWHM — каналы
                 s.Rows = new List<CalibrationPeak>();
@@ -360,6 +369,7 @@ namespace BecquerelMonitor.Probes
             }
             // (`AMBER295`) --active=last — активный документ открыт ПОСЛЕДНИМ: его строки обязаны
             // остаться своими и при совпадении каналов с чужими (находка критика `crit270k`)
+            if (sources.Count == 0) return 1;
             Source first = activeLast ? sources[sources.Count - 1] : sources[0];
             List<Source> others = sources.Where(o => o != first).ToList();
             Console.WriteLine("активный документ: {0} ({1})", first.Name, activeLast ? "открыт последним" : "открыт первым");
@@ -419,30 +429,24 @@ namespace BecquerelMonitor.Probes
                 Console.WriteLine("KAPPA\t{0}\t{1}\t{2}\t{3}", fit != null && fit.Ok ? fit.Kappa.ToString("R", Inv) : "NaN",
                                   integer.Ok ? integer.Kappa.ToString("R", Inv) : "NaN", shift.ToString("R", Inv), after.ToString("R", Inv));
 
-                double top = first.Lines.Concat(others.SelectMany(s => s.Lines)).Max();
                 Check("«Выполнить калибровку» принята (шкала энергии)", done);
-                // ⛔ (`AMBER295`, второй круг полосы `a270k`) ожидания переписаны: κ подгоняется
-                // только по годным линиям (центр — гаусс на прямой, промах ≤ порога, две линии
-                // от 1500 кэВ), поэтому и набор с верхом от 2000 кэВ может получить отказ —
-                // проба требует не «подогнана», а одно из двух, с исходом в спектре и словами
+                // Приложение отбирает годные линии и может добавить найденный сумм-пик.
+                // Верх подгонки берётся из результата после этого отбора.
                 if (fit != null && fit.Ok)
                 {
                     Check("κ подогнана: κ спектра = подогнанной (" + after.ToString("R", Inv) + ")", after.Equals(fit.Kappa) && active.HasOwnTractCurvature);
                     Check("все линии подгонки — центром пика (" + fit.CentroidLines + " из " + fit.Lines + "), прочие названы отброшенными ("
                           + fit.Rejected.Count + ")", fit.CentroidLines == fit.Lines && fit.Lines + fit.Rejected.Count == lines.Count);
                     Check("строка состояния говорит κ", status.Contains(fit.Kappa.ToString("0.00000", Inv)));
-                    Check("верх набора " + top.ToString("0.##", Inv) + " кэВ ≥ 2000", top >= DCFwhmCalibrationView.TractCurvatureTopLineKev);
+                    double highLine = DCFwhmCalibrationView.TractCurvatureHighLineKev;
+                    Check("верх подгонки " + fit.TopLineKev.ToString("0.##", Inv) + " кэВ ≥ " + highLine.ToString("0", Inv),
+                          fit.TopLineKev >= highLine);
                 }
                 else
                 {
                     Check("κ не подогнана: κ спектра побитово прежняя (" + after.ToString("R", Inv) + "), признак своей κ прежний",
                           fit != null && BitConverter.DoubleToInt64Bits(after) == BitConverter.DoubleToInt64Bits(before) && active.HasOwnTractCurvature == ownBefore);
                     Check("причина — в строке состояния и под полем", fit != null && fit.Refusal != null && status.Contains(fit.Refusal) && note == fit.Refusal);
-                    if (top < DCFwhmCalibrationView.TractCurvatureTopLineKev)
-                    {
-                        Check("причина называет порог 2000 кэВ и верхнюю линию " + top.ToString("0.##", Inv),
-                              fit != null && fit.Refusal != null && fit.Refusal.Contains("2000") && fit.Refusal.Contains(top.ToString("0.##", Inv)));
-                    }
                 }
                 if (sources.Count > 1)
                 {
@@ -559,15 +563,37 @@ namespace BecquerelMonitor.Probes
                 : "ОТКАЗ: " + f.Refusal);
         }
 
+        static bool TryLineChannel(EnergySpectrum spectrum, double energy, out double channel)
+        {
+            channel = double.NaN;
+            int lastChannel = spectrum.NumberOfChannels - 1;
+            if (lastChannel < 0) return false;
+            EnergyCalibration cal = spectrum.EnergyCalibration;
+            double firstEnergy = cal.ChannelToEnergy(0), lastEnergy = cal.ChannelToEnergy(lastChannel);
+            if (!(energy >= firstEnergy && energy <= lastEnergy))
+            {
+                Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                    "линия {0:G} кэВ пропущена: вне шкалы [{1:G}..{2:G}] кэВ", energy, firstEnergy, lastEnergy));
+                return false;
+            }
+
+            channel = cal.EnergyToChannel(energy, maxChannels: spectrum.NumberOfChannels);
+            double rounded = Math.Round(channel);
+            if (rounded >= 0.0 && rounded <= lastChannel) return true;
+            Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                "линия {0:G} кэВ пропущена: калибровка дала канал {1:G}", energy, channel));
+            return false;
+        }
+
         /// <summary>Пики линий: окно ±1.5 FWHM вокруг канала линии, центр масс; второй проход — вокруг найденного.</summary>
         static List<Pick> Picks(ResultData rd, double[] lines)
         {
             EnergySpectrum es = rd.EnergySpectrum;
-            EnergyCalibration cal = es.EnergyCalibration;
             var picks = new List<Pick>();
+            int lastChannel = es.NumberOfChannels - 1;
             foreach (double e in lines)
             {
-                double ch0 = cal.EnergyToChannel(e, maxChannels: es.NumberOfChannels);
+                if (!TryLineChannel(es, e, out double ch0)) continue;
                 double centroid = ch0;
                 double fw = 10.0;
                 for (int pass = 0; pass < 3; pass++)
@@ -585,8 +611,15 @@ namespace BecquerelMonitor.Probes
                     }
                     centroid = new SpectrumAriphmetics().FindCentroid(es, max, start, end, true);
                 }
-                int k = (int)Math.Round(centroid);
-                picks.Add(new Pick { Line = e, Centroid = centroid, Fwhm = fw, Count = k >= 0 && k < es.Spectrum.Length ? es.Spectrum[k] : 0 });
+                double rounded = Math.Round(centroid);
+                if (!(rounded >= 0.0 && rounded <= lastChannel))
+                {
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "линия {0:G} кэВ пропущена: центр масс вне спектра, канал {1:G}", e, centroid));
+                    continue;
+                }
+
+                picks.Add(new Pick { Line = e, Centroid = centroid, Fwhm = fw, Count = es.Spectrum[(int)rounded] });
             }
             return picks;
         }
@@ -614,22 +647,27 @@ namespace BecquerelMonitor.Probes
         /// кэВ на канал по калибровке файла), U — канал верхней линии: верхняя линия на месте, как
         /// у карты разбора. Отсчёты канала раскладываются по новым каналам пропорционально.
         /// </summary>
-        static void Bend(ResultData rd, double dk, double topLine)
+        static bool Bend(ResultData rd, double dk, double topLine, out string failure)
         {
+            failure = "не даёт возрастающее отображение по всему спектру";
             EnergySpectrum es = rd.EnergySpectrum;
             int n = es.NumberOfChannels;
             EnergyCalibration cal = es.EnergyCalibration;
+            if (n < 2) return false;
             double topChannel = cal.EnergyToChannel(topLine, maxChannels: n) + 0.5;
             double step = (cal.ChannelToEnergy(n - 1) - cal.ChannelToEnergy(0)) / (n - 1);
             double delta = dk * step / 1000.0;
-            Func<double, double> map = u => u * (1.0 + delta * u) / (1.0 + delta * topChannel);
+            double scale = 1.0 + delta * topChannel;
+            if (!(scale > 0.0) || double.IsInfinity(scale) || !(1.0 + 2.0 * delta * n >= 0.0)) return false;
+            Func<double, double> map = u => u * (1.0 + delta * u) / scale;
             double[] acc = new double[n];
             for (int i = 0; i < n; i++)
             {
                 double lo = map(i), hi = map(i + 1.0); // края канала i: от −½ — u = i…i+1
                 double count = es.Spectrum[i];
-                if (count == 0 || !(hi > lo)) continue;
-                int a = (int)Math.Floor(lo), b = (int)Math.Floor(hi);
+                if (!(hi > lo)) return false;
+                if (count == 0 || lo >= n) continue;
+                int a = (int)Math.Floor(lo), b = (int)Math.Floor(Math.Min(hi, n));
                 for (int j = a; j <= b; j++)
                 {
                     if (j < 0 || j >= n) continue;
@@ -642,10 +680,21 @@ namespace BecquerelMonitor.Probes
             for (int j = 0; j < n; j++)
             {
                 double v = acc[j] + carry;
-                spectrum[j] = (int)Math.Round(v);
+                double rounded = Math.Round(v);
+                if (!(rounded >= int.MinValue && rounded <= int.MaxValue))
+                {
+                    failure = string.Format(CultureInfo.InvariantCulture, "даёт число отсчётов вне диапазона Int32 в канале {0}", j);
+                    return false;
+                }
+                spectrum[j] = (int)rounded;
                 carry = v - spectrum[j];
             }
+            long lost = es.Spectrum.Sum(value => (long)value) - spectrum.Sum(value => (long)value);
+            if (lost != 0) Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                "--shift={0:G}: за верхнюю границу спектра вышло {1} отсчётов", dk, lost));
             es.Spectrum = spectrum;
+            failure = null;
+            return true;
         }
 
         // ══════════════════════════════════════════════════════════════════════

@@ -29,7 +29,6 @@ using System;
 using System.ComponentModel;
 using System.Drawing;
 using System.Windows.Forms;
-using XPTable.Renderers;
 
 
 namespace XPTable.Editors
@@ -123,13 +122,7 @@ namespace XPTable.Editors
         /// of the Cell being edited</param>
         protected override void SetEditLocation(Rectangle cellRect)
         {
-            // calc the size of the textbox
-            ICellRenderer renderer = this.EditingTable.ColumnModel.GetCellRenderer(this.EditingCellPos.Column);
-            int buttonWidth = ((ComboBoxCellRenderer)renderer).ButtonWidth;
-
-            this.TextBox.Size = new Size(cellRect.Width - 1 - buttonWidth, cellRect.Height - 1);
-            this.TextBox.Location = cellRect.Location;
-
+            base.SetEditLocation(cellRect);
             this.cellWidth = cellRect.Width;
         }
 
@@ -246,7 +239,7 @@ namespace XPTable.Editors
             {
                 if ((value < 1) || (value > 100))
                 {
-                    throw new ArgumentOutOfRangeException("MaxDropDownItems must be between 1 and 100");
+                    throw new ArgumentOutOfRangeException(nameof(value), value, "MaxDropDownItems must be between 1 and 100");
                 }
 
                 this.maxDropDownItems = value;

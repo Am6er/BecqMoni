@@ -35,7 +35,7 @@ namespace BecquerelMonitor
 
         static DateTime? Date(DateTime value)
         {
-            return value == default(DateTime) || value == ResultData.UnknownStartTime
+            return ResultData.IsUnknownTime(value)
                 ? (DateTime?)null : value;
         }
 
@@ -134,7 +134,7 @@ namespace BecquerelMonitor
             var sheet = Sheet("Background", "Field", "Value");
             var bg = rd.BackgroundEnergySpectrum;
             Field(sheet, "Linked", YesNo(bg != null));
-            Field(sheet, "File", rd.BackgroundSpectrumFile ?? Path.GetFileName(rd.BackgroundSpectrumPathname));
+            Field(sheet, "File", rd.BackgroundSpectrumFile ?? ResultData.BackgroundFileLabel(rd.BackgroundSpectrumPathname));
             Field(sheet, "BackgroundUsed", result == null ? null : YesNo(result.BackgroundUsed));
             if (result != null && result.BackgroundUsed)
             {
@@ -238,11 +238,12 @@ namespace BecquerelMonitor
                 var candidates = p.NuclideCandidates.Skip(1).Where(n => n != null).Select(n => n.Name);
                 var calibration = rd.EnergySpectrum.EnergyCalibration as PolynomialEnergyCalibration;
                 double width = p.FwhmKev(calibration);
-                double center = calibration?.ChannelToEnergy(p.Channel) ?? double.NaN;
+                double center = calibration?.ChannelToEnergy(p.Centroid) ?? double.NaN;
                 double libraryEnergy = p.Nuclide?.Energy ?? double.NaN;
                 double delta = libraryEnergy > 0 ? p.Energy - libraryEnergy : double.NaN;
                 sheet.Add(Text("Detected"), p.Channel, Number(p.Energy), Positive(p.FWHM), Positive(width),
-                    p.Count, Number(p.SNR), p.LeftChannel, p.RightChannel, p.Nuclide?.Name, string.Join(", ", candidates),
+                    p.NetArea, Number(p.SNR), p.NetArea.HasValue ? (object)p.LeftChannel : null,
+                    p.NetArea.HasValue ? (object)p.RightChannel : null, p.Nuclide?.Name, string.Join(", ", candidates),
                     Positive(libraryEnergy), Number(delta), Number(100 * delta / libraryEnergy),
                     width > 0 && center > 0 ? Number(100 * width / center) : null,
                     p.FWHM > 0 ? Number(p.FWHM_DELTA) : null);

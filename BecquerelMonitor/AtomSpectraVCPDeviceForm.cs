@@ -8,6 +8,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO.Ports;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace BecquerelMonitor
@@ -20,6 +21,11 @@ namespace BecquerelMonitor
         private int BaudRate = 600000;
         bool formLoading = false;
         bool refreshingPorts;
+        volatile bool closing;
+        bool commandPending;
+        volatile int connectionVersion;
+        private readonly object commandLock = new object();
+        private readonly object pageLock = new object();
         private double deadTime = 0;
 
         public AtomSpectraVCPDeviceForm()
@@ -30,6 +36,7 @@ namespace BecquerelMonitor
 
         private void Button1_Click(object sender, EventArgs e)
         {
+            lock (pageLock) connectionVersion++;
             this.refreshingPorts = true;
             try
             {
@@ -66,23 +73,20 @@ namespace BecquerelMonitor
         //    временный порт при броске оставался открытым (cleanUp стоял внутри
         //    try). Разбор ответа — `AtomSpectraDeviceConfig.DeadTimeFromInfo`, тот
         //    же, что зовёт контроллер при подключении.
-        private void deadTimeBtn_Click(object sender, EventArgs e)
+        private async void deadTimeBtn_Click(object sender, EventArgs e)
         {
-            string temporaryGuid = null;
+            if (commandPending) return;
             string comPort = comPortsBox.SelectedItem != null ? comPortsBox.SelectedItem.ToString() : "";
+            int version = connectionVersion;
             string why = null;
+            commandPending = true;
             try
             {
                 int baudRate = this.GetEffectiveBaudRate();
-                AtomSpectraVCPIn device = AtomSpectraVCPIn.findByPort(comPort);
-                if (device == null)
-                {
-                    temporaryGuid = Guid.NewGuid().ToString();
-                    device = AtomSpectraVCPIn.getInstance(temporaryGuid);
-                    device.setPort(comPort, baudRate);
-                }
-                device.sendCommand("-inf");
-                double tau = AtomSpectraDeviceConfig.DeadTimeFromInfo(device.getCommandOutput(2000), out why);
+                var guids = GetPortProfileGuids(comPort);
+                string result = await Task.Run(() => ReadCommand(comPort, baudRate, "-inf", guids, version));
+                if (!CanShowCommandResult(version)) return;
+                double tau = AtomSpectraDeviceConfig.DeadTimeFromInfo(result, out why);
                 if (!double.IsNaN(tau))
                 {
                     this.deadTime = tau;
@@ -92,20 +96,22 @@ namespace BecquerelMonitor
             }
             catch (Exception ex)
             {
-                why = ex.GetType().Name + ": " + ex.Message;
+                why = ex.Message;
             }
             finally
             {
-                if (temporaryGuid != null)
-                {
-                    try { AtomSpectraVCPIn.cleanUp(temporaryGuid); } catch (Exception) { }
-                }
+                commandPending = false;
             }
-            if (why != null)
+            if (why != null && CanShowCommandResult(version))
             {
-                MessageBox.Show(String.Format(CultureInfo.InvariantCulture, Resources.ERRReadDataFromPort, comPort) + "\n" + why,
-                                Resources.ErrorString, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                AppUi.Report(String.Format(CultureInfo.InvariantCulture, Resources.ERRReadDataFromPort, comPort) + "\n" + why,
+                             Resources.ErrorString, MessageBoxIcon.Error);
             }
+        }
+
+        private bool CanShowCommandResult(int version)
+        {
+            return !closing && !IsDisposed && version == connectionVersion;
         }
 
         private void fillPorts()
@@ -207,12 +213,13 @@ namespace BecquerelMonitor
         // Token: 0x06001041 RID: 4161 RVA: 0x00059CB4 File Offset: 0x00057EB4
         public override void FormClosing()
         {
-
+            lock (pageLock) closing = true;
         }
 
         // Token: 0x06001043 RID: 4163 RVA: 0x00059D54 File Offset: 0x00057F54
         public override void LoadFormContents(InputDeviceConfig inputConfig)
         {
+            lock (pageLock) connectionVersion++;
             this.formLoading = true;
             AtomSpectraDeviceConfig atomSpectraVCPInputDevice = (AtomSpectraDeviceConfig)inputConfig;
             this.ComPort = atomSpectraVCPInputDevice.ComPortName;
@@ -256,38 +263,108 @@ namespace BecquerelMonitor
             this.deviceConfigForm.SetActiveDeviceConfigDirty();
         }
 
-        private void CommandLineIn_KeyDown(object sender, KeyEventArgs e)
+        private async void CommandLineIn_KeyDown(object sender, KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Return)
+            if (e.KeyCode != Keys.Return) return;
+            e.SuppressKeyPress = true;
+            if (commandPending) return;
+            int version = connectionVersion;
+            string command = this.CommandLineIn.Text;
+            string result;
+            commandPending = true;
+            try
+            {
+                this.CommandLineIn.AutoCompleteCustomSource.Add(command);
+                string comPort = comPortsBox.SelectedItem as string;
+                int baudRate = this.GetEffectiveBaudRate();
+                var guids = GetPortProfileGuids(comPort);
+                result = await Task.Run(() => ReadCommand(comPort, baudRate, command, guids, version));
+            }
+            catch (Exception ex)
+            {
+                result = ex.Message;
+            }
+            finally
+            {
+                commandPending = false;
+            }
+            if (CanShowCommandResult(version))
+            {
+                this.CommandLineOut.Text = ">> " + command + Environment.NewLine
+                    + result + Environment.NewLine + this.CommandLineOut.Text;
+            }
+        }
+
+        private HashSet<string> GetPortProfileGuids(string comPort)
+        {
+            var guids = new HashSet<string>(StringComparer.Ordinal);
+            string active = this.deviceConfigForm?.ActiveDeviceConfig?.Guid;
+            if (!string.IsNullOrEmpty(active)) guids.Add(active);
+            if (string.IsNullOrWhiteSpace(comPort)) return guids;
+
+            guids.Add(MeasurementController.VcpProbePortKey(comPort));
+            foreach (var pair in DeviceConfigManager.GetInstance().DeviceConfigMap)
+            {
+                if (pair.Value?.InputDeviceConfig is AtomSpectraDeviceConfig config
+                    && string.Equals(config.ComPortName, comPort, StringComparison.OrdinalIgnoreCase))
+                {
+                    guids.Add(pair.Key);
+                }
+            }
+            foreach (var device in AtomSpectraVCPIn.getAllInstances())
+            {
+                if (string.Equals(device.COMPort, comPort, StringComparison.OrdinalIgnoreCase))
+                {
+                    guids.Add(device.GUID);
+                }
+            }
+            return guids;
+        }
+
+        private string ReadCommand(string comPort, int baudRate, string command, HashSet<string> guids, int version)
+        {
+            lock (commandLock)
+            {
+                if (closing || version != connectionVersion) return string.Empty;
+                return ReadCommand(comPort, baudRate, command, AtomSpectraVCPIn.findByPort(comPort), guids, version);
+            }
+        }
+
+        private string ReadCommand(string comPort, int baudRate, string command,
+            AtomSpectraVCPIn device, HashSet<string> guids, int version)
+        {
+            if (string.IsNullOrWhiteSpace(comPort)) throw new InvalidOperationException(Resources.ERREmptyPortName);
+            if (device != null) guids.Add(device.GUID);
+            if (!MeasurementController.TryAcquireTroubleshootLeases(guids))
+            {
+                throw new InvalidOperationException(Resources.VCPCommandPortBusy);
+            }
+            AtomSpectraVCPIn temporary = null;
+            try
+            {
+                if (device == null)
+                {
+                    temporary = AtomSpectraVCPIn.getInstance(Guid.NewGuid().ToString());
+                    device = temporary;
+                }
+                lock (pageLock)
+                {
+                    if (closing || version != connectionVersion) return string.Empty;
+                    if (temporary != null) temporary.setPort(comPort, baudRate);
+                    device.sendCommand(command);
+                }
+                return device.getCommandOutput(2000);
+            }
+            finally
             {
                 try
                 {
-                    this.CommandLineIn.AutoCompleteCustomSource.Add(this.CommandLineIn.Text);
-                    AtomSpectraVCPIn device = null;
-                    string temporaryGuid = null;
-                    string comPort = comPortsBox.SelectedItem.ToString();
-                    int baudRate = this.GetEffectiveBaudRate();
-
-                    device = AtomSpectraVCPIn.findByPort(comPort);
-                    if (device == null)
-                    {
-                        temporaryGuid = Guid.NewGuid().ToString();
-                        device = AtomSpectraVCPIn.getInstance(temporaryGuid);
-                        device.setPort(comPort, baudRate);
-                    }
-                    device.sendCommand(this.CommandLineIn.Text);
-                    this.CommandLineOut.Text = ">> " + this.CommandLineIn.Text + Environment.NewLine
-                        + device.getCommandOutput(2000) + Environment.NewLine + this.CommandLineOut.Text;
-                    if (temporaryGuid != null)
-                    {
-                        AtomSpectraVCPIn.cleanUp(temporaryGuid);
-                    }
+                    if (temporary != null) AtomSpectraVCPIn.CleanUpInstance(temporary);
                 }
-                catch
+                finally
                 {
-
+                    foreach (string guid in guids) MeasurementController.ReleaseTroubleshootLease(guid);
                 }
-                e.SuppressKeyPress = true;
             }
         }
 
@@ -302,30 +379,24 @@ namespace BecquerelMonitor
         /// слова о том, ПОЧЕМУ не вышло: «порт занят другой программой» и
         /// «прибор не отвечает» выглядели одинаково.
         /// </summary>
-        (int, string, string) TestSerialNumber(string comPort, int baudRate)
+        (int, string, string) TestSerialNumber(string comPort, int baudRate, HashSet<string> guids, int version)
         {
             string returnvalue = null;
             string failure = null;
             int returnstatus = -1;
-            AtomSpectraVCPIn device = null;
-            string temporaryGuid = null;
             try
             {
-                device = AtomSpectraVCPIn.findByPort(comPort);
-                if (device != null && device.BaudRate != baudRate)
+                string result;
+                lock (commandLock)
                 {
-                    returnstatus = 1;
-                    returnvalue = device.BaudRate.ToString(CultureInfo.InvariantCulture);
-                    return (returnstatus, returnvalue, failure);
+                    if (closing || version != connectionVersion) return (-2, null, null);
+                    var device = AtomSpectraVCPIn.findByPort(comPort);
+                    if (device != null && device.BaudRate != baudRate)
+                    {
+                        return (1, device.BaudRate.ToString(CultureInfo.InvariantCulture), null);
+                    }
+                    result = ReadCommand(comPort, baudRate, "-cal", device, guids, version);
                 }
-                if (device == null)
-                {
-                    temporaryGuid = Guid.NewGuid().ToString();
-                    device = AtomSpectraVCPIn.getInstance(temporaryGuid);
-                    device.setPort(comPort, baudRate);
-                }
-                device.sendCommand("-cal");
-                String result = device.getCommandOutput(2000);
                 string[] separator = new string[] { "\r\n" };
                 string[] result_arr = result.Split(separator, StringSplitOptions.None);
                 Trace.WriteLine("result -cal array, size: " + result_arr.Length.ToString(CultureInfo.InvariantCulture));
@@ -334,10 +405,6 @@ namespace BecquerelMonitor
                     returnvalue = result_arr[result_arr.Length - 2];
                     returnstatus = 0;
                     Trace.WriteLine("Serial number: " + returnvalue);
-                }
-                if (temporaryGuid != null)
-                {
-                    AtomSpectraVCPIn.cleanUp(temporaryGuid);
                 }
             }
             catch (Exception ex)
@@ -377,6 +444,9 @@ namespace BecquerelMonitor
 
         void TestConnection(string comPort, int baudRate)
         {
+            int version;
+            lock (pageLock) version = ++connectionVersion;
+            var guids = GetPortProfileGuids(comPort);
             this.button1.Enabled = false;
             this.comPortsBox.Enabled = false;
             this.baudratesBox.Enabled = false;
@@ -391,11 +461,12 @@ namespace BecquerelMonitor
             BackgroundWorker worker = new BackgroundWorker();
             worker.DoWork += new DoWorkEventHandler(delegate (object o, DoWorkEventArgs args)
             {
-                (status, serialNumber, failure) = TestSerialNumber(comPort, baudRate);
+                (status, serialNumber, failure) = TestSerialNumber(comPort, baudRate, guids, version);
             });
 
             worker.RunWorkerCompleted += new RunWorkerCompletedEventHandler(delegate (object o, RunWorkerCompletedEventArgs args)
             {
+                if (!CanShowCommandResult(version)) return;
                 Trace.WriteLine("Got status: " + status.ToString(CultureInfo.InvariantCulture));
                 switch (status)
                 {

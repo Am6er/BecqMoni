@@ -39,6 +39,8 @@ namespace EffMakerProbes
     ///   * рентгена и аннигиляционных квантов в парах — пары только γ-γ, и у
     ///     EC-нуклидов (Ba-133) CF будет занижен — это видно в сверке;
     ///   * угловых корреляций (TODO N5) — совпадения изотропны.
+    ///   * пространственной поправки κ — эффективности усредняются отдельно
+    ///     и затем перемножаются, в выносе и во влёте используется κ=1.
     ///
     /// Сверка — новая TCCFCALC (NuclideMasterPlus 2.10) и ион-режим
     /// Geant4-арбитра `tools/g4cf` (розыгрыш настоящих схем).
@@ -49,6 +51,7 @@ namespace EffMakerProbes
     {
         static int Main(string[] args)
         {
+            Console.OutputEncoding = System.Text.Encoding.UTF8;
             // Вывод диффается против журналов — культура фиксируется, иначе
             // на ru-RU все числа печатаются с запятыми.
             System.Threading.Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
@@ -131,8 +134,9 @@ namespace EffMakerProbes
             }
 
             GeometryModel geometry = GeometryModel.Load(geometryPath);
-            Console.WriteLine("=== CF (EFFTRAN-путь) для {0}, {1}", nucid,
+            Console.WriteLine("=== CF (κ=1) для {0}, {1}", nucid,
                               Path.GetFileNameWithoutExtension(geometryPath));
+            Console.WriteLine("    Вынос и влёт используют произведения средних эффективностей. На объёмной сцене κ пары может отличаться от 1.");
             Console.WriteLine("    {0}", geometry.Describe());
             Console.WriteLine("    историй на энергию: {0}; линии с I >= {1} %", histories, minIntensity);
 
@@ -235,7 +239,7 @@ namespace EffMakerProbes
 
             Console.WriteLine();
             Console.WriteLine("    {0,8} {1,8} {2,10} {3,10} {4,8}",
-                              "E, кэВ", "I, %", "потеря L", "влёт/пик", "CF");
+                              "E, кэВ", "I, %", "потеря L", "влёт/пик", "CF (κ=1)");
             foreach (var line in lines.OrderBy(l => l.Item1))
             {
                 double k = line.Item1;
@@ -291,7 +295,7 @@ namespace EffMakerProbes
                 double inShare = direct > 0.0 ? sumIn / direct : 0.0;
                 double denom = (1.0 - loss) + inShare;
                 double cf = denom > 0.0 ? 1.0 / denom : double.PositiveInfinity;
-                Console.WriteLine("    {0,8:F1} {1,8:F3} {2,10:F4} {3,10:F4} {4,8:F4}",
+                Console.WriteLine("    {0,8:F1} {1,8:F3} {2,10:F4} {3,10:F4} {4,8:F4}  κ=1",
                                   k, line.Item2, loss, inShare, cf);
             }
 

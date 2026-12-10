@@ -348,6 +348,21 @@ namespace XrayLabelProbeF53
                 return 1;
             }
 
+            MethodInfo mMatch = typeof(PeakDetector).GetMethod("MatchNuclides", BindingFlags.NonPublic | BindingFlags.Instance,
+                null, new[] { typeof(Peak), typeof(double), typeof(NuclideSet), typeof(double) }, null);
+            if (mMatch == null || mMatch.ReturnType != typeof(List<NuclideDefinition>))
+            {
+                Console.Error.WriteLine("⛔ в сборке нет совместимого MatchNuclides — список кандидатов не измерен");
+                return 1;
+            }
+            MethodInfo mSet = typeof(Peak).GetMethod("SetNuclideCandidates", BindingFlags.Public | BindingFlags.Instance,
+                null, new[] { typeof(List<NuclideDefinition>) }, null);
+            if (mSet == null || mSet.ReturnType != typeof(void))
+            {
+                Console.Error.WriteLine("⛔ в сборке нет совместимого SetNuclideCandidates — список кандидатов не установлен");
+                return 1;
+            }
+
             var cases = new[]
             {
                 // ⛔ ГЛАВНЫЙ СЛУЧАЙ `A252`. Линия ЯРКАЯ (67.2 %) и стоит В ПИКЕ
@@ -397,6 +412,9 @@ namespace XrayLabelProbeF53
             {
                 var det = new PeakDetector();
                 fDefs.SetValue(det, c.Library);
+                var cfg = new FWHMPeakDetectionMethodConfig();
+                cfg.Min_Range = 20.0;
+                cfg.Max_Range = 3000.0;
                 // ⛔ ПОДПИСЬ ПИКА — ЗАПИСЬ ЭТОЙ ЖЕ БИБЛИОТЕКИ, а не её двойник:
                 //    правило судит по выходу и по имени, и двойник проскочил бы
                 //    мимо, ничего не измерив.
@@ -414,13 +432,11 @@ namespace XrayLabelProbeF53
                     // Список кандидатов ставится ТЕМ ЖЕ отбором, что в
                     // приложении (`MatchNuclides`), а не выписывается руками:
                     // иначе опыт мерил бы мою выписку, а не правило.
-                    SetCandidates(det, p, c.Library);
+                    var candidates = (List<NuclideDefinition>)mMatch.Invoke(det, new object[] { p, cfg.Tolerance, null, p.FWHM });
+                    mSet.Invoke(p, new object[] { candidates });
                 }
                 var spectrum = new EnergySpectrum(1.0, 4096);
                 spectrum.EnergyCalibration = new PolynomialEnergyCalibration();
-                var cfg = new FWHMPeakDetectionMethodConfig();
-                cfg.Min_Range = 20.0;
-                cfg.Max_Range = 3000.0;
                 mConfirm.Invoke(det, new object[] { c.Peaks, spectrum, cfg, null });
 
                 string[] res = c.Peaks.Select(p => p.Nuclide == null
@@ -437,18 +453,6 @@ namespace XrayLabelProbeF53
                                           : (ok ? "✓" : "⛔ РАСХОЖДЕНИЕ"));
             }
             return bad;
-        }
-
-        static void SetCandidates(PeakDetector det, Peak peak, List<NuclideDefinition> lib)
-        {
-            MethodInfo mMatch = typeof(PeakDetector).GetMethod(
-                "MatchNuclides", BindingFlags.NonPublic | BindingFlags.Instance);
-            MethodInfo mSet = typeof(Peak).GetMethod(
-                "SetNuclideCandidates", BindingFlags.Public | BindingFlags.Instance);
-            if (mMatch == null || mSet == null) return;
-            double fwhmKev = peak.FWHM;
-            object list = mMatch.Invoke(det, new object[] { peak, 10.0, null, fwhmKev });
-            mSet.Invoke(peak, new object[] { list });
         }
 
         class Case

@@ -648,7 +648,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 }
 
                 var member = new Member { Nuclide = nucid, Free = parts.FreeNatural, Weight = 1.0 };
-                CrystalOwnEntry entry = BuildEntry(geometry, member, bins, binKev, histories, seed + total, parts, light, notes);
+                CrystalOwnEntry entry = BuildEntry(geometry, member, bins, binKev, histories, seed + total, parts, light, notes, out _);
                 if (entry == null)
                 {
                     continue;
@@ -679,6 +679,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                         AlphaPerDecay = parts.HasAlpha ? new double[bins] : null,
                     };
 
+                    bool complete = true;
                     foreach (Member member in series)
                     {
                         var seriesParts = new CrystalOwnParts
@@ -691,8 +692,15 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                             AlphaShelfShare = parts.AlphaShelfShare,
                             AlphaShelfLength = parts.AlphaShelfLength,
                         };
-                        CrystalOwnEntry part = BuildEntry(geometry, member, bins, binKev, histories, seed + total, seriesParts, light, notes);
+                        CrystalOwnEntry part = BuildEntry(geometry, member, bins, binKev, histories, seed + total,
+                                                          seriesParts, light, notes, out bool pointSamplingFailed);
                         total++;
+                        if (pointSamplingFailed && member.Weight > 0.0)
+                        {
+                            complete = false;
+                            break;
+                        }
+
                         if (part == null)
                         {
                             continue;
@@ -712,8 +720,15 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                         }
                     }
 
-                    combined.Histories = histories;
-                    section.Entries.Add(combined);
+                    if (complete)
+                    {
+                        combined.Histories = histories;
+                        section.Entries.Add(combined);
+                    }
+                    else
+                    {
+                        notes.Add("ряд Ac-227 пропущен: не разыгран активный объём одного из его членов");
+                    }
                 }
             }
 
@@ -804,7 +819,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             try
             {
                 var text = new StringBuilder();
-                using (var connection = new SqliteConnection("Data Source=" + info.FullName + ";Mode=ReadOnly"))
+                using (var connection = new SqliteConnection(MaterialDatabase.ReadOnlyConnection(info.FullName, false)))
                 {
                     connection.Open();
                     foreach (string nucid in nuclides)
@@ -893,8 +908,10 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// <see cref="CrystalOwnParts.DaughterRelaxation"/>.
         /// </summary>
         static CrystalOwnEntry BuildEntry(GeometryModel geometry, Member member, int bins, double binKev, int histories, int seed,
-                                          CrystalOwnParts parts, PhotonLightScale light, List<string> notes)
+                                          CrystalOwnParts parts, PhotonLightScale light, List<string> notes,
+                                          out bool pointSamplingFailed)
         {
+            pointSamplingFailed = false;
             var entry = new CrystalOwnEntry
             {
                 Nuclide = member.Nuclide,
@@ -913,10 +930,21 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             }
 
             var simulator = new EfficiencySimulator(geometry);
-            double x, y, z;
-            if (!simulator.TryCrystalPoint(out x, out y, out z))
+            double x = 0.0, y = 0.0, z = 0.0;
+            bool TryPoint()
             {
-                notes.Add(Pretty(member.Nuclide) + ": в сцене нет кристалла");
+                if (simulator.TryCrystalPoint(out x, out y, out z, out string problem))
+                {
+                    return true;
+                }
+
+                notes.Add(Pretty(member.Nuclide) + ": собственный слой пропущен — " + problem);
+                return false;
+            }
+
+            if (!TryPoint())
+            {
+                pointSamplingFailed = true;
                 return null;
             }
 
@@ -940,7 +968,8 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 }
 
                 string reason = "нет спектра беты";
-                ElectronBranchSpec spec = parts.BranchGamma ? FsaBetaLibrary.EventSpec(beta, out reason)
+                bool missingBinding = false;
+                ElectronBranchSpec spec = parts.BranchGamma ? FsaBetaLibrary.EventSpec(beta, out reason, out missingBinding)
                                                             : FsaBetaLibrary.BetaOnlySpec(beta);
                 if (spec == null)
                 {
@@ -953,6 +982,12 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                         notes.Add(Pretty(member.Nuclide) + " " + beta.EndpointKev.ToString("F1", CultureInfo.InvariantCulture)
                                   + " кэВ: " + reason);
                         continue;
+                    }
+
+                    if (missingBinding)
+                    {
+                        notes.Add(Pretty(member.Nuclide) + " " + beta.EndpointKev.ToString("F1", CultureInfo.InvariantCulture)
+                                  + " кэВ: каскад пропущен — " + reason);
                     }
                 }
 
@@ -1007,9 +1042,10 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
                 for (int i = 0; i < n; i++)
                 {
-                    if (!simulator.TryCrystalPoint(out x, out y, out z))
+                    if (!TryPoint())
                     {
-                        break;
+                        pointSamplingFailed = true;
+                        return null;
                     }
 
                     double gamma;
@@ -1040,9 +1076,10 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 int n = (int)Math.Round(histories * ecPercent / 100.0);
                 for (int i = 0; i < n; i++)
                 {
-                    if (!simulator.TryCrystalPoint(out x, out y, out z))
+                    if (!TryPoint())
                     {
-                        break;
+                        pointSamplingFailed = true;
+                        return null;
                     }
 
                     double deposit = simulator.CrystalGammaEvent(gammas, relaxation, x, y, z);
@@ -1062,15 +1099,23 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 double[] bare = shaped ? new double[bins] : null;
                 foreach (AlphaLine line in alphas)
                 {
+                    ValidateAlphaCascade(line);
                     int n = (int)Math.Round(histories * line.Intensity / 100.0);
+                    if (n > 0 && line.MissingCascadeBinding)
+                    {
+                        notes.Add(Pretty(member.Nuclide) + " " + line.EnergyKev.ToString("F1", CultureInfo.InvariantCulture)
+                                  + " кэВ: каскад пропущен — " + line.NoCascade);
+                    }
+
                     for (int i = 0; i < n; i++)
                     {
-                        if (!simulator.TryCrystalPoint(out x, out y, out z))
+                        if (!TryPoint())
                         {
-                            break;
+                            pointSamplingFailed = true;
+                            return null;
                         }
 
-                        AlphaSample sample = AlphaEvent(simulator, line, x, y, z);
+                        AlphaSample sample = SampleAlphaEvent(simulator, line, x, y, z);
                         double position = AlphaPosition(sample, parts, light);
                         if (shaped)
                         {
@@ -1124,6 +1169,8 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
             /// <summary>Почему каскада нет (null — есть).</summary>
             public string NoCascade;
+
+            internal bool MissingCascadeBinding;
         }
 
         /// <summary>(`a274a`) Одно разыгранное событие альфы: энергия альфы, осевшее и свет каскада.</summary>
@@ -1157,7 +1204,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
             double z = 0.0, q = double.NaN;
             var rows = new List<double[]>();
-            using (var connection = new SqliteConnection("Data Source=" + path + ";Mode=ReadOnly"))
+            using (var connection = new SqliteConnection(MaterialDatabase.ReadOnlyConnection(path, false)))
             {
                 connection.Open();
                 using (SqliteCommand command = connection.CreateCommand())
@@ -1182,7 +1229,8 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 using (SqliteCommand command = connection.CreateCommand())
                 {
                     command.CommandText = "select energy_num, intensity_num from decay_radiations"
-                                          + " where parent_nucid = $n and type_a = 'A' and dec_type = '0' order by energy_num desc";
+                                          + " where parent_nucid = $n and type_a = 'A' and dec_type = '0'"
+                                          + DecayParentRule.NotLimitClause + " order by energy_num desc";
                     command.Parameters.AddWithValue("$n", nucid);
                     using (SqliteDataReader reader = command.ExecuteReader())
                     {
@@ -1206,12 +1254,15 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 double mode = 0.0;
                 using (SqliteCommand command = connection.CreateCommand())
                 {
-                    command.CommandText = "select perc_num from l_decays where nucid = $n and l_seqno = 0 and dec_type = 0";
+                    command.CommandText = "select perc_num, perc_oper from l_decays where nucid = $n and l_seqno = 0 and dec_type = 0";
                     command.Parameters.AddWithValue("$n", nucid);
-                    object v = command.ExecuteScalar();
-                    if (v != null && !(v is DBNull))
+                    using (SqliteDataReader reader = command.ExecuteReader())
                     {
-                        mode = Convert.ToDouble(v, CultureInfo.InvariantCulture);
+                        if (reader.Read() && !reader.IsDBNull(0)
+                            && !DecayParentRule.IsUpperLimit(reader.IsDBNull(1) ? null : reader.GetString(1)))
+                        {
+                            mode = Number(reader, 0);
+                        }
                     }
                 }
 
@@ -1240,7 +1291,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 {
                     double level = Math.Max(0.0, q - row[0] * a / (a - 4.0));
                     string why;
-                    ElectronBranchSpec cascade = FsaBetaLibrary.AlphaEventSpec(dz, da, level, out why);
+                    ElectronBranchSpec cascade = FsaBetaLibrary.AlphaEventSpec(dz, da, level, out why, out bool missingBinding);
                     list.Add(new AlphaLine
                     {
                         Nuclide = nucid,
@@ -1252,6 +1303,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                         Cascade = cascade,
                         Atom = atom,
                         NoCascade = cascade == null ? why : null,
+                        MissingCascadeBinding = missingBinding,
                     });
                 }
             }
@@ -1286,6 +1338,34 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// <see cref="AlphaPosition"/> гашением.
         /// </summary>
         public static AlphaSample AlphaEvent(EfficiencySimulator simulator, AlphaLine line, double x, double y, double z)
+        {
+            ValidateAlphaCascade(line);
+            if (line.Cascade != null)
+            {
+                if (simulator == null)
+                {
+                    throw new ArgumentNullException(nameof(simulator));
+                }
+
+                simulator.EnsureBuilt();
+            }
+
+            return SampleAlphaEvent(simulator, line, x, y, z);
+        }
+
+        static void ValidateAlphaCascade(AlphaLine line)
+        {
+            string problem = line.Cascade?.CascadeProblem();
+            if (problem != null)
+            {
+                throw new ArgumentException(Pretty(line.Nuclide) + " α "
+                    + line.EnergyKev.ToString("F1", CultureInfo.InvariantCulture)
+                    + " кэВ: " + problem, nameof(line));
+            }
+        }
+
+        // Batch callers validate once before drawing all histories of a branch.
+        static AlphaSample SampleAlphaEvent(EfficiencySimulator simulator, AlphaLine line, double x, double y, double z)
         {
             var sample = new AlphaSample { AlphaKev = line.EnergyKev };
             if (line.Cascade != null)
@@ -1437,7 +1517,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
             try
             {
-                using (var connection = new SqliteConnection("Data Source=" + path + ";Mode=ReadOnly"))
+                using (var connection = new SqliteConnection(MaterialDatabase.ReadOnlyConnection(path, false)))
                 {
                     connection.Open();
                     using (SqliteCommand command = connection.CreateCommand())
@@ -1501,7 +1581,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             var rows = new List<double[]>();
             try
             {
-                using (var connection = new SqliteConnection("Data Source=" + path + ";Mode=ReadOnly"))
+                using (var connection = new SqliteConnection(MaterialDatabase.ReadOnlyConnection(path, false)))
                 {
                     connection.Open();
                     using (SqliteCommand command = connection.CreateCommand())
@@ -1568,7 +1648,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             var energies = new List<double>();
             var shares = new List<double>();
             double lKev = 0.0;
-            using (var connection = new SqliteConnection("Data Source=" + path + ";Mode=ReadOnly"))
+            using (var connection = new SqliteConnection(MaterialDatabase.ReadOnlyConnection(path, false)))
             {
                 connection.Open();
                 using (SqliteCommand command = connection.CreateCommand())
@@ -1642,7 +1722,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 return 0.0;
             }
 
-            using (var connection = new SqliteConnection("Data Source=" + path + ";Mode=ReadOnly"))
+            using (var connection = new SqliteConnection(MaterialDatabase.ReadOnlyConnection(path, false)))
             {
                 connection.Open();
                 using (SqliteCommand command = connection.CreateCommand())
@@ -1664,7 +1744,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 return 0.0;
             }
 
-            using (var connection = new SqliteConnection("Data Source=" + path + ";Mode=ReadOnly"))
+            using (var connection = new SqliteConnection(MaterialDatabase.ReadOnlyConnection(path, false)))
             {
                 connection.Open();
                 using (SqliteCommand command = connection.CreateCommand())
@@ -1710,7 +1790,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
             try
             {
-                using (var connection = new SqliteConnection("Data Source=" + path + ";Mode=ReadOnly"))
+                using (var connection = new SqliteConnection(MaterialDatabase.ReadOnlyConnection(path, false)))
                 {
                     connection.Open();
                     using (SqliteCommand command = connection.CreateCommand())
@@ -2775,6 +2855,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 index++;
                 foreach (AlphaLine line in lines)
                 {
+                    ValidateAlphaCascade(line);
                     if (notes != null && line.Cascade == null && line.Intensity >= 1.0)
                     {
                         notes.Add(Pretty(member.Nuclide) + " α " + line.EnergyKev.ToString("F1", CultureInfo.InvariantCulture)
@@ -2782,15 +2863,17 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                     }
 
                     int n = (int)Math.Round(histories * line.Intensity / 100.0);
+                    int first = list.Count;
                     for (int i = 0; i < n; i++)
                     {
-                        double x, y, z;
-                        if (!simulator.TryCrystalPoint(out x, out y, out z))
+                        if (!simulator.TryCrystalPoint(out double x, out double y, out double z, out string problem))
                         {
+                            list.RemoveRange(first, list.Count - first);
+                            notes?.Add(Pretty(member.Nuclide) + ": альфа-ветвь пропущена — " + problem);
                             break;
                         }
 
-                        list.Add(new KeyValuePair<double, AlphaSample>(member.Weight / histories, AlphaEvent(simulator, line, x, y, z)));
+                        list.Add(new KeyValuePair<double, AlphaSample>(member.Weight / histories, SampleAlphaEvent(simulator, line, x, y, z)));
                     }
                 }
             }

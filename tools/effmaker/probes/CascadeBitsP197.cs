@@ -44,6 +44,7 @@ namespace CascadeBitsP197
         static StreamWriter writer;
         static long counter;
         static long ulpAt;
+        const string ControlMarker = "# ULP ";
 
         [STAThread]
         static int Main(string[] args)
@@ -60,7 +61,14 @@ namespace CascadeBitsP197
                 else if (a.StartsWith("--out=", StringComparison.Ordinal)) outPath = a.Substring(6);
                 else if (a.StartsWith("--compare=", StringComparison.Ordinal)) compare = a.Substring(10);
                 else if (a.StartsWith("--ulp=", StringComparison.Ordinal))
-                    ulpAt = long.Parse(a.Substring(6), CultureInfo.InvariantCulture);
+                {
+                    if (!long.TryParse(a.Substring(6), NumberStyles.Integer, CultureInfo.InvariantCulture, out ulpAt)
+                        || ulpAt < 1)
+                    {
+                        Console.Error.WriteLine("--ulp требует положительный номер числа");
+                        return 2;
+                    }
+                }
                 else if (a.StartsWith("--sample=", StringComparison.Ordinal))
                     nuclides.AddRange(a.Substring(9).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
                 else if (a.StartsWith("--chain=", StringComparison.Ordinal))
@@ -74,6 +82,11 @@ namespace CascadeBitsP197
 
             if (compare != null)
             {
+                if (ulpAt != 0)
+                {
+                    Console.Error.WriteLine("--ulp применяется при записи снимка");
+                    return 2;
+                }
                 return Compare(compare);
             }
 
@@ -109,23 +122,47 @@ namespace CascadeBitsP197
             }
 
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            using (writer = new StreamWriter(outPath, false, new UTF8Encoding(false)))
+            FsaCascadeSummer cold = NewSummer(rd, matrix);
+            if (cold == null)
             {
-                writer.NewLine = "\n";
-                FsaCascadeSummer cold = NewSummer(rd, matrix);
-                if (cold == null)
+                Console.Error.WriteLine("суммирователь не создан");
+                return 2;
+            }
+            counter = 0;
+            string temporary = outPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (writer = new StreamWriter(temporary, false, new UTF8Encoding(false)))
                 {
-                    Console.Error.WriteLine("суммирователь не создан");
+                    writer.NewLine = "\n";
+                    Line("# компонентов " + library.Count.ToString(CultureInfo.InvariantCulture)
+                         + ", кривая света «" + cold.LightYieldName + "»");
+                    DumpThirds("A", cold, library);
+                    DumpFor("B", cold, library);
+                    FsaCascadeSummer fresh = NewSummer(rd, matrix);
+                    if (fresh == null)
+                    {
+                        Console.Error.WriteLine("второй суммирователь не создан");
+                        return 2;
+                    }
+                    DumpFor("C", fresh, library);
+                    DumpThirds("D", fresh, library);
+                    if (ulpAt > 0 && ulpAt <= counter)
+                        Line(ControlMarker + ulpAt.ToString(CultureInfo.InvariantCulture));
+                }
+                if (ulpAt > counter)
+                {
+                    Console.Error.WriteLine("--ulp={0} не сработал, в снимке только {1} чисел", ulpAt, counter);
                     return 2;
                 }
-
-                Line("# компонентов " + library.Count.ToString(CultureInfo.InvariantCulture)
-                     + ", кривая света «" + cold.LightYieldName + "»");
-                DumpThirds("A", cold, library);
-                DumpFor("B", cold, library);
-                FsaCascadeSummer fresh = NewSummer(rd, matrix);
-                DumpFor("C", fresh, library);
-                DumpThirds("D", fresh, library);
+                if (File.Exists(outPath))
+                    File.Replace(temporary, outPath, null);
+                else
+                    File.Move(temporary, outPath);
+            }
+            finally
+            {
+                File.Delete(temporary);
             }
 
             Console.WriteLine("снимок: {0} чисел за {1:F1} с -> {2}{3}", counter, watch.Elapsed.TotalSeconds, outPath,
@@ -284,6 +321,18 @@ namespace CascadeBitsP197
 
             string[] a = File.ReadAllLines(files[0], Encoding.UTF8);
             string[] b = File.ReadAllLines(files[1], Encoding.UTF8);
+            if (!ReadControl(ref a, out long controlA) || !ReadControl(ref b, out long controlB))
+            {
+                Console.Error.WriteLine("Неверная отметка контрольного снимка");
+                return 2;
+            }
+            if (controlA > 0 && controlB > 0)
+            {
+                Console.Error.WriteLine("Для проверки контрольного снимка нужен снимок без --ulp");
+                return 2;
+            }
+            bool oneControl = controlA > 0 || controlB > 0;
+            bool controlChanged = false;
             int numbers = 0, differ = 0;
             int n = Math.Min(a.Length, b.Length);
             for (int i = 0; i < n; i++)
@@ -299,6 +348,9 @@ namespace CascadeBitsP197
                 }
 
                 differ++;
+                if (oneControl && numbers == Math.Max(controlA, controlB)
+                    && !a[i].StartsWith("#", StringComparison.Ordinal))
+                    controlChanged = IsSingleBitStep(controlA > 0 ? b[i] : a[i], controlA > 0 ? a[i] : b[i]);
                 if (differ <= 20)
                 {
                     Console.WriteLine("  строка {0}:\n    a: {1}\n    b: {2}", i + 1, a[i], b[i]);
@@ -307,6 +359,11 @@ namespace CascadeBitsP197
 
             Console.WriteLine("сверка: строк {0} / {1}, чисел {2}, расходится строк {3}",
                               a.Length, b.Length, numbers, differ);
+            if (oneControl && (!controlChanged || a.Length != b.Length || differ != 1))
+            {
+                Console.Error.WriteLine("Контрольный снимок должен отличаться только указанным числом на 1 ulp");
+                return 2;
+            }
             if (a.Length != b.Length || differ > 0)
             {
                 Console.WriteLine("ИТОГ: РАСХОЖДЕНИЕ");
@@ -315,6 +372,29 @@ namespace CascadeBitsP197
 
             Console.WriteLine("ИТОГ: ПОБИТОВО");
             return 0;
+        }
+
+        static bool ReadControl(ref string[] lines, out long index)
+        {
+            index = 0;
+            int marker = Array.FindIndex(lines, line => line.StartsWith(ControlMarker, StringComparison.Ordinal));
+            if (marker < 0)
+                return true;
+            if (marker != lines.Length - 1)
+                return false;
+            string value = lines[marker].Substring(ControlMarker.Length);
+            Array.Resize(ref lines, lines.Length - 1);
+            return long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out index) && index >= 1;
+        }
+
+        static bool IsSingleBitStep(string original, string control)
+        {
+            string[] a = original.Split('\t');
+            string[] b = control.Split('\t');
+            return a.Length == 3 && b.Length == 3 && a[0] == b[0]
+                && ulong.TryParse(a[2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong clean)
+                && ulong.TryParse(b[2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ulong changed)
+                && unchecked(clean + 1) == changed;
         }
 
         /// <summary>«Cs-137» → «137CS» (nucid, как его зовёт nucdb); nucid — как есть.</summary>

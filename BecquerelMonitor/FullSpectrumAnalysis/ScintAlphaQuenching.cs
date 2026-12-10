@@ -179,13 +179,20 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                                 Origin = reader.GetString(8),
                                 Note = reader.GetString(9),
                             };
-                            if (!(law.QfAtReference > 0.0 && law.QfAtReference < 1.0) || !(law.ReferenceKev > 0.0)
-                                || double.IsNaN(law.SlopePerMev) || double.IsInfinity(law.SlopePerMev))
+                            double qfAtMin = law.At(law.MeasuredMinKev);
+                            double qfAtMax = law.At(law.MeasuredMaxKev);
+                            if (!(law.QfAtReference > 0.0 && law.QfAtReference < 1.0)
+                                || !(law.ReferenceKev > 0.0) || double.IsInfinity(law.ReferenceKev)
+                                || double.IsNaN(law.SlopePerMev) || double.IsInfinity(law.SlopePerMev)
+                                || !(law.MeasuredMinKev > 0.0 && law.MeasuredMaxKev > law.MeasuredMinKev)
+                                || !(qfAtMin > 0.0 && qfAtMin <= 1.0 && qfAtMax > 0.0 && qfAtMax <= 1.0))
                             {
                                 throw new InvalidDataException(
                                     Table + ": строка «" + law.Material + " / " + law.Source + "» вне смысла — QF "
                                     + law.QfAtReference.ToString("R", CultureInfo.InvariantCulture) + " на "
-                                    + law.ReferenceKev.ToString("R", CultureInfo.InvariantCulture) + " кэВ");
+                                    + law.ReferenceKev.ToString("R", CultureInfo.InvariantCulture) + " кэВ, QF на концах охвата "
+                                    + qfAtMin.ToString("R", CultureInfo.InvariantCulture) + " / "
+                                    + qfAtMax.ToString("R", CultureInfo.InvariantCulture));
                             }
 
                             list.Add(law);

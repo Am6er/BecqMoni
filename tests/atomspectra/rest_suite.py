@@ -516,6 +516,7 @@ MUTATIONS = [
      [("AtomSpectraRestCalibration.cs", "if (channels <= 0 || channels == calibChannels) return (double[])slots.Clone();", "return (double[])slots.Clone();")], "f5-calib", True),
     ("centre", "s = 0 instead of (m-1)/2", [("AtomSpectraRestCalibration.cs", "return (m - 1) / 2.0;", "return 0;")], "f5-calib", True),
     ("timeout", "a poll past its deadline (no response) does not lengthen the period", [("AtomSpectraRestAcquisition.cs", "PeriodAfter(false);", "if (r.Status != 0) PeriodAfter(false);")], "f5-timeout", True),
+    ("deadline-ignored", "a hanging poll waits for a response beyond its deadline", [("AtomSpectraRestAcquisition.cs", "attempts > 1 ? attemptMs : DeadlineMs", "attempts > 1 ? attemptMs : 60000")], "f5-timeout", True),
     ("linklost-eff", "link loss by time counted in the EFFECTIVE period (the adaptive period delays it)", [("AtomSpectraRestAcquisition.cs", "bool silent = silentMs >= Math.Max(3L * Math.Max(_periodMs, periodInForce), (long)LinkLostFloorMs);", "bool silent = silentMs >= Math.Max(3L * _period.EffectiveMs, (long)LinkLostFloorMs);")], "f5-linklost-time", True),   # text follows the adaptive-period rule (the period in force BEFORE this poll's doubling)
     # each polling rule cut out; the target must be red (full run, "exactly one" is informative)
     ("board-reset-stop", "a changed epoch no longer stops polling (the old path: the new set goes into the document)",
@@ -563,7 +564,9 @@ MUTATIONS = [
     ("retry-count-attempts", "a failure in a row is counted per attempt",
      [("AtomSpectraRestAcquisition.cs", "Interlocked.Increment(ref _retries);", "Interlocked.Increment(ref _retries); Interlocked.Increment(ref _consecutiveFailures);")], "f5-retry-count-hang", True),   # was f5-retry-skip-once, masked by the rule that an answer of any attempt is an answer
     ("retry-no-budget", "no budget, attempts may outlast the period",
-     [("AtomSpectraRestAcquisition.cs", " || spent.ElapsedMilliseconds + RetryPauseMs + attemptMs > period", "")], "f5-retry-budget", True),
+     [("AtomSpectraRestAcquisition.cs", " || budgetExhausted)", ")")], "f5-retry-budget", True),
+    ("retry-premature-budget", "the first timeout exhausts the budget even when there is time to retry",
+     [("AtomSpectraRestAcquisition.cs", "bool budgetExhausted = elapsed", "bool budgetExhausted = n == 1 || elapsed")], "f5-retry-budget", True),
     ("retry-404", "a 404 is repeated",
      [("AtomSpectraRestAcquisition.cs", "if (r.Status == 404) return false;", "if (r.Status == 404) return true;")], "f5-retry-404", True),
     ("attempt-third", "the attempt is period/3 (the third attempt of a 10 s period does not start)",
@@ -713,32 +716,25 @@ REAL_MUTATIONS = [
 ]
 
 
-def free_port():
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
-
-
-def free_port_bm10():   # the mDNS mock needs one number free for UDP 127.0.0.1 and for TCP 127.0.0.2-4
-    # the OS picks the number (bind to 0 on the UDP socket, whose excluded ranges differ from TCP's); the same number is then tried on the three
-    # TCP addresses. The UDP socket is held meanwhile, so no parallel scenario is given the same number.
-    for _ in range(500):
-        socks = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM)]
+def wait_for_mock_port(process, path, timeout=10.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
         try:
-            socks[0].bind(("127.0.0.1", 0))
-            p = socks[0].getsockname()[1]
-            for ip in ("127.0.0.2", "127.0.0.3", "127.0.0.4"):
-                socks.append(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
-                socks[-1].bind((ip, p))
-            return p
+            with open(path, encoding="utf-8", errors="replace") as log:
+                for line in log:
+                    if not line.endswith("\n"):
+                        continue
+                    parts = line.strip().split()
+                    if len(parts) == 2 and parts[0] == "LISTENING":
+                        port = parts[1].rsplit(":", 1)[-1]
+                        if port.isdecimal() and 0 < int(port) <= 65535:
+                            return int(port)
         except OSError:
-            time.sleep(0.01)
-        finally:
-            for s in socks:
-                s.close()
-    raise RuntimeError("no free port for the mDNS mock")
+            pass
+        if process.poll() is not None:
+            break
+        time.sleep(0.05)
+    return None
 
 
 # Determinism: the machine is shared with long CPU-bound jobs at normal priority; mock and harness run above
@@ -844,20 +840,60 @@ class _Done:
 
 def run_hidden_harness(args, timeout):
     import hidden_desktop   # tests/atomspectra/hidden_desktop.py: CreateProcess on a desktop of its own (stdout and stderr in one stream)
-    r = hidden_desktop.run_hidden(args, timeout)
-    return None if r is None else _Done(r[0], r[1])
+    return _Done(*hidden_desktop.run_hidden(args, timeout))
+
+
+def scenario_result(name, returncode, text):
+    lines = text.splitlines()
+    failure = f"FAIL {name}: "
+    verdicts = [line for line in lines if line == f"PASS {name}" or line.startswith(failure)]
+    if len(verdicts) != 1:
+        return None
+    verdict = verdicts[0]
+    if returncode == 0 and verdict == f"PASS {name}":
+        counts = [match for line in lines if (match := re.fullmatch(r"checks executed: (\d+)", line))]
+        if len(counts) == 1 and (int(counts[0][1]) > 0 or scenario_na(text)):
+            return True
+    if (returncode == 1 and verdict.startswith(failure) and verdict[len(failure):].strip()
+            and not verdict.startswith(failure + "clock sync with the mock failed:")):
+        return False
+    return None
+
+
+def scenario_na(text):
+    lines = text.splitlines()
+    return "checks executed: 0" in lines and any(line.startswith("n/a:") for line in lines)
+
+
+def failed_scenarios(results):
+    return sorted(name for name, (ok, _) in results.items() if ok is False)
+
+
+def mutation_label(results, target):
+    ok, detail = results.get(target, (None, ""))
+    if ok is None or (ok is True and scenario_na(detail)):
+        return "INCOMPLETE"
+    return "GREEN" if ok else "RED"
+
+
+def mock_log_lost(path):
+    with open(path, encoding="utf-8", errors="replace") as log:
+        return any(line.startswith("MOCK LOG LOST:") for line in log)
 
 
 def run_one(build_dir, name, mock_args):
     harness = os.path.join(build_dir, "RestHarness.exe")
-    port = free_port_bm10() if name.startswith("bm10-") else free_port()
+    port = 0
     log = os.path.join(build_dir, name + "_req.jsonl")
     proc = None
     out = None
     cmd_proc = None
+    cmd_refusal_socket = None
+    mock_outputs = []
     try:
         if mock_args is not None:
             out_path = os.path.join(build_dir, name + "_mock.txt")
+            mock_outputs.append(out_path)
             out = open(out_path, "w", encoding="utf-8")
             if name.startswith("bm10-"):   # board discovery: a fake mDNS responder on 127.0.0.1 and /api/device of the boards on 127.0.0.2-4
                 cmdline = [sys.executable, "-u", os.path.join(D, "mocks", "mock_mdns.py"), "--port", str(port), "--log", log] + mock_args
@@ -866,38 +902,38 @@ def run_one(build_dir, name, mock_args):
             else:
                 cmdline = [sys.executable, "-u", os.path.join(D, "mocks", "mock_rest.py"), "--port", str(port), "--log", log, "--duration", "60"] + mock_args
             proc = subprocess.Popen(cmdline, stdout=out, stderr=subprocess.STDOUT, creationflags=PRIO)
-            deadline = time.time() + 10
-            started = False
-            while time.time() < deadline:
-                if proc.poll() is not None:
-                    break
-                try:
-                    with open(out_path, "r", encoding="utf-8") as fh:
-                        if "LISTENING" in fh.read():
-                            started = True
-                            break
-                except Exception:
-                    pass
-                time.sleep(0.05)
-            if not started:
-                proc.kill()
-                proc.wait(timeout=10)
-                return (False, "mock did not start")
+            port = wait_for_mock_port(proc, out_path)
+            if port is None:
+                return (None, "mock did not start")
         cmd_port = 0
         if name in BM21_CMD:
-            cmd_port = free_port()
             if BM21_CMD[name] is not None:
-                cmd_proc = subprocess.Popen([sys.executable, "-u", os.path.join(D, "mocks", "mock_cmd.py"), "--port", str(cmd_port)] + BM21_CMD[name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=PRIO)
-                time.sleep(1.0)
+                cmd_out_path = os.path.join(build_dir, name + "_cmd_mock.txt")
+                mock_outputs.append(cmd_out_path)
+                with open(cmd_out_path, "w", encoding="utf-8") as cmd_out:
+                    cmd_proc = subprocess.Popen([sys.executable, "-u", os.path.join(D, "mocks", "mock_cmd.py"), "--port", "0"] + BM21_CMD[name], stdout=cmd_out, stderr=subprocess.STDOUT, creationflags=PRIO)
+                cmd_port = wait_for_mock_port(cmd_proc, cmd_out_path)
+                if cmd_port is None:
+                    return (None, "TCP mock did not start")
+            else:
+                cmd_refusal_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                cmd_refusal_socket.bind(("127.0.0.1", 0))
+                cmd_port = cmd_refusal_socket.getsockname()[1]
         args = [harness, name, str(port) if proc else "0", log if proc else "-"] + ([str(cmd_port)] if cmd_port else [])
         p = run_hidden_harness(args, 120)   # the harness may open forms: on a hidden desktop, never on the desktop of the person
         if p is None:
-            return (False, "harness timeout")
+            return (None, "harness timeout")
         text = p.stdout + (("\n[ERR] " + p.stderr) if p.stderr.strip() else "")
         with open(os.path.join(build_dir, name + "_out.txt"), "w", encoding="utf-8") as fh:   # kept for the reader of a red run
             fh.write(text)
-        return (p.returncode == 0, text)
+        if any(mock_log_lost(path) for path in mock_outputs):
+            return (None, "the mock could not write its request log\n" + text)
+        return (scenario_result(name, p.returncode, text), text)
+    except OSError as exc:
+        return (None, f"stand error: {exc}")
     finally:
+        if cmd_refusal_socket is not None:
+            cmd_refusal_socket.close()
         if cmd_proc:
             cmd_proc.kill()
             cmd_proc.wait(timeout=10)
@@ -923,7 +959,8 @@ def print_results(tag, results):
     for name, _ in SCENARIOS:
         if name in results:
             ok, text = results[name]
-            print(f"{tag} {name}: {'PASS' if ok else 'FAIL'}")
+            label = "INCOMPLETE" if ok is None else "n/a" if ok and scenario_na(text) else "PASS" if ok else "FAIL"
+            print(f"{tag} {name}: {label}")
             if not ok:
                 for line in text.splitlines():
                     print("    " + line)
@@ -996,9 +1033,10 @@ def run_real_mutations(src_dir, work_dir):
             print(f"REAL MUTATION {mid}: BUILD FAIL {e}", flush=True)
             continue
         res = run_many(bdir, real_scn)
-        failed = sorted(n for n, (ok, _) in res.items() if not ok)
-        red += target in failed
-        print(f"REAL MUTATION {mid} ({desc}): {'RED' if target in failed else 'GREEN'}; red tests: {', '.join(failed) if failed else 'none'}; exactly one: {'yes' if failed == [target] else 'NO'}", flush=True)
+        failed = failed_scenarios(res)
+        status = mutation_label(res, target)
+        red += status == "RED"
+        print(f"REAL MUTATION {mid} ({desc}): {status}; red tests: {', '.join(failed) if failed else 'none'}; exactly one: {'yes' if failed == [target] else 'NO'}", flush=True)
         shutil.rmtree(mdir, ignore_errors=True)
     print(f"real-build mutations red: {red}/{len(REAL_MUTATIONS)}", flush=True)
     return red == len(REAL_MUTATIONS)
@@ -1029,32 +1067,41 @@ def run_locales(ref):
         finally:
             del os.environ["REST_UI_CULTURE"]
         print_results("REST LOCALE " + culture, res)
-        good = good and all(ok for ok, _ in res.values())
+        good = good and all(ok and not scenario_na(detail) for ok, detail in res.values())
     return good
 
 
-def run_rest_suite(exe_dir, src_dir, work_dir):
-    if os.environ.get("REST_NO_SOURCE_MUTATIONS"):   # base scenarios and real-build mutations only (the source mutations take hours)
+def run_rest_suite(exe_dir, src_dir, work_dir, *, skip_base=False):
+    if not skip_base and os.environ.get("REST_NO_SOURCE_MUTATIONS"):   # full runs can omit source mutations
         MUTATIONS[:] = []
     rest_dir = os.path.join(work_dir, "rest")
     if os.path.exists(rest_dir):
         shutil.rmtree(rest_dir, ignore_errors=True)
     os.makedirs(rest_dir, exist_ok=True)
 
-    ref = os.path.join(rest_dir, "base")
-    build_ref(ref, exe_dir)
-    base_scn = [] if os.environ.get("REST_SKIP_BASE") else SCENARIOS   # a shard of the mutations (run_mutations_subset.py) does not repeat the base
-    res = run_many(ref, base_scn)
-    print_results("REST BASE real", res)
-    real_ok = sum(1 for ok, _ in res.values() if ok)
-    checks_ok = real_only_checks("REST BASE real", res)   # a real-build-only scenario that executed no checks (n/a) is a failure
-    locale_ok = True if os.environ.get("REST_SKIP_BASE") else run_locales(ref)   # the text checks in English and in Russian
+    if skip_base or os.environ.get("REST_SKIP_BASE"):
+        print("rest mock tests (base and locales): skipped")
+        base_ok = True
+    else:
+        ref = os.path.join(rest_dir, "base")
+        build_ref(ref, exe_dir)
+        res = run_many(ref, SCENARIOS)
+        print_results("REST BASE real", res)
+        real_ok = sum(1 for ok, detail in res.values() if ok and not scenario_na(detail))
+        checks_ok = real_only_checks("REST BASE real", res)
+        locale_ok = run_locales(ref)
 
-    src = os.path.join(rest_dir, "src_base")
-    build_src(src, src_dir, [])
-    res2 = run_many(src, base_scn)
-    print_results("REST BASE src", res2)
-    src_ok = sum(1 for ok, _ in res2.values() if ok)
+        src = os.path.join(rest_dir, "src_base")
+        build_src(src, src_dir, [])
+        res2 = run_many(src, SCENARIOS)
+        print_results("REST BASE src", res2)
+        src_ok = sum(1 for ok, detail in res2.values() if ok and not scenario_na(detail))
+        src_na = sum(1 for ok, detail in res2.values() if ok and scenario_na(detail))
+
+        n = len(SCENARIOS)
+        print(f"rest mock tests (base, real build): {real_ok}/{n}")
+        print(f"rest mock tests (base, source build): {src_ok}/{n}, n/a: {src_na}")
+        base_ok = real_ok == n and src_ok + src_na == n and checks_ok and locale_ok
 
     red = 0
     exactly_one = 0
@@ -1069,16 +1116,16 @@ def run_rest_suite(exe_dir, src_dir, work_dir):
         if full:
             full_total += 1
             res_m = run_many(mdir, SCENARIOS)
-            failed = sorted(n for n, (ok, _) in res_m.items() if not ok)
         else:
             res_m = run_many(mdir, [s for s in SCENARIOS if s[0] == target])
-            failed = [n for n, (ok, _) in res_m.items() if not ok]
-        is_red = target in failed
+        failed = failed_scenarios(res_m)
+        status = mutation_label(res_m, target)
+        is_red = status == "RED"
         red += is_red
         one = (failed == [target])
         if full and one:
             exactly_one += 1
-        print(f"REST MUTATION {mid} ({desc}): {'RED' if is_red else 'GREEN'}; red tests: {', '.join(failed) if failed else 'none'}" + (f"; exactly one: {'yes' if one else 'NO'}" if full else ""))
+        print(f"REST MUTATION {mid} ({desc}): {status}; red tests: {', '.join(failed) if failed else 'none'}" + (f"; exactly one: {'yes' if one else 'NO'}" if full else ""))
         if full and not one:
             # diagnostics only (the verdict above stands): the off-target red scenario's output and client log
             for n in failed:
@@ -1087,14 +1134,11 @@ def run_rest_suite(exe_dir, src_dir, work_dir):
                         if "-> 200" not in line:
                             print(f"    [{mid}/{n}] {line}")
 
-    n = len(SCENARIOS)
-    print(f"rest mock tests (base, real build): {real_ok}/{n}")
-    print(f"rest mock tests (base, source build): {src_ok}/{n}")
     print(f"rest mutations red: {red}/{len(MUTATIONS)}")
     print(f"rest key mutations reddening exactly one test: {exactly_one}/{full_total}")
     print("(exactly one is informative: the verdict counts every mutation reddening its own target)")
     real_mut_ok = run_real_mutations(src_dir, rest_dir)   # mutations of the controller and the forms on the real build, in the automatic set
-    return real_ok == n and src_ok == n and red == len(MUTATIONS) and checks_ok and real_mut_ok and locale_ok
+    return base_ok and red == len(MUTATIONS) and real_mut_ok
 
 
 if __name__ == "__main__":
@@ -1129,7 +1173,7 @@ if __name__ == "__main__":
         scenarios = [s for s in SCENARIOS if s[0] in only]
         res = run_many(ref, scenarios)
         print_results("REST BASE real (only)", res)
-        all_ok = all(ok for ok, _ in res.values())
+        all_ok = all(ok and not scenario_na(detail) for ok, detail in res.values())
         if os.environ.get("REST_ONLY_SRC"):   # the same scenarios on the source build as well (the red runs before a fix)
             src = os.path.join(rest_dir, "src_base")
             build_src(src, src_dir, [])

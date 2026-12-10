@@ -206,13 +206,14 @@ namespace BecquerelMonitor
 
         public int CompareTo(object obj)
         {
-            return channel.CompareTo(((CalibrationPeak)obj).Channel);
+            if (obj == null) return 1;
+            if (!(obj is CalibrationPeak other)) throw new ArgumentException("Expected a calibration peak.", nameof(obj));
+            return channel.CompareTo(other.Channel);
         }
 
         public bool Equals(CalibrationPeak other)
         {
-            if (other.fwhm == fwhm && other.channel == channel) return true;
-            return false;
+            return other != null && other.fwhm == fwhm && other.channel == channel;
         }
 
         public static List<CalibrationPeak> ClonePeaks(List<CalibrationPeak> pts)

@@ -170,14 +170,6 @@ APP = os.path.normpath(os.path.join(HERE, "..", "BecquerelMonitor"))
 # все прочие resx дерева, участвует — см. `T234`).
 NEEDED = (u"*.resx", u"*.Designer.cs")
 
-ap = argparse.ArgumentParser()
-ap.add_argument("--root", default=APP, help="корень приложения")
-ap.add_argument("--form", default=None, help="только эта форма (имя без .resx)")
-ap.add_argument("--out", default=None, help="писать отчёт в файл (UTF-8)")
-ap.add_argument("--no-format", action="store_true",
-                help="не проверять формат файлов (BOM + CRLF, T156)")
-args = ap.parse_args()
-
 PROPS = ("Name", "Type", "Parent", "ZOrder")
 
 # Раскладка этих форм целиком задана кодом. У EfficiencyMakerForm
@@ -246,122 +238,142 @@ def empty_root(root, needed=NEEDED):
     return None
 
 
-def emit(text):
+def emit(text, out):
     u"""Вывод — туда же, куда и отчёт: в `--out` либо в stdout."""
-    if args.out:
-        io.open(args.out, "w", encoding="utf-8", newline="").write(text)
-        print("написано: %s" % args.out)
+    if out:
+        with io.open(out, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+        print("написано: %s" % out)
     else:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         sys.stdout.write(text)
 
 
-# ⛔ Пустой корень — ОТКАЗ, а не «расхождений нет» (`T238`).
-# ⚠ При `--form` предмет сужен до ОДНОЙ формы, и «проверять нечего» сужается
-# вместе с ним: опечатка в имени формы давала «пар 0, контейнеров 0,
-# расхождений нет» и код 0 — та же подделка зелёного, только другим ключом.
-# Слово отказа при этом ОДНО на оба случая: заводить второе значило бы тот же
-# разнобой, что чинила `T234`.
-needed = NEEDED if not args.form else tuple(args.form + p.lstrip("*") for p in NEEDED)
-why = empty_root(args.root, needed)
-if why is not None:
-    emit(u"ПУСТОЙ КОРЕНЬ  %s: %s — проверять нечего\n" % (args.root, why))
-    sys.exit(1)
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default=APP, help="корень приложения")
+    ap.add_argument("--form", default=None, help="только эта форма (имя без .resx)")
+    ap.add_argument("--out", default=None, help="писать отчёт в файл (UTF-8)")
+    ap.add_argument("--no-format", action="store_true",
+                    help="не проверять формат файлов (BOM + CRLF, T156)")
+    args = ap.parse_args(argv)
 
-pairs = []
-unpaired = []
-declared = set()
-for dirpath, dirnames, filenames in os.walk(args.root):
-    parts = dirpath.split(os.sep)
-    if "bin" in parts or "obj" in parts:
-        continue
-    for fn in filenames:
-        if not args.form and fn.lower().endswith(".csproj"):
-            project = os.path.join(dirpath, fn)
-            try:
-                declared.update(embedded_resources(project))
-            except (OSError, ET.ParseError) as exc:
-                emit(u"НЕ ПРОЧИТАН ПРОЕКТ  %s: %s\n" % (project, exc))
-                sys.exit(1)
-        if not fn.endswith(".Designer.cs"):
+    # ⛔ Пустой корень — ОТКАЗ, а не «расхождений нет» (`T238`).
+    # ⚠ При `--form` предмет сужен до ОДНОЙ формы, и «проверять нечего» сужается
+    # вместе с ним: опечатка в имени формы давала «пар 0, контейнеров 0,
+    # расхождений нет» и код 0 — та же подделка зелёного, только другим ключом.
+    # Слово отказа при этом ОДНО на оба случая: заводить второе значило бы тот же
+    # разнобой, что чинила `T234`.
+    needed = NEEDED if not args.form else tuple(args.form + p.lstrip("*") for p in NEEDED)
+    why = empty_root(args.root, needed)
+    if why is not None:
+        emit(u"ПУСТОЙ КОРЕНЬ  %s: %s — проверять нечего\n" % (args.root, why), args.out)
+        return 1
+
+    form = os.path.normcase(args.form) if args.form else None
+    designer_suffix = os.path.normcase(".Designer.cs")
+    pairs = []
+    unpaired = []
+    declared = set()
+    for dirpath, dirnames, filenames in os.walk(args.root):
+        parts = dirpath.split(os.sep)
+        if "bin" in parts or "obj" in parts:
             continue
-        stem = fn[:-len(".Designer.cs")]
-        if args.form and stem != args.form:
+        for fn in filenames:
+            if not args.form and fn.lower().endswith(".csproj"):
+                project = os.path.join(dirpath, fn)
+                try:
+                    declared.update(embedded_resources(project))
+                except (OSError, ET.ParseError) as exc:
+                    emit(u"НЕ ПРОЧИТАН ПРОЕКТ  %s: %s\n" % (project, exc), args.out)
+                    return 1
+            if not os.path.normcase(fn).endswith(designer_suffix):
+                continue
+            stem = fn[:-len(designer_suffix)]
+            if form and os.path.normcase(stem) != form:
+                continue
+            designer = os.path.join(dirpath, fn)
+            resx = os.path.join(dirpath, stem + ".resx")
+            if os.path.isfile(resx):
+                pairs.append((designer, resx))
+            elif not args.form:
+                unpaired.append((designer, resx, stem))
+    if form and not pairs:
+        emit(u"ПУСТОЙ КОРЕНЬ  %s: для формы %s нет пары Designer.cs / resx — проверять нечего\n"
+             % (args.root, args.form), args.out)
+        return 1
+    pairs.sort()
+
+    missing = sorted(resx for designer, resx, stem in unpaired
+                     if os.path.normcase(os.path.abspath(resx)) in declared
+                     or designer_uses_own_resources(designer, stem))
+
+    buf = io.StringIO()
+    buf.write(u"пар Foo.Designer.cs / Foo.resx: %d\n" % len(pairs))
+    n_cont = 0
+    n_bad = 0
+    report = [u"НЕТ RESX  %s" % os.path.relpath(resx, args.root) for resx in missing]
+    for des, resx in pairs:
+        meta = read_meta(resx)
+        rel = os.path.relpath(resx, args.root)
+        if not meta and rel.replace(os.sep, "/") in CODE_LAYOUT_RESX:
             continue
-        designer = os.path.join(dirpath, fn)
-        resx = os.path.join(dirpath, stem + ".resx")
-        if os.path.exists(resx):
-            pairs.append((designer, resx))
-        elif not args.form:
-            unpaired.append((designer, resx, stem))
-pairs.sort()
-
-missing = sorted(resx for designer, resx, stem in unpaired
-                 if os.path.normcase(os.path.abspath(resx)) in declared
-                 or designer_uses_own_resources(designer, stem))
-
-buf = io.StringIO()
-buf.write(u"пар Foo.Designer.cs / Foo.resx: %d\n" % len(pairs))
-n_cont = 0
-n_bad = 0
-report = [u"НЕТ RESX  %s" % os.path.relpath(resx, args.root) for resx in missing]
-for des, resx in pairs:
-    meta = read_meta(resx)
-    rel = os.path.relpath(resx, args.root)
-    if not meta and rel.replace(os.sep, "/") in CODE_LAYOUT_RESX:
-        continue
-    kids = read_kids(des)
-    for cont, code_kids in sorted(kids.items()):
-        n_cont += 1
-        resx_kids = [c for c, mm in meta.items() if mm.get("Parent") == cont]
-        problems = []
-        miss = [c for c in code_kids if c not in resx_kids]
-        extra = [c for c in resx_kids if c not in code_kids]
-        if miss:
-            problems.append(u"нет >>X.Parent: %s" % u", ".join(miss))
-        if extra:
-            problems.append(u"лишние >>X.Parent (в коде нет Controls.Add): %s" % u", ".join(extra))
-        for c in code_kids:
-            lack = [p for p in PROPS if p not in meta.get(c, {})]
-            if lack:
-                problems.append(u"у %s нет метаданных: %s" % (c, u", ".join(lack)))
-        zs = {}
-        for c in resx_kids:
-            z = meta[c].get("ZOrder")
-            if z is not None and z.lstrip("-").isdigit():
-                zs[c] = int(z)
-            elif z is not None:
-                problems.append(u"у %s ZOrder не число: %r" % (c, z))
-        if sorted(zs.values()) != list(range(len(resx_kids))):
-            problems.append(u"ZOrder не 0..%d без пропусков и повторов: %s"
-                            % (len(resx_kids) - 1, sorted(zs.values())))
-        by_z = [c for c, z in sorted(zs.items(), key=lambda kv: kv[1])]
-        if by_z != code_kids:
-            problems.append(u"порядок по ZOrder не совпал с порядком Controls.Add")
-        if problems:
-            n_bad += 1
-            report.append(u"%s :: %s (детей в коде %d, записей в resx %d)"
-                          % (rel, cont, len(code_kids), len(resx_kids)))
-            for p in problems:
-                report.append(u"      %s" % p)
+        kids = read_kids(des)
+        for cont, code_kids in sorted(kids.items()):
+            n_cont += 1
+            resx_kids = [c for c, mm in meta.items() if mm.get("Parent") == cont]
+            problems = []
+            miss = [c for c in code_kids if c not in resx_kids]
+            extra = [c for c in resx_kids if c not in code_kids]
+            if miss:
+                problems.append(u"нет >>X.Parent: %s" % u", ".join(miss))
+            if extra:
+                problems.append(u"лишние >>X.Parent (в коде нет Controls.Add): %s" % u", ".join(extra))
+            for c in code_kids:
+                lack = [p for p in PROPS if p not in meta.get(c, {})]
+                if lack:
+                    problems.append(u"у %s нет метаданных: %s" % (c, u", ".join(lack)))
+            zs = {}
+            for c in resx_kids:
+                z = meta[c].get("ZOrder")
+                if z is not None and z.lstrip("-").isdigit():
+                    zs[c] = int(z)
+                elif z is not None:
+                    problems.append(u"у %s ZOrder не число: %r" % (c, z))
+            if sorted(zs.values()) != list(range(len(resx_kids))):
+                problems.append(u"ZOrder не 0..%d без пропусков и повторов: %s"
+                                % (len(resx_kids) - 1, sorted(zs.values())))
+            by_z = [c for c, z in sorted(zs.items(), key=lambda kv: kv[1])]
             if by_z != code_kids:
-                for i in range(max(len(by_z), len(code_kids))):
-                    a = by_z[i] if i < len(by_z) else u"—"
-                    b = code_kids[i] if i < len(code_kids) else u"—"
-                    report.append(u"      %2d  ZOrder=%-28s Controls.Add=%-28s %s"
-                                  % (i, a, b, u"  " if a == b else u"<<"))
+                problems.append(u"порядок по ZOrder не совпал с порядком Controls.Add")
+            if problems:
+                n_bad += 1
+                report.append(u"%s :: %s (детей в коде %d, записей в resx %d)"
+                              % (rel, cont, len(code_kids), len(resx_kids)))
+                for p in problems:
+                    report.append(u"      %s" % p)
+                if by_z != code_kids:
+                    for i in range(max(len(by_z), len(code_kids))):
+                        a = by_z[i] if i < len(by_z) else u"—"
+                        b = code_kids[i] if i < len(code_kids) else u"—"
+                        report.append(u"      %2d  ZOrder=%-28s Controls.Add=%-28s %s"
+                                      % (i, a, b, u"  " if a == b else u"<<"))
 
-# Плечо формата (`T156`) — по ВСЕМ resx дерева, не только парным и не только
-# прочитанным (`T234`), чтобы четыре сверки называли одно и то же число.
-fmt = [] if args.no_format else resx_format.problems(
-    sorted(glob.glob(os.path.join(args.root, "**", "*.resx"), recursive=True)))
-report.extend(fmt)
-buf.write(u"контейнеров проверено: %d, с расхождением: %d\n" % (n_cont, n_bad))
-buf.write(u"файлов чужого формата (не BOM+CRLF): %d\n" % len(fmt))
-if missing:
-    buf.write(u"отсутствующих обязательных файлов resx: %d\n" % len(missing))
-buf.write(u"=" * 74 + u"\n")
-buf.write(u"\n".join(report) if report else u"расхождений нет")
-buf.write(u"\n")
-emit(buf.getvalue())
-sys.exit(1 if n_bad or missing or fmt else 0)
+    # Плечо формата (`T156`) — по ВСЕМ resx дерева, не только парным и не только
+    # прочитанным (`T234`), чтобы четыре сверки называли одно и то же число.
+    fmt = [] if args.no_format else resx_format.problems(
+        sorted(glob.glob(os.path.join(args.root, "**", "*.resx"), recursive=True)))
+    report.extend(fmt)
+    buf.write(u"контейнеров проверено: %d, с расхождением: %d\n" % (n_cont, n_bad))
+    buf.write(u"файлов чужого формата (не BOM+CRLF): %d\n" % len(fmt))
+    if missing:
+        buf.write(u"отсутствующих обязательных файлов resx: %d\n" % len(missing))
+    buf.write(u"=" * 74 + u"\n")
+    buf.write(u"\n".join(report) if report else u"расхождений нет")
+    buf.write(u"\n")
+    emit(buf.getvalue(), args.out)
+    return 1 if n_bad or missing or fmt else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

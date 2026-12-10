@@ -998,6 +998,33 @@ namespace CorpusFsaProbe
         [STAThread]
         static int Main(string[] args)
         {
+            string argument = null;
+            try { return Run(args, ref argument); }
+            catch (Exception ex) when (argument != null
+                && (ex is ArgumentException || ex is FormatException || ex is OverflowException))
+            {
+                Console.Error.WriteLine("{0} — {1}", argument, ex.Message);
+                return 2;
+            }
+        }
+
+        static double ArgumentDouble(string text)
+        {
+            if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value)
+                && !double.IsNaN(value) && !double.IsInfinity(value))
+                return value;
+            throw new FormatException("ожидалось конечное число с десятичной точкой");
+        }
+
+        static T ArgumentEnum<T>(string text) where T : struct, Enum
+        {
+            if (Enum.TryParse(text, true, out T value) && Enum.IsDefined(typeof(T), value))
+                return value;
+            throw new ArgumentException("допустимые значения: " + string.Join(", ", Enum.GetNames(typeof(T))));
+        }
+
+        static int Run(string[] args, ref string argument)
+        {
             Console.OutputEncoding = Encoding.UTF8;
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 
@@ -1015,6 +1042,7 @@ namespace CorpusFsaProbe
             var o = new Options();
             foreach (string a in args)
             {
+                argument = a;
                 if (a == "--no-matrix") { o.Matrix = false; continue; }
                 if (a == "--no-cascade") { o.Cascade = false; continue; }
                 if (a.StartsWith("--joint=", StringComparison.Ordinal))
@@ -1024,7 +1052,7 @@ namespace CorpusFsaProbe
                     // измерить цену поправки до того, как считать её таблицей в
                     // матрице; настоящая поправка зависит от энергий пары.
                     FsaCascadeSummer.JointFactorOverride =
-                        double.Parse(a.Substring(8), CultureInfo.InvariantCulture);
+                        ArgumentDouble(a.Substring(8));
                     continue;
                 }
                 if (a == "--no-pileup") { o.PileUp = false; continue; }
@@ -1064,7 +1092,7 @@ namespace CorpusFsaProbe
                 }
                 if (a.StartsWith("--bg-scale=", StringComparison.Ordinal))
                 {
-                    o.BgScale = double.Parse(a.Substring(11), CultureInfo.InvariantCulture);
+                    o.BgScale = ArgumentDouble(a.Substring(11));
                     if (!(o.BgScale > 0.0)) { throw new ArgumentException("--bg-scale=<f>, f > 0"); }
                     continue;
                 }
@@ -1214,7 +1242,7 @@ namespace CorpusFsaProbe
 
                 if (a.StartsWith("--anchor-share=", StringComparison.Ordinal))
                 {
-                    o.AnchorShare = double.Parse(a.Substring(15), CultureInfo.InvariantCulture);
+                    o.AnchorShare = ArgumentDouble(a.Substring(15));
                     continue;
                 }
                 if (a.StartsWith("--anchor-passes=", StringComparison.Ordinal))
@@ -1340,7 +1368,7 @@ namespace CorpusFsaProbe
                 // (`AMBER295`, остаток, полоса `a295c`) рычаги сходимости замера сдвига опоры
                 if (a.StartsWith("--anchor-shift-tol=", StringComparison.Ordinal))
                 {
-                    double v = double.Parse(a.Substring(19), NumberStyles.Float, CultureInfo.InvariantCulture);
+                    double v = ArgumentDouble(a.Substring(19));
                     if (!(v >= 0.0 && v <= 10.0)) { throw new ArgumentException("--anchor-shift-tol=<доля σ центра, 0…10>"); }
                     o.AnchorShiftTol = v;
                     continue;
@@ -1363,7 +1391,7 @@ namespace CorpusFsaProbe
                 // (`AMBER295`, остаток, полоса `a295s`) рычаг: тормоз усиления при «верхе без опоры», доля верхней линии карты
                 if (a.StartsWith("--anchor-brake-top=", StringComparison.Ordinal))
                 {
-                    double v = double.Parse(a.Substring(19), NumberStyles.Float, CultureInfo.InvariantCulture);
+                    double v = ArgumentDouble(a.Substring(19));
                     if (!(v >= 0.0 && v <= 1.0)) { throw new ArgumentException("--anchor-brake-top=<доля 0…1>"); }
                     o.AnchorBrakeTop = v;
                     continue;
@@ -1494,7 +1522,7 @@ namespace CorpusFsaProbe
                 // (`AMBER142`, П222) предел шага нуля света за проход, кан.; 0 — без предела (прежнее)
                 if (a.StartsWith("--anchor-zero-step-max=", StringComparison.Ordinal))
                 {
-                    o.AnchorZeroStepMax = double.Parse(a.Substring(23), CultureInfo.InvariantCulture);
+                    o.AnchorZeroStepMax = ArgumentDouble(a.Substring(23));
                     continue;
                 }
                 // (`AMBER142`, П222) старт шагов промаха опоры: 1 — от разности центров тяжести, 0 — от нуля (прежнее)
@@ -1515,14 +1543,14 @@ namespace CorpusFsaProbe
                         int colon = pair.LastIndexOf(':');
                         if (colon <= 0) { throw new ArgumentException("--adc-curvature-by=группа:κ,…; дано: " + pair); }
                         o.AdcCurvatureByDet[pair.Substring(0, colon)] =
-                            double.Parse(pair.Substring(colon + 1), NumberStyles.Float, CultureInfo.InvariantCulture);
+                            ArgumentDouble(pair.Substring(colon + 1));
                     }
 
                     continue;
                 }
                 if (a.StartsWith("--adc-curvature=", StringComparison.Ordinal))
                 {
-                    o.AdcCurvature = double.Parse(a.Substring(16), NumberStyles.Float, CultureInfo.InvariantCulture);
+                    o.AdcCurvature = ArgumentDouble(a.Substring(16));
                     continue;
                 }
                 // (`AMBER155`, П220) карта adc: 1 — прямая от нуля АЦП, 0 — форма полинома (П8)
@@ -1548,22 +1576,22 @@ namespace CorpusFsaProbe
                 }
                 if (a.StartsWith("--anchor-z=", StringComparison.Ordinal))
                 {
-                    o.AnchorZ = double.Parse(a.Substring(11), CultureInfo.InvariantCulture);
+                    o.AnchorZ = ArgumentDouble(a.Substring(11));
                     continue;
                 }
                 if (a.StartsWith("--anchor-window=", StringComparison.Ordinal))
                 {
-                    o.AnchorWindow = double.Parse(a.Substring(16), CultureInfo.InvariantCulture);
+                    o.AnchorWindow = ArgumentDouble(a.Substring(16));
                     continue;
                 }
                 if (a.StartsWith("--anchor-floor=", StringComparison.Ordinal))
                 {
-                    o.AnchorFloor = double.Parse(a.Substring(15), CultureInfo.InvariantCulture);
+                    o.AnchorFloor = ArgumentDouble(a.Substring(15));
                     continue;
                 }
                 if (a.StartsWith("--anchor-minfwhm=", StringComparison.Ordinal))
                 {
-                    o.AnchorMinFwhm = double.Parse(a.Substring(17), CultureInfo.InvariantCulture);
+                    o.AnchorMinFwhm = ArgumentDouble(a.Substring(17));
                     continue;
                 }
                 // (`F11` (в), П18 11.09.2026) положение пика линии ПО СВЕТУ —
@@ -1595,7 +1623,7 @@ namespace CorpusFsaProbe
                 // (П18, рычаг замера) верхняя граница световой координаты, кэВ
                 if (a.StartsWith("--anchor-light-max=", StringComparison.Ordinal))
                 {
-                    o.AnchorLightMax = double.Parse(a.Substring(19), CultureInfo.InvariantCulture);
+                    o.AnchorLightMax = ArgumentDouble(a.Substring(19));
                     continue;
                 }
                 // (П16/П18) выброс узла: линии, которым запрещено быть опорами
@@ -1606,7 +1634,7 @@ namespace CorpusFsaProbe
                     {
                         if (part.Trim().Length > 0)
                         {
-                            list.Add(double.Parse(part.Trim(), CultureInfo.InvariantCulture));
+                            list.Add(ArgumentDouble(part.Trim()));
                         }
                     }
                     o.AnchorSkip = list.ToArray();
@@ -1636,17 +1664,17 @@ namespace CorpusFsaProbe
                 }
                 if (a.StartsWith("--anchor-zero-kev=", StringComparison.Ordinal))
                 {
-                    o.AnchorZeroKev = double.Parse(a.Substring(18), CultureInfo.InvariantCulture);
+                    o.AnchorZeroKev = ArgumentDouble(a.Substring(18));
                     continue;
                 }
                 if (a.StartsWith("--anchor-zero-share=", StringComparison.Ordinal))
                 {
-                    o.AnchorZeroShare = double.Parse(a.Substring(20), CultureInfo.InvariantCulture);
+                    o.AnchorZeroShare = ArgumentDouble(a.Substring(20));
                     continue;
                 }
                 if (a.StartsWith("--anchor-zero-max=", StringComparison.Ordinal))
                 {
-                    o.AnchorZeroMax = double.Parse(a.Substring(18), CultureInfo.InvariantCulture);
+                    o.AnchorZeroMax = ArgumentDouble(a.Substring(18));
                     continue;
                 }
                 // `A83`, АБЛЯЦИЯ: строить образ обратного рассеяния ДАЖЕ при
@@ -1676,7 +1704,7 @@ namespace CorpusFsaProbe
                 if (a == "--infer-head-only") { o.InferCut = FsaChainCut.Only; continue; }
                 if (a.StartsWith("--infer-theta=", StringComparison.Ordinal))
                 {
-                    o.InferTheta = double.Parse(a.Substring(14), CultureInfo.InvariantCulture);
+                    o.InferTheta = ArgumentDouble(a.Substring(14));
                     continue;
                 }
 
@@ -1715,7 +1743,7 @@ namespace CorpusFsaProbe
                     // мёртвого времени нет (они заглушки нарочно), поэтому
                     // задать его можно только отсюда. Ноль — умолчание
                     // суммирователя.
-                    o.WindowSec = double.Parse(a.Substring(9), CultureInfo.InvariantCulture);
+                    o.WindowSec = ArgumentDouble(a.Substring(9));
                     continue;
                 }
 
@@ -1734,7 +1762,7 @@ namespace CorpusFsaProbe
                     // (`S207`, П208) модель рампы порога: `model` (умолчание), `legacy`
                     // (прежнее правило: центр канала, три точки), `modelmedian` (П217: как `model`
                     // до П217 — уровень медианой окна правила в каналах), `modelcontinuum`, `off`
-                    FsaBand.DefaultRampModel = (FsaRampModel)Enum.Parse(typeof(FsaRampModel), a.Substring(7), true);
+                    FsaBand.DefaultRampModel = ArgumentEnum<FsaRampModel>(a.Substring(7));
                     continue;
                 }
 
@@ -1742,7 +1770,7 @@ namespace CorpusFsaProbe
                 {
                     // (`S207`, П208) ядро уширения в канале: `mean` — среднее по каналу
                     // (умолчание), `point` — выборка в центре (прежнее, рычаг A/B)
-                    o.Kernel = (FsaKernelSampling)Enum.Parse(typeof(FsaKernelSampling), a.Substring(9), true);
+                    o.Kernel = ArgumentEnum<FsaKernelSampling>(a.Substring(9));
                     o.KernelSet = true;
                     continue;
                 }
@@ -1752,7 +1780,7 @@ namespace CorpusFsaProbe
                     // (`S207`, П225) как рампа порога ложится на образ внутри канала:
                     // `imageweighted` — на дробной сетке канала (умолчание), `channelmean` —
                     // канал образа × среднее рампы по каналу (прежнее, рычаг A/B)
-                    o.RampGrid = (FsaRampSampling)Enum.Parse(typeof(FsaRampSampling), a.Substring(12), true);
+                    o.RampGrid = ArgumentEnum<FsaRampSampling>(a.Substring(12));
                     o.RampGridSet = true;
                     continue;
                 }
@@ -1771,7 +1799,7 @@ namespace CorpusFsaProbe
                 if (a.StartsWith("--roughness=", StringComparison.Ordinal))
                 {
                     // (`S85`) Вес штрафа на излом континуума; 0 — без штрафа.
-                    o.Roughness = double.Parse(a.Substring(12), CultureInfo.InvariantCulture);
+                    o.Roughness = ArgumentDouble(a.Substring(12));
                     continue;
                 }
 
@@ -1800,10 +1828,10 @@ namespace CorpusFsaProbe
                     if (!FsaBand.TryParse(o.BandName, out band))
                     {
                         Console.Error.WriteLine(
-                            "неизвестная полоса: {0}"
+                            "неизвестная полоса --band=: {0}"
                             + " (whole | fit-to-library | library-to-fit | curve | share)",
                             o.BandName);
-                        Environment.Exit(64);
+                        return 2;
                     }
 
                     FsaBand.DefaultMode = band;
@@ -1812,7 +1840,7 @@ namespace CorpusFsaProbe
 
                 if (a.StartsWith("--band-floor=", StringComparison.Ordinal))
                 {
-                    o.BandFloor = double.Parse(a.Substring(13), CultureInfo.InvariantCulture);
+                    o.BandFloor = ArgumentDouble(a.Substring(13));
                     FsaBand.DefaultFloor = o.BandFloor;
                     continue;
                 }
@@ -1833,12 +1861,12 @@ namespace CorpusFsaProbe
                 // сдвинутым, показал бы «НИЧЕГО» (`T65`).
                 if (a.StartsWith("--floor-frac=", StringComparison.Ordinal))
                 {
-                    o.FloorFraction = double.Parse(a.Substring(13), CultureInfo.InvariantCulture);
+                    o.FloorFraction = ArgumentDouble(a.Substring(13));
                     if (!(o.FloorFraction > 0.0) || o.FloorFraction > 1.0)
                     {
                         Console.Error.WriteLine(
-                            "доля пола по кривой обязана лежать в (0…1]: {0}", a.Substring(13));
-                        Environment.Exit(64);
+                            "--floor-frac= требует долю пола в (0…1]: {0}", a.Substring(13));
+                        return 2;
                     }
 
                     FsaBand.DefaultFloorFraction = o.FloorFraction;
@@ -1862,12 +1890,13 @@ namespace CorpusFsaProbe
                     o.NoCurveFloorName = a.Substring(16);
                     FsaNoCurveFloor source;
                     double kev;
-                    if (!FsaBand.TryParseNoCurveFloor(o.NoCurveFloorName, out source, out kev))
+                    if (!FsaBand.TryParseNoCurveFloor(o.NoCurveFloorName, out source, out kev)
+                        || (source == FsaNoCurveFloor.Fixed && double.IsInfinity(kev)))
                     {
                         Console.Error.WriteLine(
                             "неизвестное значение --nocurve-floor=: {0}"
                             + " (minrange | adc | <кэВ>)", o.NoCurveFloorName);
-                        Environment.Exit(64);
+                        return 2;
                     }
 
                     FsaBand.DefaultNoCurveFloor = source;
@@ -1913,7 +1942,7 @@ namespace CorpusFsaProbe
                     if (fitFloorBy == null)
                     {
                         Console.Error.WriteLine("--fit-floor-by=: {0}", why);
-                        Environment.Exit(64);
+                        return 2;
                     }
 
                     continue;
@@ -1925,13 +1954,13 @@ namespace CorpusFsaProbe
                     FsaFitFloor fitSource;
                     double fitKev;
                     double fitFraction;
-                    if (!FsaBand.TryParseFitFloor(o.FitFloorName, out fitSource, out fitKev,
-                                                  out fitFraction))
+                    if (!FsaBand.TryParseFitFloor(o.FitFloorName, out fitSource, out fitKev, out fitFraction)
+                        || (fitSource == FsaFitFloor.Fixed && double.IsInfinity(fitKev)))
                     {
                         Console.Error.WriteLine(
                             "неизвестное значение --fit-floor=: {0}"
                             + " (threshold | threshold:<доля> | off | adc | <кэВ>)", o.FitFloorName);
-                        Environment.Exit(64);
+                        return 2;
                     }
 
                     FsaBand.DefaultFitFloor = fitSource;
@@ -1957,12 +1986,12 @@ namespace CorpusFsaProbe
                 // заверение, а вторая копия — это `S101` заново.
                 if (a.StartsWith("--share-thr=", StringComparison.Ordinal))
                 {
-                    o.ShareThreshold = double.Parse(a.Substring(12), CultureInfo.InvariantCulture);
+                    o.ShareThreshold = ArgumentDouble(a.Substring(12));
                     if (o.ShareThreshold < 0.0 || o.ShareThreshold > 1.0)
                     {
                         Console.Error.WriteLine(
-                            "порог доли континуума обязан лежать в [0…1]: {0}", a.Substring(12));
-                        Environment.Exit(64);
+                            "--share-thr= требует порог доли континуума в [0…1]: {0}", a.Substring(12));
+                        return 2;
                     }
 
                     FsaBand.DefaultShareThreshold = o.ShareThreshold;
@@ -1995,7 +2024,7 @@ namespace CorpusFsaProbe
                     // (`S88`) Густой край шага узлов в ПШПВ; умолчание 4.
                     // ⚠ АБЛЯЦИЯ: меньше 4 ломает состав, читать после этого
                     // можно форму невязки, а не разложение.
-                    o.KnotFwhm = double.Parse(a.Substring(12), CultureInfo.InvariantCulture);
+                    o.KnotFwhm = ArgumentDouble(a.Substring(12));
                     continue;
                 }
 
@@ -2026,17 +2055,18 @@ namespace CorpusFsaProbe
                 }
                 if (a.StartsWith("--mc-level=", StringComparison.Ordinal))
                 {
-                    o.McLevel = double.Parse(a.Substring(11), CultureInfo.InvariantCulture);
+                    o.McLevel = ArgumentDouble(a.Substring(11));
                     continue;
                 }
                 if (a.StartsWith("--near=", StringComparison.Ordinal))
                 {
                     string[] parts = a.Substring(7).Split(':');
-                    if (parts.Length == 2)
-                    {
-                        o.NearFrom = double.Parse(parts[0], CultureInfo.InvariantCulture);
-                        o.NearTo = double.Parse(parts[1], CultureInfo.InvariantCulture);
-                    }
+                    if (parts.Length != 2)
+                        throw new ArgumentException("ожидалось --near=<от>:<до>");
+                    o.NearFrom = ArgumentDouble(parts[0]);
+                    o.NearTo = ArgumentDouble(parts[1]);
+                    if (o.NearTo <= o.NearFrom)
+                        throw new ArgumentException("--near=<от>:<до> требует строго возрастающий диапазон");
                     continue;
                 }
                 if (a.StartsWith("--corpus=", StringComparison.Ordinal)) o.Corpus = a.Substring(9);
@@ -2057,7 +2087,7 @@ namespace CorpusFsaProbe
                 }
                 else if (a.StartsWith("--offset-range=", StringComparison.Ordinal))
                 {
-                    o.OffsetRangeKev = double.Parse(a.Substring(15), CultureInfo.InvariantCulture);
+                    o.OffsetRangeKev = ArgumentDouble(a.Substring(15));
                 }
                 else if (a.StartsWith("--offset-steps=", StringComparison.Ordinal))
                 {
@@ -2065,7 +2095,7 @@ namespace CorpusFsaProbe
                 }
                 else if (a.StartsWith("--gain-range=", StringComparison.Ordinal))
                 {
-                    o.GainRange = double.Parse(a.Substring(13), CultureInfo.InvariantCulture);
+                    o.GainRange = ArgumentDouble(a.Substring(13));
                     // (`T109`) Ключ принимает ДОЛЮ, сосед `--offset-range=` — кэВ; на
                     // `--gain-range=5` сетка выходила ±500 % с шагом 25 % и абляция
                     // отрабатывала как ни в чём не бывало. Больше единицы доля не бывает.
@@ -2083,7 +2113,7 @@ namespace CorpusFsaProbe
                 }
                 else if (a.StartsWith("--huber=", StringComparison.Ordinal))
                 {
-                    o.HuberM = double.Parse(a.Substring(8), CultureInfo.InvariantCulture);
+                    o.HuberM = ArgumentDouble(a.Substring(8));
                 }
                 else if (a.StartsWith("--weights=", StringComparison.Ordinal))
                 {
@@ -2122,7 +2152,7 @@ namespace CorpusFsaProbe
                     // (у `--refit-z=` на десятом знаке требуется `=`, а здесь
                     // стоит `-`), но пара «длинный/короткий» тем и опасна,
                     // что молчит: разбор просто взял бы не тот кусок строки.
-                    o.RefitZRelative = double.Parse(a.Substring(14), CultureInfo.InvariantCulture);
+                    o.RefitZRelative = ArgumentDouble(a.Substring(14));
                 }
                 else if (a.StartsWith("--refit-z-tails=", StringComparison.Ordinal))
                 {
@@ -2137,19 +2167,19 @@ namespace CorpusFsaProbe
                     // компонента — первый NNLS или отсев по значимости. Ноль
                     // снимает отсев целиком, и разница между прогонами и есть
                     // ответ. Ключ, а не пересборка: A/B на одном коде.
-                    o.RefitZ = double.Parse(a.Substring(10), CultureInfo.InvariantCulture);
+                    o.RefitZ = ArgumentDouble(a.Substring(10));
                 }
                 else if (a.StartsWith("--gamma=", StringComparison.Ordinal))
                 {
-                    o.NoiseGamma = double.Parse(a.Substring(8), CultureInfo.InvariantCulture);
+                    o.NoiseGamma = ArgumentDouble(a.Substring(8));
                 }
                 else if (a.StartsWith("--huber-gamma=", StringComparison.Ordinal))
                 {
-                    o.HuberGamma = double.Parse(a.Substring(14), CultureInfo.InvariantCulture);
+                    o.HuberGamma = ArgumentDouble(a.Substring(14));
                 }
                 else if (a.StartsWith("--beta=", StringComparison.Ordinal))
                 {
-                    o.NoiseBeta = double.Parse(a.Substring(7), CultureInfo.InvariantCulture);
+                    o.NoiseBeta = ArgumentDouble(a.Substring(7));
                 }
                 else if (a.StartsWith("--gamma-map=", StringComparison.Ordinal))
                 {
@@ -2170,6 +2200,8 @@ namespace CorpusFsaProbe
                     return 2;
                 }
             }
+
+            argument = null;
 
             // (`S101`) Положительный контроль сторожа полосы — ДО всякого
             // чтения корпуса: он не про спектры, а про то, один ли у полосы
@@ -3646,9 +3678,9 @@ namespace CorpusFsaProbe
         /// тому спектру, который ему дали, — а у остатка дисперсия НЕ его
         /// собственная: шум остался пуассоновским от ИЗМЕРЕНИЯ, модель его не
         /// уменьшила. Поэтому рядом печатается `z_data` = площадь остатка,
-        /// делённая на √(отсчёты ИЗМЕРЕНИЯ в том же окне). Первая величина
-        /// говорит «финдер это увидел», вторая — «это выше шума данных», и
-        /// читать надо вторую.
+        /// делённая на оценку пуассоновского шума измерения в ROI и его
+        /// боковых полосах. Это приближение с фиксированной моделью, без
+        /// учёта подгонки и отсечения отрицательных остатков.
         ///
         /// ⚠ Отрицательная часть остатка финдеру не подаётся (там модель ВЫШЕ
         /// измерения — это тоже находка, но другого рода: её видно по `Σ−`
@@ -3699,17 +3731,23 @@ namespace CorpusFsaProbe
 
             foreach (Peak peak in peaks)
             {
-                // Окно ±1 ПШПВ вокруг вершины — по нему берётся шум ИЗМЕРЕНИЯ.
                 double fwhm = peak.FWHM > 0.0 ? peak.FWHM : 1.0;
-                int from = Math.Max(lo, (int)Math.Floor(peak.Channel - fwhm));
-                int to = Math.Min(hi, (int)Math.Ceiling(peak.Channel + fwhm));
-                double measured = 0.0;
-                for (int i = from; i <= to; i++)
+                double? area = peak.LeftChannel - peak.AreaSidebandWidth >= lo
+                    && peak.RightChannel + peak.AreaSidebandWidth <= hi ? peak.NetArea : null;
+                double variance = 0.0;
+                if (area.HasValue)
                 {
-                    measured += raw[i];
+                    for (int i = peak.LeftChannel; i <= peak.RightChannel; i++)
+                        variance += raw[i];
+
+                    double sideCounts = 0.0;
+                    for (int k = 1; k <= peak.AreaSidebandWidth; k++)
+                        sideCounts += (double)raw[peak.LeftChannel - k] + raw[peak.RightChannel + k];
+                    double sideWeight = (peak.RightChannel - peak.LeftChannel + 1) / (2.0 * peak.AreaSidebandWidth);
+                    variance += sideWeight * sideWeight * sideCounts;
                 }
 
-                double zData = measured > 0.0 ? peak.Count / Math.Sqrt(measured) : double.NaN;
+                double? zData = variance > 0.0 ? area / Math.Sqrt(variance) : null;
                 rows.Add(string.Join(",", new[]
                 {
                     sample.Key,
@@ -3719,9 +3757,9 @@ namespace CorpusFsaProbe
                     peak.Channel.ToString("0.##", CultureInfo.InvariantCulture),
                     (fwhm * calibration.ChannelToEnergy(peak.Channel + 1.0)
                      - fwhm * calibration.ChannelToEnergy(peak.Channel)).ToString("0.##", CultureInfo.InvariantCulture),
-                    peak.Count.ToString("0.#", CultureInfo.InvariantCulture),
+                    area?.ToString("0.#", CultureInfo.InvariantCulture) ?? "",
                     peak.SNR.ToString("0.##", CultureInfo.InvariantCulture),
-                    zData.ToString("0.##", CultureInfo.InvariantCulture),
+                    zData?.ToString("0.##", CultureInfo.InvariantCulture) ?? "",
                     negative.ToString("0", CultureInfo.InvariantCulture),
                 }));
             }
@@ -3782,7 +3820,7 @@ namespace CorpusFsaProbe
                 double kev;
                 if (c.Length <= Math.Max(iKey, iKev)
                     || !double.TryParse(c[iKev], NumberStyles.Float, CultureInfo.InvariantCulture, out kev)
-                    || !(kev > 0.0))
+                    || !(kev > 0.0) || double.IsInfinity(kev))
                 {
                     why = string.Format(CultureInfo.InvariantCulture, "строка {0} не разобрана: {1}", i + 1, lines[i]);
                     return null;
@@ -4682,7 +4720,7 @@ namespace CorpusFsaProbe
 
                     double eps;
                     if (double.TryParse(cells[iEps], NumberStyles.Float, CultureInfo.InvariantCulture, out eps)
-                        && eps > 0.0)
+                        && eps > 0.0 && !double.IsInfinity(eps))
                     {
                         map[cells[iSpec]] = eps / 100.0;
                     }
@@ -6305,7 +6343,7 @@ namespace CorpusFsaProbe
                     // (`S175`) `placement` — В КОНЕЦ: где хвост лежит
                     // (`layer` — в слое и доле своего образа, умолчание;
                     // `continuum` — образа в составе нет; `residual` — ключ).
-                    tails.WriteLine("spectrum,det,part,component,tail_counts,missing_pct,excess_pct,placement");
+                    tails.WriteLine("spectrum,det,part,component,tail_counts,spectrum_missing_pct,spectrum_excess_pct,placement");
                     grey.WriteLine("spectrum,det,part,matrix_applied,grey_below_floor,grey_above_lines,grey_pct,"
                                    + "spread_floor_kev,spread_floor_ch,residual_floor_kev,residual_floor_ch,"
                                    + "first_ch,last_ch,stack_total,missing_pct,excess_pct");

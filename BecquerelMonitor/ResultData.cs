@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Xml.Serialization;
 using BecquerelMonitor.EfficiencyMaker;
 
@@ -111,7 +112,8 @@ namespace BecquerelMonitor
         /// `MainForm` (вычтенный спектр, фон, выбранные спектры), — без правки
         /// каждого. Выключатель — общая настройка
         /// <see cref="GlobalConfigInfo.SaveResponseMatrixInSpectrum"/>
-        /// (<see cref="ShouldSerializeEmbeddedResponseMatrix"/>).
+        /// управляет добавлением матрицы из склада. Встроенный блок,
+        /// пригодный для текущей кривой, сохраняется независимо от этой настройки.
         ///
         /// ЧТЕНИЕ — блок прикрепляется к кривой файла (позже выбранной — при
         /// том же Guid; <see cref="EfficiencyConfigData.EmbeddedMatrix"/>, в памяти), и
@@ -128,7 +130,8 @@ namespace BecquerelMonitor
         {
             get
             {
-                return ResponseMatrixStore.EmbedFor(this.efficiency);
+                return ResponseMatrixStore.EmbedFor(this.efficiency,
+                    GlobalConfigInfo.SaveResponseMatrixInSpectrumNow());
             }
             set
             {
@@ -138,12 +141,12 @@ namespace BecquerelMonitor
         }
 
         /// <summary>
-        /// (`AMBER202`) Писать ли блок матрицы — общая настройка; без неё (или
-        /// при недоступной конфигурации) — умолчание «писать».
+        /// Выключатель относится к матрице со склада. При выключенной
+        /// настройке геттер проверяет только блок, пришедший вместе с кривой.
         /// </summary>
         public bool ShouldSerializeEmbeddedResponseMatrix()
         {
-            return GlobalConfigInfo.SaveResponseMatrixInSpectrumNow();
+            return this.efficiency?.EmbeddedMatrix != null || GlobalConfigInfo.SaveResponseMatrixInSpectrumNow();
         }
 
         /// <summary>
@@ -195,22 +198,36 @@ namespace BecquerelMonitor
 
         public string BackgroundSpectrumFile
         {
-            get
+            get => this.backgroundSpectrumFile;
+            set => this.backgroundSpectrumFile = value;
+        }
+
+        // A spectrum file may have been produced on a different file system.
+        internal static string BackgroundFileLabel(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+                return name;
+
+            int separator = Math.Max(name.LastIndexOf('/'), name.LastIndexOf('\\'));
+            return name.Substring(separator + 1);
+        }
+
+        private static readonly Regex ReservedWindowsFileName = new Regex(
+            @"^(?:CON|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³])$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        internal static string BackgroundDialogFileName(string name)
+        {
+            string label = BackgroundFileLabel(name);
+            if (string.IsNullOrWhiteSpace(label) || label.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+                || label.EndsWith(".", StringComparison.Ordinal) || label.EndsWith(" ", StringComparison.Ordinal))
             {
-                return this.backgroundSpectrumFile;
+                return null;
             }
-            set
-            {
-                if (value != null)
-                {
-                    this.backgroundSpectrumFile = string.Join("", value.Split(Path.GetInvalidFileNameChars()));
-                }
-                else
-                {
-                    this.backgroundSpectrumFile = value;
-                }
-                
-            }
+
+            // Windows reserves device names even when they are followed by an extension.
+            int dot = label.IndexOf('.');
+            string stem = dot >= 0 ? label.Substring(0, dot).TrimEnd(' ') : label;
+            return ReservedWindowsFileName.IsMatch(stem) ? null : label;
         }
 
         [XmlIgnore]
@@ -270,6 +287,11 @@ namespace BecquerelMonitor
         /// </summary>
         public static readonly DateTime UnknownStartTime =
             new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Unspecified);
+
+        internal static bool IsUnknownTime(DateTime value)
+        {
+            return value == DateTime.MinValue || value == UnknownStartTime;
+        }
 
         public DateTime StartTime
         {
@@ -749,10 +771,18 @@ namespace BecquerelMonitor
         internal ResultData CopyForReportPlot()
         {
             var copy = (ResultData)MemberwiseClone();
-            copy.EnergySpectrum = EnergySpectrum.Clone();
+            copy.EnergySpectrum = CloneMeasurementSpectrum();
             copy.BackgroundEnergySpectrum = BackgroundEnergySpectrum?.Clone();
             copy.Visible = true;
             return copy;
+        }
+
+        EnergySpectrum CloneMeasurementSpectrum()
+        {
+            if (this.EnergySpectrum == null)
+                throw new InvalidOperationException(Properties.Resources.ERRSpectrumCheck);
+
+            return this.EnergySpectrum.Clone();
         }
 
         public ResultData Clone()
@@ -767,7 +797,7 @@ namespace BecquerelMonitor
             // строку, по которой к своей кривой можно вернуться.
             ResultData copy = new ResultData
             {
-                SampleInfo = this.SampleInfo.Clone(),
+                SampleInfo = this.SampleInfo?.Clone() ?? new SampleInfoData(),
                 DeviceConfig = this.DeviceConfig,
                 DeviceConfigReference = this.DeviceConfigReference,
                 Efficiency = efficiencyCopy,
@@ -777,8 +807,8 @@ namespace BecquerelMonitor
                 BackgroundEnergySpectrum = this.BackgroundEnergySpectrum != null ? this.BackgroundEnergySpectrum.Clone() : null,
                 BackgroundSpectrumFile = this.BackgroundSpectrumFile,
                 BackgroundSpectrumPathname = this.BackgroundSpectrumPathname,
-                EnergySpectrum = this.EnergySpectrum.Clone(),
-                PulseCollection = this.PulseCollection.Clone(),
+                EnergySpectrum = CloneMeasurementSpectrum(),
+                PulseCollection = this.PulseCollection?.Clone() ?? new PulseCollection(),
                 // FwhmCalibration can legitimately be null (DefaultCalibration may fail
                 // on a non-monotonic default curve).
                 FwhmCalibration = this.FwhmCalibration != null ? this.FwhmCalibration.Clone() : null,

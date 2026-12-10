@@ -17,6 +17,7 @@ using System.Xml.Serialization;
 using XPTable.Editors;
 using XPTable.Events;
 using XPTable.Models;
+using static BecquerelMonitor.AppUi;
 
 namespace BecquerelMonitor
 {
@@ -907,6 +908,7 @@ namespace BecquerelMonitor
             }
             else
             {
+                this.inputDeviceForm?.FormClosing();
                 this.inputDeviceForm = new InputDeviceForm();
                 this.comboBox4.SelectedItem = null;
                 this.selectedDeviceIndex = -1;
@@ -992,37 +994,23 @@ namespace BecquerelMonitor
             this.PrepareThermometerForm(type2);
             this.thermometerForm.LoadFormContents(config.ThermometerConfig);
             this.deviceFormLoading = false;
-            PolynomialEnergyCalibration polynomialEnergyCalibration = (PolynomialEnergyCalibration)config.EnergyCalibration;
-            if (polynomialEnergyCalibration.PolynomialOrder >= 3)
+            var polynomial = config.EnergyCalibration as PolynomialEnergyCalibration;
+            System.Windows.Forms.Control[] coefficientFields =
+                { this.numericUpDown7, this.numericUpDown2, this.numericUpDown1, this.numericUpDown9, this.numericUpDown8 };
+            for (int i = 0; i < coefficientFields.Length; i++)
             {
-                this.numericUpDown9.Text = polynomialEnergyCalibration.Coefficients[3].ToString(CultureInfo.InvariantCulture);
+                coefficientFields[i].Enabled = polynomial != null;
+                coefficientFields[i].Text = polynomial == null ? string.Empty
+                    : i < polynomial.Coefficients.Length && i <= polynomial.PolynomialOrder
+                        ? polynomial.Coefficients[i].ToString(CultureInfo.InvariantCulture) : "0";
             }
-            else
-            {
-                this.numericUpDown9.Text = "0";
-            }
-            if (polynomialEnergyCalibration.PolynomialOrder == 4)
-            {
-                this.numericUpDown8.Text = polynomialEnergyCalibration.Coefficients[4].ToString(CultureInfo.InvariantCulture);
-            }
-            else
-            {
-                this.numericUpDown8.Text = "0";
-
-            }
-            if (polynomialEnergyCalibration.PolynomialOrder >= 2)
-            {
-                this.numericUpDown1.Text = polynomialEnergyCalibration.Coefficients[2].ToString(CultureInfo.InvariantCulture);
-            }
-            else
-            {
-                this.numericUpDown1.Text = "0";
-            }
-            this.numericUpDown2.Text = polynomialEnergyCalibration.Coefficients[1].ToString(CultureInfo.InvariantCulture);
-            this.numericUpDown7.Text = polynomialEnergyCalibration.Coefficients[0].ToString(CultureInfo.InvariantCulture);
             this.textBox16.Text = string.Empty;
+            if (polynomial == null)
+            {
+                this.textBox16.Text = Resources.ERRDeviceCalibrationUnsupported;
+            }
             // (`AMBER280`) по Id типа, а не по имени (имя — подпись из ресурсов, `AMBER265`)
-            if (type != null && type.Id == "RadiaCode")
+            else if (type != null && type.Id == "RadiaCode")
             {
                 RadiaCodeDeviceConfig rc_config = (RadiaCodeDeviceConfig)config.InputDeviceConfig;
                 if (rc_config.RC_EnergyCalibration != null)
@@ -1139,35 +1127,6 @@ namespace BecquerelMonitor
             this.contentsLoading = false;
         }
 
-        static decimal ClampNumericValue(NumericUpDown numericUpDown, decimal value)
-        {
-            return Math.Min(numericUpDown.Maximum, Math.Max(numericUpDown.Minimum, value));
-        }
-
-        /// <summary>
-        /// (`AMBER201`, Р4, 05.10.2026) То же для числа из файла конфигурации.
-        /// Прежде значения поиска пиков ложились в <c>NumericUpDown.Value</c>
-        /// как есть, и правленый руками файл (Min_SNR 0 при пределе 1,
-        /// Tolerance 150 при 100) бросал <c>ArgumentOutOfRangeException</c> из
-        /// <see cref="LoadFormContents"/> — форма прибора не открывалась на этой
-        /// конфигурации вовсе. Зажим идёт В DOUBLE, до приведения: <c>(decimal)</c>
-        /// от NaN или от числа за 7.9e28 бросает сам. NaN — нижний предел.
-        /// </summary>
-        static decimal ClampNumericValue(NumericUpDown numericUpDown, double value)
-        {
-            if (double.IsNaN(value) || value <= (double)numericUpDown.Minimum)
-            {
-                return numericUpDown.Minimum;
-            }
-
-            if (value >= (double)numericUpDown.Maximum)
-            {
-                return numericUpDown.Maximum;
-            }
-
-            return Math.Min(numericUpDown.Maximum, Math.Max(numericUpDown.Minimum, (decimal)value));
-        }
-
         private static decimal ClampPeakShapeParameter(double value)
         {
             if (Double.IsNaN(value) || Double.IsInfinity(value))
@@ -1257,6 +1216,11 @@ namespace BecquerelMonitor
         bool SaveFormContents(DeviceConfigInfo config)
         {
             this.saveRefusalReported = false;
+            if (!DeviceConfigManager.TryGetPolynomialCalibration(config, out PolynomialEnergyCalibration polynomial))
+            {
+                this.saveRefusalReported = true;
+                return false;
+            }
             try
             {
                 // ⛔ Три числа с шапки окна разбираются ДО первой записи (`A6`):
@@ -1336,18 +1300,16 @@ namespace BecquerelMonitor
                 // Прежде сюда же шла подгонка «Многоточечной калибровки» окна (снята).
                 if (config.InputDeviceConfig is RadiaCodeDeviceConfig rc_config)
                 {
-                    PolynomialEnergyCalibration cal = (PolynomialEnergyCalibration)config.EnergyCalibration;
-                    if (cal.PolynomialOrder == 2)
+                    if (polynomial.PolynomialOrder == 2)
                     {
-                        rc_config.RC_EnergyCalibration = (PolynomialEnergyCalibration)cal.Clone();
+                        rc_config.RC_EnergyCalibration = (PolynomialEnergyCalibration)polynomial.Clone();
                     }
                 }
                 else if (config.InputDeviceConfig is ObsidianDeviceConfig obs_config)
                 {
-                    PolynomialEnergyCalibration cal = (PolynomialEnergyCalibration)config.EnergyCalibration;
-                    if (cal.PolynomialOrder == 2)
+                    if (polynomial.PolynomialOrder == 2)
                     {
-                        obs_config.OBS_EnergyCalibration = (PolynomialEnergyCalibration)cal.Clone();
+                        obs_config.OBS_EnergyCalibration = (PolynomialEnergyCalibration)polynomial.Clone();
                     }
                 }
                 if (saveBleSelection != null)
@@ -1584,7 +1546,7 @@ namespace BecquerelMonitor
                 DialogResult dialogResult = MessageBox.Show(question, Resources.ConfirmationDialogTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Exclamation);
                 if (dialogResult == DialogResult.Yes)
                 {
-                    PolynomialEnergyCalibration pe = (PolynomialEnergyCalibration)this.activeDeviceConfig.EnergyCalibration;
+                    if (!DeviceConfigManager.TryGetPolynomialCalibration(this.activeDeviceConfig, out PolynomialEnergyCalibration pe)) return false;
                     if (!pe.CheckCalibration(channels: this.activeDeviceConfig.NumberOfChannels))
                     {
                         MessageBox.Show(Resources.CalibrationFunctionError);
@@ -2370,117 +2332,86 @@ namespace BecquerelMonitor
         // Сняты `setNewCalibration`, `fromStringtoDouble` и обработчики `KeyDown`/`Leave`
         // пяти полей; поля в дизайнере — `ReadOnly`.
 
+        private bool TryReserveAtomSpectraCalibration(DeviceConfigInfo config, out AtomSpectraVCPIn device, out bool reserved)
+        {
+            device = null;
+            reserved = false;
+            string guid = config.Guid;
+            if (!string.IsNullOrEmpty(guid)
+                && config.InputDeviceConfig is AtomSpectraDeviceConfig vcp
+                && !MeasurementController.IsVcpPortBeingProbed(vcp.ComPortName))
+            {
+                reserved = MeasurementController.TryAcquireTroubleshootLease(guid, out bool diagnosticsActive);
+                device = AtomSpectraVCPIn.tryGetInstance(guid);
+                if (reserved || (!diagnosticsActive && device != null
+                    && !MeasurementController.IsDeferredStopPendingForDevice(guid))) return true;
+            }
+            AppUi.Report(string.Format(CultureInfo.InvariantCulture, Resources.ERRDeviceBusy, config.Name),
+                Resources.ErrorExclamation, MessageBoxIcon.Error);
+            return false;
+        }
+
+        private static void ReleaseAtomSpectraCalibration(string guid, AtomSpectraVCPIn device, bool created, bool reserved)
+        {
+            try
+            {
+                if (created) AtomSpectraVCPIn.CleanUpInstance(device);
+            }
+            finally
+            {
+                if (reserved) MeasurementController.ReleaseTroubleshootLease(guid);
+            }
+        }
+
         void button13_Click(object sender, EventArgs e)
         {
+            if (!DeviceConfigManager.TryGetPolynomialCalibration(this.activeDeviceConfig, out _)) return;
             if (this.activeDeviceConfig.DeviceType == "AtomSpectraVCP")
             {
                 AtomSpectraDeviceConfig deviceconfig = (AtomSpectraDeviceConfig)this.activeDeviceConfig.InputDeviceConfig;
                 string guid = this.activeDeviceConfig.Guid;
-                AtomSpectraVCPIn device = AtomSpectraVCPIn.tryGetInstance(guid);
-                bool createdInstance = device == null;
-                if (createdInstance)
-                {
-                    device = AtomSpectraVCPIn.getInstance(guid);
-                    device.setPort(deviceconfig.ComPortName, deviceconfig.BaudRate);
-                }
-
+                if (!TryReserveAtomSpectraCalibration(this.activeDeviceConfig, out AtomSpectraVCPIn device, out bool reserved)) return;
+                bool createdInstance = false;
                 try
                 {
+                    if (device == null)
+                    {
+                        device = AtomSpectraVCPIn.getInstance(guid, out createdInstance);
+                        if (createdInstance) device.setPort(deviceconfig.ComPortName, deviceconfig.BaudRate);
+                    }
                     device.sendCommand("-cal");
-                    String result = device.getCommandOutput(2000);
-                    string[] separator = new string[] { "\r\n" };
-                    string[] result_arr = result.Split(separator, StringSplitOptions.None);
-                    string[] CalibrationCoefficients = new string[5];
-                    if (result != null)
+                    AtomSpectraTcpCalibrationResult result = AtomSpectraTcpCalibrationReader.Parse(device.getCommandOutput(2000));
+                    if (result.Failure != AtomSpectraTcpCalibrationFailure.None)
                     {
-                        CalibrationCoefficients[0] = result_arr[0] + result_arr[1];
-                        CalibrationCoefficients[1] = result_arr[2] + result_arr[3];
-                        CalibrationCoefficients[2] = result_arr[4] + result_arr[5];
-                        CalibrationCoefficients[3] = result_arr[6] + result_arr[7];
-                        CalibrationCoefficients[4] = result_arr[8] + result_arr[9];
-
-                        string result_str = "";
-                        for (int i = 0; i < 10; i++)
+                        string message;
+                        switch (result.Failure)
                         {
-                            result_str = result_str + result_arr[i];
-                        }
-
-                        byte[] bytes = Encoding.ASCII.GetBytes(result_str);
-                        uint crc32 = Crc32.Compute(bytes);
-
-                        if (uint.Parse(result_arr[10], System.Globalization.NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture) != crc32)
-                        {
-                            MessageBox.Show(Resources.ERRIncorrectCRC);
-                            return;
-                        }
-
-                        PolynomialEnergyCalibration polynomialEnergyCalibration = (PolynomialEnergyCalibration)this.activeDeviceConfig.EnergyCalibration;
-                        List<double> coeff_list = new List<double>();
-                        for (int i = 0; i < CalibrationCoefficients.Length; i++)
-                        {
-                            if (CalibrationCoefficients[i] != "FFFFFFFFFFFFFFFF")
-                            {
-                                byte[] floatVals = BitConverter.GetBytes(ulong.Parse(CalibrationCoefficients[i], System.Globalization.NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture));
-                                coeff_list.Add(BitConverter.ToDouble(floatVals, 0));
-                            }
-                        }
-                        for (int i = 4; i >= 0; i--)
-                        {
-                            if (coeff_list[i] == 0)
-                            {
-                                coeff_list.RemoveAt(i);
-                            } else
-                            {
+                            case AtomSpectraTcpCalibrationFailure.NoAnswer:
+                                message = string.Format(CultureInfo.InvariantCulture, Resources.ERRReadDataFromPort, deviceconfig.ComPortName);
                                 break;
-                            }
+                            case AtomSpectraTcpCalibrationFailure.BadCrc:
+                                message = Resources.ERRIncorrectCRC;
+                                break;
+                            case AtomSpectraTcpCalibrationFailure.EmptyCoefficients:
+                                message = Resources.ERREmptyCoefficients;
+                                break;
+                            default:
+                                message = Resources.ERRAtomSpectraCalibrationFormat + Environment.NewLine + result.Error;
+                                break;
                         }
-                        if (coeff_list.Count < 2)
-                        {
-                            MessageBox.Show(Resources.ERREmptyCoefficients);
-                            if (createdInstance)
-                            {
-                                AtomSpectraVCPIn.cleanUp(guid);
-                            }
-                            return;
-                        }
-                        this.numericUpDown1.Text = "0";
-                        this.numericUpDown2.Text = "0";
-                        this.numericUpDown7.Text = "0";
-                        this.numericUpDown8.Text = "0";
-                        this.numericUpDown9.Text = "0";
-                        polynomialEnergyCalibration.PolynomialOrder = coeff_list.Count - 1;
-                        polynomialEnergyCalibration.Coefficients = coeff_list.ToArray();
-                        if (polynomialEnergyCalibration.PolynomialOrder >= 1)
-                        {
-                            this.numericUpDown7.Text = polynomialEnergyCalibration.Coefficients[0].ToString(CultureInfo.InvariantCulture);
-                            this.numericUpDown2.Text = polynomialEnergyCalibration.Coefficients[1].ToString(CultureInfo.InvariantCulture);
-                        }
-                        if (polynomialEnergyCalibration.PolynomialOrder >= 2)
-                        {
-                            this.numericUpDown1.Text = polynomialEnergyCalibration.Coefficients[2].ToString(CultureInfo.InvariantCulture);
-                        }
-                        if (polynomialEnergyCalibration.PolynomialOrder >= 3)
-                        {
-                            this.numericUpDown9.Text = polynomialEnergyCalibration.Coefficients[3].ToString(CultureInfo.InvariantCulture);
-                        }
-                        if (polynomialEnergyCalibration.PolynomialOrder == 4)
-                        {
-                            this.numericUpDown8.Text = polynomialEnergyCalibration.Coefficients[4].ToString(CultureInfo.InvariantCulture);
-                        }
+                        AppUi.Report(message, Resources.ErrorExclamation, MessageBoxIcon.Error);
+                        return;
                     }
-                    else
-                    {
-                        MessageBox.Show(String.Format(Resources.ERRReadDataFromPort, deviceconfig.ComPortName));
-                    }
-                    if (createdInstance)
-                    {
-                        AtomSpectraVCPIn.cleanUp(guid);
-                    }
-                    SetActiveDeviceConfigDirty();
+                    this.ApplyAtomSpectraCalibration(result.Coefficients);
                 }
-                catch
+                catch (Exception ex)
                 {
-                    MessageBox.Show(Resources.ERRReadDataFromPort_Empty);
+                    AppUi.Report(Resources.ERRReadDataFromPort_Empty + Environment.NewLine + ex.Message,
+                        Resources.ErrorExclamation, MessageBoxIcon.Error);
+                }
+                finally
+                {
+                    ReleaseAtomSpectraCalibration(guid, device, createdInstance, reserved);
                 }
             } else if (this.activeDeviceConfig.DeviceType == "RadiaCode")
             {
@@ -2554,7 +2485,7 @@ namespace BecquerelMonitor
                     {
                         if (!device.Connect(deviceconfig.AddressBLE))
                         {
-                            MessageBox.Show(String.Format(Resources.ERRReadDataFromPort, deviceconfig.DeviceSerial));
+                            this.ReportObsidianReadFailure(deviceconfig.DeviceSerial, device.LastFailure);
                             return;
                         }
 
@@ -2578,13 +2509,13 @@ namespace BecquerelMonitor
                             SetActiveDeviceConfigDirty();
                             return;
                         }
-                    }
 
-                    MessageBox.Show(String.Format(Resources.ERRReadDataFromPort, deviceconfig.DeviceSerial));
+                        this.ReportObsidianReadFailure(deviceconfig.DeviceSerial, device.LastFailure);
+                    }
                 }
-                catch
+                catch (Exception ex)
                 {
-                    MessageBox.Show(Resources.ERRReadDataFromPort_Empty);
+                    this.ReportObsidianReadFailure(deviceconfig.DeviceSerial, ex.Message);
                 }
             }
             else if (this.activeDeviceConfig.DeviceType == AtomSpectraTcpDeviceConfig.DeviceTypeId)
@@ -2604,8 +2535,9 @@ namespace BecquerelMonitor
                 // a switch of rows and back makes a fresh clone of the same profile (table1_SelectionChanged, AMBER184): still "the same" by its Guid
                 string askedGuid = asked.Guid;
                 AtomSpectraTcpCalibrationReader.ReadIntoFormAsync(edited ?? saved, this, this.button13,
-                    () => this.activeDeviceConfig != null && (ReferenceEquals(asked, this.activeDeviceConfig) || (!string.IsNullOrEmpty(askedGuid) && this.activeDeviceConfig.Guid == askedGuid)),
-                    () => (PolynomialEnergyCalibration)this.activeDeviceConfig.EnergyCalibration,
+                    () => this.activeDeviceConfig?.EnergyCalibration is PolynomialEnergyCalibration
+                        && (ReferenceEquals(asked, this.activeDeviceConfig) || (!string.IsNullOrEmpty(askedGuid) && this.activeDeviceConfig.Guid == askedGuid)),
+                    () => this.activeDeviceConfig.EnergyCalibration as PolynomialEnergyCalibration,
                     new System.Windows.Forms.Control[] { this.numericUpDown7, this.numericUpDown2, this.numericUpDown1, this.numericUpDown9, this.numericUpDown8 },
                     SetActiveDeviceConfigDirty, () => editedChannels);   // the channels of the profile being edited
             }
@@ -2649,7 +2581,7 @@ namespace BecquerelMonitor
             }
             try
             {
-                device = new RadiaCodeIn(guid);
+                device = RadiaCodeIn.CreateCalibrationReader(guid);
                 device.setDeviceSerial(serial, address.ToString(CultureInfo.InvariantCulture));
                 return true;
             }
@@ -2662,18 +2594,64 @@ namespace BecquerelMonitor
 
         private static void CloseRadiaCodeCalibrationReader(string guid, RadiaCodeIn device)
         {
-            try
-            {
-                device?.Dispose();
-            }
-            finally
+            if (device == null)
             {
                 MeasurementController.ReleaseTroubleshootLease(guid);
+                return;
             }
+
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    device.StopAndWaitForTroubleshoot();
+                }
+                catch (Exception ex)
+                {
+                    AppLog.TryTraceError("RadiaCode calibration reader shutdown", ex);
+                }
+                finally
+                {
+                    MeasurementController.ReleaseTroubleshootLease(guid);
+                }
+            });
         }
 
         // Accessed by setup windows and completion callbacks on the UI thread.
         static readonly HashSet<string> radiaCodeCalibrationUploads = new HashSet<string>();
+        int activeCalibrationUploads;
+        bool previousCalibrationWaitCursor;
+
+        void ReportObsidianReadFailure(string serial, string reason)
+        {
+            string message = Resources.ResourceManager.GetString("ObsCalReadFailed");
+            if (!string.IsNullOrWhiteSpace(serial))
+            {
+                message += " (" + serial + ")";
+            }
+            if (!string.IsNullOrEmpty(reason))
+            {
+                message += Environment.NewLine + reason;
+            }
+            AppUi.Report(message, Resources.ErrorDialogTitle, MessageBoxIcon.Exclamation);
+        }
+
+        void BeginCalibrationUploadWait()
+        {
+            if (this.activeCalibrationUploads++ == 0)
+            {
+                this.previousCalibrationWaitCursor = this.UseWaitCursor;
+                this.UseWaitCursor = true;
+            }
+        }
+
+        void EndCalibrationUploadWait()
+        {
+            if (--this.activeCalibrationUploads == 0 && !this.IsDisposed && !this.Disposing)
+            {
+                this.UseWaitCursor = this.previousCalibrationWaitCursor;
+            }
+        }
 
         internal static bool IsRadiaCodeCalibrationUploadActive(string guid)
         {
@@ -2682,6 +2660,7 @@ namespace BecquerelMonitor
 
         void button14_Click(object sender, EventArgs e)
         {
+            if (!DeviceConfigManager.TryGetPolynomialCalibration(this.activeDeviceConfig, out PolynomialEnergyCalibration uploadCalibration)) return;
             this.button14.Enabled = false;
 
             // Capture UI state on the UI thread: DoWork used to read this.button6.Enabled
@@ -2726,6 +2705,15 @@ namespace BecquerelMonitor
                 radiaCodeCalibration = (PolynomialEnergyCalibration)config.RC_EnergyCalibration?.Clone();
             }
 
+            AtomSpectraVCPIn uploadInput = null;
+            bool uploadReserved = false;
+            if (uploadConfig.DeviceType == "AtomSpectraVCP" && !configNotSaved
+                && !TryReserveAtomSpectraCalibration(uploadConfig, out uploadInput, out uploadReserved))
+            {
+                this.button14.Enabled = true;
+                return;
+            }
+
             BackgroundWorker worker = new BackgroundWorker();
             worker.WorkerReportsProgress = true;
             worker.DoWork += new DoWorkEventHandler(delegate (object o, DoWorkEventArgs args)
@@ -2740,15 +2728,16 @@ namespace BecquerelMonitor
                         ShowOwnedMessageBox(Resources.MSGSaveBeforeWritingData);
                         return;
                     }
+                    string guid = uploadConfig.Guid;
+                    bool createdInstance = false;
+                    AtomSpectraVCPIn device = uploadInput;
                     try
                     {
-                        Cursor.Current = Cursors.WaitCursor;
                         b.ReportProgress(0);
-                        PolynomialEnergyCalibration polynomialEnergyCalibration = (PolynomialEnergyCalibration)uploadConfig.EnergyCalibration;
                         List<string> result_list = new List<string>();
-                        for (int i = 0; i < polynomialEnergyCalibration.Coefficients.Length; i++)
+                        for (int i = 0; i < uploadCalibration.Coefficients.Length; i++)
                         {
-                            string result_str = BitConverter.DoubleToInt64Bits(polynomialEnergyCalibration.Coefficients[i]).ToString("X", CultureInfo.InvariantCulture);
+                            string result_str = BitConverter.DoubleToInt64Bits(uploadCalibration.Coefficients[i]).ToString("X", CultureInfo.InvariantCulture);
                             if (result_str == "0")
                             {
                                 result_list.Add("00000000");
@@ -2783,13 +2772,10 @@ namespace BecquerelMonitor
                         bool commands_accepted = true;
                         System.Diagnostics.Trace.WriteLine("commands_accepted = " + commands_accepted);
                         AtomSpectraDeviceConfig deviceconfig = (AtomSpectraDeviceConfig)uploadConfig.InputDeviceConfig;
-                        string guid = uploadConfig.Guid;
-                        AtomSpectraVCPIn device = AtomSpectraVCPIn.tryGetInstance(guid);
-                        bool createdInstance = device == null;
-                        if (createdInstance)
+                        if (device == null)
                         {
-                            device = AtomSpectraVCPIn.getInstance(guid);
-                            device.setPort(deviceconfig.ComPortName, deviceconfig.BaudRate);
+                            device = AtomSpectraVCPIn.getInstance(guid, out createdInstance);
+                            if (createdInstance) device.setPort(deviceconfig.ComPortName, deviceconfig.BaudRate);
                         }
                         string status_msg = "";
                         for (int i = 0; i < result_list.Count; i++)
@@ -2802,7 +2788,6 @@ namespace BecquerelMonitor
                             System.Diagnostics.Trace.WriteLine("result = " + result);
                             status_msg = status_msg + "-cal " + i.ToString(CultureInfo.InvariantCulture) + " " + result_list[i] + " -- result: " + result + Environment.NewLine;
                         }
-                        Cursor.Current = Cursors.Default;
                         if (commands_accepted)
                         {
                             ShowOwnedMessageBox(Resources.MSGCoefficientsUploadedSuccessful);
@@ -2812,30 +2797,38 @@ namespace BecquerelMonitor
                             //Workaround with some command -cal not responded
                             device.sendCommand("-cal");
                             String result = device.getCommandOutput(2000);
+                            if (string.IsNullOrEmpty(result))
+                            {
+                                ShowOwnedMessageBox(Resources.ERRUploadCoefficientsToDevice + Environment.NewLine
+                                    + string.Format(CultureInfo.InvariantCulture, Resources.ERRReadDataFromPort, deviceconfig.ComPortName));
+                                return;
+                            }
                             string[] separator = new string[] { "\r\n" };
                             string[] result_arr = result.Split(separator, StringSplitOptions.None);
+                            if (result_arr.Length < result_list.Count)
+                            {
+                                ShowOwnedMessageBox(Resources.ERRUploadCoefficientsToDevice + Environment.NewLine
+                                    + Resources.ERRAtomSpectraCalibrationFormat + Environment.NewLine + status_msg);
+                                return;
+                            }
                             for (int i = 0; i < result_list.Count; i++)
                             {
                                 if (result_list[i] != result_arr[i])
                                 {
                                     ShowOwnedMessageBox(Resources.ERRUploadCoefficientsToDevice + Environment.NewLine + status_msg);
-                                    if (createdInstance)
-                                    {
-                                        AtomSpectraVCPIn.cleanUp(guid);
-                                    }
                                     return;
                                 }
                             }
                             ShowOwnedMessageBox(Resources.MSGCoefficientsUploadedSuccessful);
                         }
-                        if (createdInstance)
-                        {
-                            AtomSpectraVCPIn.cleanUp(guid);
-                        }
                     }
                     catch (Exception ex)
                     {
                         ShowOwnedMessageBox(Resources.ERRUploadCoefficientsToDevice + Environment.NewLine + ex.Message);
+                    }
+                    finally
+                    {
+                        ReleaseAtomSpectraCalibration(guid, device, createdInstance, uploadReserved);
                     }
                 } else if (uploadConfig.DeviceType == "RadiaCode")
                 {
@@ -2846,7 +2839,6 @@ namespace BecquerelMonitor
                     }
                     try
                     {
-                        Cursor.Current = Cursors.WaitCursor;
                         b.ReportProgress(0);
                         if (radiaCodeCalibration == null)
                         {
@@ -2891,7 +2883,6 @@ namespace BecquerelMonitor
                                 device.sendCommand("Continue");
                             }
                         }
-                        Cursor.Current = Cursors.Default;
                         if (commands_accepted)
                         {
                             ShowOwnedMessageBox(Resources.MSGCoefficientsUploadedSuccessful);
@@ -2921,7 +2912,6 @@ namespace BecquerelMonitor
                     }
                     try
                     {
-                        Cursor.Current = Cursors.WaitCursor;
                         b.ReportProgress(0);
                         ObsidianDeviceConfig obs_config = (ObsidianDeviceConfig)uploadConfig.InputDeviceConfig;
                         PolynomialEnergyCalibration polynomialEnergyCalibration = obs_config.OBS_EnergyCalibration;
@@ -2944,7 +2934,6 @@ namespace BecquerelMonitor
                         }
 
                         b.ReportProgress(100);
-                        Cursor.Current = Cursors.Default;
                         if (commands_accepted)
                         {
                             ShowOwnedMessageBox(Resources.MSGCoefficientsUploadedSuccessful);
@@ -2965,11 +2954,11 @@ namespace BecquerelMonitor
 
             });
 
-            MainForm mainForm = (MainForm)base.Owner;
+            MainForm mainForm = this.Owner as MainForm;
 
             worker.ProgressChanged += new ProgressChangedEventHandler(delegate (object o, ProgressChangedEventArgs args)
             {
-                if (mainForm != null)
+                if (mainForm != null && !mainForm.IsDisposed)
                 {
                     mainForm.SetStatusTextLeft(string.Format(CultureInfo.InvariantCulture, Resources.WriteCalibrationToAtomProProgress, args.ProgressPercentage));
                 }
@@ -2981,8 +2970,15 @@ namespace BecquerelMonitor
                 {
                     radiaCodeCalibrationUploads.Remove(calibrationGuid);
                 }
-                mainForm.ClearStatusTextLeft();
-                this.button14.Enabled = true;
+                this.EndCalibrationUploadWait();
+                if (!this.IsDisposed && !this.Disposing)
+                {
+                    this.button14.Enabled = true;
+                }
+                if (this.activeCalibrationUploads == 0 && mainForm != null && !mainForm.IsDisposed)
+                {
+                    mainForm.ClearStatusTextLeft();
+                }
                 // Errors from DoWork used to be silently swallowed.
                 if (args.Error != null)
                 {
@@ -2996,10 +2992,14 @@ namespace BecquerelMonitor
             }
             try
             {
+                this.BeginCalibrationUploadWait();
                 worker.RunWorkerAsync();
             }
             catch
             {
+                this.EndCalibrationUploadWait();
+                this.button14.Enabled = true;
+                if (uploadReserved) MeasurementController.ReleaseTroubleshootLease(uploadConfig.Guid);
                 if (calibrationGuid != null)
                 {
                     radiaCodeCalibrationUploads.Remove(calibrationGuid);
@@ -3067,9 +3067,20 @@ namespace BecquerelMonitor
         public void ApplyAtomSpectraCalibration(double[] coefficients)
         {
             if (this.activeDeviceConfig == null || coefficients == null || coefficients.Length < 2) return;
-            AtomSpectraTcpCalibrationReader.ApplyToFields((PolynomialEnergyCalibration)this.activeDeviceConfig.EnergyCalibration, coefficients,
+            if (!this.TryApplyAtomSpectraCalibration(coefficients))
+            {
+                DeviceConfigManager.TryGetPolynomialCalibration(this.activeDeviceConfig, out _);
+            }
+        }
+
+        internal bool TryApplyAtomSpectraCalibration(double[] coefficients)
+        {
+            if (!(this.activeDeviceConfig?.EnergyCalibration is PolynomialEnergyCalibration calibration)
+                || coefficients == null || coefficients.Length < 2) return false;
+            AtomSpectraTcpCalibrationReader.ApplyToFields(calibration, coefficients,
                 new System.Windows.Forms.Control[] { this.numericUpDown7, this.numericUpDown2, this.numericUpDown1, this.numericUpDown9, this.numericUpDown8 });
             this.SetActiveDeviceConfigDirty();
+            return true;
         }
 
         // ⛔ (`AMBER280`, 29.10.2026) «Многоточечная калибровка» вкладки снята целиком —

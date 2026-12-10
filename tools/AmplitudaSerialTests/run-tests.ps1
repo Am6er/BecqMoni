@@ -10,10 +10,13 @@ $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.e
 $csc = & $vswhere -latest -products * -find 'MSBuild\**\Bin\Roslyn\csc.exe' | Select-Object -First 1
 if (-not $csc) { throw 'Roslyn csc.exe not found (VS Build Tools required).' }
 
-# Dependency-free device sources: compile whichever already exist.
+# Dependency-free device sources required by the suite.
 $sources = @(@('AmplitudaSerialProtocol.cs', 'AmplitudaSerialPort.cs', 'AmplitudaSerialLine.cs',
                'AmplitudaSerialSession.cs', 'AmplitudaSerialAcquisition.cs', 'AmplitudaSerialReporter.cs') |
-    ForEach-Object { Join-Path $src $_ } | Where-Object { Test-Path $_ })
+    ForEach-Object { Join-Path $src $_ })
+foreach ($source in $sources) {
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Required device source is missing: $source" }
+}
 $tests = @(Get-ChildItem -Path $here -Filter *.cs | ForEach-Object { $_.FullName })
 $exe = Join-Path $here 'AmplitudaSerialTests.exe'
 

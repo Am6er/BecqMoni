@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 
@@ -548,7 +549,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// измерением 18.08.2026: у ASN16 нижняя граница выше 28.6 кэВ, и иод
         /// CsI отсеивался целиком — вместе со своими пиками вылета. У ПРОБЫ окно
         /// ставится: она вне кристалла, вылета не даёт, и элемент, чья K-серия
-        /// ниже рабочего низа, не даёт ничего. Порог по массовой доле 1 %: ниже
+        /// ниже пола библиотеки, не даёт образа. Порог по массовой доле 1 %: ниже
         /// него элемент — примесь, а образ примеси со свободной амплитудой ведёт
         /// себя как фантом.
         ///
@@ -602,7 +603,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 FsaSampleLibrary.DescribeCrystal(spec, geometry.Crystal, 0.01,
                     EfficiencySimulator.ScintillatorNameOf(geometry));
                 spec.SampleElements.AddRange(FsaSampleLibrary.HeavyElementsOf(
-                    geometry.Source, 0.01, spec.MinEnergyKev, spec.MaxEnergyKev));
+                    geometry.Source, 0.01, spec));
             }
 
             return spec;
@@ -868,8 +869,10 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             // Накопленная доля ветвления на нуклид. Один и тот же нуклид может
             // прийти из двух рядов сразу (Ra-226 объявлен сам по себе и лежит
             // внутри U-238; Th-228 — сам по себе и внутри Th-232), и доли у него
-            // тогда разные. Берём БОЛЬШУЮ: она отвечает тому ряду, в котором
-            // нуклида больше, а свободная амплитуда всё равно перекроет разницу.
+            // тогда разные. Самостоятельно объявленному нуклиду принадлежит
+            // его собственный распад. Явно объявленный подряд получает общих
+            // потомков, допущенных его отбором. Между независимыми рядами
+            // берём большую долю.
             var branch = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
 
             // Хозяин члена — корень ряда, от которого посчитана его доля. При
@@ -877,6 +880,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             // без равновесия он не используется вовсе.
             var owner = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+            var candidates = new Dictionary<string, List<(string Root, double Value, bool Declared)>>(StringComparer.OrdinalIgnoreCase);
             foreach (FsaSampleChain chain in spec.Chains)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -885,8 +889,33 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                     continue;
                 }
 
+                var members = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
                 CollectChain(chain, spec.MinChainBranch, spec.MinIsomerBranch,
-                             branch, owner, report, cancellationToken);
+                             members, null, report, cancellationToken);
+                foreach (var member in members)
+                {
+                    if (!candidates.TryGetValue(member.Key, out var roots))
+                    {
+                        roots = new List<(string Root, double Value, bool Declared)>();
+                        candidates.Add(member.Key, roots);
+                    }
+                    roots.Add((chain.Root, member.Value, chain.Transient));
+                }
+            }
+
+            var reachByRoot = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            Report chainReport = report;
+            foreach (var member in candidates)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                foreach (var candidate in member.Value)
+                {
+                    if (!member.Value.Any(other => other.Declared
+                        && IsNestedChain(candidate.Root, other.Root, reachByRoot, chainReport, cancellationToken)))
+                    {
+                        Remember(branch, owner, member.Key, candidate.Value, candidate.Root);
+                    }
+                }
             }
 
             foreach (string nucid in spec.Nuclides)
@@ -1027,8 +1056,9 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
                 // S98: снизу режет ПОЛ БИБЛИОТЕКИ, а не диапазон поиска пиков.
                 // У Cd-109 разница видна целиком: ниже `Min_Range` = 30 кэВ
-                // лежит K-серия серебра 21.99/22.163/25.03/25.454 с суммарным
-                // выходом 102.3 % на распад, а в полосе остаётся одна гамма
+                // лежит K-серия серебра 21.99/22.163/24.932/25.454 кэВ
+                // (24.932 — центр группы K–M) с выходом 102.3 % на распад,
+                // а в полосе остаётся одна гамма
                 // 88.03 с выходом 3.64 % — то есть 97 % излучения нуклида
                 // отбрасывалось до того, как фит его увидит.
                 double floor = spec.LineFloorKev;
@@ -2672,6 +2702,11 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
         internal static Dictionary<string, double> ChainBranches(string root, Report report, CancellationToken cancellationToken)
         {
+            if (string.IsNullOrEmpty(root))
+            {
+                return new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            }
+
             lock (Gate)
             {
                 Dictionary<string, double> cached;
@@ -3183,6 +3218,11 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
         internal static List<double[]> DecayLines(string nucid, Report report, CancellationToken cancellationToken)
         {
+            if (string.IsNullOrEmpty(nucid))
+            {
+                return new List<double[]>();
+            }
+
             lock (Gate)
             {
                 List<double[]> cached;
@@ -3204,6 +3244,8 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             var kBetaSplit = new List<double[]>();
             var kBetaSplitSeries = new HashSet<string>(StringComparer.Ordinal);
             var kBetaTotal = new List<double[]>();
+            var kBetaKmChannels = new Dictionary<double[], string>();
+            var kAlphaByChannel = new Dictionary<string, List<double>>(StringComparer.Ordinal);
             var lLumped = new List<double[]>();
             var lShell = new List<double[]>();
             var lDetailed = new List<double[]>();
@@ -3365,10 +3407,15 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                             {
                                 kBetaSplit.Add(line);
                                 kBetaSplitSeries.Add(series);
+                                if (series == KSeriesRule.BetaKm)
+                                {
+                                    kBetaKmChannels.Add(line, channel);
+                                }
                             }
                             else
                             {
                                 kAlpha.Add(line);
+                                KSeriesRule.RememberAlphaOne(series, channel, energy, kAlphaByChannel);
                             }
                         }
                     }
@@ -3424,6 +3471,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             var lines = new List<double[]>();
             lines.AddRange(gamma);
             lines.AddRange(kAlpha);
+            List<double[]> lLines = lDetailed.Count > 0 ? lDetailed : (lShell.Count > 0 ? lShell : lLumped);
 
             // Kβ: итог `KB`, если он есть, иначе разложение — но там, где
             // разложение ПОЛНОЕ, берётся именно оно: то же число двумя
@@ -3432,7 +3480,9 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             // занижало Kβ у 350 наборов.
             // (`AMBER120`) Строки группы K-M — на центре тяжести группы, а не на
             // середине текстового диапазона: см. <see cref="KSeriesRule.BetaAtGroupEnergy"/>.
-            lines.AddRange(KSeriesRule.BetaAtGroupEnergy(kBetaSplit, kBetaTotal, kBetaSplitSeries.Count, kAlpha));
+            lines.AddRange(KSeriesRule.BetaAtGroupEnergy(kBetaSplit, kBetaTotal, kBetaSplitSeries.Count,
+                                                       kBetaKmChannels, kAlphaByChannel,
+                                                       lines.Concat(lLines).Select(line => line[0])));
 
             // L-серия: та же развилка, но по ТРЁМ спискам (`AMBER68`) — линии
             // подоболочек, итоги подоболочек, сводная. Подробных строк в базе
@@ -3446,8 +3496,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             // (117.450 против 80.0). Что из двух представлений полнее —
             // вопрос ОТДЕЛЬНЫЙ от двойного счёта, и здесь он не решается:
             // порядок предпочтения оставлен прежним.
-            lines.AddRange(lDetailed.Count > 0 ? lDetailed
-                           : (lShell.Count > 0 ? lShell : lLumped));
+            lines.AddRange(lLines);
 
             lines.Sort((a, b) => a[0].CompareTo(b[0]));
             if (FsaDatabaseFailures.ThreadCount == failuresBefore)
@@ -3567,6 +3616,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                               HashSet<string> declared, Report report, CancellationToken cancellationToken)
         {
             var seen = new HashSet<int>();
+            var crystalMix = new Lazy<CrystalMix>(() => CrystalMix.Of(spec, report));
 
             // ⛔ КРИСТАЛЛ ПЕРВЫМ (`A30`, решение Amber 12.09.2026: «Снять заслон:
             // сводить кристалл ВСЕГДА»). Занятость элемента решает ПОРЯДОК:
@@ -3584,14 +3634,14 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             {
                 AddFluorescence(spec, spec.SampleElements, "проба", result, report, seen);
                 AddFluorescence(spec, spec.ShieldElements, "защита", result, report, seen);
-                if (!AddCrystalFluorescence(spec, result, report, seen))
+                if (!AddCrystalFluorescence(spec, result, report, seen, crystalMix))
                 {
                     AddFluorescence(spec, spec.CrystalElements, "кристалл", result, report, seen, true);
                 }
             }
             else
             {
-                if (!AddCrystalFluorescence(spec, result, report, seen))
+                if (!AddCrystalFluorescence(spec, result, report, seen, crystalMix))
                 {
                     AddFluorescence(spec, spec.CrystalElements, "кристалл", result, report, seen, true);
                 }
@@ -3600,7 +3650,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 AddFluorescence(spec, spec.ShieldElements, "защита", result, report, seen);
             }
 
-            AddEscape(spec, result, declared, report, cancellationToken);
+            AddEscape(spec, result, declared, report, crystalMix, cancellationToken);
         }
 
         /// <summary>
@@ -3644,7 +3694,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// разбора, а сведённый образ доживает (журнал П2 10.09.2026 §2.2).
         /// </summary>
         static bool AddCrystalFluorescence(FsaSampleSpec spec, List<FsaComponent> result,
-                                           Report report, HashSet<int> seen)
+                                           Report report, HashSet<int> seen, Lazy<CrystalMix> crystalMix)
         {
             foreach (int z in spec.CrystalElements)
             {
@@ -3657,7 +3707,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 }
             }
 
-            CrystalMix mix = CrystalMix.Of(spec, report);
+            CrystalMix mix = crystalMix.Value;
             if (mix == null)
             {
                 return false;
@@ -3674,10 +3724,9 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 MaterialDatabase.Fluorescence fluorescence = part.Fluorescence;
                 double omega = fluorescence.Omega(true);
 
-                // Метка линии — СВОЙ элемент, а не имя образа: отсев дубля в
-                // `AddLine` сверяет пару «метка + энергия», а линии Kβ соседних
-                // элементов кристалла сходятся близко (у CsI 32.68 иода и 34.99
-                // цезия), и с общей меткой одна из них однажды пропала бы молча.
+                // Отсев дубля в AddLine сверяет метку и энергию. Метка элемента
+                // сохраняет отдельные вклады, когда энергии разных элементов
+                // совпадают в пределах допуска.
                 string tag = "Xray-" + part.Tag.Substring(4);
                 for (int i = 0; i < fluorescence.LineKev.Length; i++)
                 {
@@ -3809,7 +3858,8 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 // S98: и здесь снизу режет пол библиотеки. Это НЕ мелочь:
                 // при `Min_Range` = 30 кэВ у иода кристалла выбрасывались
                 // ОБЕ линии Kα (28.317 и 28.612 кэВ, вместе 81.3 % веса
-                // K-серии), и образ `Xray-I` состоял из одной Kβ 32.68.
+                // K-серии), и образ `Xray-I` состоял из одной группы Kβ
+                // (32.426 кэВ в текущей таблице флуоресценции).
                 // Мерено 25.08.2026: так было во ВСЕХ 81 спектре понятной
                 // части корпуса. Образ, у которого выброшена главная линия,
                 // не «неполный» — он стоит не там, и амплитуду забирает
@@ -3943,7 +3993,8 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// приближения снимается ключом `AtomicXray`, а не догадкой.
         /// </summary>
         static void AddEscape(FsaSampleSpec spec, List<FsaComponent> result,
-                              HashSet<string> declared, Report report, CancellationToken cancellationToken)
+                              HashSet<string> declared, Report report, Lazy<CrystalMix> crystalMix,
+                              CancellationToken cancellationToken)
         {
             if (spec.CrystalElements.Count == 0)
             {
@@ -3993,7 +4044,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             // Довод тот же, что у связки ряда: данные различают образ целиком, а
             // не его половину. Соотношение членов теперь задаёт ВЕЩЕСТВО —
             // массовые доли элементов кристалла, — и амплитуда у образа одна.
-            CrystalMix mix = CrystalMix.Of(spec, report);
+            CrystalMix mix = crystalMix.Value;
             if (mix == null)
             {
                 return;
@@ -4847,26 +4898,31 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         }
 
         /// <summary>
-        /// Долю ветвления нуклида — в накопитель, БОЛЬШУЮ из встреченных.
+        /// Долю ветвления нуклида — в накопитель. Собственный объявленный
+        /// корень имеет приоритет, для прочих членов сохраняется большая доля.
         /// Вместе с долей запоминается и ХОЗЯИН — тот корень, от которого эта
         /// доля посчитана: по нему связываются члены при
         /// <see cref="FsaSampleSpec.Equilibrium"/>.
         ///
         /// ⚠ Тот же нуклид приходит из двух рядов сразу (Ra-226 объявлен сам по
         /// себе и лежит внутри U-238; Th-228 — сам по себе и внутри Th-232), и
-        /// доли у него разные. Побеждает бо́льшая, и хозяином становится её
-        /// корень: объявленный САМ нуклид держит долю 1.0, то есть отбирает
-        /// себя и своих потомков у объемлющего ряда — ровно то, чего человек и
-        /// хотел, объявив его отдельно. При равенстве побеждает ПЕРВЫЙ, поэтому
-        /// объявленный ряд не отбирается вездесущим (<see cref="RoomChains"/>).
+        /// доли у него разные. Переходное равновесие может дать долю выше 1
+        /// в объёмлющем ряду. У собственных корней доля остаётся 1, у их
+        /// явно объявленных подцепочек приоритет определяется до сравнения долей.
+        /// При равенстве долей берётся первая.
         /// </summary>
         static void Remember(Dictionary<string, double> branch, Dictionary<string, string> owner,
                              string nucid, double value, string root)
         {
-            double have;
-            if (branch.TryGetValue(nucid, out have) && have >= value)
+            if (branch.TryGetValue(nucid, out double have))
             {
-                return;
+                bool ownRoot = owner != null && string.Equals(nucid, root, StringComparison.OrdinalIgnoreCase);
+                bool hadOwnRoot = owner != null && owner.TryGetValue(nucid, out string previousRoot)
+                                  && string.Equals(nucid, previousRoot, StringComparison.OrdinalIgnoreCase);
+                if ((hadOwnRoot && !ownRoot) || (hadOwnRoot == ownRoot && have >= value))
+                {
+                    return;
+                }
             }
 
             branch[nucid] = value;
@@ -4874,6 +4930,30 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             {
                 owner[nucid] = root;
             }
+        }
+
+        static bool IsNestedChain(string outer, string inner, Dictionary<string, HashSet<string>> reachByRoot,
+                                  Report report, CancellationToken cancellationToken)
+        {
+            if (string.Equals(outer, inner, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            if (!reachByRoot.TryGetValue(outer, out var outerMembers))
+            {
+                outerMembers = EquilibriumMembers(outer, report, cancellationToken);
+                reachByRoot.Add(outer, outerMembers);
+            }
+            if (!outerMembers.Contains(inner))
+            {
+                return false;
+            }
+            if (!reachByRoot.TryGetValue(inner, out var innerMembers))
+            {
+                innerMembers = EquilibriumMembers(inner, report, cancellationToken);
+                reachByRoot.Add(inner, innerMembers);
+            }
+            return !innerMembers.Contains(outer);
         }
 
         /// <summary>
@@ -5179,7 +5259,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         {
             foreach (FsaLine line in component.Lines)
             {
-                if (Math.Abs(line.Energy - energy) < 0.05
+                if (Math.Abs(line.Energy - energy) < KSeriesRule.DuplicateLineKev
                     && string.Equals(line.Nuclide, nuclide, StringComparison.OrdinalIgnoreCase))
                 {
                     return;
@@ -5582,6 +5662,11 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// </summary>
         public static void Note(string database, string key, Exception error)
         {
+            NoteAndGetText(database, key, error);
+        }
+
+        internal static string NoteAndGetText(string database, string key, Exception error)
+        {
             threadCount++;
             System.Threading.Interlocked.Increment(ref processCount);
             string text = database + " (" + (key ?? string.Empty) + "): "
@@ -5598,6 +5683,8 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             {
                 sink.Add(text);
             }
+
+            return text;
         }
 
         /// <summary>Открыть собиратель этого потока (вложенность не поддерживается: прежний сбрасывается).</summary>
@@ -5680,12 +5767,17 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// </summary>
         public static void Absorb(List<string> texts)
         {
+            Absorb(texts, texts != null ? texts.Count : 0);
+        }
+
+        internal static void Absorb(List<string> texts, int failureCount)
+        {
+            threadCount += failureCount;
             if (texts == null || texts.Count == 0)
             {
                 return;
             }
 
-            threadCount += texts.Count;
             List<string> sink = collected;
             if (sink == null)
             {
@@ -6077,7 +6169,10 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             {
                 using (SqliteCommand command = connection.CreateCommand())
                 {
-                    command.CommandText = "select z, jp, half_life_sec from nuclides where nucid = $n order by l_seqno desc limit 1";
+                    // Jπ и период берутся с того же уровня, что и строки распада.
+                    command.CommandText = "select z, jp, half_life_sec from nuclides where nucid = $n"
+                        + " order by (l_seqno = (select min(parent_l_seqno) from decay_radiations where parent_nucid = $n"
+                        + DecayParentRule.LevelClause + ")) desc, l_seqno limit 1";
                     command.Parameters.AddWithValue("$n", nucid);
                     using (SqliteDataReader r = command.ExecuteReader())
                     {
@@ -7424,7 +7519,13 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// </summary>
         public static EfficiencyMaker.ElectronBranchSpec EventSpec(FsaBeta beta, out string reason)
         {
+            return EventSpec(beta, out reason, out _);
+        }
+
+        internal static EfficiencyMaker.ElectronBranchSpec EventSpec(FsaBeta beta, out string reason, out bool missingBinding)
+        {
             reason = null;
+            missingBinding = false;
             if (beta == null || beta.IsLine || !(beta.EndpointKev > 0.0))
             {
                 reason = "не ветвь";
@@ -7493,7 +7594,12 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             }
 
             // (`AMBER274` Э3, полоса `a274a` 14.11.2026) таблицы каскада — общий кусок с альфой (<see cref="CascadeTables"/>)
-            EfficiencyMaker.ElectronBranchSpec spec = CascadeTables(scheme, start, beta.DaughterZ);
+            EfficiencyMaker.ElectronBranchSpec spec = CascadeTables(scheme, start, beta.DaughterZ, out reason, out missingBinding);
+            if (spec == null)
+            {
+                return null;
+            }
+
             spec.Nuclide = beta.Nuclide;
             spec.EndpointKev = beta.EndpointKev;
             spec.Intensity = beta.Intensity;
@@ -7514,13 +7620,16 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
         /// <summary>
         /// (`AMBER274` Э3, полоса `a274a` 14.11.2026) ТАБЛИЦЫ КАСКАДА от уровня <paramref name="start"/> схемы
-        /// Geant4 дочки — общий кусок строки ветви беты (<see cref="EventSpec"/>) и события альфы
-        /// (<see cref="AlphaEventSpec"/>): уровни, достижимые вниз, переходы ∝ Iγ·(1 + α), доли конверсии
+        /// Geant4 дочки — общий кусок строки ветви беты (<see cref="EventSpec(FsaBeta,out string)"/>) и события альфы
+        /// (<see cref="AlphaEventSpec(int,int,double,out string)"/>): уровни, достижимые вниз, переходы ∝ Iγ·(1 + α), доли конверсии
         /// K/L/M/внешних, энергии связи дочки <paramref name="daughterZ"/>. Вынесено без правки счёта:
         /// строки ветвей беты побитно прежние. Поля ветви (нуклид, граница, выход, форма) ставит зовущий.
         /// </summary>
-        static EfficiencyMaker.ElectronBranchSpec CascadeTables(G4Scheme scheme, G4Level start, int daughterZ)
+        static EfficiencyMaker.ElectronBranchSpec CascadeTables(G4Scheme scheme, G4Level start, int daughterZ,
+                                                                out string reason, out bool missingBinding)
         {
+            reason = null;
+            missingBinding = false;
             // Достижимые с начального уровня — по возрастанию номера (энергии): переход ведёт только вниз.
             var reach = new SortedSet<int>();
             var stack = new Stack<int>();
@@ -7614,9 +7723,19 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                     for (int s = 0; s < 4; s++)
                     {
                         double share = shares > 0.0 ? Math.Max(t[4 + s], 0.0) / shares : (s == 3 ? 1.0 : 0.0);
-                        cum += (1.0 - pGamma) * share;
-                        emitCdf.Add(s == 3 ? 1.0 : cum);
+                        double probability = (1.0 - pGamma) * share;
                         double b = s < 3 ? bind[s] : 0.0;
+                        if (s < 3 && probability > 0.0 && !(b > 0.0))
+                        {
+                            missingBinding = true;
+                            reason = string.Format(CultureInfo.InvariantCulture,
+                                "в EADL нет энергии связи {0}-оболочки Z={1} для конверсии перехода {2:G6} кэВ",
+                                "KLM"[s], daughterZ, eg);
+                            return null;
+                        }
+
+                        cum += probability;
+                        emitCdf.Add(s == 3 ? 1.0 : cum);
                         emitKev.Add(s < 3 && !(b > 0.0) ? 0.0 : eg - b);
                     }
                 }
@@ -7688,7 +7807,14 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// </summary>
         public static EfficiencyMaker.ElectronBranchSpec AlphaEventSpec(int daughterZ, int daughterA, double levelKev, out string reason)
         {
+            return AlphaEventSpec(daughterZ, daughterA, levelKev, out reason, out _);
+        }
+
+        internal static EfficiencyMaker.ElectronBranchSpec AlphaEventSpec(int daughterZ, int daughterA, double levelKev,
+                                                                           out string reason, out bool missingBinding)
+        {
             reason = null;
+            missingBinding = false;
             if (!(levelKev >= GroundLevelKev))
             {
                 reason = "альфа на основное состояние";
@@ -7726,7 +7852,12 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 return null;
             }
 
-            EfficiencyMaker.ElectronBranchSpec spec = CascadeTables(scheme, start, daughterZ);
+            EfficiencyMaker.ElectronBranchSpec spec = CascadeTables(scheme, start, daughterZ, out reason, out missingBinding);
+            if (spec == null)
+            {
+                return null;
+            }
+
             spec.EndpointKev = 0.0;
             spec.BetaT = new[] { 0.0, 0.0 };
             spec.BetaCdf = new[] { 0.0, 1.0 };

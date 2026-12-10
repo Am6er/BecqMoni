@@ -108,6 +108,7 @@ namespace BecquerelMonitor.EfficiencyMaker
     /// </summary>
     public class EmbeddedResponseMatrix
     {
+        const int InMemoryLimit = 64 << 20;
         /// <summary>Guid кривой эффективности, для которой матрица посчитана.</summary>
         public string EfficiencyGuid { get; set; }
 
@@ -171,34 +172,44 @@ namespace BecquerelMonitor.EfficiencyMaker
             }
 
             refusal = EmbeddedMatrixRefusal.Damaged;
-            byte[] raw;
+            long length = this.Length;
+            // FromFile uses File.ReadAllBytes, so a larger block cannot have
+            // been written by the spectrum exporter.
+            if (length <= 0 || length > int.MaxValue)
+                return null;
+
+            MatrixRefusal read;
+            ResponseMatrix matrix;
             try
             {
                 byte[] packed = Convert.FromBase64String(this.Data ?? "");
-                using (var input = new MemoryStream(packed))
+                using (var input = new MemoryStream(packed, false))
                 using (var gzip = new GZipStream(input, CompressionMode.Decompress))
-                using (var output = new MemoryStream())
+                using (var output = OpenDecodedStream(length))
                 {
-                    gzip.CopyTo(output);
-                    raw = output.ToArray();
+                    byte[] buffer = new byte[1 << 16];
+                    long remaining = length;
+                    while (remaining > 0)
+                    {
+                        int n = gzip.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
+                        if (n == 0)
+                            return null;
+                        output.Write(buffer, 0, n);
+                        remaining -= n;
+                    }
+
+                    if (gzip.ReadByte() != -1
+                        || !string.Equals(ResponseMatrix.HashRange(output, 0, length), this.Sha256,
+                                          StringComparison.OrdinalIgnoreCase))
+                        return null;
+
+                    output.Position = 0;
+                    matrix = ResponseMatrix.Load(output, out read, out fileFormat);
                 }
             }
             catch (Exception)
             {
                 return null;
-            }
-
-            if (raw.LongLength != this.Length
-                || !string.Equals(Hash(raw), this.Sha256, StringComparison.OrdinalIgnoreCase))
-            {
-                return null;
-            }
-
-            MatrixRefusal read;
-            ResponseMatrix matrix;
-            using (var stream = new MemoryStream(raw, false))
-            {
-                matrix = ResponseMatrix.Load(stream, out read, out fileFormat);
             }
 
             if (matrix == null)
@@ -239,6 +250,16 @@ namespace BecquerelMonitor.EfficiencyMaker
                 default:
                     return Properties.Resources.EmbeddedMatrixDamaged;
             }
+        }
+
+        static Stream OpenDecodedStream(long length)
+        {
+            if (length <= InMemoryLimit)
+                return new MemoryStream();
+
+            string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".rmx");
+            return new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
+                                  1 << 16, FileOptions.DeleteOnClose);
         }
 
         static string Hash(byte[] bytes)
@@ -459,6 +480,11 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// </summary>
         public static EmbeddedResponseMatrix EmbedFor(EfficiencyConfigData efficiency)
         {
+            return EmbedFor(efficiency, true);
+        }
+
+        internal static EmbeddedResponseMatrix EmbedFor(EfficiencyConfigData efficiency, bool includeStore)
+        {
             if (efficiency == null || string.IsNullOrEmpty(efficiency.Guid)
                 || !efficiency.HasGeometry || !efficiency.UseResponseMatrix)
             {
@@ -466,48 +492,51 @@ namespace BecquerelMonitor.EfficiencyMaker
             }
 
             string geometry = ResponseMatrix.GeometryFingerprint(efficiency.Geometry);
-            string path = PathOf(efficiency.Guid);
-            try
+            if (includeStore)
             {
-                var info = new FileInfo(path);
-                if (info.Exists)
+                string path = PathOf(efficiency.Guid);
+                try
                 {
-                    string key = string.Concat(path, "|", info.Length.ToString(CultureInfo.InvariantCulture),
-                                               "|", info.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture),
-                                               "|", geometry);
-                    EmbeddedResponseMatrix block;
-                    bool known;
-                    lock (embedSync)
+                    var info = new FileInfo(path);
+                    if (info.Exists)
                     {
-                        known = key == embedKey;
-                        block = embedBlock;
-                    }
-
-                    if (!known)
-                    {
-                        // Негодная матрица склада тоже запоминается (null):
-                        // её файл не меняется, и разбирать его на каждое
-                        // автосохранение незачем.
-                        ResponseMatrix matrix = ResponseMatrix.Load(path);
-                        block = matrix != null && matrix.IsValidFor(efficiency.Geometry)
-                            ? EmbeddedResponseMatrix.FromFile(efficiency.Guid, path, matrix)
-                            : null;
+                        string key = string.Concat(path, "|", info.Length.ToString(CultureInfo.InvariantCulture),
+                                                   "|", info.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture),
+                                                   "|", geometry);
+                        EmbeddedResponseMatrix block;
+                        bool known;
                         lock (embedSync)
                         {
-                            embedKey = key;
-                            embedBlock = block;
+                            known = key == embedKey;
+                            block = embedBlock;
+                        }
+
+                        if (!known)
+                        {
+                            // Негодная матрица склада тоже запоминается (null):
+                            // её файл не меняется, и разбирать его на каждое
+                            // автосохранение незачем.
+                            ResponseMatrix matrix = ResponseMatrix.Load(path);
+                            block = matrix != null && matrix.IsValidFor(efficiency.Geometry)
+                                ? EmbeddedResponseMatrix.FromFile(efficiency.Guid, path, matrix)
+                                : null;
+                            lock (embedSync)
+                            {
+                                embedKey = key;
+                                embedBlock = block;
+                            }
+                        }
+
+                        if (block != null)
+                        {
+                            return block;
                         }
                     }
-
-                    if (block != null)
-                    {
-                        return block;
-                    }
                 }
-            }
-            catch (Exception)
-            {
-                // Склад недоступен — пишем то, что приехало с кривой, если оно есть.
+                catch (Exception)
+                {
+                    // Склад недоступен — пишем то, что приехало с кривой, если оно есть.
+                }
             }
 
             EmbeddedResponseMatrix carried = efficiency.EmbeddedMatrix;
@@ -582,10 +611,10 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// </summary>
         public static void Save(string efficiencyGuid, ResponseMatrix matrix)
         {
-            if (string.IsNullOrEmpty(efficiencyGuid) || matrix == null)
-            {
-                throw new ArgumentNullException("matrix");
-            }
+            if (string.IsNullOrEmpty(efficiencyGuid))
+                throw new ArgumentNullException(nameof(efficiencyGuid));
+            if (matrix == null)
+                throw new ArgumentNullException(nameof(matrix));
 
             matrix.Save(PathOf(efficiencyGuid));
         }
@@ -597,10 +626,10 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// </summary>
         public static void SavePending(string efficiencyGuid, ResponseMatrix matrix)
         {
-            if (string.IsNullOrEmpty(efficiencyGuid) || matrix == null)
-            {
-                throw new ArgumentNullException("matrix");
-            }
+            if (string.IsNullOrEmpty(efficiencyGuid))
+                throw new ArgumentNullException(nameof(efficiencyGuid));
+            if (matrix == null)
+                throw new ArgumentNullException(nameof(matrix));
 
             matrix.Save(PathOf(efficiencyGuid, ResponseMatrixSource.Pending));
         }

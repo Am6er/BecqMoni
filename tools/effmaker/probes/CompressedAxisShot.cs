@@ -45,6 +45,16 @@ namespace CompressedAxisShot
         [STAThread]
         static int Main(string[] args)
         {
+            try { return Run(args); }
+            catch (InvalidDataException ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 2;
+            }
+        }
+
+        static int Run(string[] args)
+        {
             Console.OutputEncoding = Encoding.UTF8;
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
             string spectrumPath = null, outDir = null, tag = "shot", scale = "log", writeRebin = null;
@@ -56,7 +66,11 @@ namespace CompressedAxisShot
                 else if (a.StartsWith("--out=", StringComparison.Ordinal)) outDir = a.Substring(6);
                 else if (a.StartsWith("--tag=", StringComparison.Ordinal)) tag = a.Substring(6);
                 else if (a.StartsWith("--scale=", StringComparison.Ordinal)) scale = a.Substring(8);
-                else if (a.StartsWith("--rebin=", StringComparison.Ordinal)) rebin = int.Parse(a.Substring(8), CultureInfo.InvariantCulture);
+                else if (a.StartsWith("--rebin=", StringComparison.Ordinal))
+                {
+                    if (!int.TryParse(a.Substring(8), NumberStyles.Integer, CultureInfo.InvariantCulture, out rebin) || rebin < 1)
+                        throw new InvalidDataException("--rebin требует положительный целый размер группы");
+                }
                 else if (a.StartsWith("--write-rebin=", StringComparison.Ordinal)) writeRebin = a.Substring(14);
                 else if (a.StartsWith("--select-kev=", StringComparison.Ordinal))
                 {
@@ -71,9 +85,7 @@ namespace CompressedAxisShot
             {
                 // перегруппированный файл спектра — для контроля FSA (FsaStackShot)
                 var ser = new XmlSerializer(typeof(ResultDataFile));
-                ResultDataFile f;
-                using (var st = new FileStream(spectrumPath, FileMode.Open, FileAccess.Read, FileShare.Read))
-                    f = (ResultDataFile)ser.Deserialize(st);
+                ResultDataFile f = ReadSpectrumFile(spectrumPath);
                 ResultData rd0 = f.ResultDataList[0];
                 rd0.EnergySpectrum = Rebin(rd0.EnergySpectrum, rebin);
                 if (rd0.BackgroundEnergySpectrum != null) rd0.BackgroundEnergySpectrum = Rebin(rd0.BackgroundEnergySpectrum, rebin);
@@ -83,6 +95,8 @@ namespace CompressedAxisShot
                 return 0;
             }
             if (spectrumPath == null || outDir == null) { Console.Error.WriteLine("нужны --spectrum= и --out="); return 2; }
+            if (rebin > 1)
+                CheckBinCount(ReadSpectrumFile(spectrumPath).ResultDataList[0].EnergySpectrum, rebin);
             Directory.CreateDirectory(outDir);
             Console.WriteLine("приложение: " + typeof(EnergySpectrumView).Assembly.Location);
             bool fixedBuild = typeof(EnergySpectrumView).GetMethod("OverlapSum", BindingFlags.Static | BindingFlags.NonPublic,
@@ -230,14 +244,16 @@ namespace CompressedAxisShot
             return sum;
         }
 
-        static DocEnergySpectrum OpenDocument(string path, int rebin)
+        static ResultDataFile ReadSpectrumFile(string path)
         {
             var serializer = new XmlSerializer(typeof(ResultDataFile));
-            ResultDataFile file;
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
-            {
-                file = (ResultDataFile)serializer.Deserialize(stream);
-            }
+                return (ResultDataFile)serializer.Deserialize(stream);
+        }
+
+        static DocEnergySpectrum OpenDocument(string path, int rebin)
+        {
+            ResultDataFile file = ReadSpectrumFile(path);
             ResultData rd = file.ResultDataList[0];
             rd.BackgroundEnergySpectrum = null;
             EnergySpectrum s = rd.EnergySpectrum;
@@ -263,6 +279,7 @@ namespace CompressedAxisShot
 
         static EnergySpectrum Rebin(EnergySpectrum s, int rebin)
         {
+            CheckBinCount(s, rebin);
             int n = s.NumberOfChannels / rebin;
             int[] grouped = new int[n];
             for (int i = 0; i < n * rebin; i++) grouped[i / rebin] += s.Spectrum[i];
@@ -286,6 +303,13 @@ namespace CompressedAxisShot
             long t = 0; foreach (int v in grouped) t += v;
             ns.TotalPulseCount = t; ns.ValidPulseCount = t;
             return ns;
+        }
+
+        static void CheckBinCount(EnergySpectrum spectrum, int rebin)
+        {
+            if (spectrum.NumberOfChannels % rebin != 0)
+                throw new InvalidDataException(
+                    $"--rebin={rebin}: число каналов {spectrum.NumberOfChannels} должно делиться на размер группы");
         }
 
         static double Binom(int n, int k)

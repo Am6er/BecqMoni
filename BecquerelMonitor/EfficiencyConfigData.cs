@@ -159,10 +159,11 @@ namespace BecquerelMonitor
         {
             get
             {
-                // An earlier open with a missing or damaged copy can leave an empty scene.
-                if (geometry != null && gdmlImport != null && string.IsNullOrEmpty(geometry.TransportScene?.Packed))
-                    geometry.TransportScene = GdmlTransportScene.Restore(gdmlImport,geometry.Source);
-                return geometry;
+                var current = geometry;
+                var import = gdmlImport;
+                if (current != null && import != null && string.IsNullOrEmpty(current.TransportScene?.Packed))
+                    gdmlRestore.Update(current, import);
+                return current;
             }
             set
             {
@@ -469,6 +470,7 @@ namespace BecquerelMonitor
         List<ROIEfficiencyData> curve = new List<ROIEfficiencyData>();
 
         GeometryModel geometry;
+        readonly GdmlTransportScene.RestoreAttempt gdmlRestore = new GdmlTransportScene.RestoreAttempt();
         BecquerelMonitor.EfficiencyMaker.GdmlImportInfo gdmlImport;
 
         string alphaQuenchingSource = "";

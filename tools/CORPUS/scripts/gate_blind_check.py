@@ -5,6 +5,9 @@ u"""Слепой перемер гейта отбора опорных лини�
 корпуса (`corpus/spectra`, все 129), их собственную энергокалибровку и модель
 разрешения ГРУППЫ из `corpus/detectors.csv`, и прогоняет по ним тот же
 `corpus_calib.match_lines`, каким корпус набирает опорные линии.
+Для мерки множитель a модели a·√E фиксируется по ПШПВ(662).
+Пересборка уточняет a по сырому спектру и по принятым ширинам, поэтому
+фактические ширины окон на её проходах могут отличаться.
 
 Отвечает на три вопроса, и все три — ПО ЧАСТЯМ корпуса (`corpus/parts.csv`),
 без сложения частей:
@@ -319,7 +322,7 @@ def fake_lines(lines, res_a, sign, forbidden=None, clean=CLEAN_FWHM):
     return out, dirty
 
 
-def load_scene(entry, res_by_det):
+def load_scene(entry, res_by_det, skip_empty=True):
     u"""(counts, cal, res_a, lines, full) либо (None, причина)."""
     key = entry['key']
     path = os.path.join(SPECTRA, key + '.xml')
@@ -338,7 +341,9 @@ def load_scene(entry, res_by_det):
     lines = calibrate.curate(
         ent, lambda en: res_a * np.sqrt(max(float(en), 5.0)), min_purity=0.45)
     if not lines:
-        return None, u'нет курированных линий'
+        if skip_empty:
+            return None, u'нет курированных линий'
+        return (counts, cal, res_a, [], []), None
     return (counts, cal, res_a, lines, full_lines(entry)), None
 
 
@@ -358,7 +363,7 @@ def stage_a(entries, res_by_det, part_of, gate, clean=CLEAN_FWHM,
     lost = dict(scale=0, window=0)
     for e in entries:
         key = e['key']
-        scene, why = load_scene(e, res_by_det)
+        scene, why = load_scene(e, res_by_det, skip_empty=False)
         if scene is None:
             skipped.append((key, why))
             continue
@@ -366,6 +371,9 @@ def stage_a(entries, res_by_det, part_of, gate, clean=CLEAN_FWHM,
         n = len(counts)
         part = part_of.get(key, '?')
         read[key] = part
+        if not lines:
+            skipped.append((key, u'нет курированных линий'))
+            continue
         if coverage_only:
             # `T76`: `--coverage-only` — вход читателя кодов 3/4/5. Стадия
             # охвата (`read`) уже посчитана ТЕМ ЖЕ чтением, что и в полном
@@ -670,7 +678,8 @@ def main():
     # семёрка `LEGACY` лежит наравне со всеми, и «объяснять» её пропажу тут
     # значило бы завести немую дыру ровно того рода, о котором `T76`.
     cov = Coverage(requested=only, frozen=set())
-    cov.add(u'прочитано из corpus/spectra', list(read), hard=True)
+    cov.add(u'прочитано из corpus/spectra', read, hard=True)
+    cov.add(u'есть курированные линии', set(read) - {key for key, _ in skipped})
     broken = cov.report(title=u'ОХВАТ МЕРКИ')
     if skipped:
         print(u'  причины, поимённо (%d):' % len(skipped))

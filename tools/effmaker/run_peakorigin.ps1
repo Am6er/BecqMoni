@@ -29,9 +29,10 @@ $wanted = if ($Groups) { $Groups -split ',' | ForEach-Object { $_.Trim() } } els
 $list = if ($wanted) { $all | Where-Object { $wanted -contains $_.Name } } else { $all }
 if (-not $list) { throw "нет таких групп: $($wanted -join ',')" }
 
+$OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $csv = Join-Path $OutDir 'peak_origin.csv'
-if (Test-Path $csv) { Remove-Item $csv }
+$staged = Join-Path $OutDir ("peak_origin_{0}.tmp.csv" -f [guid]::NewGuid().ToString('N'))
 
 if (-not $SkipBuild) {
     $ref = $all[0].Wd
@@ -55,14 +56,33 @@ if (-not $SkipBuild) {
     Write-Host "built: $exe"
 }
 
-foreach ($g in $list) {
-    Push-Location $g.Wd
-    try {
-        & '.\peakoriginprobe.exe' --spectra=spectra --group=$($g.Name) --csv=$csv
-    } finally {
-        Pop-Location
+$failed = @()
+$PSNativeCommandUseErrorActionPreference = $false
+try {
+    foreach ($g in $list) {
+        Push-Location $g.Wd
+        try {
+            & '.\peakoriginprobe.exe' --spectra=spectra --group=$($g.Name) --csv=$staged
+            if ($LASTEXITCODE -ne 0) { $failed += "$($g.Name) (код $LASTEXITCODE)" }
+        } finally {
+            Pop-Location
+        }
+    }
+
+    if ($failed.Count -gt 0) {
+        Write-Host ("отказали группы: " + ($failed -join ', ')) -ForegroundColor Red
+        exit 1
+    }
+    if (-not (Test-Path -LiteralPath $staged -PathType Leaf) -or (Get-Item -LiteralPath $staged).Length -eq 0) {
+        Write-Host "пробы не записали отчёт" -ForegroundColor Red
+        exit 1
+    }
+    [IO.File]::Move($staged, $csv, $true)
+
+    Write-Host ""
+    Write-Host "записано $csv"
+} finally {
+    if (Test-Path -LiteralPath $staged) {
+        Remove-Item -LiteralPath $staged -Force
     }
 }
-
-Write-Host ""
-Write-Host "записано $csv"

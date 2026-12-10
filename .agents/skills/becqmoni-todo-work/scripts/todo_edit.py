@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Правка `TODO.md` по заданию из JSON — закрыть строки и вставить новые.
+r"""Правка `TODO.md` по заданию из JSON — закрыть строки и вставить новые.
 
     python todo_edit.py задание.json [--todo TODO.md]
 
@@ -7,6 +7,7 @@
 
     {
       "cols3":  ["A50"],
+      "cols4":  [],
       "status": {"A89": "~~открыто~~ **СДЕЛАНО 04.09.2026**"},
       "prepend": {"A89": "⛔ **НЕ БРАТЬ В РАБОТУ до решения Amber.** "},
       "append": {"A89": " ✅ **СДЕЛАНО.** Мерено пробой …"},
@@ -21,7 +22,12 @@
 РОВНО ОДИН РАЗ — при 0 или больше одного вхождений отказ словами, файл не
 тронут), `files` заменяет последнюю клетку, `after` вставляет строки за
 названной. `cols3` перечисляет строки без колонки файлов (три клетки вместо
-четырёх). Порядок правок одной строки: `status`, `prepend`, `replace`,
+четырёх). Число колонок обычной строки берётся из разделителя таблицы.
+Для правки хвоста в смешанной четырёхколоночной таблице или в отдельной
+строке без заголовка укажи `cols3` или `cols4`. В строке с `cols3`, если
+заголовок не подтверждает три колонки, вне фрагмента кода экранируй
+внутреннюю трубу как `\|`.
+Порядок правок одной строки: `status`, `prepend`, `replace`,
 `append`, `files` — `replace` видит описание уже с `prepend`, но без `append`.
 
 `prepend` нужен для того, что читатель обязан увидеть ПЕРВЫМ, — например
@@ -50,6 +56,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import sys
@@ -71,15 +78,104 @@ def row_index(lines, rid):
     return None
 
 
-def cells_of(line, rid, cols3=False):
-    parts = line.split('|')
-    need = 5 if cols3 else 6
-    if len(parts) < need:
-        sys.exit('у строки %s клеток меньше ожидаемого: %d '
-                 '(строка из трёх клеток? назови её в "cols3")' % (rid, len(parts)))
-    if parts[0].strip() or parts[-1].strip():
-        sys.exit('строка %s не обрамлена трубами' % rid)
+# Чётное число обратных косых черт оставляет трубу разделителем.
+PIPE = re.compile(r'(?<!\\)(?:\\\\)*\|')
+RULE_CELL = re.compile(r'\s*:?-{3,}:?\s*')
+CODE_SPAN = re.compile(r'(?<![\\`])(?:\\\\)*(`+)(?!`)(.*?)(?<!`)\1(?!`)')
+
+
+def split_cells(line):
+    parts = []
+    start = 0
+    code_spans = iter(CODE_SPAN.finditer(line))
+    code = next(code_spans, None)
+    for hit in PIPE.finditer(line):
+        end = hit.end() - 1
+        while code and end >= code.end():
+            code = next(code_spans, None)
+        if code and code.start() <= end < code.end():
+            continue
+        parts.append(line[start:end])
+        start = end + 1
+    parts.append(line[start:])
     return parts
+
+
+def cells_of(line, rid):
+    parts = split_cells(line)
+    if len(parts) < 5 or parts[0].strip() or parts[-1].strip():
+        sys.exit('строка %s должна содержать хотя бы три клетки и быть обрамлена трубами' % rid)
+    return parts
+
+
+def table_schema(lines, index):
+    for i in range(index - 1, -1, -1):
+        line = lines[i]
+        if not line.lstrip().startswith('|'):
+            break
+        parts = split_cells(line)
+        if parts[1:-1] and all(RULE_CELL.fullmatch(cell) for cell in parts[1:-1]):
+            width = len(parts) - 2
+            mixed = False
+            if width == 4:
+                for j in range(i + 1, len(lines)):
+                    if not lines[j].lstrip().startswith('|'):
+                        break
+                    if len(split_cells(lines[j])) == 5:
+                        mixed = True
+                        break
+            return width, mixed
+    return None, False
+
+
+def description_tail(rid, parts, schema, cols3, cols4):
+    width, mixed = schema
+    if width not in (None, 3, 4):
+        sys.exit('у %s неподдерживаемая таблица из %d колонок' % (rid, width))
+    if rid in cols3:
+        if width != 3 and len(parts) > 5:
+            sys.exit('%s: по cols3 нельзя однозначно найти конец описания; '
+                     'проверь клетку файлов и экранируй внутренние трубы' % rid)
+        return -2
+    if rid in cols4:
+        if width == 3 or len(parts) < 6:
+            sys.exit('%s: cols4 задан для строки без клетки файлов' % rid)
+        return -3
+    if width == 3 or (width is None and len(parts) == 5):
+        return -2
+    if width == 4 and len(parts) >= 6 and not mixed:
+        return -3
+    if width == 4 and len(parts) == 5:
+        sys.exit('%s: нет клетки файлов; для старой трёхклеточной строки укажи cols3' % rid)
+    sys.exit('%s: хвост описания неоднозначен; укажи cols3 или cols4' % rid)
+
+
+def validate_job(job):
+    if not isinstance(job, dict):
+        sys.exit('задание должно быть объектом JSON')
+    for section in ('status', 'prepend', 'append', 'files', 'replace'):
+        if section not in job:
+            continue
+        if not isinstance(job[section], dict):
+            sys.exit('%s: ожидался объект с номерами строк' % section)
+        if section != 'replace':
+            for rid, value in job[section].items():
+                if not isinstance(value, str) or '\n' in value or '\r' in value:
+                    sys.exit('%s %s: ожидался однострочный текст' % (section, rid))
+    for section in ('cols3', 'cols4'):
+        values = job.get(section, [])
+        if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+            sys.exit('%s: ожидался список номеров строк' % section)
+    if set(job.get('cols3', [])) & set(job.get('cols4', [])):
+        sys.exit('один номер указан одновременно в cols3 и cols4')
+    after = job.get('after', [])
+    if not isinstance(after, list):
+        sys.exit('after: ожидался список вставок')
+    for item in after:
+        if not isinstance(item, list) or len(item) < 2 or not all(isinstance(value, str) for value in item):
+            sys.exit('after: ожидались номер опоры и одна или несколько строк')
+        if any('\n' in line or '\r' in line.rstrip('\r') for line in item):
+            sys.exit('after: один элемент содержит несколько строк')
 
 
 @contextmanager
@@ -166,12 +262,14 @@ def main():
     with io.open(args.job, 'r', encoding='utf-8') as f:
         job = json.load(f)
 
+    validate_job(job)
     todo = Path(args.todo).resolve()
     original = todo.read_bytes()
     lines = original.decode('utf-8').split('\n')
     messages = []
 
     cols3 = set(job.get('cols3', []))
+    cols4 = set(job.get('cols4', []))
     touched = (set(job.get('status', {})) | set(job.get('append', {}))
                | set(job.get('prepend', {})) | set(job.get('files', {}))
                | set(job.get('replace', {})))
@@ -180,7 +278,9 @@ def main():
     # задания не должен оставлять первую уже записанной.
     plan_replace = {}
     for rid, pairs in job.get('replace', {}).items():
-        if (isinstance(pairs, list) and len(pairs) == 2
+        if not isinstance(pairs, list):
+            sys.exit('replace %s: ждали пару [старое, новое] или список пар' % rid)
+        if (len(pairs) == 2
                 and all(isinstance(x, str) for x in pairs)):
             pairs = [pairs]
         for pair in pairs:
@@ -188,16 +288,19 @@ def main():
                 sys.exit('replace %s: ждали пару [старое, новое] или список пар' % rid)
             if not pair[0]:
                 sys.exit('replace %s: пустое «старое» — заменять нечего' % rid)
+            if '\n' in pair[1] or '\r' in pair[1]:
+                sys.exit('replace %s: новое значение должно быть однострочным' % rid)
         plan_replace[rid] = pairs
 
     for rid in sorted(touched):
         i = row_index(lines, rid)
         if i is None:
             sys.exit('НЕ НАЙДЕНА строка ' + rid)
-        three = rid in cols3
-        parts = cells_of(lines[i], rid, three)
+        parts = cells_of(lines[i], rid)
         before = len(parts)
-        tail = -2 if three else -3
+        tail = None
+        if any(rid in job.get(section, {}) for section in ('append', 'replace', 'files')):
+            tail = description_tail(rid, parts, table_schema(lines, i), cols3, cols4)
         if rid in job.get('status', {}):
             parts[2] = ' ' + job['status'][rid] + ' '
         if rid in job.get('prepend', {}):
@@ -213,20 +316,21 @@ def main():
                     sys.exit('replace %s: «%s» встречается в описании %d раз, а надо ровно 1 — '
                              'файл не тронут' % (rid, old, n))
                 body = body.replace(old, new, 1)
-            parts[3:tail + 1] = body.split('|')
+            parts[3:tail + 1] = split_cells(body)
         if rid in job.get('append', {}):
             parts[tail] = parts[tail].rstrip() + job['append'][rid] + ' '
         if rid in job.get('files', {}):
-            if three:
+            if tail == -2:
                 sys.exit('у %s нет клетки файлов, а она задана' % rid)
             parts[-2] = ' ' + job['files'][rid] + ' '
-        if len(parts) != before:
+        updated = '|'.join(parts)
+        if len(split_cells(updated)) != before:
             sys.exit('у %s изменилось число клеток — правка порвала строку' % rid)
-        lines[i] = '|'.join(parts)
+        lines[i] = updated
         messages.append('правлена ' + rid)
 
     # Вставки — снизу вверх, чтобы уже найденные места не съезжали.
-    plan = []
+    plan = {}
     for item in job.get('after', []):
         anchor, rows = item[0], item[1:]
         i = row_index(lines, anchor)
@@ -234,14 +338,19 @@ def main():
             sys.exit('НЕ НАЙДЕНА опора ' + anchor)
         for r in rows:
             cells_of(r, 'новая за ' + anchor)
-        plan.append((i, rows))
-    for i, rows in sorted(plan, reverse=True):
+        plan.setdefault(i, []).extend(rows)
+    for i, rows in sorted(plan.items(), reverse=True):
         # Строки режутся по '\n', и у каждой остаётся свой хвостовой '\r';
         # вставленной строке его надо дать самой, иначе в файле CRLF появляется
         # одинокий LF (18.09.2026, `AMBER48`: git сказал «LF will be replaced
         # by CRLF», а сторожа этого не видят).
-        tail = '\r' if lines[i].endswith('\r') else ''
-        rows = [r if r.endswith(tail) else r + tail for r in rows]
+        at_end = i == len(lines) - 1
+        tail = '\r' if lines[i].endswith('\r') or (at_end and i > 0 and lines[i - 1].endswith('\r')) else ''
+        if at_end and tail and not lines[i].endswith(tail):
+            lines[i] += tail
+        rows = [r.rstrip('\r') + tail for r in rows]
+        if at_end:
+            rows[-1] = rows[-1].rstrip('\r')
         lines[i + 1:i + 1] = rows
         messages.append('вставлено %d за строкой %d' % (len(rows), i + 1))
 

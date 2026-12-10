@@ -47,10 +47,11 @@ u"""ЧИТАТЕЛЬ ОХВАТА КОРПУСНЫХ МЕРОК (`T76`).
 """
 
 import argparse
+import ast
 import os
-import re
 import subprocess
 import sys
+import tokenize
 
 #: Мерки: (файл, ключи, долгая ли). Долгие идут только по `--deep` — сторож,
 #: который держит приёмку три минуты, звать перестанут, и он снова станет
@@ -70,10 +71,6 @@ EXEMPT = {
         u'не мерка: стадия 1, которая _corpus_raw и СОЗДАЁТ',
 }
 
-#: По чему судим «читает сырьё САМ»: путь к своим копиям в тексте.
-LIVES_ON_RAW = re.compile(u'_corpus_raw')
-#: По чему судим «охват считается».
-HAS_COVERAGE = re.compile(u'Coverage')
 #: Тот, у кого охват получают мерки на `build_state` (`V15`): обязан и сам
 #: читать сырьё, и нести `Coverage` — проверяется явно, см. `audit_scripts`.
 STATE_HOLDER = u'ecal_extrapolation.py'
@@ -116,34 +113,90 @@ def call_measure(repo, name, argv):
     return proc.returncode
 
 
+def reads_raw(nodes):
+    standalone = {node.value for node in nodes if isinstance(node, ast.Expr)}
+    return any(isinstance(node, ast.Constant) and isinstance(node.value, str)
+               and node not in standalone and '_corpus_raw' in node.value.replace('\\', '/').split('/')
+               for node in nodes)
+
+
+def imported_names(nodes, module, name):
+    direct = {alias.asname or name for node in nodes
+              if isinstance(node, ast.ImportFrom) and node.module == module
+              for alias in node.names if alias.name == name}
+    qualified = {(alias.asname or module) + '.' + name for node in nodes if isinstance(node, ast.Import)
+                 for alias in node.names if alias.name == module}
+    return direct | qualified
+
+
+def call_name(node):
+    if isinstance(node, ast.Call):
+        if isinstance(node.func, ast.Name):
+            return node.func.id
+        if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+            return node.func.value.id + '.' + node.func.attr
+    return None
+
+
+def counts_coverage(nodes, constructors, stage=None):
+    counters, hard_stages, calls = set(), set(), set()
+    for node in nodes:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and call_name(node.value) in constructors:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            counters.update(target.id for target in targets if isinstance(target, ast.Name))
+        called = call_name(node)
+        if called is None:
+            continue
+        calls.add(called)
+        if not called.endswith('.add'):
+            continue
+        keywords = {kw.arg: kw.value for kw in node.keywords}
+        hard = keywords.get('hard', node.args[2] if len(node.args) > 2 else None)
+        if not isinstance(hard, ast.Constant) or hard.value is not True:
+            continue
+        name = keywords.get('name', node.args[0] if node.args else None)
+        if stage is None or (isinstance(name, ast.Name) and name.id == stage):
+            hard_stages.add(called)
+    return any(counter + '.add' in hard_stages and counter + '.report' in calls for counter in counters)
+
+
 def audit_scripts(repo):
     u"""Мерки без охвата. -> (список нарушителей, список освобождённых)."""
     d = scripts_dir(repo)
     bad, exempt_seen = [], []
     # (`V15`) Носитель охвата для мерок на `build_state`: без `Coverage` в
     # нём их освобождение — дыра, поэтому он судится первым и поимённо.
-    holder = os.path.join(d, STATE_HOLDER)
-    try:
-        with open(holder, 'rb') as f:
-            htext = f.read().decode('utf-8', 'replace')
-        if not (u'def build_state' in htext and HAS_COVERAGE.search(htext)):
-            bad.append((STATE_HOLDER, u'носитель `build_state` без `Coverage` — '
-                                      u'мерки на `build_state` остались без охвата'))
-    except OSError as ex:
-        bad.append((STATE_HOLDER, u'не прочитан: %s' % ex))
-    for name in sorted(os.listdir(d)):
-        if not name.endswith('.py'):
-            continue
+    scripts = {name for name in os.listdir(d) if name.endswith('.py')}
+    scripts.discard(STATE_HOLDER)
+    holder_has_coverage = False
+    for name in [STATE_HOLDER] + sorted(scripts):
         path = os.path.join(d, name)
         try:
-            with open(path, 'rb') as f:
-                text = f.read().decode('utf-8', 'replace')
-        except OSError as ex:
+            with tokenize.open(path) as source:
+                tree = ast.parse(source.read(), filename=path)
+        except (OSError, UnicodeError, SyntaxError) as ex:
             bad.append((name, u'не прочитан: %s' % ex))
             continue
-        if not LIVES_ON_RAW.search(text):
+        nodes = list(ast.walk(tree))
+        constructors = imported_names(nodes, 'gaussfit_check', 'Coverage')
+        if name == 'gaussfit_check.py' and any(isinstance(node, ast.ClassDef) and node.name == 'Coverage'
+                                              for node in tree.body):
+            constructors.add('Coverage')
+        if name == STATE_HOLDER:
+            functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+            build = functions.get('build_state')
+            factory = functions.get('coverage_for')
+            holder_has_coverage = factory is not None and any(call_name(node) in constructors for node in ast.walk(factory))
+            if holder_has_coverage:
+                constructors.add('coverage_for')
+            build_has_coverage = build is not None and counts_coverage(list(ast.walk(build)), constructors, 'STAGE_READ')
+            if not build_has_coverage or not reads_raw(nodes):
+                bad.append((name, u'носитель `build_state` без чтения `_corpus_raw` или вызова `Coverage`'))
+        elif holder_has_coverage:
+            constructors.update(imported_names(nodes, 'ecal_extrapolation', 'coverage_for'))
+        if not reads_raw(nodes):
             continue
-        if HAS_COVERAGE.search(text):
+        if counts_coverage(nodes, constructors):
             continue
         if name in EXEMPT:
             exempt_seen.append((name, EXEMPT[name]))

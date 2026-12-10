@@ -767,10 +767,10 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// правилами, что и сама лента, при свёртке «прочего» и при
         /// родительской группировке. null — каналов нет.
         ///
-        /// ⛔ ТОЖДЕСТВО СЛОЯ: Σ каналов = <see cref="Curve"/> −
-        /// <see cref="ContinuumCurve"/>. Подложка в каналы не разносится
-        /// (решение Amber 10.09.2026), и потому проверять надо именно эту
-        /// разность, а не саму <see cref="Curve"/>.
+        /// Тождество на бинах <see cref="FsaResult.Model"/> при полной
+        /// раскладке всех слагаемых слоя: Σ каналов = <see cref="Curve"/> −
+        /// <see cref="ContinuumCurve"/> − <see cref="TailCurve"/>. Подложка
+        /// и отвязанный хвост хранятся отдельно от каналов исхода.
         /// </summary>
         public double[][] ChannelCurves { get; set; }
 
@@ -1090,6 +1090,9 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
         /// <summary>Вычтенный измеренный фон, отсчёты по каналам.</summary>
         public double[] Background { get; set; }
+
+        /// <summary>Полный фон с континуумом на сетке пробы и с множителем фита.</summary>
+        internal double[] FullBackground { get; set; }
 
         /// <summary>
         /// Сумма модели, отсчёты по каналам, — ВЕРХ СТЕКА, то, что нарисовано:
@@ -2309,7 +2312,14 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 }
 
                 double[] curve = full[k].Curve;
-                for (int i = 0; i < channels && i < tail.Length && i < curve.Length; i++)
+                int tailEnd = Math.Min(channels, tail.Length);
+                if (curve.Length < tailEnd)
+                {
+                    Array.Resize(ref curve, tailEnd);
+                    full[k].Curve = curve;
+                }
+
+                for (int i = 0; i < tailEnd; i++)
                 {
                     curve[i] += tail[i];
                 }
@@ -2319,11 +2329,9 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
             leftover = DistributeContinuum(full, channels);
 
-            // (`AMBER92`, П148) Отрицательная часть знакопеременных образов
-            // (убыль наложений) — вычтена из стека, а не выброшена: иначе верх
-            // стека стоит над `Model` на всю убыль, лента невязки рисуется от
-            // одного верха, а число строки считается от другого.
-            TakeDeficitFromStack(full, ordered, leftover, channels);
+            // (`AMBER92`, П148) Знаковые образы и отрицательные бины SNIP
+            // уменьшают верх стека на ту же величину, что и модель.
+            TakeDeficitFromStack(full, ordered, this.Continuum, leftover, channels);
 
             weight = new double[full.Count];
             for (int k = 0; k < full.Count; k++)
@@ -2749,8 +2757,10 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 List<FsaEscapeLine> otherEscapeLines = null;
                 double[] otherHumps = null;
                 List<FsaBackscatterLine> otherHumpLines = null;
+                bool otherBetaOnly = true;
                 foreach (int k in rest)
                 {
+                    otherBetaOnly &= full[k].BetaOnly;
                     AddCurve(ref otherHumps, full[k].BackscatterCurve, channels);
                     if (full[k].BackscatterLines != null)
                     {
@@ -2791,15 +2801,10 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                         other[i] += curve[i];
                     }
 
-                    // (`S3`) Каналы и доля подложки складываются ТЕМ ЖЕ
-                    // движением, что и лента: «прочее» — такой же слой, и
-                    // тождество «Σ каналов = лента − подложка» обязано
-                    // пережить свёртку. Сложить одну ленту, забыв про части,
-                    // значит получить строку, у которой оно молча не сходится.
+                    // (`S3`, `S175`) Каналы, подложка и хвост сворачиваются
+                    // вместе с лентой по тождеству ChannelCurves.
                     AddChannels(ref otherChannels, full[k].ChannelCurves, channels);
                     AddCurve(ref otherSpread, full[k].ContinuumCurve, channels);
-                    // (`S175`) Хвост — тем же движением: тождество слоя
-                    // «Σ каналов = лента − подложка − хвост» переживает свёртку.
                     AddCurve(ref otherTail, full[k].TailCurve, channels);
 
                     double[] sums = full[k].SumPeakCurve;
@@ -2823,6 +2828,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 {
                     Name = OtherLayerName,
                     Kind = FsaComponentKind.Single,
+                    BetaOnly = otherBetaOnly,
                     Curve = other,
                     SumPeakCurve = otherSums,
                     SumPeakLines = otherLines,
@@ -3033,26 +3039,15 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// Σ слоёв = `Model` в каждом канале, где слоёв хватает на убыль.
         /// </summary>
         static void TakeDeficitFromStack(List<FsaStackLayer> full, List<FsaComponentResult> ordered,
-                                         double[] leftover, int channels)
+                                         double[] continuum, double[] leftover, int channels)
         {
             double[] deficit = null;
             foreach (FsaComponentResult component in ordered)
             {
-                double[] curve = component.Curve;
-                for (int i = 0; curve != null && i < curve.Length && i < channels; i++)
-                {
-                    if (curve[i] < 0.0)
-                    {
-                        if (deficit == null)
-                        {
-                            deficit = new double[channels];
-                        }
-
-                        deficit[i] -= curve[i];
-                    }
-                }
+                AddDeficit(component.Curve, channels, ref deficit);
             }
 
+            AddDeficit(continuum, channels, ref deficit);
             if (deficit == null)
             {
                 return;
@@ -3097,6 +3092,22 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                             ScaleAt(channelCurve, i, factor);
                         }
                     }
+                }
+            }
+        }
+
+        static void AddDeficit(double[] curve, int channels, ref double[] deficit)
+        {
+            for (int i = 0; curve != null && i < curve.Length && i < channels; i++)
+            {
+                if (curve[i] < 0.0)
+                {
+                    if (deficit == null)
+                    {
+                        deficit = new double[channels];
+                    }
+
+                    deficit[i] -= curve[i];
                 }
             }
         }

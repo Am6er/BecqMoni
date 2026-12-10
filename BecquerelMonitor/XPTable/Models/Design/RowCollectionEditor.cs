@@ -68,29 +68,22 @@ namespace XPTable.Models.Design
         /// it was passed</returns>
         public override object EditValue(ITypeDescriptorContext context, IServiceProvider isp, object value)
         {
+            RowCollection previousRows = this.rows;
             this.rows = (RowCollection)value;
 
-            object returnObject = base.EditValue(context, isp, value);
-
-            TableModel model;
             try
             {
-                model = (TableModel)context.Instance;
+                object result = base.EditValue(context, isp, value);
+                object instance = context?.Instance;
+                TableModel model = instance as TableModel ?? (instance as Row)?.TableModel;
+                model?.Table?.PerformLayout();
+                model?.Table?.Refresh();
+                return result;
             }
-            catch
+            finally
             {
-                // This must be a sub row
-                model = ((Row)context.Instance).TableModel;
+                this.rows = previousRows;
             }
-
-            // make sure the TableModel's Table redraws any additions/deletions
-            if (model.Table != null)
-            {
-                model.Table.PerformLayout();
-                model.Table.Refresh();
-            }
-
-            return returnObject;
         }
 
 

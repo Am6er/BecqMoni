@@ -57,8 +57,19 @@ def run(out_dir, mode, part, sthr, zthr, members):
            '--part', part, '--sthr', str(sthr), '--zthr', str(zthr)]
     if members:
         cmd.append('--members')
-    p = subprocess.run(cmd, capture_output=True)
+    try:
+        p = subprocess.run(cmd, capture_output=True, timeout=300)
+    except subprocess.TimeoutExpired as exc:
+        stdout = (exc.stdout or b'')[-400:].decode('utf-8', 'replace')
+        stderr = (exc.stderr or b'')[-400:].decode('utf-8', 'replace')
+        tail = '\n'.join(part for part in (stdout, stderr) if part)
+        sys.exit('sweep_sthr: score.py не завершился за 300 с (порог %.2f, часть %s).\n%s'
+                 % (sthr, part, tail))
     text = p.stdout.decode('utf-8', 'replace')
+    if p.returncode != 0:
+        tail = (text + p.stderr.decode('utf-8', 'replace'))[-800:]
+        sys.exit('sweep_sthr: score.py вернул %d (порог %.2f, часть %s).\n%s'
+                 % (p.returncode, sthr, part, tail))
     row = dict(spectra=0, recall=0, phantom=0, room=0, suppressed=0,
                residual=float('nan'))
     seen = False

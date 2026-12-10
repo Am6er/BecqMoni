@@ -84,6 +84,7 @@ namespace BecquerelMonitor
         string leaseKey;
         bool inTick;
         bool disposed;
+        readonly DeferredDeviceStop deferredStop = new DeferredDeviceStop();
         // P309 (15.10.2026): a session that brought no reading leaves the end of a continued
         // document as it was (see KeepsEndWithoutData). UI thread only, like the rest.
         DateTime endBeforeSession;
@@ -95,6 +96,9 @@ namespace BecquerelMonitor
             pumpTimer.Interval = PumpIntervalMs;
             pumpTimer.Tick += PumpTimer_Tick;
         }
+
+        public override bool StopInProgress => deferredStop.Pending;
+        internal override bool DeferredStopPending => deferredStop.Pending;
 
         static string SettleKey(string portName, int address)
         {
@@ -157,6 +161,7 @@ namespace BecquerelMonitor
 
         public override bool StartMeasurement(ResultData resultData)
         {
+            if (deferredStop.Pending) return false;
             try
             {
                 return StartCore(resultData);
@@ -529,8 +534,44 @@ namespace BecquerelMonitor
             reporter.Report(message);
         }
 
-        // Synchronous on purpose: the core may save the document right after StopRecording,
-        // so the last reading of the stopped block has to be in the document when this returns.
+        internal override bool BeginDeferredStop(ResultData resultData, Action resume)
+        {
+            if (acquisition == null || !deferredStop.CanBegin)
+            {
+                return false;
+            }
+
+            pumpTimer.Stop();
+            AmplitudaSerialAcquisition current = acquisition;
+            AmplitudaSerialLine currentLine = line;
+            int budget = currentLine.StopBudgetMs(channels);
+            line = null; // the worker owns the remaining line reference
+            deferredStop.Begin(() =>
+            {
+                try { return ReadAfterStop(current, budget); }
+                finally { currentLine.Release(); }
+            }, resume);
+            return true;
+        }
+
+        internal override bool CompleteDeferredStop() => deferredStop.Complete();
+
+        static bool ReadAfterStop(AmplitudaSerialAcquisition source, int budgetMs)
+        {
+            source.RequestStop();
+            Stopwatch wait = Stopwatch.StartNew();
+            while (!source.Finished && wait.ElapsedMilliseconds < budgetMs)
+            {
+                source.Pump();
+                if (!source.Finished) Thread.Sleep(20);
+            }
+            bool incomplete = !source.Finished;
+            if (incomplete) source.Abort();
+            return incomplete;
+        }
+
+        // The core can save immediately on return, so publish the final reading
+        // here. Closing a document also takes this path with any stop already in flight.
         public override void StopMeasurement(ResultData resultData)
         {
             try
@@ -541,25 +582,12 @@ namespace BecquerelMonitor
                     return;
                 }
                 pumpTimer.Stop();
-                acquisition.RequestStop();
                 // The budget lives in the line next to the constants it is derived from; it grows
                 // with the configured gap (every exchange pays the gap, and two foreign steps can
                 // run before our urgent read), so a healthy Stop at a large gap is not mistaken
                 // for a dead block.
-                int stopWaitMs = line.StopBudgetMs(channels);
-                Stopwatch wait = Stopwatch.StartNew();
-                while (!acquisition.Finished && wait.ElapsedMilliseconds < stopWaitMs)
-                {
-                    acquisition.Pump();
-                    Thread.Sleep(20);
-                }
-                // The final reading was NOT taken if the budget expired (Abort) or the stop
-                // sequence gave up on a silent block (ConnectionLost): tell the user (review I-3).
-                bool incomplete = !acquisition.Finished;
-                if (!acquisition.Finished)
-                {
-                    acquisition.Abort();
-                }
+                bool incomplete = deferredStop.Pending ? deferredStop.Result
+                    : ReadAfterStop(acquisition, line.StopBudgetMs(channels));
                 // Captured before FinishSession() nulls `acquisition` (M2, add-ons review):
                 // RequestStop's own Halt continuation only ever raises a WARNING for a reset
                 // (Failure stays None there - see its comment), which FinishSession's own
@@ -591,11 +619,16 @@ namespace BecquerelMonitor
                 resultData.ResultDataStatus.Recording = false;
                 ReleaseAll();
             }
+            finally
+            {
+                deferredStop.Reset();
+            }
         }
 
         // Called before the panel zeroes the times and re-allocates the spectrum; allowed while recording.
         public override void ClearMeasurementResult(ResultData resultData)
         {
+            if (deferredStop.Pending) return;
             try
             {
                 if (acquisition != null && !acquisition.Finished)
@@ -609,6 +642,12 @@ namespace BecquerelMonitor
             {
                 AppLog.TryTraceError("Amplituda serial ClearMeasurementResult failed", error);
             }
+        }
+
+        internal override bool TryClearMeasurementResult(ResultData resultData)
+        {
+            if (deferredStop.Pending) return false;
+            return base.TryClearMeasurementResult(resultData);
         }
 
         // The document is the master: a histogram found in the block belongs to nobody.
@@ -656,6 +695,10 @@ namespace BecquerelMonitor
                 return;
             }
             disposed = true;
+            if (deferredStop.Pending)
+            {
+                StopMeasurement(resultData);
+            }
             pumpTimer.Stop();
             pumpTimer.Dispose();
             try

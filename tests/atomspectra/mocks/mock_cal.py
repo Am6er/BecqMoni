@@ -80,7 +80,7 @@ def main():
     srv.bind((args.host, args.port))
     srv.listen(1)
     srv.settimeout(30)
-    print(f"LISTENING {args.host}:{args.port}", flush=True)
+    print(f"LISTENING {args.host}:{srv.getsockname()[1]}", flush=True)
 
     try:
         conn, _ = srv.accept()

@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Threading;
@@ -90,8 +91,8 @@ namespace LayoutFileProbe
     ///     <c>XmlException</c>; (б) <c>SaveAsXml(имя)</c> с отказом сериализации
     ///     ОБЯЗАН испортить годный файл (остаются 2 байта `FF FE`). Код 1 / 2.
     ///
-    /// Ключи: <c>--dir=&lt;путь&gt;</c> — каталог опыта (умолчание
-    /// <c>%TEMP%\BecqMoni.LayoutFileProbe</c>); <c>--supply=&lt;файл&gt;</c> —
+    /// Ключи: <c>--dir=&lt;путь&gt;</c> — новый или пустой каталог опыта (по умолчанию
+    /// создаётся отдельный каталог в <c>%TEMP%</c>); <c>--supply=&lt;файл&gt;</c> —
     /// поставочная раскладка-эталон (умолчание — ищется вверх от каталога exe:
     /// <c>BecquerelMonitor\config\layout\ExpertMode.xml</c> дерева). Каталог
     /// раскладки Amber (<c>%AppData%\BecqMoni</c>) не трогается; в каталог exe
@@ -116,7 +117,7 @@ namespace LayoutFileProbe
             // Культура ЦЕЛИКОМ инвариантная (правило Amber 05.09.2026, `T245`).
             Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
 
-            dir = Path.Combine(Path.GetTempPath(), "BecqMoni.LayoutFileProbe");
+            dir = Path.Combine(Path.GetTempPath(), "BecqMoni.LayoutFileProbe-" + Guid.NewGuid().ToString("N"));
             supplyReference = null;
             foreach (string a in args)
             {
@@ -129,11 +130,64 @@ namespace LayoutFileProbe
                     supplyReference = a.Substring("--supply=".Length).Trim('"');
                 }
             }
-            if (Directory.Exists(dir))
+            FileStream claim;
+            try
             {
-                Directory.Delete(dir, true);
+                dir = Path.GetFullPath(dir);
+                Directory.CreateDirectory(dir);
+                if (Directory.GetFileSystemEntries(dir).Length != 0)
+                {
+                    Console.Error.WriteLine("нужен пустой каталог опыта: " + dir);
+                    return 2;
+                }
+
+                claim = new FileStream(Path.Combine(dir, ".layout-probe-running"), FileMode.CreateNew,
+                                       FileAccess.Write, FileShare.None, 4096, FileOptions.DeleteOnClose);
             }
-            Directory.CreateDirectory(dir);
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)
+            {
+                Console.Error.WriteLine("каталог опыта {0} — {1}", dir, ex.Message);
+                return 2;
+            }
+
+            using (claim) return Run();
+        }
+
+        static int Run()
+        {
+            string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
+            FileStream claim;
+            try
+            {
+                claim = new FileStream(Path.Combine(exeDir, ".layout-probe-app-running"), FileMode.CreateNew,
+                                       FileAccess.Write, FileShare.None, 4096, FileOptions.DeleteOnClose);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine("каталог пробы {0} занят или недоступен — {1}", exeDir, ex.Message);
+                return 2;
+            }
+
+            using (claim)
+            {
+                string appSupply = Path.Combine(exeDir, "config", "layout", "ExpertMode.xml");
+                if (File.Exists(appSupply) || Directory.Exists(appSupply))
+                {
+                    Console.Error.WriteLine("проверка встроенной раскладки требует отдельный каталог пробы без файла " + appSupply);
+                    return 2;
+                }
+
+                try { return RunWithEmptySupplySlot(); }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    Console.Error.WriteLine("оснастка раскладки — " + ex.Message);
+                    return 2;
+                }
+            }
+        }
+
+        static int RunWithEmptySupplySlot()
+        {
             Console.WriteLine("каталог опыта: {0}", dir);
             if (supplyReference == null)
             {
@@ -753,23 +807,17 @@ namespace LayoutFileProbe
             ClearPanel(panel);
             Thread.Sleep(1100);
             File.WriteAllBytes(target, new byte[0]);
-            Directory.CreateDirectory(Path.GetDirectoryName(appSupply));
-            try
+            bool hadLayoutDirectory = Directory.Exists(Path.GetDirectoryName(appSupply));
+            WithTemporarySupply(appSupply, reference, delegate
             {
-                File.WriteAllBytes(appSupply, reference);
                 err = CaptureError(delegate { loadLayout.Invoke(mainForm, new object[] { target, false }); });
-            }
-            finally
-            {
-                if (File.Exists(appSupply)) File.Delete(appSupply);
-                TryRemoveEmptyDirs(exeDir, Path.GetDirectoryName(appSupply));
-            }
+            });
             Console.WriteLine("      поток ошибок: {0}", err.Trim());
             Same("4.7 тонкий вызов, поставочный по пути приложения: панель получила содержимое", expectedContents, panel.Contents.Count);
             Same("4.7 слово называет поставочный по пути приложения", true, err.Contains(Path.GetFullPath(appSupply)));
             Same("4.7 слово говорит «поставочная»", true, SaysSupply(err));
             Same("4.7 подсадка снята: файла рядом с пробой нет", false, File.Exists(appSupply));
-            Same("4.7 подсадка снята: каталога config\\layout рядом с пробой нет", false, Directory.Exists(Path.GetDirectoryName(appSupply)));
+            Same("4.7 состояние каталога config\\layout восстановлено", hadLayoutDirectory, Directory.Exists(Path.GetDirectoryName(appSupply)));
 
             // 4.8 файла нет вовсе, .bak нет — встроенная молча: не отказ, слова нет.
             ClearPanel(panel);
@@ -814,18 +862,8 @@ namespace LayoutFileProbe
 
             // (а) пустой файл + нет .bak + поставочный рядом с приложением (на время).
             File.WriteAllBytes(target, new byte[0]);
-            Directory.CreateDirectory(Path.GetDirectoryName(appSupply));
-            object o;
-            try
-            {
-                File.WriteAllBytes(appSupply, reference);
-                o = Invoke(load3, panel, target, makeContent);
-            }
-            finally
-            {
-                if (File.Exists(appSupply)) File.Delete(appSupply);
-                TryRemoveEmptyDirs(exeDir, Path.GetDirectoryName(appSupply));
-            }
+            object o = null;
+            WithTemporarySupply(appSupply, reference, delegate { o = Invoke(load3, panel, target, makeContent); });
             Console.WriteLine("  (а) пустой файл, нет .bak, поставочный рядом: Kind = {0}, Contents = {1} (у поставочной {2})",
                               Kind(o), panel.Contents.Count, expectedContents);
             if (Kind(o) == "Default" && panel.Contents.Count == 0) reproduced++;
@@ -963,6 +1001,38 @@ namespace LayoutFileProbe
             List<FloatWindow> floats = new List<FloatWindow>();
             foreach (FloatWindow f in panel.FloatWindows) floats.Add(f);
             foreach (FloatWindow f in floats) f.Dispose();
+        }
+
+        static void WithTemporarySupply(string path, byte[] content, Action test)
+        {
+            string layout = Path.GetDirectoryName(path);
+            string config = Path.GetDirectoryName(layout);
+            string keep = Directory.Exists(layout) ? layout : Directory.Exists(config) ? config : Path.GetDirectoryName(config);
+            bool created = false, complete = false;
+            Directory.CreateDirectory(layout);
+            try
+            {
+                using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    created = true;
+                    output.Write(content, 0, content.Length);
+                }
+                complete = true;
+                test();
+            }
+            finally
+            {
+                if (created && File.Exists(path))
+                {
+                    if (!complete || File.ReadAllBytes(path).SequenceEqual(content)) File.Delete(path);
+                    else
+                    {
+                        Console.Error.WriteLine("временная раскладка была изменена извне, файл сохранён: " + path);
+                        bad++;
+                    }
+                }
+                TryRemoveEmptyDirs(keep, layout);
+            }
         }
 
         /// <summary>Поставочный файл дерева: вверх от каталога exe до BecquerelMonitor\config\layout\ExpertMode.xml.</summary>

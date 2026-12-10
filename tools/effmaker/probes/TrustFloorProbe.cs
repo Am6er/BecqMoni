@@ -57,6 +57,7 @@ class TrustFloorProbe
         NuclideDefinitionManager nuclides = NuclideDefinitionManager.GetInstance();
 
         ResultData rd = Load(spectrumPath);
+        if (rd == null) return 2;
         if (efficiencyName != null && !AttachEfficiency(rd, efficiencyName)) return 2;
         if (geometryPath != null && !AttachFromGeometry(rd, geometryPath)) return 2;
         if (rd.Efficiency == null || !rd.Efficiency.HasGeometry)
@@ -254,14 +255,28 @@ class TrustFloorProbe
     {
         var serializer = new XmlSerializer(typeof(ResultDataFile));
         ResultDataFile file;
-        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        try
         {
-            file = (ResultDataFile)serializer.Deserialize(stream);
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                file = (ResultDataFile)serializer.Deserialize(stream);
+            }
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException)
+        {
+            Console.Error.WriteLine("не удалось прочитать спектр {0}: {1}", path, ex.GetBaseException().Message);
+            return null;
         }
 
-        ResultData rd = file.ResultDataList[0];
-        EnergySpectrum s = rd.EnergySpectrum;
-        if (s != null && s.Spectrum != null && s.TotalPulseCount == 0)
+        ResultData rd = file?.ResultDataList?.FirstOrDefault();
+        EnergySpectrum s = rd?.EnergySpectrum;
+        if (s?.Spectrum == null || s.Spectrum.Length == 0)
+        {
+            Console.Error.WriteLine("в первом документе {0} нет спектра с отсчётами", path);
+            return null;
+        }
+
+        if (s.TotalPulseCount == 0)
         {
             long total = 0;
             for (int i = 0; i < s.Spectrum.Length; i++) total += s.Spectrum[i];

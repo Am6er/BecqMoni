@@ -71,11 +71,17 @@ def declared():
 
 
 def written(path):
-    u"""{ключ: {поле: строка}} — как поля истины лежат в `manifest.csv`."""
+    u"""Поля истины, повторы ключей и число записей в `manifest.csv`."""
+    manifest, repeats, count = {}, [], 0
     with open(path, encoding='utf-8-sig', newline='') as fh:
-        rows = list(csv.DictReader(fh))
-    return dict((r['key'], dict((f, r.get(f, '')) for f in TRUTH_FIELDS))
-                for r in rows)
+        rows = csv.DictReader(fh)
+        for row in rows:
+            count += 1
+            key = row['key']
+            if key in manifest:
+                repeats.append((key, rows.line_num))
+            manifest[key] = dict((field, row.get(field, '')) for field in TRUTH_FIELDS)
+    return manifest, repeats, count
 
 
 def offences(decl, man):
@@ -97,14 +103,20 @@ def offences(decl, man):
 
 def check(path):
     decl = declared()
-    man = written(path)
+    man, repeats, count = written(path)
     bad = offences(decl, man)
+    try:
+        shown = os.path.relpath(path, ROOT)
+    except ValueError:
+        shown = os.path.abspath(path)
     print(u'манифест: %s (%d строк), corpus_def: %d записей'
-          % (os.path.relpath(path, ROOT), len(man), len(decl)))
+          % (shown, count, len(decl)))
+    for key, line in repeats:
+        print(u'  ⛔ %s:%d: повтор ключа «%s»' % (shown, line, key))
     for key, field, was, must in bad:
         print(u'  ⛔ %-22s %-8s манифест=%s  corpus_def=%s' % (key, field, was, must))
-    print(u'РАСХОЖДЕНИЙ: %d' % len(bad))
-    return len(bad)
+    print(u'РАСХОЖДЕНИЙ: %d' % (len(bad) + len(repeats)))
+    return len(bad) + len(repeats)
 
 
 def selftest():
@@ -117,6 +129,10 @@ def selftest():
             rows = list(csv.reader(fh))
         head = rows[0]
         inuc, ikey = head.index('nuclides'), head.index('key')
+        duplicate = os.path.join(tmp, 'duplicate.csv')
+        duplicate_key = rows[1][ikey]
+        with open(duplicate, 'w', encoding='utf-8-sig', newline='') as fh:
+            csv.writer(fh, lineterminator='\r\n').writerows(rows + [rows[1]])
         for r in rows[1:]:
             if r[inuc]:
                 victim = r[ikey]
@@ -138,7 +154,10 @@ def selftest():
         print(u'контроль ХОРОШЕГО входа: манифест дерева как есть')
         good = _run([MANIFEST])
         print(u'  код возврата %d (ожидался 0)' % good[0])
-        ok = got[0] == 1 and named and good[0] == 0
+        print(u'контроль ПОВТОРА: продублирован ключ %s' % duplicate_key)
+        duplicate_result = _run([duplicate])
+        ok = (got[0] == 1 and named and good[0] == 0 and duplicate_result[0] == 1
+              and u'повтор ключа «%s»' % duplicate_key in duplicate_result[1])
         print(u'СОШЛОСЬ' if ok else u'НЕ СОШЛОСЬ')
         rc = 0 if ok else 1
     finally:

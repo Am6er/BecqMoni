@@ -35,6 +35,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.Serialization;
 using System.Text;
 using System.Threading;
@@ -733,35 +734,71 @@ static class P314FwhmProbe
         return set;
     }
 
+    static readonly Dictionary<short, OpCode> IlOpcodes = typeof(OpCodes)
+        .GetFields(BindingFlags.Public | BindingFlags.Static)
+        .Where(f => f.FieldType == typeof(OpCode))
+        .Select(f => (OpCode)f.GetValue(null))
+        .ToDictionary(op => op.Value);
+
     static void Walk(MethodBase m, int depth, HashSet<string> set, HashSet<MethodBase> seen)
     {
         if (!seen.Add(m)) return;
         MethodBody body = m.GetMethodBody();
         if (body == null) return;
         byte[] il = body.GetILAsByteArray();
-        Module mod = m.Module;
-        for (int i = 0; i + 4 < il.Length; i++)
+        Type[] typeArguments = m.DeclaringType?.GetGenericArguments();
+        Type[] methodArguments = m.IsGenericMethod ? m.GetGenericArguments() : null;
+        for (int i = 0; i < il.Length;)
         {
-            byte op = il[i];
-            if (op == 0x28 || op == 0x6F || op == 0x7D) // call, callvirt, stfld
+            int offset = i;
+            short value = il[i++];
+            if (value == 0xFE && i < il.Length) value = unchecked((short)(0xFE00 | il[i++]));
+            if (!IlOpcodes.TryGetValue(value, out OpCode op))
+                throw new BadImageFormatException("неизвестная инструкция IL в " + m + " по смещению " + offset);
+            int length = OperandLength(op.OperandType, il, i);
+            if (length < 0 || length > il.Length - i)
+                throw new BadImageFormatException("обрезанный операнд IL в " + m + " по смещению " + offset);
+            if (op == OpCodes.Call || op == OpCodes.Callvirt || op == OpCodes.Stfld)
             {
-                int tok = BitConverter.ToInt32(il, i + 1);
+                int token = BitConverter.ToInt32(il, i);
+                MemberInfo member;
                 try
                 {
-                    if (op == 0x7D)
-                    {
-                        FieldInfo f = mod.ResolveField(tok);
-                        set.Add(f.DeclaringType.Name + "." + f.Name + "=");
-                    }
-                    else
-                    {
-                        MethodBase callee = mod.ResolveMethod(tok);
-                        set.Add(callee.DeclaringType.Name + "." + callee.Name);
-                        if (depth > 0 && callee.DeclaringType == m.DeclaringType) Walk(callee, depth - 1, set, seen);
-                    }
+                    member = op == OpCodes.Stfld
+                        ? (MemberInfo)m.Module.ResolveField(token, typeArguments, methodArguments)
+                        : m.Module.ResolveMethod(token, typeArguments, methodArguments);
                 }
-                catch (Exception) { }
+                catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException
+                                          || ex is BadImageFormatException || ex is NotSupportedException)
+                {
+                    throw new InvalidDataException(string.Format(Inv,
+                        "не разрешён токен IL 0x{0:X8} в {1} по смещению {2}", token, m, offset), ex);
+                }
+                set.Add(member.DeclaringType?.Name + "." + member.Name + (op == OpCodes.Stfld ? "=" : ""));
+                if (depth > 0 && member is MethodBase callee && callee.DeclaringType == m.DeclaringType)
+                    Walk(callee, depth - 1, set, seen);
             }
+            i += length;
+        }
+    }
+
+    static int OperandLength(OperandType type, byte[] il, int start)
+    {
+        switch (type)
+        {
+            case OperandType.InlineNone: return 0;
+            case OperandType.ShortInlineBrTarget:
+            case OperandType.ShortInlineI:
+            case OperandType.ShortInlineVar: return 1;
+            case OperandType.InlineVar: return 2;
+            case OperandType.InlineI8:
+            case OperandType.InlineR: return 8;
+            case OperandType.InlineSwitch:
+                int available = il.Length - start;
+                if (available < 4) return -1;
+                int count = BitConverter.ToInt32(il, start);
+                return count >= 0 && count <= (available - 4) / 4 ? 4 + 4 * count : -1;
+            default: return 4;
         }
     }
 

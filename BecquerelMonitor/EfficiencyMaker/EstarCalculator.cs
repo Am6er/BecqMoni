@@ -124,11 +124,17 @@ namespace BecquerelMonitor.EfficiencyMaker
             potentialEv = compound.PotentialEv
                 ?? TabulatedPotential(fractions, compound.DensityGCm3)
                 ?? BraggPotential(fractions, weights);
+            if (!(potentialEv > 0.0) || double.IsInfinity(potentialEv))
+            {
+                throw new ArgumentOutOfRangeException(nameof(compound),
+                    "ESTAR: средняя энергия возбуждения должна быть конечной и положительной.");
+            }
+
             double potl = Math.Log(potentialEv * 1.0e-06);
 
             double[] logYq, dd;
             double ycut;
-            DensityEffect(compound.DensityGCm3, fractions, weights, zav, potentialEv,
+            DensityEffect(compound, fractions, weights, zav, potentialEv,
                           out logYq, out dd, out ycut);
 
             energyMev = EnergyGrid();
@@ -313,12 +319,12 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// каждой оболочки своя сила f(n), а масштаб подбирается ньютоновской
         /// итерацией так, чтобы правило сумм сошлось с заданным I.
         /// </summary>
-        static void DensityEffect(double density, Dictionary<int, double> fractions,
+        static void DensityEffect(Compound compound, Dictionary<int, double> fractions,
                                   Dictionary<int, double> weights, double zav,
                                   double potentialEv,
                                   out double[] logYq, out double[] dd, out double ycut)
         {
-            double hom = 28.81593 * Math.Sqrt(density * zav);   // плазменная энергия, эВ
+            double hom = 28.81593 * Math.Sqrt(compound.DensityGCm3 * zav);   // плазменная энергия, эВ
             double phil = 2.0 * Math.Log(potentialEv / hom);
 
             List<int> zs = new List<int>(fractions.Keys);
@@ -382,6 +388,7 @@ namespace BecquerelMonitor.EfficiencyMaker
             }
 
             double root = 1.0;
+            bool converged = false;
             for (int it = 0; it < 200; it++)
             {
                 double fun = -phil;
@@ -394,11 +401,35 @@ namespace BecquerelMonitor.EfficiencyMaker
                 }
 
                 double droot = fun / der;
-                root -= droot;
-                if (Math.Abs(droot) <= 1.0e-5)
+                if (double.IsNaN(droot) || double.IsInfinity(droot))
                 {
                     break;
                 }
+
+                root -= droot;
+                if (Math.Abs(droot) <= 1.0e-5 && root > 0.0 && !double.IsInfinity(root))
+                {
+                    // На крутом участке малый шаг возможен при большой невязке.
+                    // Проверяем логарифмическое уравнение уже в обновлённом корне.
+                    double residual = -phil;
+                    for (int k = 0; k < m; k++)
+                    {
+                        residual += f[k] * Math.Log(root * eps[k] + alf[k] * f[k]);
+                    }
+
+                    if (Math.Abs(residual) <= 1.0e-8)
+                    {
+                        converged = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!converged || !(root > 0.0) || double.IsInfinity(root))
+            {
+                throw new InvalidOperationException(string.Format(CultureInfo.InvariantCulture,
+                    "ESTAR: не сошёлся масштаб осцилляторов для «{0}» (Z = {1}, I = {2:G8} эВ, плотность {3:G8} г/см³).",
+                    compound.Name, string.Join(", ", zs), potentialEv, compound.DensityGCm3));
             }
 
             for (int k = 0; k < m; k++)

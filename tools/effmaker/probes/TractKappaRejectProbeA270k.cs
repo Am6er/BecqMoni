@@ -628,9 +628,26 @@ namespace BecquerelMonitor.Probes
             EnergySpectrum es = rd.EnergySpectrum;
             EnergyCalibration cal = es.EnergyCalibration;
             var picks = new List<Pick>();
+            int lastChannel = es.NumberOfChannels - 1;
+            if (lastChannel < 0) return picks;
+            double firstEnergy = cal.ChannelToEnergy(0), lastEnergy = cal.ChannelToEnergy(lastChannel);
             foreach (double e in lines)
             {
+                if (!(e >= firstEnergy && e <= lastEnergy))
+                {
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "линия {0:G} кэВ пропущена: вне шкалы [{1:G}..{2:G}] кэВ", e, firstEnergy, lastEnergy));
+                    continue;
+                }
+
                 double ch0 = cal.EnergyToChannel(e, maxChannels: es.NumberOfChannels);
+                if (!(Math.Round(ch0) >= 0.0 && Math.Round(ch0) <= lastChannel))
+                {
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "линия {0:G} кэВ пропущена: калибровка дала канал {1:G}", e, ch0));
+                    continue;
+                }
+
                 double centroid = ch0;
                 double fw = 10.0;
                 for (int pass = 0; pass < 3; pass++)
@@ -648,8 +665,15 @@ namespace BecquerelMonitor.Probes
                     }
                     centroid = new SpectrumAriphmetics().FindCentroid(es, max, start, end, true);
                 }
-                int k = (int)Math.Round(centroid);
-                picks.Add(new Pick { Line = e, Centroid = centroid, Fwhm = fw, Count = k >= 0 && k < es.Spectrum.Length ? es.Spectrum[k] : 0 });
+                double rounded = Math.Round(centroid);
+                if (!(rounded >= 0.0 && rounded <= lastChannel))
+                {
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "линия {0:G} кэВ пропущена: центр масс вне спектра, канал {1:G}", e, centroid));
+                    continue;
+                }
+
+                picks.Add(new Pick { Line = e, Centroid = centroid, Fwhm = fw, Count = es.Spectrum[(int)rounded] });
             }
             return picks;
         }

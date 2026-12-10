@@ -95,9 +95,10 @@ namespace BecquerelMonitor.Probes
                 Check("полный выход в подсказке ячейки", grid.Rows[2].Cells[4].ToolTipText == "6.99877963", grid.Rows[2].Cells[4].ToolTipText);
                 Check("значение ячейки выхода не округлено", grid.Rows[2].Cells[4].Value is double && (double)grid.Rows[2].Cells[4].Value == 6.99877963,
                       Convert.ToString(grid.Rows[2].Cells[4].Value, CultureInfo.InvariantCulture));
+                object energyCell = grid.Rows[0].Cells[3].Value;
                 Check("значение ячейки — число double (сортировка и импорт)",
-                      grid.Rows[0].Cells[3].Value is double && (double)grid.Rows[0].Cells[3].Value == 727.33,
-                      grid.Rows[0].Cells[3].Value.GetType().Name);
+                      energyCell is double energy && energy == 727.33,
+                      energyCell?.GetType().Name ?? "(null)");
 
                 string hlCell = (string)grid.Rows[0].Cells[7].Value;
                 string hlShown = Shown(grid, 0, 7);

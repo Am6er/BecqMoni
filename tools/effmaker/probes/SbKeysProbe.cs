@@ -655,23 +655,45 @@ namespace SbKeysProbe
         /// <summary>Ключи строк, разошедшихся между двумя текстами `.in`.</summary>
         static List<string> Drift(string expected, string actual)
         {
-            var keys = new List<string>();
-            string[] a = expected.Split('\n'), b = actual.Split('\n');
-            for (int i = 0; i < Math.Max(a.Length, b.Length); i++)
+            Dictionary<string, List<string>> before = ValuesByKey(expected);
+            Dictionary<string, List<string>> after = ValuesByKey(actual);
+            var allKeys = new SortedSet<string>(before.Keys, StringComparer.Ordinal);
+            allKeys.UnionWith(after.Keys);
+            var changed = new List<string>();
+            foreach (string key in allKeys)
             {
-                string x = i < a.Length ? a[i].TrimEnd('\r') : "";
-                string y = i < b.Length ? b[i].TrimEnd('\r') : "";
-                if (x == y)
+                List<string> a, b;
+                if (!before.TryGetValue(key, out a) || !after.TryGetValue(key, out b)
+                    || !System.Linq.Enumerable.SequenceEqual(a, b))
                 {
-                    continue;
+                    changed.Add(key);
                 }
-
-                int eq = x.IndexOf('=');
-                string key = eq > 0 ? x.Substring(0, eq).Trim() : "строка " + (i + 1);
-                keys.Add(key.Length > 0 ? key : "строка " + (i + 1));
             }
 
-            return keys;
+            return changed;
+        }
+
+        static Dictionary<string, List<string>> ValuesByKey(string text)
+        {
+            var values = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach (string raw in text.Split('\n'))
+            {
+                string line = raw.Trim();
+                if (line.StartsWith("//", StringComparison.Ordinal)) continue;
+                int equals = line.IndexOf('=');
+                if (equals <= 0) continue;
+                string key = line.Substring(0, equals).Trim();
+                List<string> entries;
+                if (!values.TryGetValue(key, out entries))
+                {
+                    entries = new List<string>();
+                    values.Add(key, entries);
+                }
+
+                entries.Add(line.Substring(equals + 1).Trim());
+            }
+
+            return values;
         }
 
         static string Diff(string expected, string actual)

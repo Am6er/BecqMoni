@@ -13,6 +13,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
+using System.Threading;
 
 namespace BecquerelMonitor
 {
@@ -81,7 +82,7 @@ namespace BecquerelMonitor
         StoppedAfterReconnect,
         Deferred,
         Detached,       // REST: joined or observe-only acquisition, -sto not sent, polling stopped
-        Unconfirmed     // REST: -sto reached the board but no clear answer came back; not repeated
+        Unconfirmed     // -sto was sent but no clear answer came back; not repeated
     }
 
     public sealed partial class AtomSpectraTcpSession : IAtomSpectraSession
@@ -123,6 +124,8 @@ namespace BecquerelMonitor
         // The reset guard: the last snapshot given to the document; armed by a successful Begin, disarmed by Stop/Detach/Close.
         readonly object guardLock = new object();
         bool guardArmed, guardTripped, guardHasLast;
+        AtomSpectraTcpAcquisition.ClearRequest clearRequest;
+        bool clearObserved;
         long guardTime, guardTotal;
         int[] guardBins;
         // The board as the probe saw it at Start (the first reference of the guard, for every plan but Restart), and the last
@@ -145,11 +148,12 @@ namespace BecquerelMonitor
         public bool ClearDeferred { get { return acquisition == null; } }
 
         public const int ConnectTimeoutMs = 1500;
-        public const int StopReconnectWaitMs = 1900;
+        public const int StopReconnectWaitMs = ConnectTimeoutMs + AtomSpectraTcpAcquisition.ReconnectStopReplyMs + 200;
         public const int DefaultReconnectDelayMs = 60000;
 
         static readonly object registryLock = new object();
         static readonly Dictionary<string, int> hostsInUse = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> hostsStarting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         static readonly List<KeyValuePair<string, AtomSpectraTcpAcquisition>> orphans = new List<KeyValuePair<string, AtomSpectraTcpAcquisition>>();
 
         readonly string host;
@@ -346,11 +350,59 @@ namespace BecquerelMonitor
                 return AtomSpectraTcpBeginOutcome.NoHost;
             }
 
-            if (TakeOrphans())
+            string key = HostKey(host, port);
+            lock (registryLock)
+            {
+                if (!hostsStarting.Add(key)) return AtomSpectraTcpBeginOutcome.HostBusy;
+            }
+            try
+            {
+                return BeginWithDeferredStop(newDocument, commandTimeoutMs);
+            }
+            finally
+            {
+                lock (registryLock) hostsStarting.Remove(key);
+            }
+        }
+
+        private AtomSpectraTcpBeginOutcome BeginWithDeferredStop(bool newDocument, int commandTimeoutMs)
+        {
+            bool pendingReset = TakeOrphans(out bool pendingStop);
+            if (pendingReset)
             {
                 resetOnNextStart = true;
             }
 
+            bool started = false;
+            try
+            {
+                var outcome = BeginAcquisition(newDocument, commandTimeoutMs);
+                started = outcome == AtomSpectraTcpBeginOutcome.Started;
+                return outcome;
+            }
+            catch
+            {
+                Close();
+                throw;
+            }
+            finally
+            {
+                if (pendingStop)
+                {
+                    if (started)
+                    {
+                        AtomSpectraTcpLog.Info("Session", "a successful Start superseded the deferred -sto for " + HostKey(host, port));
+                    }
+                    else
+                    {
+                        RestoreDeferredStop(pendingReset);
+                    }
+                }
+            }
+        }
+
+        private AtomSpectraTcpBeginOutcome BeginAcquisition(bool newDocument, int commandTimeoutMs)
+        {
             if (acquisition == null || !acquisition.IsConnected)
             {
                 Close();
@@ -646,8 +698,9 @@ namespace BecquerelMonitor
 
             if (acquisition.WaitExit(StopReconnectWaitMs))
             {
+                bool acknowledged = acquisition.ReconnectStopAcknowledged;
                 Close();
-                return AtomSpectraTcpStopOutcome.StoppedAfterReconnect;
+                return acknowledged ? AtomSpectraTcpStopOutcome.StoppedAfterReconnect : AtomSpectraTcpStopOutcome.Unconfirmed;
             }
 
             // The analyzer may keep counting until the deferred -sto reaches it.
@@ -658,18 +711,23 @@ namespace BecquerelMonitor
 
         public void Clear(int commandTimeoutMs)
         {
+            TryClear(commandTimeoutMs);
+        }
+
+        internal bool TryClear(int commandTimeoutMs)
+        {
             // The ONLY place that asks for a spectrum reset besides a new document's Start
             // (the user's explicit "Clear").
             if (acquisition == null)
             {
                 resetOnNextStart = true;
                 RememberClear();   // what the board held at this Clear: the next Start resets only a board that still holds it (O3)
-                return;
+                return true;
             }
 
             if (acquisition.IsConnected)
             {
-                Command("-rst", commandTimeoutMs);
+                return ObserveClear(acquisition, Math.Max(commandTimeoutMs, ProbeMs));
             }
             else
             {
@@ -678,6 +736,37 @@ namespace BecquerelMonitor
                 acquisition.QueueOnReconnect("-rst");
                 RememberClear();   // a -rst that never reaches the board becomes the reset of the next Start (Close, TakeOrphans)
                 AtomSpectraTcpLog.Warn("Session", "Clear without a link: -rst queued for the next connection");
+                return true;
+            }
+        }
+
+        bool ObserveClear(AtomSpectraTcpAcquisition source, int timeoutMs)
+        {
+            lock (guardLock)
+            {
+                if (clearRequest != null || source != acquisition)
+                    return false;
+                AtomSpectraTcpAcquisition.ClearRequest request = source.RequestClear();
+                clearRequest = request;
+                clearObserved = false;
+                try
+                {
+                    // The reader matches the command reply in stream order. A
+                    // complete spectrum and status after that reply must show a reset.
+                    Stopwatch wait = Stopwatch.StartNew();
+                    int remaining;
+                    while (!clearObserved && !request.Cancelled && (remaining = timeoutMs - (int)wait.ElapsedMilliseconds) > 0)
+                        Monitor.Wait(guardLock, remaining);
+                    AtomSpectraTcpLog.Info("Session", clearObserved
+                        ? "Clear: reset observed in a fresh spectrum"
+                        : "Clear: reset not observed in a fresh spectrum");
+                    return clearObserved;
+                }
+                finally
+                {
+                    request.Cancelled = true;
+                    clearRequest = null;
+                }
             }
         }
 
@@ -767,6 +856,7 @@ namespace BecquerelMonitor
             lock (guardLock)
             {
                 guardArmed = false;
+                CancelPendingClear();
             }
         }
 
@@ -780,21 +870,34 @@ namespace BecquerelMonitor
             bool ownReset = false;
             lock (guardLock)
             {
+                int channel = guardHasLast ? FirstDecrease(guardBins, e.Histogram) : -1;
+                bool dropped = guardHasLast && (e.ElapsedTime < guardTime || total < guardTotal || channel >= 0);
+                bool confirmedClear = false;
+                if (clearRequest != null && !clearObserved)
+                {
+                    bool empty = e.ElapsedTime == 0 && total == 0;
+                    bool countersReset = guardHasLast && e.ElapsedTime <= guardTime
+                        && (total < guardTotal || channel >= 0);
+                    if (a != acquisition || e.WrittenClear != clearRequest || !e.ClearAcknowledged || clearRequest.Cancelled || guardTripped
+                        || (!empty && !countersReset))
+                        return false;
+                    confirmedClear = true;
+                    clearObserved = true;
+                    Monitor.PulseAll(guardLock);
+                }
                 if (!guardArmed) return true;
                 if (guardTripped) return false;
-                if (guardHasLast)
+                if (dropped)
                 {
-                    int channel = FirstDecrease(guardBins, e.Histogram);
-                    if (e.ElapsedTime < guardTime || total < guardTotal || channel >= 0)
+                    long resetAt = a == null ? long.MinValue : a.ResetWrittenAtMs;
+                    // A late reset after a rejected Clear must leave the document intact.
+                    ownReset = confirmedClear || (e.WrittenClear == null
+                        && resetAt != long.MinValue && a.ClockMs - resetAt <= OwnResetWindowMs);
+                    if (!ownReset)
                     {
-                        long resetAt = a == null ? long.MinValue : a.ResetWrittenAtMs;
-                        ownReset = resetAt != long.MinValue && a.ClockMs - resetAt <= OwnResetWindowMs;
-                        if (!ownReset)
-                        {
-                            guardTripped = true;
-                            reset = new AtomSpectraTcpBoardResetArgs(guardTime, e.ElapsedTime, guardTotal, total, channel);
-                            return false;
-                        }
+                        guardTripped = true;
+                        reset = new AtomSpectraTcpBoardResetArgs(guardTime, e.ElapsedTime, guardTotal, total, channel);
+                        return false;
                     }
                 }
                 guardHasLast = true;
@@ -818,10 +921,24 @@ namespace BecquerelMonitor
 
         void OnLost(object sender, EventArgs e)
         {
+            lock (guardLock)
+            {
+                if (sender == acquisition)
+                    CancelPendingClear();
+            }
             EventHandler handler = LinkLost;
             if (handler != null)
             {
                 handler(this, e);
+            }
+        }
+
+        void CancelPendingClear()
+        {
+            if (clearRequest != null)
+            {
+                clearRequest.Cancelled = true;
+                Monitor.PulseAll(guardLock);
             }
         }
 
@@ -901,10 +1018,11 @@ namespace BecquerelMonitor
         }
 
         // Removes and disposes the orphans of THIS board; true if one of them still held an unsent Clear (-rst).
-        bool TakeOrphans()
+        bool TakeOrphans(out bool pendingStop)
         {
             List<AtomSpectraTcpAcquisition> toDispose = new List<AtomSpectraTcpAcquisition>();
             bool anyPendingRst = false;
+            pendingStop = false;
 
             lock (registryLock)
             {
@@ -916,10 +1034,6 @@ namespace BecquerelMonitor
                         continue;
                     }
                     AtomSpectraTcpAcquisition a = orphans[i].Value;
-                    if (a.PendingOneShot("-rst"))
-                    {
-                        anyPendingRst = true;
-                    }
                     toDispose.Add(a);
                     orphans.RemoveAt(i);
                 }
@@ -929,7 +1043,10 @@ namespace BecquerelMonitor
             {
                 try
                 {
+                    bool withdrew = a.WithdrawReconnectStop();
                     a.Dispose();
+                    pendingStop |= withdrew && a.WithdrawnStopWasUnsent;
+                    anyPendingRst |= a.PendingOneShot("-rst");
                 }
                 catch (Exception ex)
                 {
@@ -938,6 +1055,23 @@ namespace BecquerelMonitor
             }
 
             return anyPendingRst;
+        }
+
+        private void RestoreDeferredStop(bool pendingReset)
+        {
+            string key = HostKey(host, port);
+            var retry = new AtomSpectraTcpAcquisition(transportFactory, reconnectDelayMs, keepAliveMs, key)
+            {
+                CommandOnReconnect = "-sto",
+                ExitAfterReconnectCommand = true
+            };
+            if (pendingReset) retry.QueueOnReconnect("-rst");
+            lock (registryLock)
+            {
+                retry.Start();
+                orphans.Add(new KeyValuePair<string, AtomSpectraTcpAcquisition>(key, retry));
+            }
+            AtomSpectraTcpLog.Info("Session", "Start did not complete; deferred -sto remains queued for " + key);
         }
     }
 }

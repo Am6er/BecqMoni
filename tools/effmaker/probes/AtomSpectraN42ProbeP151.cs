@@ -138,8 +138,14 @@ namespace AtomSpectraN42ProbeP151
         {
             try
             {
-                string head = File.ReadAllText(f);
-                if (head.Length > 6000) head = head.Substring(0, 6000);
+                const int headerLimit = 6000;
+                var buffer = new char[headerLimit];
+                string head;
+                using (var reader = new StreamReader(f))
+                {
+                    int count = reader.ReadBlock(buffer, 0, buffer.Length);
+                    head = new string(buffer, 0, count);
+                }
                 string creator = Between(head, "<RadInstrumentDataCreatorName>", "<");
                 int k = head.IndexOf(">SoftwareName<", StringComparison.Ordinal);
                 string sw = k < 0 ? "" : Between(head.Substring(k), "<RadInstrumentComponentVersion>", "<");

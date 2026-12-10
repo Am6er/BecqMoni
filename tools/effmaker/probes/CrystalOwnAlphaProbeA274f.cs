@@ -55,6 +55,12 @@ namespace CrystalOwnAlphaProbeA274f
         [STAThread]
         static int Main(string[] args)
         {
+            try { return Run(args); }
+            catch (InvalidDataException ex) { return Fail(ex.Message); }
+        }
+
+        static int Run(string[] args)
+        {
             Console.OutputEncoding = new UTF8Encoding(false);
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 
@@ -386,8 +392,10 @@ namespace CrystalOwnAlphaProbeA274f
         {
             var want = tags != null ? new HashSet<string>(tags.Split(',')) : null;
             var rows = new List<Row>();
+            int line = 0;
             foreach (string raw in File.ReadAllLines(spectra))
             {
+                line++;
                 if (string.IsNullOrWhiteSpace(raw) || raw.StartsWith("#", StringComparison.Ordinal))
                 {
                     continue;
@@ -399,17 +407,29 @@ namespace CrystalOwnAlphaProbeA274f
                     continue;
                 }
 
-                var row = new Row
+                if (f.Length < 5)
+                    throw new InvalidDataException(string.Format(CultureInfo.InvariantCulture, "{0}, строка {1}: ожидалось не менее 5 полей, получено {2}", spectra, line, f.Length));
+                var row = new Row { Tag = f[0] };
+                string field = "отсчёты из " + f[1];
+                try
                 {
-                    Tag = f[0],
-                    Counts = File.ReadAllLines(f[1]).Where(l => l.Length > 0).Select(l => double.Parse(l, CultureInfo.InvariantCulture)).ToArray(),
-                    Live = double.Parse(f[2], CultureInfo.InvariantCulture),
-                    C = f[3].Split(' ').Select(x => double.Parse(x, CultureInfo.InvariantCulture)).ToArray(),
-                    Fwhm662 = double.Parse(f[4], CultureInfo.InvariantCulture) / 100.0 * 661.657,
-                };
-                if (f.Length > 6 && f[6].Length > 0)
+                    row.Counts = File.ReadAllLines(f[1]).Where(l => l.Length > 0).Select(l => double.Parse(l, CultureInfo.InvariantCulture)).ToArray();
+                    field = "живое время";
+                    row.Live = double.Parse(f[2], CultureInfo.InvariantCulture);
+                    field = "коэффициенты шкалы";
+                    row.C = f[3].Split(' ').Select(x => double.Parse(x, CultureInfo.InvariantCulture)).ToArray();
+                    field = "FWHM";
+                    row.Fwhm662 = double.Parse(f[4], CultureInfo.InvariantCulture) / 100.0 * 661.657;
+                    if (f.Length > 6 && f[6].Length > 0)
+                    {
+                        field = "дата";
+                        row.Date = DateTime.ParseExact(f[6], "yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    }
+                }
+                catch (Exception ex) when (ex is FormatException || ex is OverflowException)
                 {
-                    row.Date = DateTime.ParseExact(f[6], "yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    throw new InvalidDataException(string.Format(CultureInfo.InvariantCulture,
+                        "{0}, строка {1} ({2}): поле «{3}»: {4}", spectra, line, row.Tag, field, ex.Message), ex);
                 }
 
                 rows.Add(row);

@@ -60,45 +60,39 @@ namespace XPTable.Sorting
         /// <returns></returns>
         protected override int CompareCells(Cell cell1, Cell cell2)
         {
-            string cell1Text = "";
-            string cell2Text = "";
+            var columnModel = this.TableModel?.Table?.ColumnModel;
+            var renderer = columnModel?.GetCellRenderer(this.SortColumn) as XPTable.Renderers.DateTimeCellRenderer;
+            var column = columnModel?.Columns[this.SortColumn] as DateTimeColumn;
+            IFormatProvider provider = renderer?.DateFormatProvider;
+            string format = column == null ? null : XPTable.Renderers.DateTimeCellRenderer.EffectiveDateFormat(
+                column.DateTimeFormat, column.CustomDateTimeFormat);
+            return Nullable.Compare(ReadDate(cell1, provider, format), ReadDate(cell2, provider, format));
+        }
 
-            if (cell1.Text != null)
-            {
-                cell1Text = cell1.Text;
-            }
+        private static DateTime? ReadDate(Cell cell, IFormatProvider provider, string format)
+        {
+            if (cell.Data is DateTime value)
+                return value;
 
-            if (cell2.Text != null)
+            string text = cell.Data as string ?? cell.Text;
+            const System.Globalization.DateTimeStyles styles = System.Globalization.DateTimeStyles.RoundtripKind;
+            DateTime parsed;
+            if (!string.IsNullOrEmpty(format))
             {
-                cell2Text = cell2.Text;
+                try
+                {
+                    if (DateTime.TryParseExact(text, format, provider, styles, out parsed))
+                        return parsed;
+                }
+                catch (FormatException)
+                {
+                    // A column can have a display format that cannot be parsed.
+                }
             }
+            if (DateTime.TryParse(text, provider, styles, out parsed))
+                return parsed;
 
-            // check for null data and empty text.
-            if (cell1.Data == null && cell2.Data == null && cell1Text.Length == 0 && cell2Text.Length == 0)
-            {
-                return 0;
-            }
-            else if (cell1.Data == null && cell1Text.Length == 0)
-            {
-                return -1;
-            }
-            else if (cell2.Data == null && cell2Text.Length == 0)
-            {
-                return 1;
-            }
-
-            if (cell1.Data != null && cell2.Data != null)
-            {
-                // Compare using cell data.
-                return Convert.ToDateTime(cell1.Data, System.Globalization.CultureInfo.InvariantCulture)
-                    .CompareTo(Convert.ToDateTime(cell2.Data, System.Globalization.CultureInfo.InvariantCulture));
-            }
-            else
-            {
-                // Compare using cell text.
-                return Convert.ToDateTime(cell1Text, System.Globalization.CultureInfo.InvariantCulture)
-                    .CompareTo(Convert.ToDateTime(cell2Text, System.Globalization.CultureInfo.InvariantCulture));
-            }
+            return null;
         }
         #endregion
     }

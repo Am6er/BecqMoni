@@ -85,6 +85,7 @@ namespace XPTable.Models
             }
 
             this.columnTable.EndUpdate();
+            this.okButton.Enabled = HasVisibleColumn();
         }
 
         /// <summary>
@@ -130,6 +131,9 @@ namespace XPTable.Models
         /// <param name="e"></param>
         private void OnOkClick(object sender, EventArgs e)
         {
+            if (!HasVisibleColumn())
+                return;
+
             int[] indicies = this.columnTable.SelectedIndicies;
 
             if (indicies.Length > 0)
@@ -144,6 +148,18 @@ namespace XPTable.Models
             }
 
             this.Close();
+        }
+
+
+        private bool HasVisibleColumn()
+        {
+            foreach (Row row in this.columnTable.TableModel.Rows)
+            {
+                if (row.Cells[0].Checked)
+                    return true;
+            }
+
+            return false;
         }
 
 
@@ -198,6 +214,7 @@ namespace XPTable.Models
         {
             this.showButton.Enabled = !e.Cell.Checked;
             this.hideButton.Enabled = e.Cell.Checked;
+            this.okButton.Enabled = HasVisibleColumn();
         }
 
 

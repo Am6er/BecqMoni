@@ -213,6 +213,11 @@ namespace BecquerelMonitor
 
         internal void StopMeasurement(DocEnergySpectrum document, ResultData resultData, bool manual)
         {
+            this.StopMeasurement(document, resultData, manual, false);
+        }
+
+        private void StopMeasurement(DocEnergySpectrum document, ResultData resultData, bool manual, bool finishDeferredStop)
+        {
             ResultDataStatus status = resultData.ResultDataStatus;
             if (!status.NeedsDeviceStop)
             {
@@ -220,15 +225,15 @@ namespace BecquerelMonitor
             }
             bool cleanupOnly = status.AudioStartCleanupPending;
             DeviceController device = resultData.MeasurementController.DeviceController;
-            if (device != null && device.StopInProgress)
+            if (!finishDeferredStop && device != null && device.StopInProgress)
             {
                 return;   // the first Stop of the device still runs (AtomSpectra: its Stop question is open): it ends the run, saves and shows it
             }
-            bool audio = device is AudioInputDeviceController;
-            if (!audio && ReferenceEquals(document.ActiveResultData, resultData))
+            if (device?.BeginDeferredStop(resultData, () => this.StopMeasurement(document, resultData, manual, true)) == true)
             {
-                document.UpdateSpectrum = false;
+                return;
             }
+            bool audio = device is AudioInputDeviceController;
             bool closing = MainForm.ApplicationClosing;
             if (!resultData.MeasurementController.TryStopRecording(manual))
             {
@@ -238,26 +243,22 @@ namespace BecquerelMonitor
             {
                 return;   // the program began to close while that question was open (a modal loop): its forms are being torn down
             }
-            bool otherMeasurementActive = !manual && audio
-                && document.ResultDataFile.ResultDataList.Any(result => result.ResultDataStatus.Recording);
-            if (!otherMeasurementActive && ReferenceEquals(document.ActiveResultData, resultData))
+            bool anotherRecording = document.ResultDataFile.ResultDataList.Any(result => result.ResultDataStatus.Recording);
+            document.UpdateSpectrum = anotherRecording;
+            if ((manual || !audio || !anotherRecording) && ReferenceEquals(document.ActiveResultData, resultData))
             {
-                document.UpdateSpectrum = false;
                 if (document.PulseDetector != null)
                 {
                     document.PulseDetector.DoUpdatePulseView = false;
                 }
             }
-            if (ReferenceEquals(this.mainForm.ActiveDocument, document))
+            if (!this.IsDisposed && ReferenceEquals(this.mainForm.ActiveDocument, document))
             {
                 this.ShowDocumentStatus();
             }
             bool awaitingAudioCleanup = !manual && audio && document.ResultDataFile.ResultDataList.Any(result =>
                 result.ResultDataStatus.AudioStopRequestedAt.HasValue || result.ResultDataStatus.WaveIn?.BufferWorkerFailed == true);
-            if (!cleanupOnly && !awaitingAudioCleanup && document.AutoSave)
-            {
-                this.documentManager.SaveDocument(document);
-            }
+            this.documentManager.SaveAfterMeasurementStop(document, !cleanupOnly && !awaitingAudioCleanup && document.AutoSave);
         }
 
         public void DetachFromDevice()
@@ -268,7 +269,8 @@ namespace BecquerelMonitor
                 return;
             }
             ResultData activeResultData = activeDocument.ActiveResultData;
-            if (!activeResultData.ResultDataStatus.Recording)
+            if (!activeResultData.ResultDataStatus.Recording
+                || activeResultData.MeasurementController.DeferredStopPending)
             {
                 return;
             }
@@ -345,7 +347,7 @@ namespace BecquerelMonitor
                 this.devConfigComboBox.SelectedIndex = -1;
             }
             this.UpdateEfficiencyList(activeResultData);
-            this.textBox1.Text = Path.GetFileName(activeResultData.BackgroundSpectrumFile);
+            this.textBox1.Text = ResultData.BackgroundFileLabel(activeResultData.BackgroundSpectrumFile);
             this.realTimeLimitTextBox.Text = resultDataStatus.PresetTime.ToString(CultureInfo.InvariantCulture);
             if (resultDataStatus.Recording)
             {
@@ -462,7 +464,8 @@ namespace BecquerelMonitor
                 progress = 100.0;
             }
             this.percentageProgressBar1.DoubleValue = progress;
-            this.percentageProgressBar1.PriorText = ((int)totalSeconds).ToString(CultureInfo.InvariantCulture);
+            this.percentageProgressBar1.PriorText = activeResultData.MeasurementController?.DeferredStopPending == true
+                ? Resources.AmplitudaSerialStopping : ((int)totalSeconds).ToString(CultureInfo.InvariantCulture);
             this.percentageProgressBar1.Invalidate();
         }
 

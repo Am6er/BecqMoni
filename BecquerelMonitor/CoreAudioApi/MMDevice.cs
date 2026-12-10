@@ -101,15 +101,7 @@ namespace CoreAudioApi
         {
             get
             {
-                if (this._PropertyStore == null)
-                {
-                    this.GetPropertyInformation();
-                }
-                if (this._PropertyStore.Contains(PKEY.PKEY_Device_FriendlyName))
-                {
-                    return (string)this._PropertyStore[PKEY.PKEY_Device_FriendlyName].Value;
-                }
-                return "Unknown";
+                return this.Properties[PKEY.Device_FriendlyNameKey]?.Value as string ?? "Unknown";
             }
         }
 
@@ -119,15 +111,7 @@ namespace CoreAudioApi
         {
             get
             {
-                if (this._PropertyStore == null)
-                {
-                    this.GetPropertyInformation();
-                }
-                if (this._PropertyStore.Contains(PKEY.PKEY_DeviceInterface_FriendlyName))
-                {
-                    return (string)this._PropertyStore[PKEY.PKEY_DeviceInterface_FriendlyName].Value;
-                }
-                return "Unknown";
+                return this.Properties[PKEY.DeviceInterface_FriendlyNameKey]?.Value as string ?? "Unknown";
             }
         }
 
@@ -137,15 +121,7 @@ namespace CoreAudioApi
         {
             get
             {
-                if (this._PropertyStore == null)
-                {
-                    this.GetPropertyInformation();
-                }
-                if (this._PropertyStore.Contains(PKEY.PKEY_Device_DeviceDesc))
-                {
-                    return (string)this._PropertyStore[PKEY.PKEY_Device_DeviceDesc].Value;
-                }
-                return "Unknown";
+                return this.Properties[PKEY.Device_DeviceDescKey]?.Value as string ?? "Unknown";
             }
         }
 
@@ -167,9 +143,11 @@ namespace CoreAudioApi
         {
             get
             {
-                IMMEndpoint immendpoint = this._RealDevice as IMMEndpoint;
-                EDataFlow result;
-                immendpoint.GetDataFlow(out result);
+                var endpoint = this._RealDevice as IMMEndpoint;
+                if (endpoint == null)
+                    throw new InvalidOperationException("The audio device does not expose IMMEndpoint.");
+
+                Marshal.ThrowExceptionForHR(endpoint.GetDataFlow(out EDataFlow result));
                 return result;
             }
         }

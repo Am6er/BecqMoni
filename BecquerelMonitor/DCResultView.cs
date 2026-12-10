@@ -56,7 +56,9 @@ namespace BecquerelMonitor
             this.comboBox1.SelectedIndex = 0;
             this.comboBox2.SelectedIndex = 0;
             // (`fixFsa2`) подпись «не обнаружен» — культуры интерфейса (en «ND», ru «н/о»)
-            this.columnModel1.Columns[1].Renderer = new ResultValueCellRenderer { NotDetectedText = OwnText(KeyNotDetectedMark) };
+            var resultRenderer = new ResultValueCellRenderer { NotDetectedText = OwnText(KeyNotDetectedMark) };
+            this.columnModel1.Columns[1].Renderer = resultRenderer;
+            this.Disposed += (s, e) => resultRenderer.Dispose();
             // (`AMBER148`) Режим поправки этого окна решает и за беккерели панели
             // выделения — окно числится среди живых, пока не уничтожено.
             LiveViews.Add(this);

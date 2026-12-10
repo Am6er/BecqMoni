@@ -448,7 +448,7 @@ static class ElectronSectionFormProbeA305
                 // [пробный проход, потолок] и не все на номинале) и что клеймо то же, кроме `lines`/`br`
                 // (они от библиотеки машины). Положительный контроль — `--mode=stopcheck`.
                 string stopWhy;
-                Check(StoppedSection(back.ElectronSection, out stopWhy), "ЦП: раздел с остановом по шуму — " + stopWhy);
+                Check(CheckSectionHistories(back.ElectronSection, true, out stopWhy), "ЦП: раздел с остановом по шуму — " + stopWhy);
                 foreach (string f in new[] { "esec", "phys", "for", "grid", "n", "seed", "e+", "bin", "cap" })
                 {
                     Check(back.ElectronSection.StampField(f) == store.ElectronSection.StampField(f), "ЦП: поле клейма " + f + " = склад");
@@ -843,9 +843,14 @@ static class ElectronSectionFormProbeA305
     /// [пробный проход max(2000, n/10), потолок 8·n], и хоть одна строка не на номинале `n` клейма.
     /// Плоский раздел (все строки ровно `n`) — НЕ остановлен.
     /// </summary>
-    static bool StoppedSection(ResponseElectronSection s, out string why)
+    static bool CheckSectionHistories(ResponseElectronSection s, bool stopped, out string why)
     {
-        int nominal = int.Parse(s.StampField("n"), CultureInfo.InvariantCulture);
+        string nominalField = s.StampField("n");
+        if (!int.TryParse(nominalField, NumberStyles.Integer, CultureInfo.InvariantCulture, out int nominal) || nominal <= 0)
+        {
+            why = "в клейме раздела нужен положительный номинал историй n, получено " + (nominalField ?? "пусто");
+            return false;
+        }
         long pilot = Math.Min(nominal, Math.Max(2000, nominal / 10)), cap = 8L * nominal;
         var all = new List<long>(s.Histories);
         if (s.LineHistories != null) all.AddRange(s.LineHistories);
@@ -858,7 +863,7 @@ static class ElectronSectionFormProbeA305
         }
 
         why = Fmt("строк {0}: ниже номинала {1}, на номинале {2}, выше {3}, вне [{4}, {5}] {6}", all.Count, below, at, above, pilot, cap, outside);
-        return outside == 0 && below + above > 0;
+        return outside == 0 && (stopped ? below + above > 0 : all.Count > 0 && below + above == 0);
     }
 
     /// <summary>(`AMBER318`) Положительный контроль ожидания `--mode=window --cpu`: раздел с остановом — да, плоский — нет.</summary>
@@ -867,13 +872,20 @@ static class ElectronSectionFormProbeA305
         Say("== ожидание ЦП-окна: раздел с остановом");
         MatrixRefusal refusal;
         int format;
-        string why;
         ResponseMatrix a = ResponseMatrix.Load(stopped, out refusal, out format);
-        Check(a != null && a.ElectronSection != null && StoppedSection(a.ElectronSection, out why), "с остановом: " + Path.GetFileName(stopped) + (a != null && a.ElectronSection != null && StoppedSection(a.ElectronSection, out why) ? " — " + why : ""));
+        string stoppedNote = a == null ? refusal.ToString() : a.ElectronSectionDamage ?? "нет раздела переноса электрона";
+        bool stoppedPasses = a?.ElectronSection != null && CheckSectionHistories(a.ElectronSection, true, out stoppedNote);
+        Check(stoppedPasses, "с остановом: " + Path.GetFileName(stopped) + " — " + stoppedNote);
+
         ResponseMatrix b = ResponseMatrix.Load(flat, out refusal, out format);
-        bool flatPasses = b != null && b.ElectronSection != null && StoppedSection(b.ElectronSection, out why);
-        StoppedSection(b.ElectronSection, out why);
-        Check(!flatPasses, "контроль: плоский " + Path.GetFileName(flat) + " остановленным НЕ признан — " + why);
+        if (b?.ElectronSection == null)
+        {
+            Check(false, "контроль: " + Path.GetFileName(flat) + " — " + (b == null ? refusal.ToString() : b.ElectronSectionDamage ?? "нет раздела переноса электрона"));
+            return;
+        }
+
+        bool flatPasses = CheckSectionHistories(b.ElectronSection, false, out string flatNote);
+        Check(flatPasses, "контроль: плоский " + Path.GetFileName(flat) + " — " + flatNote);
     }
 
     static void ModeDiff(string pathA, string pathB)

@@ -4,6 +4,7 @@ using System;
 using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace BecquerelMonitor
@@ -51,15 +52,15 @@ namespace BecquerelMonitor
         {
             get
             {
-                return this.pulseHeight;
+                return Volatile.Read(ref this.pulseHeight);
             }
             set
             {
-                if (this.maxpulseHeight < value)
+                if (Volatile.Read(ref this.maxpulseHeight) < value)
                 {
-                    this.maxpulseHeight = value;
+                    Volatile.Write(ref this.maxpulseHeight, value);
                 }
-                this.pulseHeight = value;
+                Volatile.Write(ref this.pulseHeight, value);
             }
         }
 
@@ -113,73 +114,77 @@ namespace BecquerelMonitor
             }
 
             Graphics graphics = pe.Graphics;
-            Pen pen = new Pen(Color.FromArgb(60, 60, 60));
-            Pen pen2 = new Pen(Color.FromArgb(30, 30, 30));
-            int width = base.Width;
-            int height = base.Height;
-            int num = 0;
-            float num2 = (float)height * 3f / 4f;
-            float num3 = num2 / 120f;
-            StringFormat stringFormat = new StringFormat();
-            stringFormat.Alignment = StringAlignment.Near;
+            int peakIndex = this.peakIndex;
+            bool validPulse = this.isValidPulse;
+            bool antiAliasing = this.antiAliasing;
+            double pulseHeight = Volatile.Read(ref this.pulseHeight);
+            double maxPulseHeight = Volatile.Read(ref this.maxpulseHeight);
 
-            for (float num4 = -100f; num4 <= 100f; num4 += 20f)
+            using (var pen = new Pen(Color.FromArgb(60, 60, 60)))
+            using (var pen2 = new Pen(Color.FromArgb(30, 30, 30)))
+            using (var stringFormat = new StringFormat())
             {
-                float num5 = -num4 * num3 + num2;
-                if (num4 % 100f == 0f)
+                int width = base.Width;
+                int height = base.Height;
+                int num = 0;
+                float num2 = (float)height * 3f / 4f;
+                float num3 = num2 / 120f;
+                stringFormat.Alignment = StringAlignment.Near;
+
+                for (float num4 = -100f; num4 <= 100f; num4 += 20f)
                 {
-                    Rectangle r = new Rectangle(4, (int)num5 - 14, 100, 22);
-                    graphics.DrawString(num4.ToString("f0", CultureInfo.InvariantCulture), this.Font, Brushes.Gray, r, stringFormat);
-                    graphics.DrawLine(pen, 0f, num5, (float)base.Width, num5);
+                    float num5 = -num4 * num3 + num2;
+                    if (num4 % 100f == 0f)
+                    {
+                        Rectangle r = new Rectangle(4, (int)num5 - 14, 100, 22);
+                        graphics.DrawString(num4.ToString("f0", CultureInfo.InvariantCulture), this.Font, Brushes.Gray, r, stringFormat);
+                        graphics.DrawLine(pen, 0f, num5, (float)base.Width, num5);
+                    }
+                    else
+                    {
+                        graphics.DrawLine(pen2, 0f, num5, (float)base.Width, num5);
+                    }
                 }
-                else
+
+                stringFormat.Alignment = StringAlignment.Far;
+                float x = (float)num;
+                float y = (float)(-(float)pulseShape[0]) * num3 + num2;
+                float num6 = (float)num + (float)peakIndex * (float)width / (float)(pulseShapeSize - 1);
+                float lineY = -100f * num3 + num2;
+                graphics.DrawLine(pen, num6, lineY, num6, (float)base.Height);
+
+                if (antiAliasing)
                 {
-                    graphics.DrawLine(pen2, 0f, num5, (float)base.Width, num5);
+                    graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    graphics.PixelOffsetMode = PixelOffsetMode.Half;
                 }
+
+                for (int i = 0; i < pulseShapeSize; i++)
+                {
+                    num6 = (float)num + (float)i * (float)width / (float)(pulseShapeSize - 1);
+                    lineY = (float)(-(float)pulseShape[i]) * num3 + num2;
+                    graphics.DrawLine(validPulse ? Pens.Yellow : Pens.Red, x, y, num6, lineY);
+                    x = num6;
+                    y = lineY;
+                }
+
+                if (antiAliasing)
+                {
+                    graphics.SmoothingMode = SmoothingMode.Default;
+                    graphics.PixelOffsetMode = PixelOffsetMode.Default;
+                }
+
+                // ⚠ `A12`. Обе подписи рисуются прямо на панели, минуя
+                // ресурсы; пары `PulseView.ru.resx` у этого вида нет вовсе,
+                // поэтому строки заведены в общей паре `Properties/Resources`.
+                graphics.DrawString(Resources.PulseViewWaveHeight, this.Font, Brushes.White, (float)(base.Width - 130), 2f);
+                Rectangle r2 = new Rectangle(0, 2, base.Width - 4, 22);
+                graphics.DrawString(pulseHeight.ToString("f2", CultureInfo.InvariantCulture), this.Font, Brushes.White, r2, stringFormat);
+
+                graphics.DrawString(Resources.PulseViewMaxWaveHeight, this.Font, Brushes.White, (float)(base.Width - 130), 20f);
+                Rectangle r3 = new Rectangle(0, 20, base.Width - 4, 22);
+                graphics.DrawString(maxPulseHeight.ToString("f2", CultureInfo.InvariantCulture), this.Font, Brushes.White, r3, stringFormat);
             }
-
-            stringFormat.Alignment = StringAlignment.Far;
-            float x = (float)num;
-            float y = (float)(-(float)pulseShape[0]) * num3 + num2;
-            float num6 = (float)num + (float)this.peakIndex * (float)width / (float)(pulseShapeSize - 1);
-            float lineY = -100f * num3 + num2;
-            graphics.DrawLine(pen, num6, lineY, num6, (float)base.Height);
-
-            if (this.antiAliasing)
-            {
-                graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                graphics.PixelOffsetMode = PixelOffsetMode.Half;
-            }
-
-            for (int i = 0; i < pulseShapeSize; i++)
-            {
-                num6 = (float)num + (float)i * (float)width / (float)(pulseShapeSize - 1);
-                lineY = (float)(-(float)pulseShape[i]) * num3 + num2;
-                graphics.DrawLine(this.isValidPulse ? Pens.Yellow : Pens.Red, x, y, num6, lineY);
-                x = num6;
-                y = lineY;
-            }
-
-            if (this.antiAliasing)
-            {
-                graphics.SmoothingMode = SmoothingMode.Default;
-                graphics.PixelOffsetMode = PixelOffsetMode.Default;
-            }
-
-            // ⚠ `A12`. Обе подписи рисуются прямо на панели, минуя
-            // ресурсы; пары `PulseView.ru.resx` у этого вида нет вовсе,
-            // поэтому строки заведены в общей паре `Properties/Resources`.
-            graphics.DrawString(Resources.PulseViewWaveHeight, this.Font, Brushes.White, (float)(base.Width - 130), 2f);
-            Rectangle r2 = new Rectangle(0, 2, base.Width - 4, 22);
-            graphics.DrawString(this.pulseHeight.ToString("f2", CultureInfo.InvariantCulture), this.Font, Brushes.White, r2, stringFormat);
-
-            graphics.DrawString(Resources.PulseViewMaxWaveHeight, this.Font, Brushes.White, (float)(base.Width - 130), 20f);
-            Rectangle r3 = new Rectangle(0, 20, base.Width - 4, 22);
-            graphics.DrawString(this.maxpulseHeight.ToString("f2", CultureInfo.InvariantCulture), this.Font, Brushes.White, r3, stringFormat);
-
-            pen.Dispose();
-            pen2.Dispose();
-            stringFormat.Dispose();
             base.OnPaint(pe);
         }
 

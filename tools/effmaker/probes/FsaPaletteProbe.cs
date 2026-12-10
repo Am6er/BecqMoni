@@ -200,9 +200,18 @@ namespace FsaPaletteProbe
             EnergySpectrum background = backgroundPath != null
                 ? Load(backgroundPath).EnergySpectrum : null;
 
-            List<Peak> peaks = new PeakDetector().DetectPeak(
-                rd, BackgroundMode.Invisible, SmoothingMethod.None,
-                nuclides.ActiveSet, nuclides.NuclideDefinitions);
+            List<Peak> peaks;
+            try
+            {
+                peaks = new PeakDetector().DetectPeak(
+                    rd, BackgroundMode.Invisible, SmoothingMethod.None,
+                    nuclides.ActiveSet, nuclides.NuclideDefinitions);
+            }
+            catch (NotImplementedException ex)
+            {
+                Console.Error.WriteLine("Не удалось выполнить поиск пиков. " + ex.Message);
+                return 1;
+            }
             Console.WriteLine("пиков найдено: {0}", peaks.Count);
 
             List<FsaComponent> library = FsaLibrary.BuildFromPeaks(peaks, nuclides.NuclideDefinitions);
@@ -343,10 +352,18 @@ namespace FsaPaletteProbe
                 }
 
                 string path = Path.Combine(outDir, "fsa_" + style.Name + ".png");
-                using (Bitmap bmp = Render(result, layers, looks, style, rd.EnergySpectrum,
-                                           background, width, height))
+                try
                 {
-                    bmp.Save(path, ImageFormat.Png);
+                    using (Bitmap bmp = Render(result, layers, looks, style, rd.EnergySpectrum,
+                                               background, width, height))
+                    {
+                        bmp.Save(path, ImageFormat.Png);
+                    }
+                }
+                catch (InvalidDataException ex)
+                {
+                    Console.Error.WriteLine(ex.Message);
+                    return 1;
                 }
                 Console.WriteLine("   -> {0}", path);
             }
@@ -537,6 +554,10 @@ namespace FsaPaletteProbe
             EnergyCalibration cal = spectrum.EnergyCalibration;
 
             double eLo = 0.0, eHi = 1000.0;   // весь интересный кусок цезиевого спектра
+            var columnChannels = new int[plotW];
+            for (int x = 0; x < plotW; x++)
+                columnChannels[x] = ClampChannel(cal, eLo + (eHi - eLo) * x / (double)plotW, channels);
+
             double[] net = new double[channels];
             double scale = 0.0;
             if (background != null)
@@ -573,6 +594,7 @@ namespace FsaPaletteProbe
                 // сетка и шкала
                 using (var grid = new Pen(Color.FromArgb(60, Color.White)))
                 using (var font = new Font("Segoe UI", 8f))
+                using (var title = new Font("Segoe UI", 10f, FontStyle.Bold))
                 using (Brush text = new SolidBrush(Color.FromArgb(200, Color.White)))
                 {
                     for (double e = 0; e <= eHi; e += 100)
@@ -582,8 +604,7 @@ namespace FsaPaletteProbe
                         g.DrawString(((int)e).ToString(), font, text, x - 12, Top + plotH + 4);
                     }
 
-                    g.DrawString(style.Name + " — " + style.Comment, new Font("Segoe UI", 10f, FontStyle.Bold),
-                                 text, Left, 8);
+                    g.DrawString(style.Name + " — " + style.Comment, title, text, Left, 8);
                 }
 
                 // накопленные суммы слоёв
@@ -610,8 +631,7 @@ namespace FsaPaletteProbe
                     {
                         for (int x = Left; x < Left + plotW; x++)
                         {
-                            double e = eLo + (eHi - eLo) * (x - Left) / (double)plotW;
-                            int ch = ClampChannel(cal, e, channels);
+                            int ch = columnChannels[x - Left];
                             double lower = k > 0 ? cum[k - 1][ch] : 0.0;
                             double upper = cum[k][ch];
                             if (upper <= 1.0) continue;
@@ -623,10 +643,8 @@ namespace FsaPaletteProbe
                 }
 
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                DrawCurve(g, Color.FromArgb(200, Color.White), cum[layers.Count - 1], cal, channels,
-                          eLo, eHi, Left, plotW, ypix);
-                DrawCurve(g, Color.FromArgb(220, 0x7C, 0xE0, 0x7C), net, cal, channels,
-                          eLo, eHi, Left, plotW, ypix);
+                DrawCurve(g, Color.FromArgb(200, Color.White), cum[layers.Count - 1], columnChannels, Left, ypix);
+                DrawCurve(g, Color.FromArgb(220, 0x7C, 0xE0, 0x7C), net, columnChannels, Left, ypix);
 
                 DrawLegend(g, layers, looks, result, width);
             }
@@ -634,18 +652,16 @@ namespace FsaPaletteProbe
             return bmp;
         }
 
-        static void DrawCurve(Graphics g, Color color, double[] values, EnergyCalibration cal,
-                              int channels, double eLo, double eHi, int left, int plotW,
-                              Func<double, int> ypix)
+        static void DrawCurve(Graphics g, Color color, double[] values, int[] columnChannels,
+                              int left, Func<double, int> ypix)
         {
             var points = new List<Point>();
-            for (int x = left; x < left + plotW; x++)
+            for (int x = 0; x < columnChannels.Length; x++)
             {
-                double e = eLo + (eHi - eLo) * (x - left) / (double)plotW;
-                int ch = ClampChannel(cal, e, channels);
+                int ch = columnChannels[x];
                 double v = ch < values.Length ? values[ch] : 0.0;
                 if (v <= 1.0) continue;
-                points.Add(new Point(x, ypix(v)));
+                points.Add(new Point(left + x, ypix(v)));
             }
 
             if (points.Count > 1)
@@ -692,10 +708,20 @@ namespace FsaPaletteProbe
 
         static int ClampChannel(EnergyCalibration cal, double energy, int channels)
         {
+            if (cal == null || channels <= 0)
+                throw new InvalidDataException("для кадра нужна калибровка энергии и непустой спектр");
+
             double ch;
             try { ch = cal.EnergyToChannel(energy, channels); }
-            catch { return 0; }
-            if (double.IsNaN(ch) || ch < 0.0) return 0;
+            catch (Exception ex) when (ex is ArithmeticException || ex is ArgumentException || ex is InvalidOperationException
+                || ex is NullReferenceException || ex is IndexOutOfRangeException || ex is NotImplementedException)
+            {
+                throw new InvalidDataException("не удалось найти канал на энергии " + energy.ToString("G", CultureInfo.InvariantCulture) + " кэВ: " + ex.Message, ex);
+            }
+
+            if (double.IsNaN(ch) || double.IsInfinity(ch))
+                throw new InvalidDataException("нечисловой канал на энергии " + energy.ToString("G", CultureInfo.InvariantCulture) + " кэВ");
+            if (ch < 0.0) return 0;
             if (ch > channels - 1) return channels - 1;
             return (int)Math.Round(ch);
         }

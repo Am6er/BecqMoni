@@ -84,57 +84,39 @@ namespace BecquerelMonitor.FWHMPeakDetector
 
         public void combine_bins(int mul)
         {
-            int new_size = this.counts.Length / mul;
-
-            if (new_size == 0)
-            {
+            if (mul <= 0)
+                throw new ArgumentOutOfRangeException(nameof(mul));
+            if (mul == 1 || mul > this.counts.Length)
                 return;
-            }
 
-            double[] _counts = new double[new_size];
-            double[] _bin_edges_raw = new double[new_size + 1]; //*mul
-            double[] _bin_centers_raw = new double[new_size + 1];
-            double[] _bin_widths_raw = new double[new_size + 1];
+            int size = 1 + (this.counts.Length - 1) / mul;
+            var groupedCounts = new double[size];
+            var groupedEdges = new double[size + 1];
+            var groupedCenters = new double[size + 1];
+            var groupedWidths = new double[size + 1];
+            double[] groupedVariance = this.extra_variance != null ? new double[size] : null;
 
-            for (int i = 0; i < new_size; i++)
+            groupedEdges[0] = this.bin_edges_raw[0];
+            for (int i = 0; i < size; i++)
             {
-                for (int j = 0; j < mul; j++)
+                int first = i * mul;
+                int end = first + Math.Min(mul, this.counts.Length - first);
+                for (int j = first; j < end; j++)
                 {
-                    _counts[i] += this.counts[mul * i + j];
+                    groupedCounts[i] += this.counts[j];
+                    if (groupedVariance != null && j < this.extra_variance.Length)
+                        groupedVariance[i] += this.extra_variance[j];
                 }
-            }
-            this.counts = _counts;
-
-            if (this.extra_variance != null)
-            {
-                double[] _extra = new double[new_size];
-                for (int i = 0; i < new_size; i++)
-                {
-                    for (int j = 0; j < mul; j++)
-                    {
-                        int src = mul * i + j;
-                        if (src < this.extra_variance.Length)
-                        {
-                            _extra[i] += this.extra_variance[src];
-                        }
-                    }
-                }
-                this.extra_variance = _extra;
+                groupedEdges[i + 1] = this.bin_edges_raw[end];
+                groupedCenters[i] = (groupedEdges[i] + groupedEdges[i + 1]) / 2.0;
+                groupedWidths[i] = groupedEdges[i + 1] - groupedEdges[i];
             }
 
-            for (int i = 0; i < new_size + 1; i++)
-            {
-                _bin_edges_raw[i] = mul * this.bin_edges_raw[i];
-            }
-            this.bin_edges_raw = _bin_edges_raw;
-
-            for (int i = 0; i < new_size; i++)
-            {
-                _bin_centers_raw[i] = (_bin_edges_raw[i + 1] + _bin_edges_raw[i]) / 2.0;
-                _bin_widths_raw[i] = _bin_edges_raw[i + 1] - _bin_edges_raw[i];
-            }
-            this.bin_centers_raw = _bin_centers_raw;
-            this.bin_widths_raw = _bin_widths_raw;
+            this.counts = groupedCounts;
+            this.bin_edges_raw = groupedEdges;
+            this.bin_centers_raw = groupedCenters;
+            this.bin_widths_raw = groupedWidths;
+            this.extra_variance = groupedVariance;
         }
     }
 }

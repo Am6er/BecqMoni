@@ -589,32 +589,29 @@ namespace FermiScreeningProbeA274
                 }
 
                 GeometryModel geometry = GeometryModel.Load(inPath);
-                ElectronSectionRefusal why;
+                bool withField = matrix.ElectronSection?.StampField("scr") != null;
                 FsaBetaLibrary.FermiScreening = false;
-                ResponseElectronSection section = matrix.ElectronSectionFor(geometry, out why);
+                ResponseElectronSection off = matrix.ElectronSectionFor(geometry, out ElectronSectionRefusal whyOff);
+                FsaBetaLibrary.FermiScreening = true;
+                ResponseElectronSection on = matrix.ElectronSectionFor(geometry, out ElectronSectionRefusal whyOn);
+                FsaBetaLibrary.FermiScreening = false;
+                ResponseElectronSection section = withField ? on : off;
                 if (section == null)
                 {
-                    Console.WriteLine("раздела электрона нет или не годен: " + why);
+                    Console.WriteLine("раздела электрона нет или не годен: " + (withField ? whyOn : whyOff));
+                    if (withField) Check("раздел с `scr=` принимается при ВКЛ", false);
                     continue;
                 }
 
                 scenesWithSection++;
-                bool withField = section.StampField("scr") != null;
-                if (!withField)
-                {
-                    FsaBetaLibrary.FermiScreening = true;
-                    ResponseElectronSection on = matrix.ElectronSectionFor(geometry, out why);
-                    Check("ВКЛ: раздел без `scr=` разбор не берёт (OtherPhysics)", on == null && why == ElectronSectionRefusal.OtherPhysics);
-                    FsaBetaLibrary.FermiScreening = false;
-                }
+                if (withField)
+                    Check("ВЫКЛ: раздел с `scr=` разбор не берёт (OtherPhysics)", off == null && whyOff == ElectronSectionRefusal.OtherPhysics);
                 else
-                {
-                    // склад, посчитанный с ключом: при ВЫКЛ раздел не годен, при ВКЛ — годен
-                    Check("раздел с `scr=1`: при ВЫКЛ не годен", false);
-                }
+                    Check("ВКЛ: раздел без `scr=` разбор не берёт (OtherPhysics)", on == null && whyOn == ElectronSectionRefusal.OtherPhysics);
 
                 if (first && !withField)
                 {
+                    ElectronSectionRefusal why;
                     string saved = section.Stamp;
                     int capAt = saved.IndexOf(";cap=", StringComparison.Ordinal);
                     Func<string, string> inject = f => capAt >= 0 ? saved.Substring(0, capAt) + f + saved.Substring(capAt) : saved + f;
@@ -622,7 +619,6 @@ namespace FermiScreeningProbeA274
                     FsaBetaLibrary.FermiScreening = true;
                     bool takenOn = matrix.ElectronSectionFor(geometry, out why) != null;
                     FsaBetaLibrary.FermiScreening = false;
-                    ElectronSectionRefusal whyOff;
                     bool takenOff = matrix.ElectronSectionFor(geometry, out whyOff) != null;
                     Check("раздел с `scr=1` при ВКЛ берётся", takenOn);
                     Check("раздел с `scr=1` при ВЫКЛ не берётся (OtherPhysics)", !takenOff && whyOff == ElectronSectionRefusal.OtherPhysics);
@@ -641,7 +637,7 @@ namespace FermiScreeningProbeA274
                 }
 
                 int rows = section.BranchNuclides != null ? section.BranchNuclides.Length : 0;
-                int found = 0, sameOff = 0, changedRows = 0;
+                int found = 0, sameStamped = 0, changedRows = 0;
                 var changed = new List<KeyValuePair<FsaBeta, int>>();
                 var sbSame = new StringBuilder();
                 for (int j = 0; j < rows; j++)
@@ -663,7 +659,8 @@ namespace FermiScreeningProbeA274
 
                     found++;
                     string hOff = Hash(beta, false), hOn = Hash(beta, true);
-                    if (hOff != null && section.BranchHashes != null && hOff == section.BranchHashes[j]) sameOff++;
+                    string stampedHash = withField ? hOn : hOff;
+                    if (stampedHash != null && section.BranchHashes != null && stampedHash == section.BranchHashes[j]) sameStamped++;
                     if (hOff != hOn)
                     {
                         changedRows++;
@@ -678,22 +675,34 @@ namespace FermiScreeningProbeA274
                 }
 
                 if (changedRows > 0) scenesChanged++;
-                Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "строк ветвей {0}, найдено в библиотеке {1}; ВЫКЛ: хеш = записанному у {2}; меняет экранирование {3}",
-                                                rows, found, sameOff, changedRows));
+                string stampedMode = withField ? "ВКЛ" : "ВЫКЛ";
+                Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "строк ветвей {0}, найдено в библиотеке {1}; {2}: хеш = записанному у {3}; меняет экранирование {4}",
+                                                rows, found, stampedMode, sameStamped, changedRows));
                 if (sbSame.Length > 0)
                 {
                     Console.WriteLine("  экранирование НЕ меняет: " + sbSame);
                 }
 
-                Check("ВЫКЛ: строки ветвей склада побитно по входу (хеш формы и каскада)", rows > 0 && found == rows && sameOff == rows);
+                Check(stampedMode + ": строки ветвей склада побитно по входу (хеш формы и каскада)", rows > 0 && found == rows && sameStamped == rows);
 
                 if (!first)
                 {
                     continue;
                 }
 
+                double bins = 4000.0 / section.BinKev;
+                // Три массива double по 2²² отсчётов занимают 96 МиБ.
+                const int maxImageBins = 1 << 22;
+                if (!(bins >= 1.0 && bins <= maxImageBins))
+                {
+                    Check(string.Format(CultureInfo.InvariantCulture,
+                        "образ до 4000 кэВ вне диапазона размеров: шаг {0:R} кэВ, расчётное число каналов {1:R}, допустимо от 1 до {2}",
+                        section.BinKev, bins, maxImageBins), false);
+                    continue;
+                }
+
                 first = false;
-                int length = (int)(4000.0 / section.BinKev);
+                int length = (int)bins;
                 Console.WriteLine("образ беты нуклида разбором (Σ ветвей I·Σwₖ·Rₖ; у ветви со строкой — её строка склада), полосы "
                                   + string.Join("/", Array.ConvertAll(Bands, b => b.ToString("F0", CultureInfo.InvariantCulture))) + " кэВ:");
                 foreach (string nucid in new[] { "40K", "138LA", "90SR", "90Y", "137CS", "228AC", "212PB", "212BI", "208TL", "214BI", "214PB", "210BI", "234PA", "22NA" })

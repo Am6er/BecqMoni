@@ -667,10 +667,10 @@ namespace BecquerelMonitor.Probes
 
             Console.WriteLine();
             Console.WriteLine("=== 1. выделение щелчком без ввода энергии ===");
+            Call(view, "AddPeakButton_Click", null, EventArgs.Empty);
             foreach (Pick p in picks)
             {
-                SetField(view, "peakPickupProcessing", true);
-                Call(view, "EnergySpectrumView_PeakPickuped", null,
+                Call(view, "EnergySpectrumView_PeakPickuped", doc.EnergySpectrumView,
                      new PeakPickupedEventArgs(p.Peak.Channel, p.Peak.Energy, p.Peak.FWHM, p.Start, p.End));
             }
             List<CalibrationPeak> rows = rd.CalibrationLines;
@@ -805,7 +805,14 @@ namespace BecquerelMonitor.Probes
             SetField(form, "documentManager", DocumentManager.GetInstance());
             SetField(form, "dcResultViewList", new List<DCResultView>());
             SetField(form, "toolStripStatusLabel1", new ToolStripStatusLabel());
-            try { SetField(form, "dcPeakDetectionView", new DCPeakDetectionView(form)); } catch (Exception) { }
+            try
+            {
+                SetField(form, "dcPeakDetectionView", new DCPeakDetectionView(form));
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException("не удалось собрать оболочку калибровки (dcPeakDetectionView): " + Inner(ex), ex);
+            }
             return form;
         }
 

@@ -25,6 +25,7 @@ u"""Номер строки `nucdb.decay_radiations.dr_pk` живёт столь
 """
 import io
 import os
+from contextlib import contextmanager
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -73,8 +74,37 @@ def read_retired(path):
     return out
 
 
+@contextmanager
+def locked_registry(path):
+    lock_path = os.path.realpath(path) + '.lock'
+    with open(lock_path, 'a+b') as lock:
+        lock.seek(0)
+        if os.name == 'nt':
+            import msvcrt
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
 def append_retired(path, rows, source):
     u"""rows — кортежи `select <COLUMNS>, dr_pk`; уже записанные номера не повторяются."""
+    if not rows:
+        return 0
+    with locked_registry(path):
+        return append_retired_locked(path, rows, source)
+
+
+def append_retired_locked(path, rows, source):
     have = read_retired(path)
     new = [r for r in rows if r[-1] not in have]
     if not new:

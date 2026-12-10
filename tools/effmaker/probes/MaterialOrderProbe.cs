@@ -34,7 +34,8 @@ namespace MaterialOrderProbe
     /// возрастанию Z (у засевного «Air, dry» порядок уже верный — положительного
     /// контроля на нём не выйдет), и та же модель считается с зазором в порядке
     /// формулы и упорядоченным: обязано сойтись побитово. Коды: 0 — чисто,
-    /// 2 — круг через файл разошёлся (`A162`), 3 — разошёлся порядок зазора.
+    /// 2 — круг через файл разошёлся (`A162`), 3 — разошёлся порядок зазора,
+    /// 1 — вход для переписи не прочитан полностью.
     /// </summary>
     static class Program
     {
@@ -128,9 +129,9 @@ namespace MaterialOrderProbe
             // ------------------------------------------------------------------
             // 2. Геометрии на диске
             // ------------------------------------------------------------------
-            int files = 0, badFiles = 0;
+            int files = 0, badFiles = 0, readFailures = 0;
             var badList = new List<string>();
-            var byName = new Dictionary<string, string>(StringComparer.Ordinal);
+            var byName = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
             foreach (string d in dirs)
             {
                 if (!Directory.Exists(d))
@@ -144,7 +145,17 @@ namespace MaterialOrderProbe
                 foreach (string path in found)
                 {
                     files++;
-                    GeometryModel g = GeometryModel.Load(path);
+                    GeometryModel g;
+                    try
+                    {
+                        g = GeometryModel.Load(path);
+                    }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException)
+                    {
+                        readFailures++;
+                        say("    ОТКАЗ ЧТЕНИЯ " + path + ": " + ex.Message);
+                        continue;
+                    }
 
                     // Кривая каждой геометрии — ЦЕНА правки числом. Два прогона
                     // разных сборок сводятся построчно, и «не сдвинулось ни у
@@ -177,9 +188,14 @@ namespace MaterialOrderProbe
                             bad = true;
                         }
 
-                        if (m.Name.Length > 0 && m.Fractions.Count > 0 && !byName.ContainsKey(m.Name))
+                        if (m.Name.Length > 0 && m.Fractions.Count > 0)
                         {
-                            byName[m.Name] = Order(m.Fractions);
+                            if (!byName.TryGetValue(m.Name, out SortedSet<string> orders))
+                            {
+                                orders = new SortedSet<string>(StringComparer.Ordinal);
+                                byName.Add(m.Name, orders);
+                            }
+                            orders.Add(Order(m.Fractions));
                         }
                     }
 
@@ -193,7 +209,8 @@ namespace MaterialOrderProbe
 
             say("");
             say(string.Format(CultureInfo.InvariantCulture,
-                              "ГЕОМЕТРИИ: файлов {0}, с несортированным составом {1}", files, badFiles));
+                              "ГЕОМЕТРИИ: файлов {0}, с несортированным составом {1}, отказов чтения {2}",
+                              files, badFiles, readFailures));
             foreach (string p in badList)
             {
                 say("    " + p);
@@ -219,18 +236,19 @@ namespace MaterialOrderProbe
 
                 GeometryMaterial made = GeometryMaterialLibrary.Make(e, 0.0);
                 string fromLib = Order(made.Fractions);
-                compared++;
-                if (!string.Equals(fromLib, byName[name], StringComparison.Ordinal))
+                foreach (string order in byName[name])
                 {
+                    compared++;
+                    if (string.Equals(fromLib, order, StringComparison.Ordinal)) continue;
                     differ++;
                     say(string.Format(CultureInfo.InvariantCulture,
                                       "    {0,-34} файл [{1}]   библиотека [{2}]",
-                                      name, byName[name], fromLib));
+                                      name, order, fromLib));
                 }
             }
 
             say(string.Format(CultureInfo.InvariantCulture,
-                              "    сверено {0}, разошлось {1}, нет в библиотеке {2}",
+                              "    сверено вариантов {0}, разошлось {1}, имён нет в библиотеке {2}",
                               compared, differ, absent));
 
             // ------------------------------------------------------------------
@@ -417,7 +435,7 @@ namespace MaterialOrderProbe
                 say("кривые: " + curves + " (строк " + curveLines.Count.ToString(CultureInfo.InvariantCulture) + ")");
             }
 
-            return bad162 ? 2 : bad313 ? 3 : 0;
+            return bad162 ? 2 : bad313 ? 3 : readFailures > 0 ? 1 : 0;
         }
 
         static bool bad162;

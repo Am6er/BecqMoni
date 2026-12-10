@@ -143,6 +143,9 @@ APPWD_PLAN = os.path.join(REPO, u'tools', u'CORPUS', u'scripts', u'appwd_plan.ps
 BUILD_HINT = u'   собрать: pwsh tools\\effmaker\\probes\\build_all.ps1 -Bin BecquerelMonitor\\bin\\Debug_Codex'
 GENERATOR = u'CorpusGeomProbe.exe'
 STAMPER = u'MatrixStampProbe.exe'
+PROBE_TIMEOUT_SECONDS = 60
+TIMEOUT_EXIT_CODE = 124
+PROBE_SETUP_EXIT_CODE = 125
 # Наборы исходников, от которых зависит приговор (`T226`): ключи `each.*` заверения.
 PROBE_KEYS = (u'corpusgeomprobe', u'matrixstampprobe')
 
@@ -297,7 +300,10 @@ $out = [ordered]@{ bad = @($bad); note = @($note) }
     env['OS'] = 'Windows_NT'
     try:
         proc = subprocess.run([pwsh, u'-NoProfile', u'-NonInteractive', u'-Command', script],
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=REPO)
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=REPO,
+                              timeout=PROBE_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return [], [], u'сторож свежести не завершился за %g с' % PROBE_TIMEOUT_SECONDS
     except OSError as e:
         return [], [], u'сторож свежести не запустился: %s' % e
     out = proc.stdout.decode('utf-8', 'replace')
@@ -318,13 +324,28 @@ $out = [ordered]@{ bad = @($bad); note = @($note) }
 
 # ── генератор ────────────────────────────────────────────────────────────────
 
+def run_scene_probe(cmd, directory):
+    with tempfile.TemporaryFile() as output:
+        detail = u''
+        try:
+            proc = subprocess.run(cmd, cwd=directory, stdout=output, stderr=subprocess.STDOUT,
+                                  timeout=PROBE_TIMEOUT_SECONDS)
+            code = proc.returncode
+        except subprocess.TimeoutExpired:
+            code = TIMEOUT_EXIT_CODE
+            detail = u'\n%s: проба не завершилась за %g с' % (os.path.basename(cmd[0]), PROBE_TIMEOUT_SECONDS)
+        except OSError as error:
+            code = PROBE_SETUP_EXIT_CODE
+            detail = u'\n%s: не удалось запустить пробу: %s' % (os.path.basename(cmd[0]), error)
+        output.seek(0)
+        return code, decode_console(output.read()) + detail
+
+
 def run_generator(probes, out_dir):
-    u"""`CorpusGeomProbe --out=<абс. путь>` из каталога проб. Возвращает (код, текст)."""
+    u"""`CorpusGeomProbe --out=<абс. путь>` ищет входы от корня проекта."""
     exe = os.path.join(probes, GENERATOR)
     out_dir = os.path.abspath(out_dir)
-    proc = subprocess.run([exe, u'--out=' + out_dir], cwd=probes,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    return proc.returncode, decode_console(proc.stdout)
+    return run_scene_probe([exe, u'--out=' + out_dir], REPO)
 
 
 # ── клейма ───────────────────────────────────────────────────────────────────
@@ -337,13 +358,16 @@ def stamps_of(probes, geometry, matrix, dense_k=None):
     cmd = [exe, u'--geometry=' + geometry, u'--matrix=' + matrix]
     if dense_k:
         cmd.append(u'--hist=x%d' % int(dense_k))
-    proc = subprocess.run(cmd, cwd=probes, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    text = decode_console(proc.stdout)
-    m1 = RE_DEFAULT.search(text)
-    m2 = RE_INFILE.search(text)
-    m3 = RE_BYOWN.search(text)
-    mg = RE_GRID.search(text)
-    md = RE_DENSE.search(text) if dense_k else None
+    code, text = run_scene_probe(cmd, probes)
+    invalid_dense = code == 2 and dense_k and u'--hist=' in text
+    if invalid_dense:
+        code = PROBE_SETUP_EXIT_CODE
+    stamp_text = u'' if code in (TIMEOUT_EXIT_CODE, PROBE_SETUP_EXIT_CODE) else text
+    m1 = RE_DEFAULT.search(stamp_text)
+    m2 = RE_INFILE.search(stamp_text)
+    m3 = RE_BYOWN.search(stamp_text)
+    mg = RE_GRID.search(stamp_text)
+    md = RE_DENSE.search(stamp_text) if dense_k else None
     return {
         u'default': m1.group(1) if m1 else None,
         u'infile': m2.group(1) if m2 else None,
@@ -352,7 +376,7 @@ def stamps_of(probes, geometry, matrix, dense_k=None):
         u'dense_hist': int(md.group(1)) if md else None,
         u'grid': mg.groups() if mg else None,
         u'text': text,
-        u'code': proc.returncode,
+        u'code': code,
     }
 
 
@@ -366,11 +390,13 @@ def judge_scene(key, live_dir, gen_dir, probes, none_rmx, dense=None):
     dense = DENSE_SCENES if dense is None else dense
     k_dense = dense.get(key)
     row = {u'key': key, u'live': None, u'gen': None, u'rmx': None, u'has_rmx': has_rmx, u'bad': [],
+           u'probe_failed': False,
            u'dense_k': k_dense, u'dense_ok': False}
     if not os.path.isfile(live_in):
         row[u'bad'].append(u'в корпусе нет этой сцены, а генератор её строит')
     else:
         s = stamps_of(probes, live_in, rmx if has_rmx else none_rmx, dense_k=k_dense)
+        row[u'probe_failed'] = s[u'code'] in (TIMEOUT_EXIT_CODE, PROBE_SETUP_EXIT_CODE)
         row[u'live'] = s[u'default']
         row[u'rmx'] = s[u'infile'] if has_rmx else None
         row[u'byown'] = s[u'byown']
@@ -386,6 +412,7 @@ def judge_scene(key, live_dir, gen_dir, probes, none_rmx, dense=None):
         row[u'bad'].append(u'ГЕНЕРАТОР НЕ ЗНАЕТ СЦЕНЫ — полный прогон выкинул бы её из описи (случай П22)')
     else:
         g = stamps_of(probes, gen_in, none_rmx)
+        row[u'probe_failed'] |= g[u'code'] in (TIMEOUT_EXIT_CODE, PROBE_SETUP_EXIT_CODE)
         row[u'gen'] = g[u'default']
         if row[u'gen'] is None:
             tail = u' | '.join(l.strip() for l in g[u'text'].strip().splitlines()[-3:])
@@ -608,6 +635,9 @@ def run_check(probes, live_dir, only=None, jobs=None, keep=None, skip_freshness=
                                                     (r[u'rmx'] or u'') if r[u'has_rmx'] else u'',
                                                     u'СОШЛОСЬ' if not r[u'bad'] else u'РАЗОШЛОСЬ: ' + u' | '.join(r[u'bad'])))
             out.say(u'  регистр клейм: %s' % csv_path)
+        if any(r.get(u'probe_failed') for r in rows):
+            out.say(u'  ⛔ СТЕНД: запуск или ожидание пробы клейма завершились отказом')
+            return 2, out, rows
         if n_bad or not index_ok:
             out.say(u'  ⛔ НЕ СОШЛОСЬ: %s' % u'; '.join(filter(None, [
                 (u'клейма/состав — %d сцен' % n_bad) if n_bad else None,
@@ -674,10 +704,12 @@ def selftest(probes, live_dir, jobs):
         return None
 
     # (в) чистый набор — зелёный, полный прогон, свежесть судится
+    dense_matrices = [key for key in DENSE_SCENES if os.path.isfile(os.path.join(live_dir, key + u'.rmx'))]
     code, out, rows = run_check(probes, live_dir, jobs=jobs, silent=True)
     n_bad = sum(1 for r in rows if r[u'bad'])
-    record(u'(в) чистый набор', 0, code, n_bad == 0 and len(rows) > 0,
-           u'сцен %d, разошлось %d' % (len(rows), n_bad), out)
+    n_dense = sum(1 for r in rows if r[u'key'] in dense_matrices and r.get(u'dense_ok'))
+    record(u'(в) чистый набор', 0, code, n_bad == 0 and bool(rows) and n_dense == len(dense_matrices),
+           u'сцен %d, разошлось %d, густых по реестру %d из %d' % (len(rows), n_bad, n_dense, len(dense_matrices)), out)
     if code == 3:
         say(u'  каталог проб протух — подсадки не имеют смысла, сперва пересобрать')
         return 1
@@ -705,10 +737,13 @@ def selftest(probes, live_dir, jobs):
             ctrl = bad_of(rows, CONTROL_SCENE)
             hit_gen = any(u'ГЕНЕРАТОР СТРОИТ ДРУГУЮ СЦЕНУ' in x for x in b)
             hit_rmx = any(u'МАТРИЦА ПОСЧИТАНА НА ДРУГУЮ СЦЕНУ' in x for x in b)
+            have_rmx = os.path.isfile(os.path.join(cp, PLANT_SCENE + u'.rmx'))
+            if not have_rmx:
+                say(u'  ⚠ (а) нет матрицы %s.rmx — проверяется только подсадка сосуда' % PLANT_SCENE)
             record(u'(а) подсадка сосуда «из объёма» в %s' % PLANT_SCENE, 1, code,
-                   hit_gen and hit_rmx and ctrl == [],
+                   hit_gen and (hit_rmx or not have_rmx) and ctrl == [],
                    u'генератор≠живой %s, матрица≠живой %s, контроль %s сошёлся %s'
-                   % (hit_gen, hit_rmx, CONTROL_SCENE, ctrl == []), out)
+                   % (hit_gen, hit_rmx if have_rmx else u'без матрицы', CONTROL_SCENE, ctrl == []), out)
 
         # (б) подсадка матрицы
         cp = os.path.join(tmp, u'b')
@@ -754,6 +789,17 @@ def selftest(probes, live_dir, jobs):
         record(u'(д) сцена %s в корпусе мимо генератора' % STRAY_SCENE, 1, code,
                hit and bad_of(rows, CONTROL_SCENE) == [],
                u'строка «генератор не знает» %s' % hit, out)
+
+        # (е) у густых матриц клеймо с K × историй обязательно.
+        if dense_matrices:
+            code, out, rows = run_check(probes, live_dir, only=dense_matrices, jobs=jobs, skip_freshness=True,
+                                        silent=True, dense={})
+            hit = all(any(u'ДРУГИМ РЕЦЕПТОМ' in problem for problem in (bad_of(rows, key) or []))
+                      for key in dense_matrices)
+            record(u'(е) убран реестр густых сцен', 1, code, hit,
+                   u'по другому рецепту отклонены все %d: %s' % (len(dense_matrices), hit), out)
+        else:
+            say(u'  ⚠ (е) нет густых матриц — проверка реестра пропущена (склад вне git)')
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -790,7 +836,15 @@ def main(argv=None):
             if not item:
                 continue
             name, _, k = item.partition(u':')
-            dense[name.strip()] = int(k or 2)
+            name, k = name.strip(), k.strip()
+            try:
+                multiplier = int(k or 2)
+                if not name or name in dense or multiplier < 1:
+                    raise ValueError()
+            except ValueError:
+                print(u'СТЕНД: неверный элемент --dense «%s», ожидается уникальная сцена и целый K ≥ 1' % item)
+                return 2
+            dense[name] = multiplier
 
     probes = find_probes(args.probes)
     live_dir = os.path.abspath(args.live) if args.live else LIVE_DEFAULT

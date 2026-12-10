@@ -1,4 +1,6 @@
 import argparse, gzip, json, os, sys, threading, time
+import heapq
+from fractions import Fraction
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 sys.stdout.reconfigure(encoding="utf-8")
@@ -34,6 +36,25 @@ OPEN = [0]     # connections the mock holds open right now (GET /__open), for th
 def elapsed():
     return (time.monotonic() - T0) if SYNCED else 0.0
 
+def resize_case_bins(bins, total):
+    weight = sum(bins)
+    if weight == total:
+        return bins
+    if weight == 0:
+        return [total] + [0] * (len(bins) - 1)
+
+    # Allocate the rounded-down quotas first, then assign the remaining counts
+    # by highest averages. Increasing the total for the same shape preserves
+    # the order of count assignments, so individual channels do not decrease.
+    adjusted = [value * total // weight for value in bins]
+    priorities = [(Fraction(-value, adjusted[i] + 1), i) for i, value in enumerate(bins) if value > 0]
+    heapq.heapify(priorities)
+    for _ in range(total - sum(adjusted)):
+        _, i = heapq.heappop(priorities)
+        adjusted[i] += 1
+        heapq.heappush(priorities, (Fraction(-bins[i], adjusted[i] + 1), i))
+    return adjusted
+
 def load_cases():
     # recorded responses (fixtures/responses/<name>), bodies as they are;
     # a .txt body takes its status line from the .hdr next to it (c10: "HTTP/1.1 404 Not Found")
@@ -45,12 +66,15 @@ def load_cases():
         path = os.path.join(base, name)
         with open(path, "rb") as f:
             body = f.read()
+        if path.endswith(".json"):
+            check_recorded_case(name, body)
         hang = 0
         status_over = 0   # the "@status" override, e.g. 401/403/503 with the body of the recorded case
         cut = 0
         gzmode = 0   # set by the @gz override below (it was reset AFTER the loop: the cause of the plain answers)
         if overrides:
             doc = json.loads(body.decode("utf-8"))
+            total_overridden = False
             for kv in overrides:
                 k, v = kv.split("=")
                 if k == "@gz":   # 1 = the body gzipped, 2 = gzipped with the 8-byte trailer cut off, 3 = gzipped and cut at 60%,
@@ -63,6 +87,9 @@ def load_cases():
                     status_over = int(v)
                 else:
                     doc[k] = int(v)
+                    total_overridden |= k == "total"
+            if total_overridden and doc["total"] >= 0 and doc.get("bins"):
+                doc["bins"] = resize_case_bins(doc["bins"], doc["total"])
             body = json.dumps(doc, separators=(",", ":")).encode("utf-8")
         status, ctype = 200, "application/json"
         if status_over: status = status_over   # (a .txt case below may still take its own status line)
@@ -71,6 +98,20 @@ def load_cases():
             with open(hdr, encoding="utf-8") as f:
                 status, ctype = int(f.read().split()[1]), "text/plain"
         CASES.extend([(status, body, ctype, gzmode, hang, cut)] * times)
+
+def check_recorded_case(name, body):
+    try:
+        document = json.loads(body)
+    except ValueError:
+        return  # Some recorded bodies deliberately exercise malformed JSON.
+    if not isinstance(document, dict):
+        return
+    bins = document.get("bins")
+    total = document.get("total")
+    if (isinstance(bins, list) and type(total) is int and total >= 0
+            and all(type(value) is int and value >= 0 for value in bins) and sum(bins) != total):
+        raise ValueError(f"recorded case {name}: sum(bins) does not match total")
+
 
 def load_shape():
     global SHAPE, SHAPE_SUM
@@ -298,9 +339,13 @@ class Handler(BaseHTTPRequestHandler):
             "expect": self.headers.get("Expect") or ""   # "100-continue": the client waits for an interim answer before the body
         }
         with LOGLOCK:
-            with open(args.log, "a", encoding="utf-8") as f:
-                f.write(json.dumps(log_entry) + "\n")
-                f.flush()
+            try:
+                with open(args.log, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(log_entry) + "\n")
+                    f.flush()
+            except OSError as exc:
+                print(f"MOCK LOG LOST: {exc}", flush=True)
+                raise
 
     def route(self, method):
         global T0, SYNCED
@@ -593,6 +638,7 @@ def main():
     open(args.log, "w").close()
     
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    args.port = server.server_port
     server.daemon_threads = True
     server.allow_reuse_address = True
     

@@ -48,6 +48,20 @@ namespace BecquerelMonitor
         public void ShowPeakDetectionResult()
         {
             this.FormLoading = true;
+            try
+            {
+                if (!this.LoadPeakDetectionControls()) return;
+            }
+            finally
+            {
+                this.FormLoading = false;
+            }
+            this.UpdatePeakDetectionResult();
+            this.RefreshTable();
+        }
+
+        private bool LoadPeakDetectionControls()
+        {
             DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
             // (`A255`) Сменился документ — выделение снимается у ПРЕЖНЕГО, пока
             // ссылка на него ещё здесь: панель на него больше не смотрит, и
@@ -66,16 +80,14 @@ namespace BecquerelMonitor
             if (activeDocument == null || activeDocument.ActiveResultData == null)
             {
                 this.ClearRows();
-                this.FormLoading = false;
-                return;
+                return false;
             }
             ResultData activeResultData = activeDocument.ActiveResultData;
             DeviceConfigInfo deviceConfigInfo = activeResultData.DeviceConfig;
             if (deviceConfigInfo == null)
             {
                 this.ClearRows();
-                this.FormLoading = false;
-                return;
+                return false;
             }
             if (deviceConfigInfo.Guid == null)
             {
@@ -116,8 +128,7 @@ namespace BecquerelMonitor
             if (!(activeResultData.PeakDetectionMethodConfig is FWHMPeakDetectionMethodConfig fwhmPeakDetectionMethodConfig))
             {
                 this.ClearRows();
-                this.FormLoading = false;
-                return;
+                return false;
             }
             this.numericUpDown1.Minimum = 1;
             this.numericUpDown1.Maximum = 10000;
@@ -126,7 +137,7 @@ namespace BecquerelMonitor
             // from the main timer during recording and used to reset the field.
             if (!this.numericUpDown1.Focused)
             {
-                decimal minSnr = (decimal)fwhmPeakDetectionMethodConfig.Min_SNR;
+                decimal minSnr = AppUi.ClampNumericValue(this.numericUpDown1, fwhmPeakDetectionMethodConfig.Min_SNR);
                 if (this.numericUpDown1.Value != minSnr)
                 {
                     this.numericUpDown1.Value = minSnr;
@@ -138,16 +149,14 @@ namespace BecquerelMonitor
             this.numericUpDown3.Increment = 0.1m;
             if (!this.numericUpDown3.Focused)
             {
-                decimal tolerance = (decimal)fwhmPeakDetectionMethodConfig.Tolerance;
+                decimal tolerance = AppUi.ClampNumericValue(this.numericUpDown3, fwhmPeakDetectionMethodConfig.Tolerance);
                 if (this.numericUpDown3.Value != tolerance)
                 {
                     this.numericUpDown3.Value = tolerance;
                 }
             }
 
-            this.FormLoading = false;
-            this.UpdatePeakDetectionResult();
-            this.RefreshTable();
+            return true;
         }
 
         public async void UpdatePeakDetectionResult()
@@ -174,6 +183,11 @@ namespace BecquerelMonitor
             // поиск сорвался, а не у того, что окажется активным потом.
             DocEnergySpectrum activeDocument = null;
             ResultData activeResultData = null;
+            NuclideSet selectedSet = null;
+            NuclideSet setForRun = null;
+            NuclideDefinition[] sourceDefinitions = null;
+            List<NuclideDefinition> nuclideDefinitions = null;
+            bool searched = true;
             try
             {
                 activeDocument = this.mainForm.ActiveDocument;
@@ -182,6 +196,7 @@ namespace BecquerelMonitor
                     this.ShowDetectionFailure(null);
                     return;
                 }
+                selectedSet = activeDocument.SelectedNuclideSet;
                 activeResultData = activeDocument.ActiveResultData;
                 // ⛔ (П261) Поиск начат — разбор FSA, заказанный по этому спектру до прихода
                 // пиков (окно результата зовут при смене вкладки ДО поиска), не опубликует
@@ -218,19 +233,40 @@ namespace BecquerelMonitor
                 BackgroundMode bgMode = activeDocument.EnergySpectrumView.BackgroundMode;
                 SmoothingMethod smoothMethod = activeDocument.EnergySpectrumView.SmoothingMethod;
 
-                // Список нуклидов тоже снимается здесь, на UI-потоке:
-                // NuclideSetForm правит и сортирует его in-place, а перечисление
-                // живого списка из Task.Run валилось бы на "Collection was
-                // modified" — прямо в catch ниже, унося с собой всю детекцию.
-                List<NuclideDefinition> nuclideDefinitions =
-                    new List<NuclideDefinition>(NuclideDefinitionManager.GetInstance().NuclideDefinitions);
+                // Снять выбор документа и принадлежность каждой линии к наборам
+                // до запуска поиска: редактор наборов меняет их на UI-потоке.
+                setForRun = selectedSet == null ? null : new NuclideSet
+                {
+                    Id = selectedSet.Id,
+                    HideUnknownPeaks = selectedSet.HideUnknownPeaks
+                };
+                sourceDefinitions = this.nuclideManager.NuclideDefinitions.ToArray();
+                nuclideDefinitions = sourceDefinitions
+                    .Select(definition => definition.SnapshotForPeakSearch()).ToList();
 
                 PeakDetector peakDetector = new PeakDetector();
                 List<Peak> peaks = await Task.Run(() => peakDetector.DetectPeak(snapshot,
                     bgMode,
                     smoothMethod,
-                    this.selectedNuclideSet,
+                    setForRun,
                     nuclideDefinitions));
+                if (this.RetryIfPeakSearchInputsChanged(activeDocument, selectedSet, setForRun, sourceDefinitions, nuclideDefinitions))
+                {
+                    searched = false;
+                    return;
+                }
+                // График читает текущий цвет линии. Поиск работал с копиями,
+                // а опубликованные подписи снова ссылаются на записи библиотеки.
+                var originals = nuclideDefinitions.Select((definition, index) => new { definition, index })
+                    .ToDictionary(item => item.definition, item => sourceDefinitions[item.index]);
+                foreach (Peak peak in peaks)
+                {
+                    if (peak.Nuclide != null)
+                    {
+                        peak.SetNuclideCandidates(peak.NuclideCandidates
+                            .Select(definition => originals.TryGetValue(definition, out var original) ? original : definition).ToList());
+                    }
+                }
                 activeResultData.DetectedPeaks = new List<Peak>(peaks);
                 activeResultData.PeakSearchCompleted = true;
                 // Refresh only if the user is still on the same document: RefreshTable()
@@ -244,6 +280,12 @@ namespace BecquerelMonitor
             }
             catch (Exception ex)
             {
+                if (nuclideDefinitions != null
+                    && this.RetryIfPeakSearchInputsChanged(activeDocument, selectedSet, setForRun, sourceDefinitions, nuclideDefinitions))
+                {
+                    searched = false;
+                    return;
+                }
                 // ⛔ У ОТКАЗА ПОЯВИЛСЯ ЧИТАТЕЛЬ (`A4`). Прежде здесь стоял один
                 // `Trace.WriteLine`, и читать его было НЕКОМУ: в `App.config`
                 // нет раздела `system.diagnostics`, во всём дереве нет ни одного
@@ -293,7 +335,7 @@ namespace BecquerelMonitor
                 // (П261) конец поиска этого спектра — парой к началу выше
                 if (activeResultData != null)
                 {
-                    FullSpectrumAnalysis.FsaAnalysisSession.PeakSearchFinished(activeResultData, true);
+                    FullSpectrumAnalysis.FsaAnalysisSession.PeakSearchFinished(activeResultData, searched);
                 }
                 if (refreshPending)
                 {
@@ -317,6 +359,20 @@ namespace BecquerelMonitor
                     }
                 }
             }
+        }
+
+        private bool RetryIfPeakSearchInputsChanged(DocEnergySpectrum document, NuclideSet selectedSet,
+            NuclideSet setForRun, NuclideDefinition[] sourceDefinitions, List<NuclideDefinition> snapshots)
+        {
+            bool changed = !ReferenceEquals(document.SelectedNuclideSet, selectedSet)
+                || selectedSet?.Id != setForRun?.Id || selectedSet?.HideUnknownPeaks != setForRun?.HideUnknownPeaks
+                || !this.nuclideManager.NuclideDefinitions.SequenceEqual(sourceDefinitions)
+                || sourceDefinitions.Where((definition, index) => !definition.HasSamePeakSearchInput(snapshots[index], setForRun?.Id)).Any();
+            if (changed && ReferenceEquals(this.mainForm.ActiveDocument, document))
+            {
+                this.UpdatePeakDetectionResult();
+            }
+            return changed;
         }
 
         /// <summary>(П261) Спектры, чей поиск встал в очередь за идущим (отмечены начатыми).</summary>
@@ -437,9 +493,8 @@ namespace BecquerelMonitor
                     row.Cells.Add(new Cell(peak.Channel.ToString(CultureInfo.InvariantCulture), peak.Channel));
                     row.Cells.Add(new Cell(snr.ToString(CultureInfo.InvariantCulture), snr));
 
-                    double leftEnergy = energyCalibration.ChannelToEnergy(peak.Channel - peak.FWHM / 2.0);
-                    double rightEnergy = energyCalibration.ChannelToEnergy(peak.Channel + peak.FWHM / 2.0);
-                    double resolution = 100.0 * (rightEnergy - leftEnergy) / energyCalibration.ChannelToEnergy((double)peak.Channel);
+                    double resolution = 100.0 * peak.FwhmKev(energyCalibration)
+                        / energyCalibration.ChannelToEnergy(peak.Centroid);
 
                     // (`AMBER241`(16), 20.10.2026) Третье число — НЕ погрешность ширины, а модуль
                     // разности найденной FWHM и FWHM калибровки в каналах (`PeakFinder`,
@@ -651,30 +706,24 @@ namespace BecquerelMonitor
         /// пик (строка несёт его в <c>Tag</c>, `A255`) идёт в ту же таблицу и с той же
         /// подгонкой центра и FWHM, что щелчок по спектру
         /// (<c>MainForm.AddDetectedPeakToCalibration</c>). Энергия — прежней арифметикой:
-        /// энергия строки минус её промах, то есть энергия линии, которой пик подписан.
+        /// точная энергия подписавшей пик линии, для пика без подписи — энергия пика.
         /// </summary>
         void ToolStripMenuItem1_Click(object sender, EventArgs e)
         {
-            int channel = 0;
-            decimal diff;
-            decimal energy;
             foreach (Row row in this.table1.SelectedItems)
             {
+                Peak peak = row.Tag as Peak;
+                int channel = peak?.Channel ?? 0;
                 try
                 {
-                    channel = Convert.ToInt32(row.Cells[3].Text, CultureInfo.InvariantCulture);
-                    if (row.Cells[2].Text.Length > 1)
-                    {
-                        diff = Convert.ToDecimal(row.Cells[2].Text.Split(new string[] { " " }, StringSplitOptions.None)[0], CultureInfo.InvariantCulture);
-                    } else
-                    {
-                        diff = 0;
-                    }
-                    energy = Convert.ToDecimal(row.Cells[1].Text, CultureInfo.InvariantCulture) - diff;
-                    Peak peak = row.Tag as Peak;
                     if (peak != null && channel >= 0 && this.mainForm.ActiveDocument.ActiveResultData.EnergySpectrum.Spectrum.Length > channel)
                     {
-                        this.mainForm.AddDetectedPeakToCalibration(peak, (double)energy);
+                        double energy = peak.Nuclide?.Energy > 0.0 ? peak.Nuclide.Energy : peak.Energy;
+                        if (double.IsNaN(energy) || double.IsInfinity(energy) || Math.Abs(energy) > (double)decimal.MaxValue)
+                        {
+                            throw new FormatException(Resources.ERRInvalidChannelOrEnergyValues);
+                        }
+                        this.mainForm.AddDetectedPeakToCalibration(peak, energy);
                     } else
                     {
                         throw new Exception(Resources.ERRCalibrationChannelExceed);
@@ -682,15 +731,20 @@ namespace BecquerelMonitor
                     
                 } catch (Exception ex)
                 {
-                    MessageBox.Show(String.Format(Resources.ERRAddCalibrationPoints, channel.ToString(CultureInfo.InvariantCulture), ex.Message), Resources.ErrorExclamation, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    AppUi.Report(String.Format(Resources.ERRAddCalibrationPoints, channel.ToString(CultureInfo.InvariantCulture), ex.Message),
+                        Resources.ErrorExclamation, MessageBoxIcon.Error);
                 }
             }
         }
 
         void ToolStripMenuItem2_Click(object sender, EventArgs e)
         {
-            decimal energy = Convert.ToDecimal(this.table1.SelectedItems[0].Cells[1].Text, CultureInfo.InvariantCulture);
-            this.mainForm.CallNucBaseSearch(energy);
+            Row[] selected = this.table1.SelectedItems;
+            if (selected.Length > 0 && selected[0].Cells.Count > 1
+                && decimal.TryParse(selected[0].Cells[1].Text, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal energy))
+            {
+                this.mainForm.CallNucBaseSearch(energy);
+            }
         }
 
         void ToolStripMenuItem1_Opening(object sender, System.ComponentModel.CancelEventArgs e)

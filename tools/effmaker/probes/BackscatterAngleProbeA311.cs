@@ -18,6 +18,7 @@ using System.Threading.Tasks;
 // без обвязки кристалла (положительный контроль: рассеиваться негде). Код 0 — замер снят.
 static class BackscatterAngleProbeA311
 {
+    const int MinHistoriesPerStream = 1000; // Нижняя граница ResponseByChannel.
     static bool noLight;
 
     static readonly string[] Names = { "любой", "≥60°", "≥90°", "≥120°", "≥150°" };
@@ -43,6 +44,12 @@ static class BackscatterAngleProbeA311
             else if (a == "--nolight") noLight = true;
             else if (a.StartsWith("--csv=", StringComparison.Ordinal)) csv = a.Substring(6);
             else { Console.WriteLine("не знаю ключа: " + a); return 2; }
+        }
+
+        if (n <= 0)
+        {
+            Console.Error.WriteLine("--n должен быть положительным числом историй");
+            return 2;
         }
 
         GlobalConfigManager.GetInstance();
@@ -90,17 +97,19 @@ static class BackscatterAngleProbeA311
 
     static void Measure(GeometryModel g, string tag, double energy, int n, string csv)
     {
-        var options = new ResponseMatrixOptions { BinKev = 2.0, Histories = n, ContinuumErrorTarget = 0.0 };
+        int histories = Math.Max(MinHistoriesPerStream, n);
+        int threads = Math.Min(Math.Max(1, Environment.ProcessorCount - 2), histories / MinHistoriesPerStream);
+        int historiesPerThread = histories / threads, remainder = histories % threads;
+        var options = new ResponseMatrixOptions { BinKev = 2.0, Histories = histories, ContinuumErrorTarget = 0.0 };
         if (noLight) options.LightNonproportionality = false;
         int bins = EfficiencySimulator.PeakBin(energy, options.BinKev) + 1;
-        int threads = Math.Max(1, Environment.ProcessorCount - 2);
         var parts = new double[threads][][];
         var totals = new double[threads][];
         var channelSum = new double[bins];
         Parallel.For(0, threads, new ParallelOptions { MaxDegreeOfParallelism = threads }, t =>
         {
             var sim = (EfficiencySimulator)typeof(ResponseMatrixBuilder).GetMethod("MakeSimulator", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { g, options, 100 + t, energy });
-            sim.Histories = n / threads;
+            sim.Histories = historiesPerThread + (t < remainder ? 1 : 0);
             var diag = new double[6][];
             for (int k = 0; k < diag.Length; k++) diag[k] = new double[bins];
             typeof(EfficiencySimulator).GetField("BackscatterDiag", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(sim, diag);
@@ -122,7 +131,8 @@ static class BackscatterAngleProbeA311
         double hump = energy / (1.0 + 2.0 * energy / 511.0);
         double at90 = energy / (1.0 + energy / 511.0);
         double compton = Sum(sum[0], 0, bins);
-        Console.WriteLine("== {0} E={1:F1} кэВ: Compton {2:E3} на испущенный; горб 180° у {3:F1}, 90° у {4:F1}, край Комптона {5:F1}", tag, energy, compton / n, hump, at90, energy - hump);
+        Console.WriteLine("== {0} E={1:F1} кэВ: Compton {2:E3} на испущенный; горб 180° у {3:F1}, 90° у {4:F1}, край Комптона {5:F1}; историй {6} (запрошено {7}), потоков {8}",
+            tag, energy, compton / histories, hump, at90, energy - hump, histories, n, threads);
         for (int k = 0; k < 5; k++)
         {
             double[] h = sum[k + 1];
@@ -143,7 +153,8 @@ static class BackscatterAngleProbeA311
             for (int b = 0; b < bins; b++)
             {
                 sb.AppendFormat(CultureInfo.InvariantCulture, "{0:F1},{1:E4},{2:E4},{3:E4},{4:E4},{5:E4},{6:E4}\n", (b + 0.5) * options.BinKev,
-                                sum[0][b] / n, sum[1][b] / n, sum[2][b] / n, sum[3][b] / n, sum[4][b] / n, sum[5][b] / n);
+                                sum[0][b] / histories, sum[1][b] / histories, sum[2][b] / histories,
+                                sum[3][b] / histories, sum[4][b] / histories, sum[5][b] / histories);
             }
 
             File.WriteAllText(Path.Combine(csv, tag + "_" + energy.ToString("F0", CultureInfo.InvariantCulture) + ".csv"), sb.ToString(), new UTF8Encoding(false));

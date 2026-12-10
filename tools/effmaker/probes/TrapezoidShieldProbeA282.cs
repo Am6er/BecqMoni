@@ -201,9 +201,12 @@ namespace TrapezoidShieldProbeA282
             File.WriteAllText(Path.Combine(outDir, "Nano3_KNO3_trap_shield.scene.txt"), dump + "\n");
             File.WriteAllText(Path.Combine(outDir, "Nano3_KNO3_trap_shield.describe.txt"), sim.DescribeScene() + "\n");
             W("   дамп сцены: " + Path.Combine(outDir, "Nano3_KNO3_trap_shield.scene.txt"));
-            int mismatch = RayCheck(sim, rays, 11UL, 0.0);
+            int mismatch = RayCheck(sim, sim, rays, 11UL, 0.0);
             W("3. лучей {0}: расхождений разбора луча с поиском области — {1}", rays, mismatch);
-            ok &= mismatch == 0;
+            int rayFaults = RayCheck(new EfficiencySimulator(scene), sim, rays, 11UL, 0.1);
+            W("   контроль разбора луча (грани гильзы сдвинуты на 1 мм): расхождений {0} — {1}",
+                rayFaults, rayFaults > 0 ? "поймано" : "НЕ ПОЙМАНО");
+            ok &= mismatch == 0 && rayFaults > 0;
             // Разбор луча и поиск области читают ОДНИ И ТЕ ЖЕ грани (`PolyDE`), поэтому их согласие
             // само по себе не говорит, что грани верны. Независимая сверка — классификатор точки,
             // написанный здесь заново по чертежу (цилиндр, трапеция неравенствами |y| < h, |x| < c + k·y,
@@ -296,7 +299,8 @@ namespace TrapezoidShieldProbeA282
                     if (part.Contains("Potassium nitrate")) sampleRegions++;
                 }
 
-                double rIn = 0.05 * 31.0 + 0.1 * rg.MarinelliHoleSideThickness, rOut = 0.05 * rg.MarinelliBeakerDiameter;
+                double rIn = (0.5 * rg.MarinelliHoleDiameter + rg.MarinelliHoleSideThickness) / GeometryModel.MmPerCm;
+                double rOut = 0.05 * rg.MarinelliBeakerDiameter;
                 double hs = 0.1 * rg.MarinelliSourceHeight, cap = 0.1 * less;
                 double vForm = Math.PI * (rOut * rOut - rIn * rIn) * hs + Math.PI * rIn * rIn * cap;
                 double rvMc, rvErr;
@@ -659,16 +663,19 @@ namespace TrapezoidShieldProbeA282
         /// точках внутри отрезка. <paramref name="spoil"/> — порча (см) граней гильзы ТОЛЬКО в
         /// разборе луча (`PolyDE`), для положительного контроля.
         /// </summary>
-        static int RayCheck(EfficiencySimulator sim, int rays, ulong seed, double spoil)
+        static int RayCheck(EfficiencySimulator sim, EfficiencySimulator reference, int rays, ulong seed, double spoil)
         {
             MethodInfo ensure = typeof(EfficiencySimulator).GetMethod("EnsureBuilt", Any);
             ensure.Invoke(sim, null);
-            Array regions = (Array)Field(sim, "regionArray");
+            ensure.Invoke(reference, null);
+            Array rayRegions = (Array)Field(sim, "regionArray");
+            Array regions = (Array)Field(reference, "regionArray");
+            object ambient = Field(reference, "unboundedAir");
             Type regionType = regions.GetType().GetElementType();
             MethodInfo contains = regionType.GetMethod("Contains", new[] { typeof(double), typeof(double), typeof(double) });
             if (spoil != 0.0)
             {
-                foreach (object r in regions)
+                foreach (object r in rayRegions)
                 {
                     if ((int)regionType.GetField("Shape").GetValue(r) == 3)
                     {
@@ -712,16 +719,18 @@ namespace TrapezoidShieldProbeA282
                 for (int s = 0; s <= count && s < 64; s++)
                 {
                     double end = s < count ? cross[s] : start + 2.0 * (sceneR + (z1 - z0));
-                    object expected = seg.GetValue(s);
+                    object hit = seg.GetValue(s);
+                    int index = hit == null ? -1 : Array.IndexOf(rayRegions, hit);
+                    object expected = index >= 0 ? regions.GetValue(index) : null;
                     for (int p = 1; p <= 5; p++)
                     {
                         double t = start + (end - start) * p / 6.0;
                         if (end - start < 1e-6) break;
                         double px = x + t * ux, py = y + t * uy, pz = z + t * uz;
-                        object winner = null;
+                        object winner = ambient;  // воздух за пределами ограниченных областей
                         foreach (object r in regions)
                         {
-                            if ((bool)contains.Invoke(r, new object[] { px, py, pz }))
+                            if (!ReferenceEquals(r, ambient) && (bool)contains.Invoke(r, new object[] { px, py, pz }))
                             {
                                 winner = r;
                                 break;

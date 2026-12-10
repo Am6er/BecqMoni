@@ -265,10 +265,11 @@ static class GraphCultureProbeF27
             // ── Отказы считаются ПЕРВЫМИ: строка отказа не только сравнивается
             //    сама по себе, она ещё и УХОДИТ В ПАНЕЛЬ — там её рисуют вместо
             //    числа активности, и мерить её надо ровно так, как её увидят.
-            MethodInfo refusal = typeof(EnergySpectrumView).GetMethod("ActivityCurveRefusal", Any);
+            MethodInfo refusal = typeof(EnergySpectrumView).GetMethod("ActivityCurveRefusal", Any, null,
+                new[] { typeof(double), typeof(BecquerelCoefficient.LineResult), typeof(bool) }, null);
             if (refusal == null)
             {
-                s.Err = "в сборке нет EnergySpectrumView.ActivityCurveRefusal";
+                s.Err = "в сборке нет EnergySpectrumView.ActivityCurveRefusal(double, LineResult, bool)";
                 return s;
             }
 
@@ -281,8 +282,8 @@ static class GraphCultureProbeF27
 
             s.Refusals = new string[]
             {
-                (string)refusal.Invoke(null, new object[] { 1234.5678, outOfRange }),
-                (string)refusal.Invoke(null, new object[] { 1234.5678, noEps }),
+                (string)refusal.Invoke(null, new object[] { 1234.5678, outOfRange, false }),
+                (string)refusal.Invoke(null, new object[] { 1234.5678, noEps, true }),
                 // ⚠ Третий слот НАРОЧНО печатается культурой потока: он —
                 //   положительный контроль плеча и обязан РАЗОЙТИСЬ. Без него
                 //   «все отказы совпали» неотличимо от «плечо не мерит».

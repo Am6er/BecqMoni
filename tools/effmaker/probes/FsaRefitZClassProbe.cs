@@ -50,7 +50,7 @@ namespace FsaRefitZClassProbe
     static class Program
     {
         /// <summary>Каналов сцены; шкала 1 кэВ на канал, так что канал = кэВ.</summary>
-        const int Channels = 512;
+        const int Channels = 1024;
 
         /// <summary>Где стоит линия мешающего образа, кэВ.</summary>
         const double NuisanceKev = 75.0;
@@ -107,7 +107,8 @@ namespace FsaRefitZClassProbe
             // Высота нуклидных пиков — единственное, чем плечи «слабый» и
             // «сильный» отличаются друг от друга. Спектр один и тот же по
             // построению: подложка, большой пик образа, пики нуклида.
-            double nuclidePeak = weakNuclide ? 12.0 : 4000.0;
+            // С обеими линиями эта высота даёт z около 2,35 при пороге 3.
+            double nuclidePeak = weakNuclide ? 8.0 : 4000.0;
             EnergySpectrum spectrum = Scene(nuclidePeak);
 
             var library = new List<FsaComponent>();
@@ -132,6 +133,7 @@ namespace FsaRefitZClassProbe
                 CascadeSumPeaks = false,
                 Backscatter = false,
                 PileUp = false,
+                RequireGeometry = false, // Синтетическая сцена в каналах без файла геометрии.
                 PartialResidualGate = false
             };
             FsaTuningReport.Print(analyzer);
@@ -160,6 +162,12 @@ namespace FsaRefitZClassProbe
             }
 
             Console.WriteLine("--- плечо «{0}» ---", what);
+            if (result == null)
+            {
+                Console.WriteLine("  отказ разбора: " + analyzer.Refusal);
+                bad++;
+                return;
+            }
             Console.WriteLine("  порог отсева {0}, судимых {1} (нуклидных {2}), прошли {3}, возвращено {4}",
                               Num(analyzer.RefitZUsed), analyzer.RefitZJudged.ToString(CultureInfo.InvariantCulture),
                               analyzer.RefitZNuclidesJudged.ToString(CultureInfo.InvariantCulture),

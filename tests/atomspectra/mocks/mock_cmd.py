@@ -36,6 +36,7 @@ def main():
     # before the first cycle of each connection
     parser.add_argument("--reset-at", type=int, default=-1)
     parser.add_argument("--honor-rst", action="store_true")
+    parser.add_argument("--buffered-zero-before-ack", action="store_true")
     parser.add_argument("--mute", type=str, default=None)
     parser.add_argument("--silent-after", type=int, default=-1)
     parser.add_argument("--first-delay", type=float, default=0.0)
@@ -56,9 +57,13 @@ def main():
     # Helper to log
     def log_entry(entry):
         if args.log:
-            with open(args.log, "a") as f:
-                f.write(json.dumps(entry) + "\n")
-                f.flush()
+            try:
+                with open(args.log, "a") as f:
+                    f.write(json.dumps(entry) + "\n")
+                    f.flush()
+            except OSError as exc:
+                print(f"MOCK LOG LOST: {exc}", flush=True)
+                raise
 
     def status_time(cycle):
         return cycle if args.stopped_at < 0 else args.stopped_at
@@ -93,6 +98,7 @@ def main():
         return s
 
     listener = create_listener()
+    args.port = listener.getsockname()[1]
     print(f"LISTENING {args.host}:{args.port}", flush=True)
 
     connections_served = 0
@@ -135,6 +141,11 @@ def main():
                             # --inf-text answers -inf with a (synthetic) device text instead of "-ok"
                             reply = (args.inf_text + "\r\n").encode("ascii", "replace") if args.inf_text and text.strip() == "-inf" else b"-ok\r\n"
                             with send_lock:
+                                if args.buffered_zero_before_ack and text.strip() == "-rst":
+                                    for offset in range(0, 8192, args.chunk):
+                                        payload = struct.pack('<H', offset) + bytes(4 * min(args.chunk, 8192 - offset))
+                                        conn.sendall(mock_board.encode(0x01, payload))
+                                    conn.sendall(mock_board.encode(0x04, struct.pack('<IHIII', 0, 7, 0, 0, 0)))
                                 conn.sendall(mock_board.encode(0x03, reply))
             except Exception:
                 pass

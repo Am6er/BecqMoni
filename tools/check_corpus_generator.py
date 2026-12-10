@@ -127,8 +127,8 @@ def check_summary(corpus_dir, live_dir=None, out=None):
                 say(u'  ⛔ %-11s НЕТ на диске' % name)
                 ok = False
                 continue
-            a = open(live, 'rb').read()
-            b = open(fresh, 'rb').read()
+            with open(live, 'rb') as current, open(fresh, 'rb') as regenerated:
+                a, b = current.read(), regenerated.read()
             if a == b:
                 say(u'  %-11s СОШЛОСЬ побайтно (%d байт)' % (name, len(a)))
                 continue

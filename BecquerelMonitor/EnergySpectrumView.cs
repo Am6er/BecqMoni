@@ -717,7 +717,7 @@ namespace BecquerelMonitor
                                 endChannel,
                                 true);
                     }
-                    this.selectionCentroidCh = (int)Math.Round(centroidChannel);
+                    this.selectionCentroidCh = centroidChannel;
                     this.selectionCentroidkeV = this.energyCalibration.ChannelToEnergy(centroidChannel);
                 }
             }
@@ -740,9 +740,7 @@ namespace BecquerelMonitor
             // на этой панели, а Бк, Бк/кг, Бк/л были занижены на d. Спектр
             // без живого — побитово прежние числа.
             double fgTime = this.activeResultData.EnergySpectrum.EffectiveLiveTime;
-            double bgTime = this.activeResultData.BackgroundEnergySpectrum != null
-                ? this.activeResultData.BackgroundEnergySpectrum.EffectiveLiveTime
-                : 0.0;
+            double bgTime = this.backgroundEnergySpectrum?.EffectiveLiveTime ?? 0.0;
             int[] fgSpectrum = this.energySpectrum.Spectrum;
             int[] bgSpectrum = this.backgroundEnergySpectrum != null
                 ? this.backgroundEnergySpectrum.Spectrum
@@ -956,7 +954,7 @@ namespace BecquerelMonitor
                     // Само поведение НЕ менялось: считать ли активность без фона —
                     // решение Amber, а не полосы; здесь только причина словами.
                     // (`A193`) «Кривой нет» идёт впереди — см. `RefuseActivity`.
-                    this.RefuseActivity(analytics, Resources.ActivityNoBackgroundRefused);
+                    this.RefuseActivity(analytics, this.backgroundCalibrationRefusal ?? Resources.ActivityNoBackgroundRefused);
                 }
 
                 analytics.NetCps = analytics.NetCounts / fgTime;
@@ -1868,8 +1866,13 @@ namespace BecquerelMonitor
             // канал фона ближайшим, без множителя h_спектр/h_фон, и фон в окне
             // уезжал на −18…+7 % (`RC103_Th232WT20`). Равные калибровки — тот
             // же объект документа, побитово прежнее.
-            this.backgroundEnergySpectrum = SpectrumAriphmetics.BackgroundInScaleOf(
-                this.activeResultData.BackgroundEnergySpectrum, this.energySpectrum);
+            EnergySpectrum background = this.activeResultData.BackgroundEnergySpectrum;
+            bool backgroundHasNoScale = background != null && background.EnergyCalibration == null;
+            this.backgroundCalibrationRefusal = backgroundHasNoScale
+                ? Resources.ResourceManager.GetString("ChartBackgroundWithoutCalibration", CultureInfo.CurrentUICulture)
+                : null;
+            this.backgroundEnergySpectrum = backgroundHasNoScale ? null
+                : SpectrumAriphmetics.BackgroundInScaleOf(background, this.energySpectrum);
             if (this.numberOfChannels > 0 && this.numberOfChannels != this.energySpectrum.NumberOfChannels)
             {
                 this.dirty = true;
@@ -1929,7 +1932,7 @@ namespace BecquerelMonitor
                 // (`NullReferenceException` в `SpectrumAriphmetics.FWHM`). Теперь
                 // графику нечего рисовать под пиками, а причину он называет тем же
                 // способом, что отказ FSA, — строкой на панели под значениями курсора
-                // (<see cref="ShowContinuumRefusal"/>).
+                // (<see cref="ShowBackgroundRefusal"/>).
                 this.continuumEnergySpectrum = null;
                 this.peakEnergySpectrum.Clear();
                 this.continuumRefusal = Resources.ContinuumNoFwhmRefusal;
@@ -2466,7 +2469,9 @@ namespace BecquerelMonitor
                     {
                         source = this.substractedEnergySpectrum;
                     }
-                    else if (resultData.BackgroundEnergySpectrum != null && resultData.BackgroundEnergySpectrum.EffectiveLiveTime > 0)
+                    else if (resultData.BackgroundEnergySpectrum?.EnergyCalibration != null
+                             && resultData.EnergySpectrum.EnergyCalibration != null
+                             && resultData.BackgroundEnergySpectrum.EffectiveLiveTime > 0)
                     {
                         SpectrumAriphmetics sa = new SpectrumAriphmetics(resultData.EnergySpectrum);
                         source = sa.Substract(resultData.BackgroundEnergySpectrum);
@@ -2948,7 +2953,7 @@ namespace BecquerelMonitor
                     y3 = this.height;
                 }
             }
-            if (num8 > this.width || y2 > this.height || y3 > this.height || num8 < 0 || y2 < 0 || y3 < 0)
+            if (num8 > this.VisibleRightPixel || y2 > this.height || y3 > this.height || num8 < this.left || y2 < 0 || y3 < 0)
             {
                 return;
             }
@@ -3164,7 +3169,7 @@ namespace BecquerelMonitor
                 {
                     return this.height;
                 }
-                return this.height - (int)((value - this.totalMinValue) / this.valueRange * (double)this.height * this.verticalScale + this.scrollBaseY + (double)this.scrollY);
+                return this.height - GdiCoordinate((value - this.totalMinValue) / this.valueRange * (double)this.height * this.verticalScale + this.scrollBaseY + (double)this.scrollY);
             }
             if (this.verticalScaleType == VerticalScaleType.PowerScale)
             {
@@ -3173,14 +3178,14 @@ namespace BecquerelMonitor
                     return this.height + 100;
                 }
                 double valuePow = Pow(value);
-                return this.height - (int)((valuePow - this.totalMinValuePow) / this.valueRangePow * (double)this.height * this.verticalScale + this.scrollBaseY + (double)this.scrollY);
+                return this.height - GdiCoordinate((valuePow - this.totalMinValuePow) / this.valueRangePow * (double)this.height * this.verticalScale + this.scrollBaseY + (double)this.scrollY);
             }
             if (value <= 0.0)
             {
                 return this.height + 100;
             }
             double valueLog = Log10(value);
-            return this.height - (int)((valueLog - this.totalMinValueLog) / this.valueRangeLog * (double)this.height * this.verticalScale + this.scrollBaseY + (double)this.scrollY);
+            return this.height - GdiCoordinate((valueLog - this.totalMinValueLog) / this.valueRangeLog * (double)this.height * this.verticalScale + this.scrollBaseY + (double)this.scrollY);
         }
 
         int[] pixelChannelMap;
@@ -3364,6 +3369,11 @@ namespace BecquerelMonitor
         }
 
         // Token: 0x060004B8 RID: 1208 RVA: 0x00018CD8 File Offset: 0x00016ED8
+        int LinePixelX(double value)
+        {
+            return GdiCoordinate((double)GdiCoordinate(value) + this.scrollX + this.left);
+        }
+
         void DrawLineChart(Graphics g, Pen pen, EnergySpectrum spectrum, EnergyCalibration calibration, bool isBackground)
         {
             int y = this.height;
@@ -3403,16 +3413,16 @@ namespace BecquerelMonitor
                 if (this.horizontalUnit == HorizontalUnit.Energy)
                 {
                     double num2 = calibration.ChannelToEnergy((double)i);
-                    num3 = (int)((num2 - this.energyViewOffset) * this.pixelPerEnergy * this.horizontalScale) + this.scrollX + this.left;
+                    num3 = this.LinePixelX((num2 - this.energyViewOffset) * this.pixelPerEnergy * this.horizontalScale);
                 }
                 else if (this.backgroundEnergyCalibration != null && isBackground)
                 {
                     double num4 = PolynomialEnergyCalibration.ChannelOf(this.baseEnergyCalibration, this.backgroundEnergyCalibration.ChannelToEnergy((double)i), this.backgroundEnergySpectrum.NumberOfChannels);
-                    num3 = (int)(num4 * this.horizontalScale) + this.scrollX + this.left;
+                    num3 = this.LinePixelX(num4 * this.horizontalScale);
                 }
                 else
                 {
-                    num3 = (int)((double)i * this.horizontalScale) + this.scrollX + this.left;
+                    num3 = this.LinePixelX((double)i * this.horizontalScale);
                 }
                 int num5 = GetSpectrumValueY(num);
                 if (num3 > this.left)
@@ -3424,15 +3434,7 @@ namespace BecquerelMonitor
                         hasPreviousPoint = true;
                         continue;
                     }
-                    try
-                    {
-                        g.DrawLine(pen, x, y, num3, num5);
-                    }
-                    catch (Exception)
-                    {
-                        // Swallow bad coordinates (NaN/Infinity from a broken calibration).
-                        // Was MessageBox.Show("123") - a modal dialog per channel per paint.
-                    }
+                    g.DrawLine(pen, x, y, num3, num5);
                 }
                 x = num3;
                 y = num5;
@@ -3564,11 +3566,11 @@ namespace BecquerelMonitor
                 if (this.horizontalUnit == HorizontalUnit.Energy)
                 {
                     double num2 = calibration.ChannelToEnergy((double)i);
-                    num3 = (int)((num2 - this.energyViewOffset) * this.pixelPerEnergy * this.horizontalScale) + this.scrollX + this.left;
+                    num3 = this.LinePixelX((num2 - this.energyViewOffset) * this.pixelPerEnergy * this.horizontalScale);
                 }
                 else
                 {
-                    num3 = (int)((double)i * this.horizontalScale) + this.scrollX + this.left;
+                    num3 = this.LinePixelX((double)i * this.horizontalScale);
                 }
                 int peak = GetSpectrumValueY(peakv);
                 if (num3 > this.left)
@@ -3588,25 +3590,17 @@ namespace BecquerelMonitor
                 hasPrevious = true;
             }
 
-            try
+            if (this.peakOutlineBuffer.Count >= 2)
             {
-                if (this.peakOutlineBuffer.Count >= 2)
-                {
-                    g.DrawLines(pen, this.peakOutlineBuffer.ToArray());
-                }
-                else if (this.peakOutlineBuffer.Count == 1)
-                {
-                    // Пик срезан краем экрана до одного канала: посегментный
-                    // вариант рисовал здесь вырожденный отрезок, дававший точку
-                    // из round-капа. DrawLines одну точку не принимает.
-                    Point only = this.peakOutlineBuffer[0];
-                    g.DrawLine(pen, only, only);
-                }
+                g.DrawLines(pen, this.peakOutlineBuffer.ToArray());
             }
-            catch (Exception)
+            else if (this.peakOutlineBuffer.Count == 1)
             {
-                // Swallow bad coordinates (NaN/Infinity from a broken calibration).
-                // Was MessageBox.Show("123") - a modal dialog per channel per paint.
+                // Пик срезан краем экрана до одного канала: посегментный
+                // вариант рисовал здесь вырожденный отрезок, дававший точку
+                // из round-капа. DrawLines одну точку не принимает.
+                Point only = this.peakOutlineBuffer[0];
+                g.DrawLine(pen, only, only);
             }
         }
 
@@ -4648,9 +4642,7 @@ namespace BecquerelMonitor
             string floatFormat = "f2";
             string preciseFloatFormat = "f4";
             double fg_time = this.activeResultData.EnergySpectrum.EffectiveLiveTime;
-            double bg_time = this.activeResultData.BackgroundEnergySpectrum != null
-                ? this.activeResultData.BackgroundEnergySpectrum.EffectiveLiveTime
-                : 0.0;
+            double bg_time = this.backgroundEnergySpectrum?.EffectiveLiveTime ?? 0.0;
             int[] fg_spectrum = this.energySpectrum.Spectrum;
             int[] bg_spectrum = this.backgroundEnergySpectrum != null 
                 ? this.backgroundEnergySpectrum.Spectrum
@@ -5129,7 +5121,7 @@ namespace BecquerelMonitor
                     //r2.Y += 16;
                     g.DrawString(Resources.Centroid, this.Font, Brushes.Black, r2);
                     g.DrawString((this.selectionCentroidkeV).ToString(floatFormat, CultureInfo.InvariantCulture) + " " + Resources.kev +
-                        " (" + (this.selectionCentroidCh).ToString(intFormat, CultureInfo.InvariantCulture) + " " + Resources.ChartChannelShort + ")",
+                        " (" + this.selectionCentroidCh.ToString(floatFormat, CultureInfo.InvariantCulture) + " " + Resources.ChartChannelShort + ")",
                         this.Font, Brushes.Black, r2, this.farFormat);
 
                 }
@@ -5137,7 +5129,7 @@ namespace BecquerelMonitor
 
             // Состав разложения — одной таблицей под левой панелью курсора.
             this.ShowFsaTable(g, table_width_origin);
-            this.ShowContinuumRefusal(g, table_width_origin);
+            this.ShowBackgroundRefusal(g, table_width_origin);
         }
 
         double Log10(double x)
@@ -5227,12 +5219,23 @@ namespace BecquerelMonitor
         // Token: 0x060004C5 RID: 1221 RVA: 0x0001BD6C File Offset: 0x00019F6C
         public void RecalcChartParameters()
         {
-            if (this.energyCalibration != null)
-            {
-                PolynomialEnergyCalibration polynomialEnergyCalibration = (PolynomialEnergyCalibration)this.energyCalibration;
-                this.pixelPerEnergy = 1.0 / polynomialEnergyCalibration.Coefficients[1];
-                this.energyViewOffset = polynomialEnergyCalibration.Coefficients[0];
-            }
+            EnergyCalibration calibration = this.energyCalibration;
+            if (calibration == null)
+                return;
+            if (calibration.GetType() == typeof(NonlinearEnergyCalibration))
+                throw new InvalidOperationException(Resources.ERRDeviceCalibrationUnsupported);
+
+            double[] coefficients = (calibration as PolynomialEnergyCalibration)?.Coefficients;
+            double offset = coefficients != null && coefficients.Length >= 2
+                ? coefficients[0]
+                : calibration.ChannelToEnergy(0.0);
+            double step = coefficients != null && coefficients.Length >= 2 ? coefficients[1] : 0.0;
+            if (!(step > 0.0) || double.IsInfinity(1.0 / step) || double.IsInfinity(step))
+                step = calibration.ChannelToEnergy(1.0) - offset;
+
+            double scale = 1.0 / step;
+            this.pixelPerEnergy = scale > 0.0 && !double.IsInfinity(scale) ? scale : 1.0;
+            this.energyViewOffset = !double.IsNaN(offset) && !double.IsInfinity(offset) ? offset : 0.0;
         }
 
         // Token: 0x060004C6 RID: 1222 RVA: 0x0001BDBC File Offset: 0x00019FBC
@@ -5359,7 +5362,7 @@ namespace BecquerelMonitor
                 this.EnsureSelectionAnalytics();
                 if (this.PeakPickuped != null && this.selectionFWHM > 0)
                 {
-                    this.PeakPickuped(this, new PeakPickupedEventArgs(this.selectionCentroidCh,
+                    this.PeakPickuped(this, new PeakPickupedEventArgs((int)Math.Round(this.selectionCentroidCh),
                         this.selectionCentroidkeV,
                         this.selectionFullWidth,
                         this.SelectionStart,
@@ -5399,7 +5402,7 @@ namespace BecquerelMonitor
                 {
                     return null;
                 }
-                return new PeakPickupedEventArgs(this.selectionCentroidCh,
+                return new PeakPickupedEventArgs((int)Math.Round(this.selectionCentroidCh),
                     this.selectionCentroidkeV,
                     this.selectionFullWidth,
                     this.selectionStart,
@@ -5513,6 +5516,13 @@ namespace BecquerelMonitor
             base.Invalidate();
         }
 
+        internal static string ScreenshotFileName(Form owner)
+        {
+            DocEnergySpectrum document = owner as DocEnergySpectrum ?? (owner as MainForm)?.ActiveDocument;
+            string title = document?.Text.Trim('*', ' ');
+            return string.IsNullOrEmpty(title) ? "spectrum" : title;
+        }
+
         public void takeScreenshot()
         {
             using (SaveFileDialog dialog = new SaveFileDialog())
@@ -5522,9 +5532,10 @@ namespace BecquerelMonitor
                 dialog.Filter = Resources.PNGFileFilter;
                 dialog.FilterIndex = 1;
                 dialog.RestoreDirectory = true;
-                MainForm mf = (MainForm)MainForm.ActiveForm;
-                dialog.FileName = mf.ActiveDocument.Text.Trim(new char[] { '*', ' ' });
-                if (dialog.ShowDialog() == DialogResult.OK)
+                Form owner = this.FindForm();
+                dialog.FileName = ScreenshotFileName(owner);
+                dialog.DefaultExt = "png";
+                if (dialog.ShowDialog(owner) == DialogResult.OK)
                 {
                     try
                     {
@@ -5716,9 +5727,10 @@ namespace BecquerelMonitor
         /// <summary>
         /// (`AMBER328`, находка Н2) Почему в режиме «континуум» континуума нет — или
         /// null. Ставит <c>CalculateDataForSpecificModes</c>, рисует
-        /// <see cref="ShowContinuumRefusal"/>.
+        /// <see cref="ShowBackgroundRefusal"/>.
         /// </summary>
         string continuumRefusal;
+        string backgroundCalibrationRefusal;
 
         /// <summary>Причина, по которой континуум не построен (null — построен или режим другой).</summary>
         public string ContinuumRefusal
@@ -5733,9 +5745,12 @@ namespace BecquerelMonitor
         /// (`AMBER328`, находка Н2) Отказ континуума — тем же видом и на том же месте,
         /// что строка отказа FSA (<c>DrawFsaStatus</c>): панель под значениями курсора.
         /// </summary>
-        void ShowContinuumRefusal(Graphics g, int width)
+        void ShowBackgroundRefusal(Graphics g, int width)
         {
             string text = this.ContinuumRefusal;
+            if (this.backgroundMode == BackgroundMode.Visible || this.backgroundMode == BackgroundMode.Substract
+                || this.backgroundMode == BackgroundMode.NormalizeByEfficiency)
+                text = this.backgroundCalibrationRefusal;
             if (!string.IsNullOrEmpty(text))
             {
                 this.DrawStatusPanel(g, this.cursorPanelLeft, this.cursorPanelBottom + 6, width, text);
@@ -5826,7 +5841,7 @@ namespace BecquerelMonitor
 
         double selectionFullWidth;
 
-        int selectionCentroidCh;
+        double selectionCentroidCh;
 
         double selectionCentroidkeV;
 
@@ -5904,7 +5919,7 @@ namespace BecquerelMonitor
 
             public double SelectionFullWidth { get; set; }
 
-            public int SelectionCentroidCh { get; set; }
+            public double SelectionCentroidCh { get; set; }
 
             public double SelectionCentroidkeV { get; set; }
 

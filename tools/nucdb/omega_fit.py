@@ -9,7 +9,11 @@
   3. Где сидит провал EADL против измерений и какова поправка поимённо.
 """
 import sqlite3, io, sys, statistics as st
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
+if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, io.UnsupportedOperation):
+        pass
 
 if len(sys.argv) != 3:
     sys.exit("usage: omega_fit.py <matdb.sqlite> <xraylib fluor_yield.dat>")

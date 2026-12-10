@@ -58,7 +58,14 @@ namespace DecayReadersProbe
             {
                 if (a == "--all") all = true;
                 else if (a.StartsWith("--limit=", StringComparison.Ordinal))
-                    limit = int.Parse(a.Substring(8), CultureInfo.InvariantCulture);
+                {
+                    if (!int.TryParse(a.Substring(8), NumberStyles.Integer, CultureInfo.InvariantCulture, out limit)
+                        || limit < 0)
+                    {
+                        Console.Error.WriteLine("--limit требует неотрицательное целое число");
+                        return 2;
+                    }
+                }
                 else if (!a.StartsWith("--", StringComparison.Ordinal))
                     show.Add(a);
                 // `A263`: неизвестное ИМЯ ключа — отказ. Ветка выше (имена

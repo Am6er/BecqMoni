@@ -179,8 +179,8 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// <param name="backgroundSpectrum">
         /// (`S179`) Спектр фона, который анализатор ВЫЧЕЛ (тот же, что подан в
         /// <c>FsaAnalyzer.Analyze</c>); null — фона не было. Нужен ради масштаба
-        /// s = T/T_фона: в <see cref="FsaResult"/> его нет, а без него дисперсия
-        /// вычтенного фона считается в 1/s раз неверно. Разбор, ВЗЯВШИЙ фон
+        /// s = T/T_фона для результатов без сохранённого полного фона.
+        /// Разбор, ВЗЯВШИЙ фон
         /// (<see cref="FsaResult.BackgroundUsed"/>), без этого аргумента —
         /// отказ (<see cref="ArgumentException"/>), а не молчаливая единица:
         /// ровно молчаливая единица здесь и стояла до 22.09.2026.
@@ -205,6 +205,11 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             double[] continuum = result.FitContinuum();
             double[] background = result.Background;
             double backgroundScale = BackgroundScale(spectrum, result, backgroundSpectrum);
+            double[] fullBackground = result.BackgroundUsed ? result.FullBackground : null;
+            if (fullBackground != null)
+            {
+                backgroundScale = result.BackgroundScale;
+            }
 
             foreach (FsaComponent component in library)
             {
@@ -236,7 +241,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                                                result.AdcLinearKev, result.AdcZeroChannel, result.AdcTractPerChannel);
                 foreach (LineGroup group in groups)
                 {
-                    LineCheck check = Measure(group, data, model, continuum, background,
+                    LineCheck check = Measure(group, data, model, continuum, background, fullBackground,
                                               backgroundScale, own, result.FirstChannel,
                                               result.LastChannel, channels);
                     if (check != null)
@@ -474,7 +479,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// null — окно с боковыми полосами не помещается в диапазон фита.
         /// </summary>
         static LineCheck Measure(LineGroup group, int[] data, double[] model, double[] continuum,
-                                 double[] background, double backgroundScale, double[] own,
+                                 double[] background, double[] fullBackground, double backgroundScale, double[] own,
                                  int firstChannel, int lastChannel, int channels)
         {
             int lo = (int)Math.Floor(group.Channel - WindowFwhm * group.FwhmChannels);
@@ -504,10 +509,12 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
                 // Фон ВЫЧИТАЕТСЯ, а не делится, поэтому его дисперсия
                 // складывается с дисперсией переднего плана — отсюда плюс, а
-                // не минус. (`S179`) `bg` — уже s·N_фона, и его дисперсия —
-                // s²·N_фона = s·bg, как у анализатора; `data + bg` считало бы
-                // фон набранным за время пробы.
-                double backgroundVariance = backgroundScale * bg;
+                // не минус. `fullBackground` — s·N полного фона на сетке пробы.
+                // В режиме SNIP вычитается только пиковая часть, но шум остаётся
+                // от полного счёта. Пол дисперсии тот же, что в фите.
+                double backgroundVariance = fullBackground != null
+                    ? Math.Max(Math.Abs(fullBackground[i]) * backgroundScale, backgroundScale * backgroundScale)
+                    : backgroundScale * bg;
                 variance += data[i] + backgroundVariance;
 
                 // Порог решения Карри — от дисперсии чистой площади ПРИ

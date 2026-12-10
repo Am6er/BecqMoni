@@ -288,10 +288,10 @@ namespace CascadeClampProbe
             }
 
             // Худшая ЛИНИЯ: где множитель образа разошёлся сильнее всего.
-            for (int a = 1; a < arms.Count; a++)
+            for (int a = 0; a < arms.Count; a++)
             {
                 double worst = 0.0;
-                double worstKev = 0.0;
+                double? worstKev = null;
                 for (int i = 0; i < proto.Lines.Count; i++)
                 {
                     double d = Delta(arms[a].Factors[i], baseline.Factors[i]);
@@ -302,7 +302,7 @@ namespace CascadeClampProbe
                     }
                 }
 
-                if (Math.Abs(worst) > 0.0)
+                if (worstKev.HasValue)
                 {
                     Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
                         "  худшая линия {0} против AsIs: {1:F2} кэВ, множитель образа {2:F4} %",

@@ -395,13 +395,13 @@ class CorpusGeomProbe
         {
             all = Build(corpus);
         }
-        catch (FileNotFoundException e)
+        catch (Exception e) when (e is IOException || e is InvalidDataException)
         {
             Console.Error.WriteLine(e.Message);
             return 2;
         }
         bool ok = true;
-        int written = 0;
+        var saveScenes = new List<Action>();
 
         Console.WriteLine("Геометрии «понятной» части корпуса (B1)");
         Console.WriteLine();
@@ -429,11 +429,12 @@ class CorpusGeomProbe
                                   new FileInfo(src).Length, spec.PinnedFrom);
                 if (!dry)
                 {
-                    Directory.CreateDirectory(outDir);
                     string dst = Path.Combine(outDir, spec.Key + ".in");
-                    File.Copy(src, dst, true);
-                    written++;
-                    Console.WriteLine("   файл     : {0}", dst);
+                    saveScenes.Add(() =>
+                    {
+                        File.Copy(src, dst, true);
+                        Console.WriteLine("   файл     : {0}", dst);
+                    });
                 }
 
                 Console.WriteLine();
@@ -487,6 +488,13 @@ class CorpusGeomProbe
 
             double volumeMm3 = SampleVolumeMm3(g);
             double volumeMl = volumeMm3 / 1000.0;
+            if ((g.SourceType != GeometrySourceType.Point || spec.PassportMassG > 0.0)
+                && !PositiveFinite(volumeMl))
+            {
+                Console.Error.WriteLine(spec.Key + " — объём сцены должен быть конечным и положительным");
+                ok = false;
+                continue;
+            }
 
             if (spec.PassportMassG > 0.0)
             {
@@ -586,11 +594,12 @@ class CorpusGeomProbe
 
             if (!dry)
             {
-                Directory.CreateDirectory(outDir);
                 string path = Path.Combine(outDir, spec.Key + ".in");
-                GeometryWriter.Save(g, path);
-                written++;
-                Console.WriteLine("   файл     : {0}", path);
+                saveScenes.Add(() =>
+                {
+                    GeometryWriter.Save(g, path);
+                    Console.WriteLine("   файл     : {0}", path);
+                });
             }
 
             Console.WriteLine();
@@ -598,28 +607,30 @@ class CorpusGeomProbe
 
         Console.WriteLine("геометрий: {0}, спектров под ними: {1}",
                           all.Count, all.Sum(x => x.Spectra.Length));
-        if (!dry)
+        if (!dry && ok)
         {
+            Directory.CreateDirectory(outDir);
+            foreach (Action save in saveScenes)
+                save();
             // Опись «геометрия -> спектры» пишется ЗДЕСЬ ЖЕ и тем же проходом,
             // что и сами файлы: второй список тех же пар, набранный в скрипте
             // раздела, разошёлся бы с файлами при первой правке. Читатель —
             // `tools/CORPUS/scripts/split_corpus.py`.
             string indexPath = Path.Combine(outDir, "index.csv");
-            using (StreamWriter w = new StreamWriter(indexPath, false,
-                                                     new System.Text.UTF8Encoding(false)))
+            BecquerelMonitor.Utils.AtomicFileWriter.Write(indexPath, stream =>
             {
-                w.WriteLine("geometry,spectrum,preset,vessel");
-                foreach (Geom spec in all)
+                using (var w = new StreamWriter(stream, new System.Text.UTF8Encoding(false), 4096, true))
                 {
-                    foreach (string s in spec.Spectra)
+                    w.WriteLine("geometry,spectrum,preset,vessel");
+                    foreach (Geom spec in all)
                     {
-                        w.WriteLine("{0},{1},{2},\"{3}\"",
-                                    spec.Key, s, spec.Preset, spec.Vessel.Replace("\"", "\"\""));
+                        foreach (string s in spec.Spectra)
+                            w.WriteLine("{0},{1},{2},\"{3}\"", spec.Key, s, spec.Preset, spec.Vessel.Replace("\"", "\"\""));
                     }
                 }
-            }
+            });
 
-            Console.WriteLine("записано файлов: {0} в {1}", written, Path.GetFullPath(outDir));
+            Console.WriteLine("записано файлов: {0} в {1}", saveScenes.Count, Path.GetFullPath(outDir));
             Console.WriteLine("опись           : {0}", indexPath);
         }
 
@@ -784,38 +795,40 @@ class CorpusGeomProbe
             throw new FileNotFoundException("таблица " + path + " пуста — сосудные сцены строить не из чего", path);
         }
 
-        List<string> head = new List<string>(lines[0].TrimStart('﻿').Split(','));
+        List<string> head = VesselCsvRow(lines[0].TrimStart('﻿'), path, 1);
         int iKey = head.IndexOf("спектр"), iVessel = head.IndexOf("сосуд");
         int iMat = head.IndexOf("вещество"), iMass = head.IndexOf("масса_г");
         int iVol = head.IndexOf("объём_мл"), iRo = head.IndexOf("плотность");
         int iComp = head.IndexOf("состав_Z_доля");
-        if (iKey < 0 || iVessel < 0 || iMat < 0 || iRo < 0 || iComp < 0)
-        {
-            Console.WriteLine("в {0} нет нужных колонок", path);
-            return list;
-        }
+        if (iKey < 0 || iVessel < 0 || iMat < 0 || iRo < 0 || iComp < 0 || iMass < 0 || iVol < 0)
+            throw new InvalidDataException(path + " — нет необходимых колонок геометрии, массы и объёма");
 
         Dictionary<string, List<string>> scenes = new Dictionary<string, List<string>>();
-        Dictionary<string, string[]> sample = new Dictionary<string, string[]>();
+        var sample = new Dictionary<string, (List<string> Cells, double Volume, double Mass, double Density)>();
         Dictionary<string, string> composition = new Dictionary<string, string>();
-        foreach (string line in lines)
+        for (int i = 1; i < lines.Length; i++)
         {
-            string[] c = line.Split(',');
-            if (c.Length <= iComp || c[iKey] == "спектр" || c[iMat].Length == 0)
-            {
+            if (string.IsNullOrWhiteSpace(lines[i]))
                 continue;
-            }
+            List<string> c = VesselCsvRow(lines[i], path, i + 1);
+            if (c.Count != head.Count)
+                throw new InvalidDataException($"{path}, строка {i + 1} — число полей {c.Count}, ожидалось {head.Count}");
+            string kind = VesselKind(c[iVessel]);
+            if (c[iMat].Length == 0 || kind == null)
+                continue;
 
-            string key = SceneKey(c[iKey], c[iVessel], c[iMat], c[iRo]);
+            string location = $"{path}, строка {i + 1} ({c[iKey]})";
+            double volume = PositiveNumber(c[iVol], head[iVol], location);
+            double mass = PositiveNumber(c[iMass], head[iMass], location);
+            double density = PositiveNumber(c[iRo], head[iRo], location);
+            string key = SceneKey(c[iKey], kind, c[iMat], density);
             if (key == null)
-            {
                 continue;
-            }
 
             if (!scenes.ContainsKey(key))
             {
                 scenes[key] = new List<string>();
-                sample[key] = c;
+                sample[key] = (c, volume, mass, density);
                 composition[key] = c[iComp].Trim();
             }
             else if (!string.Equals(composition[key], c[iComp].Trim(), StringComparison.Ordinal))
@@ -830,15 +843,24 @@ class CorpusGeomProbe
                     key, composition[key], scenes[key][0], c[iComp].Trim(), c[iKey]);
                 throw new InvalidOperationException("сцена с двумя составами: " + key);
             }
+            else
+            {
+                double firstVolume = sample[key].Volume;
+                double difference = 100.0 * (volume - firstVolume) / firstVolume;
+                if (Math.Abs(difference) >= 0.05)
+                    throw new InvalidDataException(
+                        $"{location} — объём {volume:R} мл расходится с {firstVolume:R} мл у {scenes[key][0]} для сцены {key}");
+            }
 
             scenes[key].Add(c[iKey]);
         }
 
         foreach (KeyValuePair<string, List<string>> pair in scenes)
         {
-            string[] c = sample[pair.Key];
+            var input = sample[pair.Key];
+            List<string> c = input.Cells;
             string vessel = c[iVessel];
-            double volume = Num(c[iVol]), mass = Num(c[iMass]), density = Num(c[iRo]);
+            double volume = input.Volume, mass = input.Mass, density = input.Density;
             string material = c[iMat];
             Geom g = new Geom
             {
@@ -891,23 +913,16 @@ class CorpusGeomProbe
     /// из того же разделения на эпохи, которым живёт весь корпус, а не
     /// угадывается по дате.
     /// </summary>
-    static string SceneKey(string spectrum, string vessel, string material, string density)
+    static string VesselKind(string vessel)
     {
-        double ro = Num(density);
-        if (!(ro > 0.0))
-        {
-            return null;
-        }
+        return vessel.StartsWith("Маринелли", StringComparison.Ordinal) ? "mar1l"
+             : vessel.Contains("Петри") ? "petri60"
+             : vessel.Contains("100") ? "denta100"
+             : vessel.Contains("120") ? "denta120" : null;
+    }
 
-        string v = vessel.StartsWith("Маринелли", StringComparison.Ordinal) ? "mar1l"
-                 : vessel.Contains("Петри") ? "petri60"
-                 : vessel.Contains("100") ? "denta100"
-                 : vessel.Contains("120") ? "denta120" : null;
-        if (v == null)
-        {
-            return null;
-        }
-
+    static string SceneKey(string spectrum, string v, string material, double ro)
+    {
         int cut = spectrum.IndexOf('_');
         string epoch = cut > 0 ? spectrum.Substring(0, cut) : spectrum;
         epoch = epoch.StartsWith("G1S", StringComparison.Ordinal)
@@ -950,11 +965,56 @@ class CorpusGeomProbe
         return fractions;
     }
 
-    static double Num(string text)
+    static bool PositiveFinite(double value)
     {
-        double value;
-        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value)
-            ? value : 0.0;
+        return value > 0.0 && !double.IsInfinity(value);
+    }
+
+    static double PositiveNumber(string text, string field, string location)
+    {
+        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value)
+            && PositiveFinite(value))
+            return value;
+        throw new InvalidDataException($"{location} — {field} требует конечного положительного числа, получено «{text}»");
+    }
+
+    static List<string> VesselCsvRow(string text, string path, int line)
+    {
+        var fields = new List<string>();
+        using (var reader = new StringReader(text))
+        {
+            do
+            {
+                var cell = new System.Text.StringBuilder();
+                if (reader.Peek() == '"')
+                {
+                    reader.Read();
+                    while (true)
+                    {
+                        int ch = reader.Read();
+                        if (ch == -1)
+                            throw new InvalidDataException($"{path}, строка {line} — незакрытая кавычка");
+                        if (ch == '"')
+                        {
+                            if (reader.Peek() != '"') break;
+                            reader.Read();
+                        }
+                        cell.Append((char)ch);
+                    }
+                }
+                else
+                {
+                    while (reader.Peek() >= 0 && reader.Peek() != ',')
+                        cell.Append((char)reader.Read());
+                }
+                fields.Add(cell.ToString());
+                int delimiter = reader.Read();
+                if (delimiter == -1)
+                    return fields;
+                if (delimiter != ',')
+                    throw new InvalidDataException($"{path}, строка {line} — ожидалась запятая");
+            } while (true);
+        }
     }
 
     /// <summary>

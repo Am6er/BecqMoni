@@ -8,6 +8,7 @@ namespace XPTable.Models
 {
     partial class ShowColumnsDialog
     {
+        private readonly Font dialogFont = new Font("Tahoma", 8.25F);
 
         private void InitializeComponent()
         {
@@ -160,7 +161,7 @@ namespace XPTable.Models
             this.Controls.Add(this.upButton);
             this.Controls.Add(this.columnTable);
             this.Controls.Add(this.label1);
-            this.Font = new Font("Tahoma", 8.25F);
+            this.Font = this.dialogFont;
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
             this.MinimizeBox = false;
@@ -176,15 +177,32 @@ namespace XPTable.Models
         /// </summary>
         protected override void Dispose(bool disposing)
         {
-            if (disposing)
+            if (!disposing || this.IsDisposed)
             {
-                if (components != null)
-                {
-                    components.Dispose();
-                }
+                base.Dispose(disposing);
+                return;
             }
 
-            base.Dispose(disposing);
+            ColumnModel previewColumns = this.columnTable?.ColumnModel;
+            TableModel previewRows = this.columnTable?.TableModel;
+
+            try
+            {
+                if (this.columnTable != null)
+                {
+                    this.columnTable.TableModel = null;
+                    this.columnTable.ColumnModel = null;
+                }
+
+                this.components?.Dispose();
+                base.Dispose(disposing);
+            }
+            finally
+            {
+                previewColumns?.Dispose();
+                previewRows?.Dispose();
+                this.dialogFont.Dispose();
+            }
         }
 
 

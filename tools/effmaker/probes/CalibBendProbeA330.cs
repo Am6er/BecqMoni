@@ -91,6 +91,12 @@ static class CalibBendProbeA330
                    .Select(n => double.Parse(n.InnerText, CultureInfo.InvariantCulture)).ToArray();
     }
 
+    static double RelativeCoefficientError(double calculated, double stored)
+    {
+        double scale = Math.Max(Math.Abs(calculated), Math.Abs(stored));
+        return scale == 0.0 ? 0.0 : Math.Abs(calculated - stored) / scale;
+    }
+
     static double[] SolveEnergy(List<CalibrationPoint> pts, int order, int channels, out int used)
     {
         MethodInfo m = typeof(DCFwhmCalibrationView).GetMethod("SolveEnergy", BindingFlags.NonPublic | BindingFlags.Static);
@@ -128,10 +134,16 @@ static class CalibBendProbeA330
         {
             double[] inFile = FileCalibration(file);
             Console.WriteLine("   в файле:          " + string.Join(", ", inFile.Select(F)));
-            double worst = 0.0;
-            for (int i = 0; i < 5; i++) worst = Math.Max(worst, Math.Abs(old[i] - inFile[i]) / Math.Abs(inFile[i]));
-            Console.WriteLine("   наибольшее относительное расхождение коэффициентов: " + worst.ToString("e2", CultureInfo.InvariantCulture));
-            Check(inFile.Length == 5 && worst < 1e-9, "ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ: голый Solve по пяти опорам воспроизводит шкалу файла");
+            if (inFile.Length == old.Length)
+            {
+                double worst = old.Zip(inFile, RelativeCoefficientError).Max();
+                Console.WriteLine("   наибольшее относительное расхождение коэффициентов: " + worst.ToString("e2", CultureInfo.InvariantCulture));
+                Check(worst < 1e-9, "ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ: голый Solve по пяти опорам воспроизводит шкалу файла");
+            }
+            else
+            {
+                Check(false, "в файле " + inFile.Length + " коэффициентов, для сравнения нужно " + old.Length);
+            }
         }
         double[] line = CalibrationSolver.Solve(five, 1);
         Check(!CalibrationSolver.BendOk(old, line, N, Math.Max(5.0, 0.5 * 164)), "BendOk отвергает квартику файла");

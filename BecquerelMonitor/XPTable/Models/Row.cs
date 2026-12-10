@@ -25,8 +25,10 @@
  */
 
 using System;
+using System.Runtime.ExceptionServices;
 using System.ComponentModel;
 using System.Drawing;
+using System.Linq;
 using System.Drawing.Design;
 
 using XPTable.Events;
@@ -86,6 +88,7 @@ namespace XPTable.Models
         /// The collection of subrows contained in this Row
         /// </summary>
         private RowCollection subrows;
+        private bool detachingSubRows;
 
         /// <summary>
         /// The row that is the parent to this one (if this is a sub row)
@@ -136,6 +139,7 @@ namespace XPTable.Models
         /// Specifies whether the Row has been disposed
         /// </summary>
         private bool disposed = false;
+        private bool disposing;
 
         private bool hasWordWrapCell;
 
@@ -314,17 +318,64 @@ namespace XPTable.Models
         /// </summary>
         public void Dispose()
         {
-            if (!this.disposed)
+            if (this.disposed || this.disposing)
+                return;
+
+            this.disposing = true;
+            try
             {
-                this.tag = null;
+                if (this.Parent != null && this.Parent.SubRows.IndexOf(this) >= 0)
+                {
+                    this.Parent.SubRows.Remove(this);
+                    if (this.Parent != null)
+                        return;
+                }
 
                 if (this.tableModel != null)
                 {
                     this.tableModel.Rows.Remove(this);
+                    if (this.tableModel != null || this.Parent != null)
+                        return;
                 }
 
-                this.tableModel = null;
+                this.tag = null;
                 this.index = -1;
+
+                ExceptionDispatchInfo subrowError = null;
+                if (this.subrows != null)
+                {
+                    while (this.subrows.Count > 0)
+                    {
+                        int last = this.subrows.Count - 1;
+                        Row child = this.subrows[last];
+                        try
+                        {
+                            this.subrows.RemoveAt(last);
+                        }
+                        catch (Exception exception)
+                        {
+                            if (this.subrows.IndexOf(child) >= 0)
+                                throw;
+                            if (subrowError == null)
+                                subrowError = ExceptionDispatchInfo.Capture(exception);
+                        }
+
+                        if (child != null && child.Parent == null && child.TableModel == null)
+                        {
+                            try
+                            {
+                                child.Dispose();
+                            }
+                            catch (Exception exception)
+                            {
+                                if (subrowError == null)
+                                    subrowError = ExceptionDispatchInfo.Capture(exception);
+                            }
+                        }
+                    }
+
+                    this.subrows = null;
+                }
 
                 if (this.cells != null)
                 {
@@ -343,8 +394,12 @@ namespace XPTable.Models
 
                 this.rowStyle = null;
                 this.state = (byte)0;
-
                 this.disposed = true;
+                subrowError?.Throw();
+            }
+            finally
+            {
+                this.disposing = false;
             }
         }
 
@@ -385,7 +440,7 @@ namespace XPTable.Models
                 {
                     Cell cell = this.cells[i];
 
-                    if ((cell != null) && (cell.ColSpan > 1) && (i + cell.ColSpan >= columnIndex))
+                    if ((cell != null) && (cell.ColSpan > 1) && (columnIndex - i < cell.ColSpan))
                     {
                         // Then this cell (i) covers the cell at columnIndex for this row
                         return i;
@@ -885,7 +940,7 @@ namespace XPTable.Models
             get
             {
                 if (this.height < 0)
-                    return this.TableModel.RowHeight;
+                    return this.TableModel?.RowHeight ?? XPTable.Models.TableModel.DefaultRowHeight;
                 else
                     return this.height;
             }
@@ -1150,16 +1205,110 @@ namespace XPTable.Models
             }
         }
 
+        internal void AttachSubRows(TableModel model, Action<Exception> onCallbackError = null)
+        {
+            if (this.subrows == null || this.detachingSubRows || this.TableModel != model)
+                return;
+
+            foreach (Row child in this.subrows.Cast<Row>().ToArray())
+            {
+                if (child.Parent == this && child.TableModel == null && this.TableModel == model)
+                {
+                    try
+                    {
+                        this.AttachSubRow(model, child);
+                    }
+                    catch (Exception exception) when (onCallbackError != null)
+                    {
+                        onCallbackError(exception);
+                        if (child.Parent == this && child.TableModel == model)
+                            child.AttachSubRows(model, onCallbackError);
+                    }
+                }
+            }
+        }
+
+        internal void DetachSubRows(TableModel model)
+        {
+            if (this.subrows == null || this.detachingSubRows)
+                return;
+
+            // RowRemoved handlers can already have reattached the parent.
+            // Attach the remaining children only once this traversal has finished.
+            this.detachingSubRows = true;
+            ExceptionDispatchInfo failure = null;
+            try
+            {
+                foreach (Row child in this.subrows.Cast<Row>().ToArray())
+                {
+                    if (child.Parent == this && child.TableModel == model)
+                    {
+                        try
+                        {
+                            model.Rows.Remove(child);
+                        }
+                        catch (Exception exception)
+                        {
+                            if (failure == null)
+                                failure = ExceptionDispatchInfo.Capture(exception);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                this.detachingSubRows = false;
+            }
+            failure?.Throw();
+        }
+
+        private void AttachSubRow(TableModel model, Row child)
+        {
+            for (int i = child.ChildIndex + 1; i < this.subrows.Count; i++)
+            {
+                Row next = this.subrows[i];
+                if (next.TableModel == model)
+                {
+                    model.Rows.Insert(next.Index, child);
+                    return;
+                }
+            }
+
+            model.Rows.Insert(model.IndexAfterSubtree(this), child);
+        }
+
+        internal bool IsHiddenByCollapsedAncestor()
+        {
+            for (Row ancestor = this.Parent; ancestor != null; ancestor = ancestor.Parent)
+            {
+                if (!ancestor.ExpandSubRows)
+                    return true;
+            }
+
+            return false;
+        }
+
+        internal bool IsDescendantOf(Row ancestor)
+        {
+            for (Row current = this.Parent; current != null; current = current.Parent)
+            {
+                if (ReferenceEquals(current, ancestor))
+                    return true;
+            }
+
+            return false;
+        }
+
+
         /// <summary>
         /// Raises the SubRowAdded event
         /// </summary>
         /// <param name="e"></param>
         protected internal virtual void OnSubRowAdded(RowEventArgs e)
         {
-            // Add doesn specify the index, Insert does
-            int childIndex = e.Index > -1 ? e.Index + 1 : e.ParentRow.SubRows.Count;
-
-            this.TableModel.Rows.Insert(e.ParentRow.Index + childIndex, e.Row);
+            TableModel model = this.TableModel;
+            if (model != null && !this.detachingSubRows)
+                this.AttachSubRow(model, e.Row);
 
             if (SubRowAdded != null)
             {
@@ -1173,7 +1322,11 @@ namespace XPTable.Models
         /// <param name="e"></param>
         protected internal virtual void OnSubRowRemoved(RowEventArgs e)
         {
-            this.TableModel.Rows.Remove(e.Row);
+            TableModel model = this.TableModel;
+            if (model == null && this.disposing)
+                model = e.Row?.TableModel;
+            if (model != null && e.Row?.TableModel == model)
+                model.Rows.Remove(e.Row);
 
             if (SubRowRemoved != null)
             {

@@ -27,6 +27,7 @@
 
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
 using XPTable.Events;
@@ -189,85 +190,93 @@ namespace XPTable.Renderers
                 textRect.Width -= buttonRect.Width - 1;
             }
 
-            e.Graphics.SetClip(textRect);
-
-            int colourWidth = 0;
-            if (this.ShowColor)
+            GraphicsState contentState = e.Graphics.Save();
+            try
             {
-                Rectangle colorRect = this.CalcColorRect(e.Table.TableModel.Rows[e.Row].Alignment, e.Table.ColumnModel.Columns[e.Column].Alignment);
+                e.Graphics.SetClip(textRect, CombineMode.Intersect);
 
-                if (color != Color.Empty)
+                int colourWidth = 0;
+                if (this.ShowColor)
                 {
-                    using (SolidBrush brush = new SolidBrush(color))
+                    Rectangle colorRect = this.CalcColorRect(e.Table.TableModel.Rows[e.Row].Alignment, e.Table.ColumnModel.Columns[e.Column].Alignment);
+
+                    if (color != Color.Empty)
                     {
-                        if (e.Enabled)
+                        using (SolidBrush brush = new SolidBrush(color))
                         {
-                            e.Graphics.FillRectangle(brush, colorRect);
-                            e.Graphics.DrawRectangle(SystemPens.ControlText, colorRect);
-                        }
-                        else
-                        {
-                            using (Bitmap b = new Bitmap(colorRect.Width, colorRect.Height))
+                            if (e.Enabled)
                             {
-                                using (Graphics g = Graphics.FromImage(b))
-                                {
-                                    g.FillRectangle(brush, 0, 0, colorRect.Width, colorRect.Height);
-                                    g.DrawRectangle(SystemPens.ControlText, 0, 0, colorRect.Width - 1, colorRect.Height - 1);
-                                }
-
-                                ControlPaint.DrawImageDisabled(e.Graphics, b, colorRect.X, colorRect.Y, this.BackColor);
+                                e.Graphics.FillRectangle(brush, colorRect);
+                                e.Graphics.DrawRectangle(SystemPens.ControlText, colorRect);
                             }
+                            else
+                            {
+                                using (Bitmap b = new Bitmap(colorRect.Width, colorRect.Height))
+                                {
+                                    using (Graphics g = Graphics.FromImage(b))
+                                    {
+                                        g.FillRectangle(brush, 0, 0, colorRect.Width, colorRect.Height);
+                                        g.DrawRectangle(SystemPens.ControlText, 0, 0, colorRect.Width - 1, colorRect.Height - 1);
+                                    }
+
+                                    ControlPaint.DrawImageDisabled(e.Graphics, b, colorRect.X, colorRect.Y, this.BackColor);
+                                }
+                            }
+                            colourWidth = colorRect.Width;
                         }
-                        colourWidth = colorRect.Width;
+
+                        textRect.X = colorRect.Right + 2;
+                        textRect.Width -= colorRect.Width + 4;
                     }
-
-                    textRect.X = colorRect.Right + 2;
-                    textRect.Width -= colorRect.Width + 4;
                 }
-            }
 
-            int textWidth = 0;
-            if (this.ShowColorName)
-            {
-                string text = "";
+                int textWidth = 0;
+                if (this.ShowColorName)
+                {
+                    string text = "";
 
-                if (color.IsEmpty)
-                {
-                    text = "Empty";
-                }
-                else if (color.IsNamedColor || color.IsSystemColor)
-                {
-                    text = color.Name;
-                }
-                else
-                {
-                    if (color.A != 255)
+                    if (color.IsEmpty)
                     {
-                        text += color.A + ", ";
+                        text = "Empty";
+                    }
+                    else if (color.IsNamedColor || color.IsSystemColor)
+                    {
+                        text = color.Name;
+                    }
+                    else
+                    {
+                        if (color.A != 255)
+                        {
+                            text += color.A + ", ";
+                        }
+
+                        text += color.R + ", " + color.G + ", " + color.B;
                     }
 
-                    text += color.R + ", " + color.G + ", " + color.B;
-                }
+                    if (e.Enabled)
+                    {
+                        e.Graphics.DrawString(text, this.Font, this.ForeBrush, textRect, this.StringFormat);
+                    }
+                    else
+                    {
+                        e.Graphics.DrawString(text, this.Font, this.GrayTextBrush, textRect, this.StringFormat);
+                    }
 
-                if (e.Enabled)
-                {
-                    e.Graphics.DrawString(text, this.Font, this.ForeBrush, textRect, this.StringFormat);
-                }
-                else
-                {
-                    e.Graphics.DrawString(text, this.Font, this.GrayTextBrush, textRect, this.StringFormat);
+                    if (e.Cell.WidthNotSet)
+                    {
+                        SizeF size = e.Graphics.MeasureString(text, this.Font);
+                        textWidth = (int)Math.Ceiling(size.Width);
+                    }
                 }
 
                 if (e.Cell.WidthNotSet)
                 {
-                    SizeF size = e.Graphics.MeasureString(text, this.Font);
-                    textWidth = (int)Math.Ceiling(size.Width);
+                    e.Cell.ContentWidth = colourWidth + textWidth + (this.ShowDropDownButton ? buttonRect.Width : 0);
                 }
             }
-
-            if (e.Cell.WidthNotSet)
+            finally
             {
-                e.Cell.ContentWidth = colourWidth + textWidth + (this.ShowDropDownButton ? buttonRect.Width : 0);
+                e.Graphics.Restore(contentState);
             }
 
             if ((e.Focused && e.Enabled)

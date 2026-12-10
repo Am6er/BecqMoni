@@ -554,7 +554,20 @@ namespace BecquerelMonitor
         /// </summary>
         static bool NumberEdited(object cellData, double current, out double edited)
         {
-            decimal now = Convert.ToDecimal(cellData, CultureInfo.InvariantCulture);
+            edited = current;
+            if (cellData == null)
+                return false;
+
+            decimal now;
+            try
+            {
+                now = Convert.ToDecimal(cellData, CultureInfo.InvariantCulture);
+            }
+            catch (Exception ex) when (ex is OverflowException || ex is FormatException || ex is InvalidCastException)
+            {
+                return false;
+            }
+
             edited = (double)now;
             decimal before;
             try

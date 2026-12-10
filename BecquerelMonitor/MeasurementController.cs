@@ -18,6 +18,7 @@ namespace BecquerelMonitor
         static readonly Dictionary<string, MeasurementController> deviceLeases = new Dictionary<string, MeasurementController>();
         static readonly object deviceLeaseLock = new object();
         string audioLeaseGuid;
+        string activeVcpPortKey;
 
         bool AcquireDeviceLease()
         {
@@ -28,14 +29,26 @@ namespace BecquerelMonitor
             {
                 return true;
             }
+            string vcpPortKey = null;
+            if (this.resultData.DeviceConfig.InputDeviceConfig is AtomSpectraDeviceConfig vcp)
+            {
+                if (DeviceConfigManager.GetInstance().DeviceConfigMap.TryGetValue(guid, out var saved)
+                    && saved?.InputDeviceConfig is AtomSpectraDeviceConfig savedVcp)
+                {
+                    vcp = savedVcp;
+                }
+                vcpPortKey = VcpProbePortKey(vcp.ComPortName);
+            }
             lock (deviceLeaseLock)
             {
                 MeasurementController owner;
-                if (deviceLeases.TryGetValue(guid, out owner) && owner != this)
+                if ((vcpPortKey != null && deviceLeases.ContainsKey(vcpPortKey))
+                    || (deviceLeases.TryGetValue(guid, out owner) && owner != this))
                 {
                     return false;
                 }
                 deviceLeases[guid] = this;
+                this.activeVcpPortKey = vcpPortKey;
                 if (this.resultData.DeviceConfig.InputDeviceConfig is AudioInputDeviceConfig)
                 {
                     this.audioLeaseGuid = guid;
@@ -63,6 +76,7 @@ namespace BecquerelMonitor
                     deviceLeases.Remove(guid);
                 }
                 this.audioLeaseGuid = null;
+                this.activeVcpPortKey = null;
             }
         }
 
@@ -98,6 +112,14 @@ namespace BecquerelMonitor
             }
         }
 
+        internal static bool IsDeferredStopPendingForDevice(string guid)
+        {
+            lock (deviceLeaseLock)
+            {
+                return deviceLeases.TryGetValue(guid, out MeasurementController owner) && owner?.DeferredStopPending == true;
+            }
+        }
+
         internal static void ReleaseTroubleshootLease(string guid)
         {
             lock (deviceLeaseLock)
@@ -106,6 +128,58 @@ namespace BecquerelMonitor
                 {
                     deviceLeases.Remove(guid);
                 }
+            }
+        }
+
+        internal static bool TryAcquireTroubleshootLeases(HashSet<string> guids)
+        {
+            lock (deviceLeaseLock)
+            {
+                foreach (string guid in guids)
+                {
+                    if (deviceLeases.ContainsKey(guid)) return false;
+                }
+                foreach (MeasurementController owner in deviceLeases.Values)
+                {
+                    if (owner?.activeVcpPortKey != null && guids.Contains(owner.activeVcpPortKey)) return false;
+                }
+                foreach (string guid in guids)
+                {
+                    deviceLeases.Add(guid, null);
+                }
+                return true;
+            }
+        }
+
+        internal static string VcpProbePortKey(string port)
+        {
+            return string.IsNullOrWhiteSpace(port) ? null : "AtomSpectraVCP:" + port.ToUpperInvariant();
+        }
+
+        internal static bool IsVcpPortBeingProbed(string port)
+        {
+            return HasTroubleshootLease(VcpProbePortKey(port));
+        }
+
+        internal static bool TryAcquireVcpCommandLease(string guid, string port, MeasurementController self, out string leaseKey)
+        {
+            leaseKey = null;
+            lock (deviceLeaseLock)
+            {
+                if (deviceLeases.TryGetValue(guid, out MeasurementController owner) && (owner == null || owner != self))
+                {
+                    return false;
+                }
+                string portKey = VcpProbePortKey(port);
+                if (portKey == null && owner != null) return true;
+                leaseKey = portKey ?? guid;
+                if (deviceLeases.ContainsKey(leaseKey))
+                {
+                    leaseKey = null;
+                    return false;
+                }
+                deviceLeases.Add(leaseKey, null);
+                return true;
             }
         }
 
@@ -489,7 +563,8 @@ namespace BecquerelMonitor
             ResultDataStatus resultDataStatus = this.resultData.ResultDataStatus;
             // The lease permits its current owner to enter again. Check before it
             // can replace the audio controller or release the old lease.
-            if (this.audioOperationInProgress || (resultDataStatus.Recording && resultDataStatus.WaveIn != null))
+            if (this.audioOperationInProgress || (resultDataStatus.Recording && resultDataStatus.WaveIn != null)
+                || this.DeferredStopPending)
             {
                 return false;
             }
@@ -569,7 +644,8 @@ namespace BecquerelMonitor
         {
             ResultDataStatus resultDataStatus = this.resultData.ResultDataStatus;
             if (this.audioOperationInProgress || resultDataStatus.AudioStartCleanupPending
-                || (resultDataStatus.Recording && resultDataStatus.WaveIn != null))
+                || (resultDataStatus.Recording && resultDataStatus.WaveIn != null)
+                || this.DeferredStopPending)
             {
                 return false;
             }
@@ -594,6 +670,11 @@ namespace BecquerelMonitor
             try
             {
                 attached = this.deviceController.AttachToDevice(this.resultData);
+            }
+            catch
+            {
+                this.ReleaseDeviceLease();
+                throw;
             }
             finally
             {
@@ -739,6 +820,12 @@ namespace BecquerelMonitor
             {
                 return false;
             }
+            // A close can overtake a stop begun by the panel or preset. Run its
+            // original completion so publication, saving and UI updates stay paired.
+            if (this.deviceController?.CompleteDeferredStop() == true)
+            {
+                return true;
+            }
 
             ResultDataStatus status = this.resultData.ResultDataStatus;
             bool cleanupFailedStart = status.AudioStartCleanupPending;
@@ -754,7 +841,8 @@ namespace BecquerelMonitor
             // A Stop entered while the device's own Stop still runs (AtomSpectra TCP/REST: its Stop question is open): the first Stop ends
             // the run and tells the views; this one only gives the device its turn - no second lease release, no second MeasurementTerminated
             // (the views, a save after it). The program closing is not held back by it. Other devices never report StopInProgress.
-            bool nested = !cleanupFailedStart && this.deviceController.StopInProgress && !MainForm.ApplicationClosing;
+            bool nested = !cleanupFailedStart && !this.DeferredStopPending
+                && this.deviceController.StopInProgress && !MainForm.ApplicationClosing;
             bool closing = MainForm.ApplicationClosing;
             try
             {
@@ -826,7 +914,8 @@ namespace BecquerelMonitor
         {
             ResultDataStatus status = this.resultData.ResultDataStatus;
             if (this.deviceController == null || this.audioOperationInProgress
-                || status.AudioStartCleanupPending || status.AudioStopRequestedAt.HasValue)
+                || status.AudioStartCleanupPending || status.AudioStopRequestedAt.HasValue
+                || this.DeferredStopPending)
             {
                 return;
             }
@@ -848,7 +937,7 @@ namespace BecquerelMonitor
         public bool ConfirmClearAsking(Func<bool> ask)
         {
             ResultDataStatus status = this.resultData.ResultDataStatus;
-            if (status.AudioStartCleanupPending || status.AudioStopRequestedAt.HasValue)
+            if (status.AudioStartCleanupPending || status.AudioStopRequestedAt.HasValue || this.DeferredStopPending)
             {
                 return false;
             }
@@ -868,21 +957,28 @@ namespace BecquerelMonitor
             {
                 return false;
             }
-            this.ClearMeasurementResult();
-            return true;
+            return this.TryClearMeasurementResult();
         }
 
         // Token: 0x060006AE RID: 1710 RVA: 0x0002814C File Offset: 0x0002634C
         public void ClearMeasurementResult()
         {
+            this.TryClearMeasurementResult();
+        }
+
+        private bool TryClearMeasurementResult()
+        {
             ResultDataStatus status = this.resultData.ResultDataStatus;
-            if (this.deviceController == null || status.AudioStartCleanupPending || status.AudioStopRequestedAt.HasValue)
-            {
-                return;
-            }
+            if (status.AudioStartCleanupPending || status.AudioStopRequestedAt.HasValue || this.DeferredStopPending)
+                return false;
+            if (this.deviceController == null)
+                return true;
+
+            bool cleared = false;
             try
             {
-                this.deviceController.ClearMeasurementResult(this.resultData);
+                cleared = this.deviceController.TryClearMeasurementResult(this.resultData);
+                return cleared;
             } catch (Exception ex)
             {
                 // Сброс накопителя ПРИБОРА. Метод `void`, читателя у неудачи нет
@@ -898,13 +994,14 @@ namespace BecquerelMonitor
                         + "with the next update and look like a fresh measurement.", ex);
                 }
                 AppUi.Report(Resources.ERRBTNotSupportedByOS, "", MessageBoxIcon.None);
+                return false;
             }
             finally
             {
                 // П300: «Очистить» у AtomSpectra ставит начало «сейчас» и на
                 // остановленном наборе. П305: у RadiaCode и Obsidian начало после
                 // «Очистить» ставит первый пакет — правило зовётся там.
-                if (!StartAwaitsPacket(this.deviceController))
+                if (cleared && !StartAwaitsPacket(this.deviceController))
                 {
                     SampleTimeFollowsStart(this.resultData);
                 }
@@ -933,7 +1030,7 @@ namespace BecquerelMonitor
                 {
                     //resultDataStatus.ElapsedTime = resultDataStatus.TotalTime;
                     AtomSpectraDeviceConfig devconfig = (AtomSpectraDeviceConfig)resultData.DeviceConfig.InputDeviceConfig;
-                    if (devconfig.BaudRate == 38400 || devconfig.BaudRate == 115200)
+                    if (!controller.StopInProgress && (devconfig.BaudRate == 38400 || devconfig.BaudRate == 115200))
                     {
                         // ⛔ `AMBER166` (05.10.2026): запрос `-sho` БЕЗ ожидания на
                         //    потоке окна. Здесь стояло `sendCommand("-sho")` +
@@ -981,17 +1078,21 @@ namespace BecquerelMonitor
         bool audioOperationInProgress;
         bool retryPresetAudioStop;
 
+        internal bool DeferredStopPending => this.deviceController?.DeferredStopPending == true;
+
         bool TryStopAtPreset()
         {
+            if (this.deviceController?.BeginDeferredStop(this.resultData, () => this.TryStopAtPreset()) == true)
+            {
+                return false;
+            }
             if (!this.TryStopRecording(false))
             {
                 return false;
             }
-            this.document.UpdateSpectrum = false;
-            if (this.saveOnMeasurementEnd)
-            {
-                this.documentManager.SaveDocument(this.document);
-            }
+            this.document.UpdateSpectrum = this.document.ResultDataFile.ResultDataList.Exists(
+                data => data.ResultDataStatus.Recording);
+            this.documentManager.SaveAfterMeasurementStop(this.document, this.saveOnMeasurementEnd);
             GlobalConfigInfo globalConfig = GlobalConfigManager.GetInstance().GlobalConfig;
             string measurementCompletion = globalConfig.SoundConfig.MeasurementCompletion;
             if (measurementCompletion != null && measurementCompletion != "")

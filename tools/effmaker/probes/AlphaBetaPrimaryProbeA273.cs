@@ -537,7 +537,7 @@ public static class AlphaBetaPrimaryProbeA273
                               t, share, Math.Sqrt(share * (1.0 - share) / m), entered > 0 ? dep / entered : 0.0, (double)brem / m);
         }
 
-        Check(last >= first, "доля вошедших убывает с энергией электрона");
+        Check(last >= first, "доля вошедших при 2500 кэВ не ниже, чем при 100 кэВ");
 
         // Контроли машинерии: электрон, рождённый ВНУТРИ кристалла, «входит» всегда;
         // рычаг абляции заноса — не входит никто.

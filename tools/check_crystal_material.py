@@ -127,11 +127,13 @@ def body_of(text, signature):
 
 
 def seed_names(text):
-    u"""Имена веществ засева библиотеки — второй довод add(...) и fill(...)."""
+    u"""Имена веществ засева из add(...), fill(...) и литералов Name в Entry."""
     names = set()
     for match in re.finditer(u'add\\("[^"]*",\\s*"([^"]+)"', text):
         names.add(match.group(1))
     for match in re.finditer(u'fill\\("[^"]*",\\s*"([^"]+)"', text):
+        names.add(match.group(1))
+    for match in re.finditer(r'\bnew\s+Entry\s*\{[^{}]*?\bName\s*=\s*"([^"]+)"', text):
         names.add(match.group(1))
     return names
 
@@ -252,7 +254,9 @@ def judge(sources, names, loud=True):
         for name in names:
             if u'"%s"' % name in text:
                 guilty.append(u'%s: «%s»' % (os.path.basename(path), name))
-    if guilty:
+    if not names:
+        found.append(u'9. имена засева не разобраны, проверка имён веществ невозможна')
+    elif guilty:
         found.append(u'9. имя вещества литералом в коде FSA: ' + u'; '.join(sorted(guilty)))
     else:
         say(u'  9. имён веществ в коде разбора нет (сверено %d имён засева)' % len(names))
@@ -312,9 +316,9 @@ def collect():
 
 
 def selfcheck(sources, names):
-    u"""Две порченые копии; каждая обязана быть названа."""
+    u"""Подложенные ошибки должны быть названы при проверке."""
     print(u'')
-    print(u'--- САМОПРОВЕРКА: три порченые копии ---')
+    print(u'--- САМОПРОВЕРКА ---')
     bad = 0
 
     # (а) источники переставлены: поле спрашивается раньше геометрии.
@@ -347,6 +351,18 @@ def selfcheck(sources, names):
             if x.startswith(u'11.') and u'SaveFormContents' in x]
     print(u'  (в) графа κ не пишется      -> %s' % (hits[0] if hits else u'НЕ НАЗВАНА'))
     bad += 0 if hits else 1
+
+    hits = [x for x in judge(sources, set(), loud=False) if x.startswith(u'9.')]
+    print(u'  (г) засев пуст              -> %s' % (hits[0] if hits else u'НЕ НАЗВАН'))
+    bad += 0 if hits else 1
+
+    if names:
+        name = sorted(names)[0]
+        spoiled = dict(sources)
+        spoiled['fsa'] = dict(sources['fsa'], control=u'var material = "%s";' % name)
+        hits = [x for x in judge(spoiled, names, loud=False) if x.startswith(u'9.') and name in x]
+        print(u'  (д) имя вещества в FSA      -> %s' % (hits[0] if hits else u'НЕ НАЗВАНО'))
+        bad += 0 if hits else 1
 
     return bad
 

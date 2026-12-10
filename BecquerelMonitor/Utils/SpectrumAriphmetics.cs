@@ -439,7 +439,7 @@ namespace BecquerelMonitor.Utils
             return result;
         }
 
-        static double[] EdgesFromCentres(EnergyCalibration calibration, int channels)
+        internal static double[] EdgesFromCentres(EnergyCalibration calibration, int channels)
         {
             double[] centres = new double[channels];
             for (int i = 0; i < channels; i++)
@@ -831,7 +831,7 @@ namespace BecquerelMonitor.Utils
 
             if (this.EnergySpectrum == null || this.EnergySpectrum.Spectrum == null || this.EnergySpectrum.NumberOfChannels <= 0)
             {
-                Peak.Chi2pNdp = 0.0;
+                Peak.Chi2pNdp = -1.0;
                 Peak.PeakType = global::BecquerelMonitor.FwhmCalibration.GaussianPeakType;
                 Peak.ExpGaussExpLeftTail = 1.0;
                 Peak.ExpGaussExpRightTail = 1.0;
@@ -851,7 +851,7 @@ namespace BecquerelMonitor.Utils
             endCh = Math.Min(this.EnergySpectrum.NumberOfChannels - 1, endCh);
             if (startCh > endCh)
             {
-                Peak.Chi2pNdp = 0.0;
+                Peak.Chi2pNdp = -1.0;
                 Peak.PeakType = global::BecquerelMonitor.FwhmCalibration.GaussianPeakType;
                 Peak.ExpGaussExpLeftTail = 1.0;
                 Peak.ExpGaussExpRightTail = 1.0;
@@ -1219,7 +1219,7 @@ namespace BecquerelMonitor.Utils
 
             if (!hasGoodCandidate)
             {
-                chi2pndp = 0.0;
+                chi2pndp = -1.0;
                 peak_type = FwhmCalibration.GaussianPeakType;
                 left_tail = 1.0;
                 right_tail = 1.0;
@@ -1816,6 +1816,7 @@ namespace BecquerelMonitor.Utils
         public static EnergySpectrum CutoffSpectrumChannels(EnergySpectrum energySpectrum, int newChan)
         {
             PolynomialEnergyCalibration source = PolynomialOf(energySpectrum, "CutoffSpectrumChannels");
+            newChan = Math.Min(newChan, energySpectrum.Spectrum.Length);
             EnergySpectrum newSpectrum = new EnergySpectrum(energySpectrum.ChannelPitch, newChan);
             PolynomialEnergyCalibration calibration = new PolynomialEnergyCalibration(source);
             newSpectrum.EnergyCalibration = calibration;
@@ -2254,6 +2255,11 @@ namespace BecquerelMonitor.Utils
 
         private static int GetWindowSize(double channelValue, int countlimit, double pointsNum)
         {
+            if (pointsNum < 1)
+            {
+                return 1;
+            }
+
             // (П269, 14.10.2026) Предел счёта меньше 1 — только из файла настроек,
             // правленного руками (поле формы теперь не пускает ниже 1): при 0 пустой
             // канал давал 0/0 и Convert.ToInt32(NaN) ронял сглаживание

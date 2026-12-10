@@ -34,6 +34,7 @@ E27. Смысл чисел и оговорки — в `tools/effmaker/README.md`
 
 import argparse
 import math
+import sys
 
 import numpy as np
 from scipy.optimize import brentq
@@ -43,6 +44,7 @@ from ground_halfspace import MU_AIR, MU_SOIL, _interp
 # Узлов по углу. Подынтегральная функция гладкая, но у самого устья лунки есть
 # излом (луч перестаёт находить грунт), и сетка должна его разрешать.
 NODES = 200001
+_integrate_angles = np.trapezoid if hasattr(np, "trapezoid") else np.trapz
 
 
 def flux(mu_s, mu_a, hole_radius, hole_depth, detector_depth,
@@ -83,7 +85,7 @@ def flux(mu_s, mu_a, hole_radius, hole_depth, detector_depth,
 
     g = np.exp(-mu_a * rho0) * (1.0 - np.exp(-mu_s * span)) / mu_s
     g[escapes] = 0.0
-    return 0.5 * np.trapezoid(sin * g, th)
+    return 0.5 * _integrate_angles(sin * g, th)
 
 
 def surface_flux(mu_s, mu_a, height):
@@ -91,7 +93,17 @@ def surface_flux(mu_s, mu_a, height):
     return flux(mu_s, mu_a, 0.0, 0.0, -height)
 
 
+def find_extent(value, start, end, label):
+    if start >= end or value(start) > 0.0 or value(end) < 0.0:
+        raise ValueError(f"{label}: заданная доля вне диапазона размеров {start:.2f}…{end:.2f} см")
+    return brentq(value, start, end)
+
+
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--energy", type=float, default=661.7, help="энергия, кэВ")
@@ -102,6 +114,8 @@ def main():
                    help="кристалл над дном лунки, см")
     p.add_argument("--fraction", type=float, default=0.98, help="требуемая доля потока")
     args = p.parse_args()
+    if not 0.0 < args.fraction < 1.0:
+        p.error('--fraction требует число между 0 и 1')
 
     mu_s = _interp(MU_SOIL, args.energy) * args.density
     mu_a = _interp(MU_AIR, args.energy) * 0.001205
@@ -115,10 +129,10 @@ def main():
     print("лунка Ø%.0f см, глубина %.0f см, кристалл в %.0f см над дном"
           % (args.hole_diameter, args.hole_depth, args.clearance))
 
-    radius = brentq(lambda r: flux(mu_s, mu_a, a, args.hole_depth, zd, outer_radius=r) / full
-                    - args.fraction, a + 0.01, 200.0 * lam)
-    bottom = brentq(lambda b: flux(mu_s, mu_a, a, args.hole_depth, zd, bottom=b) / full
-                    - args.fraction, zd + 0.01, 200.0 * lam)
+    radius = find_extent(lambda r: flux(mu_s, mu_a, a, args.hole_depth, zd, outer_radius=r) / full
+                         - args.fraction, a + 0.01, 200.0 * lam, "радиус сцены")
+    bottom = find_extent(lambda b: flux(mu_s, mu_a, a, args.hole_depth, zd, bottom=b) / full
+                         - args.fraction, zd + 0.01, 200.0 * lam, "глубина сцены")
     joint = flux(mu_s, mu_a, a, args.hole_depth, zd, outer_radius=radius, bottom=bottom) / full
     print("радиус сцены от оси   %6.1f см = %5.2f пробега (%.2f пробега от стенки лунки)"
           % (radius, radius / lam, (radius - a) / lam))
@@ -147,13 +161,16 @@ def main():
         ms = _interp(MU_SOIL, e) * args.density
         ma = _interp(MU_AIR, e) * 0.001205
         f = flux(ms, ma, a, args.hole_depth, zd)
-        r = brentq(lambda x: flux(ms, ma, a, args.hole_depth, zd, outer_radius=x) / f
-                   - args.fraction, a + 0.01, 400.0 / ms)
-        b = brentq(lambda x: flux(ms, ma, a, args.hole_depth, zd, bottom=x) / f
-                   - args.fraction, zd + 0.01, 400.0 / ms)
+        r = find_extent(lambda x: flux(ms, ma, a, args.hole_depth, zd, outer_radius=x) / f
+                        - args.fraction, a + 0.01, 400.0 / ms, "радиус сцены при %g кэВ" % e)
+        b = find_extent(lambda x: flux(ms, ma, a, args.hole_depth, zd, bottom=x) / f
+                        - args.fraction, zd + 0.01, 400.0 / ms, "глубина сцены при %g кэВ" % e)
         print("  %7.1f кэВ: пробег %5.2f см, радиус %5.2f пробега, под кристаллом %5.2f пробега"
               % (e, 1.0 / ms, r * ms, (b - zd) * ms))
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ValueError as exc:
+        sys.exit(str(exc))

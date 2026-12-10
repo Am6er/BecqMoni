@@ -54,8 +54,16 @@ def fail(msg):
     sys.exit(2)
 
 
+PROBE_TIMEOUT_SECONDS = 300
+
+
 def main():
     args = sys.argv[1:]
+    if args and args[0] == '--start-on-stdin':
+        # Родитель сначала помещает нас в Windows Job Object.
+        if sys.stdin.buffer.read(1) != b'1':
+            fail('⛔ приёмка не получила разрешение на запуск.')
+        args = args[1:]
     probe = None
     passthrough = []
     renames = []                       # (что перевели, во что) — для печати
@@ -127,10 +135,13 @@ def main():
     # дыра `A84` с другого конца: сторож, чей отчёт нельзя прочесть, стоит
     # ровно столько же, сколько сторож, который молчит.
     back = dict((guid, key) for key, guid in mapping.items())
-    proc = subprocess.Popen([probe] + passthrough,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    raw = proc.communicate()[0]
-    text = raw.decode('utf-8', 'replace')
+    try:
+        proc = subprocess.run([probe] + passthrough, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=PROBE_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        sys.stdout.write((exc.stdout or b'').decode('utf-8', 'replace'))
+        fail('⛔ приёмка не уложилась в %s с' % PROBE_TIMEOUT_SECONDS)
+    text = proc.stdout.decode('utf-8', 'replace')
 
     out_lines = []
     for line in text.split(u'\n'):

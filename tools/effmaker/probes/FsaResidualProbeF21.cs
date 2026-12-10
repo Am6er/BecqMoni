@@ -237,8 +237,7 @@ namespace FsaResidualProbeF21
             var dump = new List<string>();
             var session = new FsaAnalysisSession();
             Plant(session, result, "f21");
-            using (var report = new FSAReportView(null))
-            using (Form host = Host(report, panel, 900))
+            using (Form host = Host(panel, 900, out FSAReportView report))
             {
                 if (fresh)
                 {
@@ -311,8 +310,7 @@ namespace FsaResidualProbeF21
             try
             {
                 Plant(doc.FsaSession, result, "f21");
-                using (var report = new FSAReportView(null))
-                using (Form host = Host(report, 460, 900))
+                using (Form host = Host(460, 900, out FSAReportView report))
                 {
                     report.SetDocument(doc);
                     Application.DoEvents();
@@ -358,12 +356,11 @@ namespace FsaResidualProbeF21
                     Same("возврат к документу переносит на него положение галочки", false,
                          ViewShows(doc.EnergySpectrumView));
 
-                    host.Hide();
-                    report.Dispose();
-                    Application.DoEvents();
-                    Same("закрытие окна возвращает ленту (иначе вернуть её нечем)", true,
-                         ViewShows(doc.EnergySpectrumView));
+                    host.Close();
                 }
+                Application.DoEvents();
+                Same("закрытие окна возвращает ленту (иначе вернуть её нечем)", true,
+                     ViewShows(doc.EnergySpectrumView));
             }
             finally
             {
@@ -681,8 +678,7 @@ namespace FsaResidualProbeF21
                 Language(lang);
                 var session = new FsaAnalysisSession();
                 Plant(session, result, "f21");
-                using (var report = new FSAReportView(null))
-                using (Form host = Host(report, panel, 900))
+                using (Form host = Host(panel, 900, out FSAReportView report))
                 {
                     report.SetProbeSource(session, rd);
                     Application.DoEvents();
@@ -1005,8 +1001,9 @@ namespace FsaResidualProbeF21
             Field(session.GetType(), "status").SetValue(session, null);
         }
 
-        static Form Host(FSAReportView report, int width, int height)
+        static Form Host(int width, int height, out FSAReportView report)
         {
+            report = null;
             var host = new Form
             {
                 StartPosition = FormStartPosition.Manual,
@@ -1014,12 +1011,22 @@ namespace FsaResidualProbeF21
                 ShowInTaskbar = false,
                 ClientSize = new Size(width, height)
             };
-            report.TopLevel = false;
-            report.Dock = DockStyle.Fill;
-            host.Controls.Add(report);
-            report.Show();
-            host.Show();
-            return host;
+            try
+            {
+                report = new FSAReportView(null);
+                report.TopLevel = false;
+                report.Dock = DockStyle.Fill;
+                host.Controls.Add(report);
+                report.Show();
+                host.Show();
+                return host;
+            }
+            catch
+            {
+                host.Dispose();
+                if (report != null && !report.IsDisposed) report.Dispose();
+                throw;
+            }
         }
 
         static FieldInfo Field(Type type, string name)

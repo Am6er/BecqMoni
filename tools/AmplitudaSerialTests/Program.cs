@@ -44,17 +44,21 @@ namespace AmplitudaSerialTests
 
     static class Program
     {
+        const int MinimumUnitTestCount = 91;
+
         static int Main(string[] args)
         {
             if (args.Length > 0 && args[0] == "--live") return RunLive(args);
 
             // Every public static parameterless Test* method of every *Tests class is a test.
+            int tests = 0;
             foreach (Type type in Assembly.GetExecutingAssembly().GetTypes())
             {
                 if (!type.Name.EndsWith("Tests")) continue;
                 foreach (MethodInfo method in type.GetMethods(BindingFlags.Public | BindingFlags.Static))
                 {
                     if (!method.Name.StartsWith("Test") || method.GetParameters().Length != 0) continue;
+                    tests++;
                     Console.WriteLine(type.Name + "." + method.Name);
                     try { method.Invoke(null, null); }
                     catch (TargetInvocationException ex)
@@ -65,7 +69,12 @@ namespace AmplitudaSerialTests
                 }
             }
             Console.WriteLine();
-            Console.WriteLine("passed " + T.Passed.ToString(CultureInfo.InvariantCulture) + ", failed " + T.Failed.ToString(CultureInfo.InvariantCulture));
+            Console.WriteLine("tests {0}, passed {1}, failed {2}", tests, T.Passed, T.Failed);
+            if (tests < MinimumUnitTestCount)
+            {
+                Console.WriteLine("Expected at least {0} unit tests.", MinimumUnitTestCount);
+                return 1;
+            }
             return T.Failed == 0 ? 0 : 1;
         }
 

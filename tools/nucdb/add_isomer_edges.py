@@ -90,6 +90,7 @@ Amber; разрешение на МЕТОД ≠ разрешение на ЗАП
 """
 import argparse
 import csv
+from contextlib import closing
 import io
 import math
 import os
@@ -890,8 +891,14 @@ def main():
         if bad:
             sys.exit(u"⛔ --only называет запрещённые пары: %s (%s)" % (
                 ", ".join("%s:%s" % k for k in bad), "; ".join(NOT_TO_WRITE[k] for k in bad)))
-    nuc = connect(a.nucdb, a.apply)
-    sch = connect(a.schemedb, False)
+    with closing(connect(a.nucdb, a.apply)) as nuc, closing(connect(a.schemedb, False)) as sch:
+        with nuc:
+            if a.apply:
+                nuc.execute("begin immediate")
+            run(nuc, sch, a, only)
+
+
+def run(nuc, sch, a, only):
     w(u"nucdb: %s (%s)", a.nucdb, u"ЗАПИСЬ" if a.apply else u"mode=ro")
     w(u"schemedb: %s (mode=ro)", a.schemedb)
     n0, fp0 = fingerprint(nuc)
@@ -938,7 +945,6 @@ def main():
         zeros = []
         for rnd in range(1, 6):
             done = apply(nuc, cases, zeros)
-            nuc.commit()
             for k in total:
                 total[k] += done[k]
             w(u"проход %d: вставлено %d, изменено %d, уже было %d", rnd, done["ins"], done["upd"], done["skip"])
@@ -948,7 +954,6 @@ def main():
             restrict(cases, only, u"проход %d:" % (rnd + 1))
         w(u"нулевые строки расщепления (P → D, доля 0 — весь распад в D идёт через изомер): %d", len(zeros))
         dz = drop_zero_rows(nuc, zeros)
-        nuc.commit()
         w(u"удалено %d, оставлено %d", dz["del"], dz["kept"])
         # Неподвижная точка ПОСЛЕ удаления: план по записанной базе не должен ничего писать.
         cases, nodata = plan(nuc, sch, a.min_f, a.include_diverging)

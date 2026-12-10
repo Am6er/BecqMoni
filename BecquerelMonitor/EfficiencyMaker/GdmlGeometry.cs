@@ -1874,17 +1874,6 @@ namespace BecquerelMonitor.EfficiencyMaker
             Dictionary<string, int> named = new Dictionary<string, int>(StringComparer.Ordinal);
             double unit = this.SolidLengthUnit(solid, element);
 
-            // `TessellatedRead` читает у тела только имя: единица у сетки — на грани.
-            // Сами вершины в define/position уже в мм, поэтому lunit тела на них не
-            // влияет, и файл, где на него рассчитывали, должен об этом узнать.
-            string solidUnit = Attr(element, "lunit");
-            if (solidUnit.Length > 0 && unit != 1.0)
-            {
-                this.Warn("GdmlWarnTessLunit",
-                    "tessellated {0}: lunit=\"{1}\" on the body is ignored, as in Geant4; only a face carries a unit",
-                    StripName(solid.Name), solidUnit);
-            }
-
             foreach (XElement vertex in element.Elements())
             {
                 if (string.Equals(vertex.Name.LocalName, "vertex", StringComparison.Ordinal))
@@ -1897,6 +1886,25 @@ namespace BecquerelMonitor.EfficiencyMaker
                     {
                         local.Add(new GdmlPoint(x * unit, y * unit, z * unit));
                     }
+                }
+            }
+
+            // The body unit extends our inline vertex syntax only. Named
+            // positions keep the units from define and the individual face.
+            string solidUnit = Attr(element, "lunit");
+            if (solidUnit.Length > 0 && unit != 1.0)
+            {
+                if (local.Count > 0)
+                {
+                    this.Warn("GdmlWarnTessInlineLunit",
+                        "tessellated {0}: body lunit=\"{1}\" applies to inline vertices only; Geant4 does not read inline vertices",
+                        StripName(solid.Name), solidUnit);
+                }
+                else
+                {
+                    this.Warn("GdmlWarnTessLunit",
+                        "tessellated {0}: lunit=\"{1}\" on the body is ignored, as in Geant4; only a face carries a unit",
+                        StripName(solid.Name), solidUnit);
                 }
             }
 

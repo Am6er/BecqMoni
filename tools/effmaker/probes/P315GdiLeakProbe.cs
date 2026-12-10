@@ -75,6 +75,7 @@ namespace BecquerelMonitor.Probes
         const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 
         [DllImport("user32.dll")] static extern uint GetGuiResources(IntPtr hProcess, uint uiFlags);
+        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
         [DllImport("gdi32.dll")] static extern IntPtr CreatePen(int style, int width, int color);
         [DllImport("user32.dll")] static extern IntPtr CreateMenu();
 
@@ -111,11 +112,13 @@ namespace BecquerelMonitor.Probes
                 EnumChildWindows(h, add, IntPtr.Zero);
                 return true;
             };
-            foreach (ProcessThread t in Process.GetCurrentProcess().Threads)
+            int me;
+            using (Process process = Process.GetCurrentProcess())
             {
-                EnumThreadWindows(t.Id, add, IntPtr.Zero);
+                foreach (ProcessThread t in process.Threads)
+                    EnumThreadWindows(t.Id, add, IntPtr.Zero);
+                me = process.Id;
             }
-            int me = Process.GetCurrentProcess().Id;
             IntPtr HWND_MESSAGE = new IntPtr(-3);
             IntPtr child = IntPtr.Zero;
             while ((child = FindWindowEx(HWND_MESSAGE, child, null, null)) != IntPtr.Zero)
@@ -787,7 +790,8 @@ namespace BecquerelMonitor.Probes
         static string CallerThreads()
         {
             var alive = new HashSet<int>();
-            foreach (ProcessThread t in Process.GetCurrentProcess().Threads) alive.Add(t.Id);
+            using (Process process = Process.GetCurrentProcess())
+                foreach (ProcessThread t in process.Threads) alive.Add(t.Id);
             int live = 0;
             lock (callers) { foreach (int id in callers) if (alive.Contains(id)) live++; return callers.Count.ToString(CultureInfo.InvariantCulture) + " потоков звали, живы " + live.ToString(CultureInfo.InvariantCulture); }
         }
@@ -907,9 +911,10 @@ namespace BecquerelMonitor.Probes
                 EnumChildWindows(h, add, IntPtr.Zero);
                 return true;
             };
-            foreach (ProcessThread t in Process.GetCurrentProcess().Threads)
+            using (Process process = Process.GetCurrentProcess())
             {
-                if (t.Id == GetCurrentThreadId()) EnumThreadWindows(t.Id, add, IntPtr.Zero);
+                foreach (ProcessThread t in process.Threads)
+                    if (t.Id == GetCurrentThreadId()) EnumThreadWindows(t.Id, add, IntPtr.Zero);
             }
             foreach (IntPtr h in all)
             {
@@ -1653,19 +1658,20 @@ namespace BecquerelMonitor.Probes
                 GC.WaitForPendingFinalizers();
             }
             GC.Collect();
-            Process p = Process.GetCurrentProcess();
-            p.Refresh();
-            IntPtr h = p.Handle;
-            return new Sample
+            using (Process p = Process.GetCurrentProcess())
             {
-                Gdi = GetGuiResources(h, 0),
-                User = GetGuiResources(h, 1),
-                Handles = p.HandleCount,
-                Managed = GC.GetTotalMemory(true),
-                Private = p.PrivateMemorySize64,
-                Threads = p.Threads.Count,
-                GuiThreads = CountGuiThreads(p)
-            };
+                IntPtr h = GetCurrentProcess();
+                return new Sample
+                {
+                    Gdi = GetGuiResources(h, 0),
+                    User = GetGuiResources(h, 1),
+                    Handles = p.HandleCount,
+                    Managed = GC.GetTotalMemory(true),
+                    Private = p.PrivateMemorySize64,
+                    Threads = p.Threads.Count,
+                    GuiThreads = CountGuiThreads(p)
+                };
+            }
         }
 
         [StructLayout(LayoutKind.Sequential)]

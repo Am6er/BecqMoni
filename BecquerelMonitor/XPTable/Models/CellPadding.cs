@@ -88,10 +88,11 @@ namespace XPTable.Models
         /// <param name="bottom">The height of bottom padding value</param>
         public CellPadding(int left, int top, int right, int bottom)
         {
-            this.left = left;
-            this.right = right;
-            this.top = top;
-            this.bottom = bottom;
+            this = default(CellPadding);
+            this.Left = left;
+            this.Top = top;
+            this.Right = right;
+            this.Bottom = bottom;
         }
 
         #endregion
@@ -363,7 +364,7 @@ namespace XPTable.Models
 
                 if (text.Length == 0)
                 {
-                    return null;
+                    return CellPadding.Empty;
                 }
 
                 if (culture == null)
@@ -375,9 +376,9 @@ namespace XPTable.Models
 
                 string[] s = text.Split(listSeparators);
 
-                if (s.Length < 4)
+                if (s.Length != 4)
                 {
-                    return null;
+                    throw new FormatException("Padding requires four values.");
                 }
 
                 // (A244) The four numbers are written and read with the invariant culture;
@@ -472,10 +473,16 @@ namespace XPTable.Models
         /// reference if the object cannot be created</returns>
         public override object CreateInstance(ITypeDescriptorContext context, System.Collections.IDictionary propertyValues)
         {
-            return new CellPadding((int)propertyValues["Left"],
-                (int)propertyValues["Top"],
-                (int)propertyValues["Right"],
-                (int)propertyValues["Bottom"]);
+            if (propertyValues == null)
+                throw new ArgumentNullException(nameof(propertyValues));
+
+            if (!(propertyValues["Left"] is int left) || !(propertyValues["Top"] is int top)
+                || !(propertyValues["Right"] is int right) || !(propertyValues["Bottom"] is int bottom))
+            {
+                throw new ArgumentException("Padding requires integer Left, Top, Right and Bottom values.", nameof(propertyValues));
+            }
+
+            return new CellPadding(left, top, right, bottom);
         }
 
 

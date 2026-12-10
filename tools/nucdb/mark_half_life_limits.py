@@ -32,7 +32,6 @@ column half_life_is_limit integer` и пометка 81 строки. Числа
 """
 import argparse
 import collections
-import io
 import os
 import sqlite3
 import sys
@@ -47,11 +46,10 @@ from compare_copies import (LIMIT_COLUMN, has_limit_column,  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(HERE))
 DEFAULT_NUCDB = os.path.join(ROOT, "BecquerelMonitor", "nucdb.sqlite")
 
-OUT = io.open(1, "w", encoding="utf-8", closefd=False)
 
 
 def w(fmt, *args):
-    OUT.write((fmt % args if args else fmt) + u"\n")
+    print(fmt % args if args else fmt)
 
 
 def open_db(path, write):
@@ -147,7 +145,8 @@ def main():
 
     if a.verify:
         code = verify(db)
-        OUT.flush()
+        if sys.stdout is not None:
+            sys.stdout.flush()
         return code
 
     shared, rows, dropped = numbers(db)
@@ -191,7 +190,8 @@ def main():
     if not a.apply:
         w(u"")
         w(u"⛔ ЗАПИСИ НЕ БЫЛО: база открыта `mode=ro`, ключ `--apply` не назван.")
-        OUT.flush()
+        if sys.stdout is not None:
+            sys.stdout.flush()
         return 0
 
     # ── ЗАПИСЬ ───────────────────────────────────────────────────────────
@@ -218,9 +218,12 @@ def main():
     w(u"   `total_changes` соединения: %d", changed)
 
     code = verify(db)
-    OUT.flush()
+    if sys.stdout is not None:
+        sys.stdout.flush()
     return code
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

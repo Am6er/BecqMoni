@@ -101,6 +101,11 @@ public static class AngPairP193
 
         Console.WriteLine("== доли пар Ag-110m (S176 по схеме Cd-110; до правки 0.957 на уровень):");
         List<double[]> table = FsaCascadeSummer.PairTable("Ag-110m");
+        if (table.Count == 0)
+        {
+            Console.WriteLine("  таблица пар Ag-110m пуста");
+            failures++;
+        }
         table.Sort((a, b) => b[2].CompareTo(a[2]));
         int shown = 0;
         foreach (double[] p in table)

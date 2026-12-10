@@ -206,6 +206,9 @@ if True:
         a, b = ck_sum(ours, z), ck_sum(xl, z)
         if a and b:
             pairs.append((z, a / b))
+    if not pairs:
+        print("Σ CK(L1): нет общих Z с f12 и f13")
+        sys.exit(0)
     v = [r[1] for r in pairs]
     print("Σ CK(L1) = f12+f13, наша/xraylib : медиана %.4f, разброс %.4f (Z=%d) … "
           "%.4f (Z=%d), N=%d"

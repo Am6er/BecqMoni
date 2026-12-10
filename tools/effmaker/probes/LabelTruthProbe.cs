@@ -244,7 +244,7 @@ namespace LabelTruthProbe
 
                     csv.AppendLine(string.Join(",",
                         name,
-                        F(peak.Energy, "F3"), F(peak.Count, "F1"), F(peak.SNR, "F3"),
+                        F(peak.Energy, "F3"), F(peak.NetArea ?? double.NaN, "F1"), F(peak.SNR, "F3"),
                         F(peak.FWHM, "F3"), F(fwhmKev, "F3"),
                         nd == null ? "" : nd.Name.Replace(',', ';'),
                         nd == null ? "" : F(nd.Energy, "F3"),
@@ -354,7 +354,7 @@ namespace LabelTruthProbe
         /// </summary>
         static readonly PropertyInfo PiCandidates = typeof(Peak).GetProperty("NuclideCandidates");
         static readonly MethodInfo MiPeakLabel = typeof(PeakDetector).GetMethod(
-            "PeakLabel", BindingFlags.Public | BindingFlags.Static);
+            "PeakLabel", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(Peak) }, null);
 
         static bool HasCandidates()
         {

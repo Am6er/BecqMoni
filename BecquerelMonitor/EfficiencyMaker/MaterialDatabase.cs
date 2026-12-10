@@ -1614,6 +1614,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                 eta = etaOverride;
             }
 
+            ValidatePayneParameters(eta, ons, trap, birks, potentialEv, subKevExtension);
             double[] eKev = estarKev.ToArray();
             double[] sCm = estarCm.ToArray();
 
@@ -1671,6 +1672,8 @@ namespace BecquerelMonitor.EfficiencyMaker
 
             const double NormKev = 661.657;
             double norm = LogLog(grid, light, NormKev) / NormKev;
+            if (!(norm > 0.0 && norm < double.PositiveInfinity))
+                throw new InvalidDataException("Недопустимый световыход Пейна при нормировке на 661.657 кэВ.");
             const int PointsPerDecade = 20;
             int n = (int)(PointsPerDecade * Math.Log10(EHi / eLo)) + 1;
             double[] outE = new double[n];
@@ -1688,6 +1691,9 @@ namespace BecquerelMonitor.EfficiencyMaker
                         : Math.Pow(trackEndKev / e, trackEndPower));
                 }
 
+                if (!(y > 0.0 && y < double.PositiveInfinity))
+                    throw new InvalidDataException("Недопустимый световыход Пейна при энергии "
+                        + e.ToString("R", CultureInfo.InvariantCulture) + " кэВ.");
                 outE[i] = e;
                 outY[i] = y;
             }
@@ -1711,6 +1717,21 @@ namespace BecquerelMonitor.EfficiencyMaker
                 energyKev = outE,
                 yieldRel = outY,
             };
+        }
+
+        static void ValidatePayneParameters(double eta, double ons, double trap, double birks,
+            double potentialEv, bool subKevExtension)
+        {
+            if (!(eta >= 0.0 && eta <= 1.0))
+                throw new InvalidDataException("Доля eta_eh должна лежать в диапазоне от 0 до 1.");
+            if (!(ons > 0.0 && ons < double.PositiveInfinity))
+                throw new InvalidDataException("Параметр dedx_ons_mev_cm должен быть положительным и конечным.");
+            if (!(trap >= 0.0 && trap < double.PositiveInfinity))
+                throw new InvalidDataException("Параметр dedx_trap_mev_cm должен быть неотрицательным и конечным.");
+            if (!(birks > 0.0 && birks < double.PositiveInfinity))
+                throw new InvalidDataException("Параметр dedx_birks_mev_cm должен быть положительным и конечным.");
+            if (subKevExtension && !(potentialEv > 0.0 && potentialEv < double.PositiveInfinity))
+                throw new InvalidDataException("Потенциал potential_ev для продолжения Джоя — Луо должен быть положительным и конечным.");
         }
 
         /// <summary>Лог-лог интерполяция по узлам (xs возрастают, ys > 0); за краями — крайние.</summary>

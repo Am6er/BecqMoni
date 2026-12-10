@@ -51,7 +51,7 @@ namespace FsaClosureP191
                 else if (a.StartsWith("--scale=", StringComparison.Ordinal))
                 {
                     scales.Clear();
-                    foreach (string t in a.Substring(8).Split(',')) scales.Add(double.Parse(t, CultureInfo.InvariantCulture));
+                    if (!FsaClosureScales.TryParse(a.Substring(8), scales)) return 2;
                 }
                 else if (a.StartsWith("--seed=", StringComparison.Ordinal)) seed = int.Parse(a.Substring(7), CultureInfo.InvariantCulture);
                 else if (a.StartsWith("--repeats=", StringComparison.Ordinal)) repeats = int.Parse(a.Substring(10), CultureInfo.InvariantCulture);
@@ -217,6 +217,7 @@ namespace FsaClosureP191
             var rng = new Random(seed);
             foreach (double scale in scales)
             {
+                if (!FsaClosureScales.ValidateTimes(rd.EnergySpectrum, scale)) return 2;
                 var amps = new Dictionary<string, List<double>>();
                 var sigs = new Dictionary<string, List<double>>();
                 var infl = new List<double>();
@@ -227,7 +228,8 @@ namespace FsaClosureP191
                 for (int r = 0; r < repeats; r++)
                 {
                     FsaAnalyzer.ZeroTraceSink = notes && r == 0 ? (Action<string>)(line => Console.WriteLine("      [нуль копии] " + line)) : null;
-                    EnergySpectrum copy = exact ? ExactCopy(rd.EnergySpectrum, truth, scale) : PoissonCopy(rd.EnergySpectrum, truth, scale, rng);
+                    EnergySpectrum copy = FsaClosureScales.CreateCopy(rd.EnergySpectrum, truth, scale, exact, rng);
+                    if (copy == null) return 2;
                     ResultData copyData = Rewrap(rd, copy, scale);
                     FsaResult res = Run(copyData, copy, withBg ? rd.BackgroundEnergySpectrum : null, spec, matrix, material);
                     if (res == null) { if (notes) Console.WriteLine("  [копия {0}] отказ {1}", r, lastRefusal); continue; }
@@ -343,25 +345,6 @@ namespace FsaClosureP191
             }
         }
 
-        static EnergySpectrum ExactCopy(EnergySpectrum source, double[] truth, double scale)
-        {
-            int channels = source.NumberOfChannels;
-            int[] counts = new int[channels];
-            long total = 0;
-            for (int i = 0; i < channels; i++)
-            {
-                counts[i] = (int)Math.Round(Math.Max(truth[i] * scale, 0.0));
-                total += counts[i];
-            }
-
-            return new EnergySpectrum
-            {
-                NumberOfChannels = channels, Spectrum = counts, EnergyCalibration = source.EnergyCalibration,
-                TotalPulseCount = total, ValidPulseCount = total, MeasurementTime = source.MeasurementTime,
-                ChannelPitch = source.ChannelPitch
-            };
-        }
-
         static double Mean(List<double> v) { return v.Count == 0 ? double.NaN : v.Average(); }
 
         static double Std(List<double> v)
@@ -425,55 +408,6 @@ namespace FsaClosureP191
             return result;
         }
 
-        static EnergySpectrum PoissonCopy(EnergySpectrum source, double[] truth, double scale, Random rng)
-        {
-            int channels = source.NumberOfChannels;
-            int[] counts = new int[channels];
-            long total = 0;
-            for (int i = 0; i < channels; i++)
-            {
-                int k = Poisson(truth[i] * scale, rng);
-                counts[i] = k;
-                total += k;
-            }
-
-            return new EnergySpectrum
-            {
-                NumberOfChannels = channels,
-                Spectrum = counts,
-                EnergyCalibration = source.EnergyCalibration,
-                TotalPulseCount = total,
-                ValidPulseCount = total,
-                MeasurementTime = source.MeasurementTime,
-                ChannelPitch = source.ChannelPitch
-            };
-        }
-
-        // Пуассон: до 50 — Кнут в логарифмах, выше — нормальное приближение с поправкой на целое
-        // (копии богатых спектров: миллионы отсчётов в канале Кнутом считались бы минуты).
-        static int Poisson(double mu, Random rng)
-        {
-            if (!(mu > 0.0)) return 0;
-            if (mu > 50.0)
-            {
-                double u1 = 1.0 - rng.NextDouble(), u2 = rng.NextDouble();
-                double g = Math.Sqrt(-2.0 * Math.Log(u1)) * Math.Cos(2.0 * Math.PI * u2);
-                double v = mu + Math.Sqrt(mu) * g;
-                return v <= 0.0 ? 0 : (int)Math.Floor(v + 0.5);
-            }
-
-            double target = -mu, sum = 0.0;
-            int k = 0;
-            while (true)
-            {
-                double u = rng.NextDouble();
-                if (u <= 0.0) u = double.Epsilon;
-                sum += Math.Log(u);
-                if (sum <= target) return k;
-                k++;
-            }
-        }
-
         static ResultData Rewrap(ResultData source, EnergySpectrum copy, double scale)
         {
             var rd = new ResultData
@@ -523,12 +457,6 @@ namespace FsaClosureP191
                 for (int i = 0; i < s.Spectrum.Length; i++) total += s.Spectrum[i];
                 s.TotalPulseCount = total;
                 s.ValidPulseCount = total;
-            }
-
-            FWHMPeakDetectionMethodConfig cfg = rd.PeakDetectionMethodConfig as FWHMPeakDetectionMethodConfig;
-            if (rd.FwhmCalibration == null && cfg != null)
-            {
-                rd.FwhmCalibration = cfg.FwhmCalibration;
             }
 
             return rd;

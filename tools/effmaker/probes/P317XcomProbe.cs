@@ -1011,18 +1011,26 @@ namespace P317XcomProbe
         {
             Console.WriteLine("5. ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ: подброшенные ошибки в памяти MaterialDatabase");
             int fails = 0;
+            if (!ControlIodineEdge()) fails++;
+            if (!ControlLeadPhotoeffect()) fails++;
+            Console.WriteLine();
+            return fails;
+        }
 
+        static bool ControlIodineEdge()
+        {
             // (а) K-край иода — на узел ниже: нижнему узлу пары края дан фотоэффект верхнего.
             MaterialDatabase.Element iodine;
-            MaterialDatabase.TryGet(53, out iodine);
-            int k = -1;
-            for (int i = 1; i < iodine.EnergyKev.Length; i++)
+            if (!MaterialDatabase.TryGet(53, out iodine) || iodine.EnergyKev.Length < 2)
             {
-                if (Math.Abs(iodine.EnergyKev[i] - 33.1694) < 1e-6)
-                {
-                    k = i - 1;      // нижний узел пары
-                    break;
-                }
+                Console.WriteLine("   (а) ⛔ НЕ ПРОВЕРЕНО: нет сетки иода с парой узлов");
+                return false;
+            }
+            int k = Array.FindIndex(iodine.EnergyKev, 1, e => Math.Abs(e - 33.1694) < 1e-6) - 1;
+            if (k < 0)
+            {
+                Console.WriteLine("   (а) ⛔ НЕ ПРОВЕРЕНО: узел края иода 33.1694 кэВ не найден");
+                return false;
             }
 
             double keepValue = iodine.Channels[2][k], keepLog = iodine.LogChannels[2][k];
@@ -1030,13 +1038,21 @@ namespace P317XcomProbe
             int edgesBefore, edgesSpoiled, edgesAfter;
             SectionEdges(53, true, out edgesBefore);
             int hsBefore = SectionHs(iodineTables, true);
-            iodine.Channels[2][k] = iodine.Channels[2][k + 1];
-            iodine.LogChannels[2][k] = Math.Log(iodine.Channels[2][k]);
-            SectionEdges(53, true, out edgesSpoiled);
-            int hsSpoiled = SectionHs(iodineTables, true);
-            double probe31 = PartialCrossSections.MassCrossSection(53, 31.5, PhotonProcess.Photoelectric);
-            iodine.Channels[2][k] = keepValue;
-            iodine.LogChannels[2][k] = keepLog;
+            int hsSpoiled;
+            double probe31;
+            try
+            {
+                iodine.Channels[2][k] = iodine.Channels[2][k + 1];
+                iodine.LogChannels[2][k] = Math.Log(iodine.Channels[2][k]);
+                SectionEdges(53, true, out edgesSpoiled);
+                hsSpoiled = SectionHs(iodineTables, true);
+                probe31 = PartialCrossSections.MassCrossSection(53, 31.5, PhotonProcess.Photoelectric);
+            }
+            finally
+            {
+                iodine.Channels[2][k] = keepValue;
+                iodine.LogChannels[2][k] = keepLog;
+            }
             SectionEdges(53, true, out edgesAfter);
             int hsAfter = SectionHs(iodineTables, true);
             double clean31 = PartialCrossSections.MassCrossSection(53, 31.5, PhotonProcess.Photoelectric);
@@ -1045,37 +1061,43 @@ namespace P317XcomProbe
                                 + " фото I на 31.5 кэВ {6:G5} → {7:G5} см²/г ({8:+0%;-0%}) — {9}",
                                 edgesBefore, edgesSpoiled, edgesAfter, hsBefore, hsSpoiled, hsAfter,
                                 clean31, probe31, Rel(probe31, clean31), okA ? "увидено и откатано" : "⛔ НЕ УВИДЕНО"));
-            if (!okA)
-            {
-                fails++;
-            }
+            return okA;
+        }
 
+        static bool ControlLeadPhotoeffect()
+        {
             // (б) узел фотоэффекта свинца на 100 кэВ ×1.02.
             MaterialDatabase.Element lead;
-            MaterialDatabase.TryGet(82, out lead);
-            int j = Array.IndexOf(lead.EnergyKev, 100.0);
+            int j = MaterialDatabase.TryGet(82, out lead) ? Array.IndexOf(lead.EnergyKev, 100.0) : -1;
+            if (j < 0)
+            {
+                Console.WriteLine("   (б) ⛔ НЕ ПРОВЕРЕНО: узел свинца 100 кэВ не найден");
+                return false;
+            }
             double keepPb = lead.Channels[2][j], keepPbLog = lead.LogChannels[2][j];
             HashSet<string> leadTables = new HashSet<string> { "Z82" };
             int pbBefore = SectionHs(leadTables, true);
-            lead.Channels[2][j] = keepPb * 1.02;
-            lead.LogChannels[2][j] = Math.Log(lead.Channels[2][j]);
-            int pbSpoiled = SectionHs(leadTables, true);
-            double spoiled100 = Total(82, 100.0);
-            lead.Channels[2][j] = keepPb;
-            lead.LogChannels[2][j] = keepPbLog;
+            int pbSpoiled;
+            double spoiled100;
+            try
+            {
+                lead.Channels[2][j] = keepPb * 1.02;
+                lead.LogChannels[2][j] = Math.Log(lead.Channels[2][j]);
+                pbSpoiled = SectionHs(leadTables, true);
+                spoiled100 = Total(82, 100.0);
+            }
+            finally
+            {
+                lead.Channels[2][j] = keepPb;
+                lead.LogChannels[2][j] = keepPbLog;
+            }
             int pbAfter = SectionHs(leadTables, true);
             double clean100 = Total(82, 100.0);
             bool okB = pbBefore == 0 && pbSpoiled > 0 && pbAfter == 0;
             Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "   (б) фото Pb на 100 кэВ ×1.02: выбросы H&S (Z82) {0} → {1} → {2}; μ/ρ {3:G5} → {4:G5} ({5:+0.00%;-0.00%}) — {6}",
                                 pbBefore, pbSpoiled, pbAfter, clean100, spoiled100, Rel(spoiled100, clean100),
                                 okB ? "увидено и откатано" : "⛔ НЕ УВИДЕНО"));
-            if (!okB)
-            {
-                fails++;
-            }
-
-            Console.WriteLine();
-            return fails;
+            return okB;
         }
 
         // ---------------------------------------------------------------- 6

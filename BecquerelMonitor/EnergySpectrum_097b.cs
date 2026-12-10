@@ -173,10 +173,14 @@ namespace BecquerelMonitor
         // Token: 0x06000E6C RID: 3692 RVA: 0x00054504 File Offset: 0x00052704
         public void Increment(double value)
         {
-            int num = (int)(value / this.channelPitch);
-            if (num >= 0 && num <= this.numberOfChannels - 1)
+            if (this.spectrum == null || !(value >= 0.0)
+                || !(this.channelPitch > 0.0) || double.IsInfinity(this.channelPitch))
+                return;
+
+            double channel = value / this.channelPitch;
+            if (channel < this.numberOfChannels && channel < this.spectrum.Length)
             {
-                this.spectrum[num]++;
+                this.spectrum[(int)channel]++;
                 this.validPulseCount++;
             }
         }

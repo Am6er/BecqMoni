@@ -14,6 +14,7 @@ namespace RestHarness
         static int port;
         static string logPath;
         static string fail;
+        static volatile bool mockLogFailed;
 
         static int checksRun;   // the number of checks executed; a real-build-only scenario that ran none (n/a) is not a pass (rest_suite.py reads "checks executed: N")
 
@@ -54,9 +55,10 @@ namespace RestHarness
                     }
                 }
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                // ignore IO errors
+                mockLogFailed = true;
+                throw new IOException("Cannot read mock request log: " + logPath + ": " + ex.Message, ex);
             }
             return list;
         }
@@ -98,9 +100,10 @@ namespace RestHarness
 
         static int Posts()
         {
-            // an empty or unread mock log must not pass as "0 POST"
-            var rq = Requests();
-            return rq.Count == 0 ? -1 : rq.Count(r => Str(r, "method") == "POST");
+            // An empty log gives no evidence that the mock received requests.
+            var requests = Requests().Where(r => Str(r, "path").StartsWith("/", StringComparison.Ordinal)
+                && (Str(r, "method") == "GET" || Str(r, "method") == "POST")).ToList();
+            return requests.Count == 0 ? -1 : requests.Count(r => Str(r, "method") == "POST");
         }
 
         static bool WaitFor(Func<bool> cond, int ms)
@@ -589,7 +592,7 @@ namespace RestHarness
                         Check(o == AtomSpectraTcpBeginOutcome.Started, "Begin returns Started");
                         int postsAtBegin = Posts();
                         Check(WaitFor(() => c.Stalled >= 1, 15000), "board stop detected");
-                        Check(Posts() == postsAtBegin, "nothing sent when the stop is detected");
+                        Check(postsAtBegin >= 0 && Posts() == postsAtBegin, "nothing sent when the stop is detected");
                         s.Detach();
                         s.Dispose();
                         break;
@@ -651,10 +654,15 @@ namespace RestHarness
             catch (Exception ex)
             {
                 Console.WriteLine("FAIL " + scenario + ": exception " + ex.GetType().Name + ": " + ex.Message);
-                return 1;
+                return mockLogFailed ? 2 : 1;
             }
 
             Console.WriteLine("checks executed: " + checksRun);
+            if (mockLogFailed)
+            {
+                Console.WriteLine("FAIL " + scenario + ": the mock request log could not be read");
+                return 2;
+            }
             if (fail == null)
             {
                 Console.WriteLine("PASS " + scenario);

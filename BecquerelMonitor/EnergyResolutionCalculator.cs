@@ -35,9 +35,11 @@ namespace BecquerelMonitor
                                                            int startChannel, int endChannel)
         {
             if (counts == null || energyCalibration == null) return null;
-            if (startChannel >= endChannel || numberOfChannels < endChannel) return null;
+            if (startChannel < 0 || startChannel >= endChannel
+                || endChannel >= numberOfChannels || endChannel >= counts.Length)
+                return null;
+
             int centroid = startChannel;
-            if (counts.Length <= endChannel) return null;
             double centroid_counts = counts[centroid];
             for (int i = startChannel; i <= endChannel; i++)
             {

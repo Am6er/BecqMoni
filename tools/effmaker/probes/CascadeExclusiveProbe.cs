@@ -250,7 +250,8 @@ namespace CascadeExclusiveProbe
                 Say("   {0}: линий K-серии {1}, ω_K {2:F3}, полный выход K {3:F2} %",
                     name, atomic.KLines.Count, atomic.OmegaK, atomic.KIntensityPct);
                 Say("      K-линия    выход, %   ключ        выход ключа  Σ линий под ключом   CF линии   вынос");
-                var seenKeys = new HashSet<double>();
+                var failedKeys = new HashSet<double>();
+                var printedKeys = new HashSet<double>();
                 foreach (double[] k in atomic.KLines)
                 {
                     double key, intensity;
@@ -275,7 +276,7 @@ namespace CascadeExclusiveProbe
                     }
 
                     bool ok = Math.Abs(intensity - under) <= 1e-9 * Math.Max(under, 1e-300);
-                    if (!ok && seenKeys.Add(key))
+                    if (!ok && failedKeys.Add(key))
                     {
                         bad++;
                     }
@@ -284,7 +285,7 @@ namespace CascadeExclusiveProbe
                         k[0], k[1], key, intensity, under, ok ? "ok         " : "⛔ РАСХОЖДЕНИЕ",
                         note != null ? note.Cf.ToString("F5", CultureInfo.InvariantCulture) : "   —   ",
                         note != null ? note.Loss.ToString("F5", CultureInfo.InvariantCulture) : "—");
-                    if (seenKeys.Add(key) || true)
+                    if (printedKeys.Add(key))
                     {
                         foreach (double[] p in partners)
                         {

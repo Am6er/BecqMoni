@@ -96,7 +96,7 @@ def main() -> int:
         return 1
     server.listen(5)
     server.settimeout(60)
-    print(f"LISTENING {args.host}:{args.port}", flush=True)
+    print(f"LISTENING {args.host}:{server.getsockname()[1]}", flush=True)
 
     total_bytes = 0
     lock = threading.Lock()

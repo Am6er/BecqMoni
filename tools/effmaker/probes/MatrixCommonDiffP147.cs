@@ -67,7 +67,14 @@ static class MatrixCommonDiffP147
             return 2;
         }
 
-        ResponseMatrix A = ResponseMatrix.Load(pa), B = ResponseMatrix.Load(pb);
+        ResponseMatrix A = ResponseMatrix.Load(pa, out MatrixRefusal refusalA, out int formatA);
+        ResponseMatrix B = ResponseMatrix.Load(pb, out MatrixRefusal refusalB, out int formatB);
+        if (A == null || B == null)
+        {
+            if (A == null) Console.Error.WriteLine("не читается матрица A {0}: {1}, формат {2}", pa, refusalA, formatA);
+            if (B == null) Console.Error.WriteLine("не читается матрица B {0}: {1}, формат {2}", pb, refusalB, formatB);
+            return 2;
+        }
         Console.WriteLine("A {0}: узлов {1}, {2}", Path.GetFileName(pa), A.Energies.Length, A.Stamp);
         Console.WriteLine("B {0}: узлов {1}, {2}", Path.GetFileName(pb), B.Energies.Length, B.Stamp);
         var extra = new List<string>();

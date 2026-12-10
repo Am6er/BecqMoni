@@ -1472,7 +1472,7 @@ public static class BetaSectionProbeA274
                 double t = (double)capsule.Invoke(s2, new object[] { te, uz });
                 object reg = at.Invoke(s2, new object[] { 0.0, 0.0, z0 });
                 GeometryMaterial m = reg != null ? (GeometryMaterial)reg.GetType().GetField("Material").GetValue(reg) : null;
-                object[] a = { 0.0, 0.0, z0, given, t, ux, uy, uz, m, push, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+                object[] a = { 0.0, 0.0, z0, given, t, ux, uy, uz, m, push, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false };
                 if (!(t > 0.0))
                 {
                     continue;

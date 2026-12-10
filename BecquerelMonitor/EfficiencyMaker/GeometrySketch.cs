@@ -390,26 +390,10 @@ namespace BecquerelMonitor.EfficiencyMaker
         int crowdedReported = -1;
 
         /// <summary>
-        /// Сколько размерных чисел последней отрисовки встали ПРИЖАТЫМИ — то
-        /// есть ни одно из 40+ мест по ГОСТ не оказалось свободным, и число
-        /// напечатано в наименее занятом, вплотную к соседу или к краю поля.
+        /// Сколько размерных чисел скрыто в последней отрисовке из-за нехватки места.
+        /// Сами подписи доступны через <see cref="HiddenDimensions"/>, счётчик
+        /// сбрасывается перед каждым кадром и записывается в журнал при изменении.
         /// </summary>
-        /// <remarks>
-        /// ⛔ `E40`. Прижимать число правильно — потерянное число хуже
-        /// прижатого, и <see cref="Place"/> так и делает. Дефектом был не сам
-        /// прижим, а его НЕМОТА: узнать о нём можно было только прогнав
-        /// `EditorShot --check`, а тот меряет 14 заготовленных сцен. У
-        /// геометрии, введённой человеком в поля редактора, читателя не было
-        /// вовсе — чертёж молча выдавал нечитаемое место.
-        ///
-        /// Теперь читателя два: это свойство (его берёт проба) и запись в
-        /// журнал приложения <c>becqmoni.log</c> через <see cref="Trace"/> —
-        /// то есть при жалобе человека подробности есть откуда взять.
-        ///
-        /// ⚠ Ноль — это «все числа встали свободно», а не «не считали»:
-        /// счётчик сбрасывается в начале КАЖДОЙ отрисовки, вместе с
-        /// <see cref="Labels"/>.
-        /// </remarks>
         public int CrowdedLabels
         {
             get { return this.crowded; }
@@ -1929,7 +1913,7 @@ namespace BecquerelMonitor.EfficiencyMaker
             float cap = this.BandCapPx;
             for (int i = 0; i < n; i++)
             {
-                GeometryShieldLayer layer = m.ShieldLayers[i];
+                GeometryShieldLayer layer = m.ShieldLayerOrEmpty(i);
                 bool broken, thick;
                 px.Side[i] = Band(layer.SideThickness, scale, cap, out broken, out thick);
                 px.SideBroken[i] = broken;
@@ -2057,13 +2041,14 @@ namespace BecquerelMonitor.EfficiencyMaker
             for (int i = n - 1; i >= 0; i--)
             {
                 RectangleF outer = this.ShieldRect(box, i);
-                Color fill = ShieldColor(m.ShieldLayers[i].Material);
+                GeometryMaterial material = m.ShieldLayerOrEmpty(i).Material;
+                Color fill = ShieldColor(material);
                 using (Brush brush = new SolidBrush(fill))
                 {
                     g.FillRectangle(brush, outer);
                 }
 
-                if (HeavyLayer(m.ShieldLayers[i].Material))
+                if (HeavyLayer(material))
                 {
                     // Штриховка линиями под 45°, 1 точка, шаг 7 — не HatchBrush: его
                     // сетка 8×8 грубая и спорит с палитрой.
@@ -2190,8 +2175,8 @@ namespace BecquerelMonitor.EfficiencyMaker
             double floorSum = 0.0, lidSum = 0.0;
             foreach (GeometryShieldLayer layer in m.ShieldLayers)
             {
-                floorSum += Math.Max(0.0, layer.FloorThickness);
-                lidSum += Math.Max(0.0, layer.LidThickness);
+                floorSum += Math.Max(0.0, layer?.FloorThickness ?? 0.0);
+                lidSum += Math.Max(0.0, layer?.LidThickness ?? 0.0);
             }
 
             // (`AMBER324`) Наружная высота — СЛЕВА. Решение Amber 09.11.2026 вопросником, дословно: «Перенести «304» влево
@@ -2210,7 +2195,7 @@ namespace BecquerelMonitor.EfficiencyMaker
             for (int i = 0; i < n; i++)
             {
                 RectangleF outer = this.ShieldRect(box, i), inner = this.ShieldRect(box, i - 1);
-                GeometryShieldLayer layer = m.ShieldLayers[i];
+                GeometryShieldLayer layer = m.ShieldLayerOrEmpty(i);
                 this.Dim(g, DimSide.Bottom, 0, inner.Right, outer.Right, all.Bottom, all.Bottom, layer.SideThickness,
                          GeometryScenes.ShieldLayerField(i, "Side"), RankFocusOnly);
                 this.Dim(g, DimSide.Left, 0, this.FloorEdge(box, i), this.FloorEdge(box, i - 1), all.Left, all.Left, layer.FloorThickness,
@@ -2289,7 +2274,8 @@ namespace BecquerelMonitor.EfficiencyMaker
                 bool parts = false;
                 foreach (GeometryShieldLayer layer in m.ShieldLayers)
                 {
-                    parts |= !(layer.SideThickness == layer.FloorThickness && layer.SideThickness == layer.LidThickness);
+                    parts |= layer != null
+                        && !(layer.SideThickness == layer.FloorThickness && layer.SideThickness == layer.LidThickness);
                 }
 
                 if (parts)
@@ -2302,7 +2288,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                 }
                 for (int i = 0; i < m.ShieldLayers.Count; i++)
                 {
-                    GeometryShieldLayer layer = m.ShieldLayers[i];
+                    GeometryShieldLayer layer = m.ShieldLayerOrEmpty(i);
                     this.legend.Add(new LegendLine
                     {
                         Swatch = layer.Material ?? new GeometryMaterial(),
@@ -4992,55 +4978,24 @@ namespace BecquerelMonitor.EfficiencyMaker
             }
         }
 
-        /// <summary>
-        /// Поставить число в ПЕРВОЕ место, где оно и в поле помещается, и ни на
-        /// кого не налезает.
-        ///
-        /// Если свободного нет ни одного, число всё равно печатается — в
-        /// наименее занятом: потерянное число хуже прижатого, и приёмка такой
-        /// случай увидит числом, а не пропустит молча.
-        /// </summary>
+        /// <summary>Поставить подпись в первое свободное место или учесть её как скрытую.</summary>
         void Place(Graphics g, Pen pen, Brush ink, string text, string key, List<Spot> spots)
         {
-            int best = 0;
-            float bestCost = float.MaxValue;
-            bool free = false;
-            for (int i = 0; i < spots.Count; i++)
+            foreach (Spot spot in spots)
             {
-                float cost = this.Cost(spots[i].Box);
-                if (cost <= 0f)
-                {
-                    best = i;
-                    free = true;
-                    break;
-                }
+                if (!(this.Cost(spot.Box) <= 0f))
+                    continue;
 
-                if (cost < bestCost)
-                {
-                    bestCost = cost;
-                    best = i;
-                }
-            }
+                if (spot.Leader != null)
+                    g.DrawLines(pen, spot.Leader);
 
-            // ⛔ `E40`. ЗДЕСЬ И ТОЛЬКО ЗДЕСЬ становится известно, что месту не
-            // нашлось замены. Ниже число уже напечатано и от свободного на вид
-            // неотличимо — ни `Labels`, ни картинка прижима не показывают, пока
-            // подписи фактически не пересеклись (зазор `Gap` в две точки
-            // пересечением не считается, а читается как одно длинное число).
-            if (!free)
-            {
-                this.crowded++;
+                this.Print(g, ink, text, key, spot.Box.X, spot.Box.Y,
+                           new SizeF(spot.Box.Width, spot.Box.Height));
                 return;
             }
 
-            Spot spot = spots[best];
-            if (spot.Leader != null)
-            {
-                g.DrawLines(pen, spot.Leader);
-            }
-
-            this.Print(g, ink, text, key, spot.Box.X, spot.Box.Y,
-                       new SizeF(spot.Box.Width, spot.Box.Height));
+            this.crowded++;
+            this.dimHidden.Add(text + " (" + key + ")");
         }
 
         /// <summary>

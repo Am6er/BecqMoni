@@ -29,6 +29,7 @@ u"""Пересборка корпуса — ЧЕТЫРЬМЯ шагами, но 
     python tools/CORPUS/scripts/rebuild_corpus.py --dry          # только показать шаги
 """
 import os
+import runpy
 import subprocess
 import sys
 import time
@@ -61,17 +62,34 @@ STEPS = (
 )
 
 
-def run(script, argv):
-    cmd = [sys.executable, os.path.join(HERE, script)] + argv
+def run(script, argv, writer_token):
+    cmd = [sys.executable, os.path.abspath(__file__), '--run-stage', script] + argv
     print(u'\n$ python tools/CORPUS/scripts/%s %s' % (script, ' '.join(argv)))
     sys.stdout.flush()
     started = time.time()
-    code = subprocess.call(cmd)
+    env = dict(os.environ, **{corpus_lock.WRITER_TOKEN_ENV: writer_token})
+    code = subprocess.call(cmd, env=env)
     return code, time.time() - started
+
+
+def run_stage(script, argv):
+    if script not in {step[1] for step in STEPS}:
+        print(u'⛔ ОТКАЗ: неизвестный этап пересборки %s.' % script)
+        return 2
+    refusal = corpus_lock.attach_writer(os.path.join(LAB, 'corpus'),
+                                        os.environ.get(corpus_lock.WRITER_TOKEN_ENV))
+    if refusal is not None:
+        print(refusal)
+        return 3
+    sys.argv[1:] = argv
+    runpy.run_path(os.path.join(HERE, script), run_name='__main__')
+    return 0
 
 
 def main():
     argv = sys.argv[1:]
+    if len(argv) >= 2 and argv[0] == '--run-stage':
+        return run_stage(argv[1], argv[2:])
     dry = '--dry' in argv
     only = [a for a in argv if a.startswith('--only=')]
 
@@ -95,14 +113,6 @@ def main():
               % only[0])
         print(u'  всему корпусу по построению (узлы и приёмка не делятся на части).')
 
-    # `A75`: замок берётся ДО первого шага и держится все четыре. Четвёртый шаг
-    # — сама приёмка, и она возьмёт свой замок на чтение; конфликта нет,
-    # потому что мешает ей только ЧУЖАЯ запись, а эту она сама и заказала.
-    refusal = corpus_lock.check(os.path.join(LAB, 'corpus'), corpus_lock.WRITE)
-    if refusal is not None:
-        print(refusal)
-        return 3
-
     if dry:
         print(u'шаги пересборки (--dry, ничего не запущено):')
         for title, script, args in STEPS:
@@ -110,12 +120,19 @@ def main():
             print(u'      python tools/CORPUS/scripts/%s %s' % (script, ' '.join(args)))
         return 0
 
+    corpus = os.path.join(LAB, 'corpus')
+    refusal = corpus_lock.guard(corpus, corpus_lock.WRITE, 'пересборка rebuild_corpus.py')
+    if refusal is not None:
+        print(refusal)
+        return 3
+
+    writer_token = corpus_lock.writer_token(corpus)
     done = []
     for title, script, args in STEPS:
         print(u'\n' + u'=' * 72)
         print(u'== %s' % title)
         print(u'=' * 72)
-        code, spent = run(script, args + (only if script == 'build_corpus.py' else []))
+        code, spent = run(script, args + (only if script == 'build_corpus.py' else []), writer_token)
         done.append((title, code, spent))
         if code != 0:
             print(u'\n⛔ ШАГ ОТКАЗАЛ (код %d) — пересборка ОСТАНОВЛЕНА.' % code)

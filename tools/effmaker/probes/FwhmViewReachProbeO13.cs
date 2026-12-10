@@ -151,7 +151,7 @@ namespace FwhmViewReachProbeO13
             // --- строки 396/413: EnergySpectrumView_PeakPickuped --------------
             s.Update();
             before = s.Peaks.Count;
-            s.Set("peakPickupProcessing", true);
+            s.Invoke("AddPeakButton_Click", new object[] { null, EventArgs.Empty });
             o = s.Invoke("EnergySpectrumView_PeakPickuped",
                          new object[] { s.Doc.EnergySpectrumView, Pick(510, 9.0) });
             after = s.Peaks == null ? -1 : s.Peaks.Count;
@@ -233,7 +233,7 @@ namespace FwhmViewReachProbeO13
             Outcome o = s.Invoke("RemovePeakButton_Click", new object[] { null, EventArgs.Empty });
             Door("310  RemovePeakButton_Click", o, "-");
 
-            s.Set("peakPickupProcessing", true);
+            s.Invoke("AddPeakButton_Click", new object[] { null, EventArgs.Empty });
             o = s.Invoke("EnergySpectrumView_PeakPickuped",
                          new object[] { s.Doc.EnergySpectrumView, Pick(510, 9.0) });
             Door("396/413  EnergySpectrumView_PeakPickuped", o, "-");

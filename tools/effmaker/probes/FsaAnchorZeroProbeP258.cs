@@ -50,7 +50,15 @@ namespace BecquerelMonitor.Probes
                 else if (a == "--nucbase") nucbase = true;
                 else if (a == "--no-matrix") noMatrix = true;
                 else if (a == "--trace") trace = true;
-                else if (a.StartsWith("--thin=", StringComparison.Ordinal)) thin = double.Parse(a.Substring(7), CultureInfo.InvariantCulture);
+                else if (a.StartsWith("--thin=", StringComparison.Ordinal))
+                {
+                    if (!double.TryParse(a.Substring(7), NumberStyles.Float, CultureInfo.InvariantCulture, out thin)
+                        || !(thin > 0.0 && thin <= 1.0))
+                    {
+                        Console.Error.WriteLine("--thin требует долю больше 0 и не больше 1");
+                        return 2;
+                    }
+                }
                 else if (a.StartsWith("--seed=", StringComparison.Ordinal)) Seed = int.Parse(a.Substring(7), CultureInfo.InvariantCulture);
                 else if (a.StartsWith("--prop=", StringComparison.Ordinal)) props.Add(a.Substring(7));
                 else if (a.StartsWith("--lines=", StringComparison.Ordinal))
@@ -93,6 +101,22 @@ namespace BecquerelMonitor.Probes
             if (nucbase) options.DbLookups = true;
             if (equilibrium) options.ChainEquilibrium = true;
             if (fromSet) options.FromSet = true;
+            Action<string> previousTrace = FsaAnalyzer.ZeroTraceSink;
+            Action<FsaAnalyzer> previousHook = FsaAnalysisSession.ProbeAnalyzerHook;
+            try
+            {
+                return RunAnalysis(rd, options, trace, props, lines);
+            }
+            finally
+            {
+                FsaAnalysisSession.ProbeAnalyzerHook = previousHook;
+                FsaAnalyzer.ZeroTraceSink = previousTrace;
+            }
+        }
+
+        static int RunAnalysis(ResultData rd, FsaCalculationOptions options, bool trace, List<string> props, List<double> lines)
+        {
+            LastAnalyzer = null;
             if (trace)
             {
                 FsaAnalyzer.ZeroTraceSink = line => Console.WriteLine("[нуль] " + line);

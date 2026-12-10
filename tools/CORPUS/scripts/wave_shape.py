@@ -163,6 +163,9 @@ def batch(paths, lo_kev, hi_kev):
         if row:
             rows.append(row)
 
+    if not rows:
+        raise SystemExit('спектров в заданной полосе не разобрано ни одного')
+
     rows.sort(key=lambda x: -x['rms'])
     print('полоса %g…%g кэВ, спектров %d' % (lo_kev, hi_kev, len(rows)))
     print('%-40s %6s %7s %7s %7s %6s %7s' % ('спектр', 'кан', 'сред,%', 'rms,%', 'шум,%', 'R2', 'dE,кэВ'))

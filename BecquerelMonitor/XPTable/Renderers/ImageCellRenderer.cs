@@ -139,7 +139,7 @@ namespace XPTable.Renderers
                 }
                 else if (columnAlignment == ColumnAlignment.Right)
                 {
-                    imageRect.X = this.ClientRectangle.Width - imageRect.Width;
+                    imageRect.X = this.ClientRectangle.Right - imageRect.Width;
                 }
             }
 

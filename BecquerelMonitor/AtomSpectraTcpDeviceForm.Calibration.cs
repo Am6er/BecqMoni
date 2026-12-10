@@ -20,7 +20,6 @@ namespace BecquerelMonitor
 
             if (r != null && r.Failure == AtomSpectraTcpCalibrationFailure.None && r.Coefficients != null)
             {
-                Action<double[]> target = calibrationTarget ?? (deviceConfigForm == null ? null : new Action<double[]>(deviceConfigForm.ApplyAtomSpectraCalibration));
                 // the board polynomial is for 8192 channels; the page of a profile with fewer channels gets the same
                 // rescale as the document at Start (no profile known: as it is). N is the field being edited, not the saved profile.
                 // no whole fold (6000, 16384): NOT the 8192-channel polynomial on the page - nothing is given, and the output says why
@@ -34,9 +33,27 @@ namespace BecquerelMonitor
                 }
                 else
                 {
-                    if (target != null) target(folded);
-                    text = string.Format(CultureInfo.InvariantCulture, Resources.AtomSpectraCalibToPage, string.Join("; ", folded.Select(c => c.ToString("R", CultureInfo.InvariantCulture))));
-                    AtomSpectraTcpLog.Info("Cal", "board calibration given to the Energy Calibration page: " + string.Join("; ", folded.Select(c => c.ToString("R", CultureInfo.InvariantCulture))));
+                    bool applied;
+                    if (calibrationTarget != null)
+                    {
+                        calibrationTarget(folded);
+                        applied = true;
+                    }
+                    else
+                    {
+                        applied = deviceConfigForm?.TryApplyAtomSpectraCalibration(folded) == true;
+                    }
+                    if (applied)
+                    {
+                        string coefficients = string.Join("; ", folded.Select(c => c.ToString("R", CultureInfo.InvariantCulture)));
+                        text = string.Format(CultureInfo.InvariantCulture, Resources.AtomSpectraCalibToPage, coefficients);
+                        AtomSpectraTcpLog.Info("Cal", "board calibration given to the Energy Calibration page: " + coefficients);
+                    }
+                    else
+                    {
+                        text = Resources.ERRDeviceCalibrationUnsupported;
+                        AtomSpectraTcpLog.Warn("Cal", "board calibration could not be applied to the device profile");
+                    }
                 }
             }
             else if (reason == AtomSpectraRestCalibReason.NotSet)

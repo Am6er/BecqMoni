@@ -79,7 +79,9 @@
 Запуск:
 
     python tools/nucdb/import_sandia_coincidence.py BecquerelMonitor/nucdb.sqlite \
-        "<InterSpec>/data/sandia.decay.xml"
+        "<InterSpec>/data/sandia.decay.xml" [--apply]
+
+Без --apply выполняется проверка на копии базы в памяти.
 
 Источник — InterSpec / SandiaDecay, Sandia National Laboratories (NTESS),
 LGPL v2.1; разбор поставки — `tools/interspec/README.md`.
@@ -89,6 +91,8 @@ import os
 import re
 import sqlite3
 import sys
+
+import pieces
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 
@@ -196,18 +200,21 @@ def main():
     # `tools/nucdb/coincidence_cutoff.py` — он не пишет ничего.
     global MIN_INTENSITY, MIN_FRACTION
     plain = []
+    apply = False
     for a in sys.argv[1:]:
         if a.startswith("--min-intensity="):
             MIN_INTENSITY = float(a[16:])
         elif a.startswith("--min-fraction="):
             MIN_FRACTION = float(a[15:])
+        elif a == "--apply":
+            apply = True
         elif a.startswith("--"):
             sys.exit("неизвестный ключ %s" % a)
         else:
             plain.append(a)
     if len(plain) != 2:
         sys.exit("usage: import_sandia_coincidence.py <nucdb.sqlite> <sandia.decay.xml>"
-                 " [--min-intensity=%] [--min-fraction=доля]")
+                 " [--min-intensity=%] [--min-fraction=доля] [--apply]")
 
     db_path, xml_path = plain[0], plain[1]
     if not os.path.isfile(xml_path):
@@ -216,9 +223,16 @@ def main():
           % (MIN_INTENSITY, MIN_FRACTION))
 
     lines, pairs = collect(xml_path)
+    with pieces.import_database(db_path, apply, vacuum=True) as db:
+        import_data(db, lines, pairs)
+    if apply:
+        print("размер базы: %.2f МБ" % (os.path.getsize(db_path) / 1e6))
+    else:
+        print("Проверена копия в памяти. Для записи требуется --apply.")
 
-    db = sqlite3.connect(db_path)
-    db.executescript("""
+
+def import_data(db, lines, pairs):
+    pieces.apply_schema(db, """
         drop view  if exists v_gamma_coincidence;
         drop view  if exists v_gamma_coincidence_line;
         drop table if exists gamma_coincidence;
@@ -356,8 +370,6 @@ def main():
                " on gamma_coincidence(parent_id)")
     db.execute("create index ix_gamma_coincidence_line_parent_id"
                " on gamma_coincidence_line(parent_id)")
-    db.commit()
-
     # Сколько родителей нашлось в нашей ядерной части — это не проверка данных,
     # а мера того, насколько таблицей вообще можно пользоваться через nucid.
     known = db.execute(
@@ -368,9 +380,6 @@ def main():
     ground = db.execute("select count(*) from gamma_coincidence_parent"
                         " where isomer = 0").fetchone()[0]
 
-    db.execute("vacuum")
-    db.close()
-
     print("совпадения: %d пар и %d линий у %d родителей (отброшено по отсечке %d)"
           % (n_pairs, n_lines, n_parents, dropped))
     print("основных состояний %d, из них есть в nuclides %d; изомеров %d"
@@ -378,7 +387,6 @@ def main():
           " символ не разобран у %d"
           % (ground, known, n_parents - ground, n_isomer_linked,
              n_isomer_unlinked, n_unmapped))
-    print("размер базы: %.2f МБ" % (os.path.getsize(db_path) / 1e6))
     if n_over_one:
         print("⛔ ДОЛЯ БОЛЬШЕ ЕДИНИЦЫ у %d пар (%.2f %%) и %d родителей —"
               " дефект поставки, не разбора: числа взяты из XML дословно."

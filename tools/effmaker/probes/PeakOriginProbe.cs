@@ -21,13 +21,14 @@ namespace PeakOriginProbe
     /// потому, что нуклид есть, а потому, что структуру больше нечем закрыть.
     /// Три самых частых таких структуры имеют имена, и их можно назвать, а не
     /// приписывать нуклиду. У InterSpec это отдельный модуль (`AnalystChecks`);
-    /// проба переносит его правила на наш поиск пиков и меряет, сколько их у
-    /// нас на корпусе.
+    /// проба адаптирует часть критериев этого модуля для подсчёта пиков корпуса.
     ///
     /// Правила (по InterSpec, `AnalystChecks.h`):
     ///
     /// * **Вылет.** Пик на E объясним, если есть пик на E+511 или E+1022,
-    ///   причём родитель выше порога рождения пар (~1255 кэВ). Двойной вылет
+    ///   причём родитель выше 1255 кэВ. Это единый порог пробы, взятый из ветви
+    ///   HPGe в InterSpec. Для остальных детекторов InterSpec использует 2585 кэВ.
+    ///   Кинематический порог рождения пары — около 1022 кэВ. Двойной вылет
     ///   проверяется ПЕРВЫМ: иначе двойной опознается как одиночный от другого
     ///   родителя.
     /// * **Сумм-пик.** Есть пара пиков E1+E2 ≈ E. Каскадный — если ОБА пика
@@ -42,7 +43,9 @@ namespace PeakOriginProbe
     ///   E_p, для которого E = E_p/(1 + 2·E_p/511) — квант, рассеянный на 180°
     ///   в веществе вокруг детектора.
     ///
-    /// Окно поиска — как у InterSpec: max(1, min(0.5·ПШПВ, 15)) кэВ.
+    /// Формула окна из InterSpec: max(1, min(0.5·ПШПВ, 15)) кэВ. В этой пробе
+    /// берётся измеренная ПШПВ проверяемого пика. InterSpec использует ожидаемую
+    /// ПШПВ на энергии предполагаемого родителя при проверке вылета.
     ///
     ///     peakoriginprobe --spectra=spectra [--manifest=manifest.csv]
     ///                     [--sample=137CS,40K] [--chain=Th-232]
@@ -76,7 +79,7 @@ namespace PeakOriginProbe
     /// </summary>
     static class Program
     {
-        const double PairThresholdKev = 1255.0;
+        const double MinEscapeParentKev = 1255.0;
         const double ElectronMassKev = 510.99895;
 
         static int Main(string[] args)
@@ -244,7 +247,8 @@ namespace PeakOriginProbe
                 }
 
                 peaks.Sort((a, b) => a.Energy.CompareTo(b.Energy));
-                double maxCounts = peaks.Max(p => (double)p.Count);
+                double maxCounts = peaks.Max(p => p.NetArea.GetValueOrDefault());
+                EnergyCalibration calibration = rd.EnergySpectrum.EnergyCalibration;
 
                 // Опорная ширина — МЕДИАНА по этому же спектру, а не единица.
                 // Абсолютное «измеренная / ожидаемая» мерит не природу пика, а
@@ -256,9 +260,10 @@ namespace PeakOriginProbe
                 foreach (Peak q in peaks)
                 {
                     double e = ExpectedFwhmKev(rd, q);
-                    if (e > 0.0 && q.FWHM > 0.0)
+                    double measured = q.FwhmKev(calibration);
+                    if (e > 0.0 && measured > 0.0 && !double.IsInfinity(measured))
                     {
-                        spectrumRatios.Add(q.FWHM / e);
+                        spectrumRatios.Add(measured / e);
                     }
                 }
 
@@ -276,7 +281,8 @@ namespace PeakOriginProbe
                     if (named) totalNamed++;
 
                     string detail;
-                    string origin = Classify(p, peaks, maxCounts, coinc, out detail);
+                    double measured = p.FwhmKev(calibration);
+                    string origin = Classify(p, peaks, maxCounts, coinc, measured, out detail);
                     if (origin == null)
                         continue;
 
@@ -284,12 +290,13 @@ namespace PeakOriginProbe
                     if (named) Bump(namedByOrigin, origin);
 
                     double expected = ExpectedFwhmKev(rd, p);
-                    double ratio = expected > 0.0 ? p.FWHM / expected : double.NaN;
+                    double ratio = expected > 0.0 && measured > 0.0 && !double.IsInfinity(measured)
+                        ? measured / expected : double.NaN;
                     double relative = medianRatio > 0.0 ? ratio / medianRatio : double.NaN;
                     Accumulate(ratioByOrigin, origin, relative);
                     csv.AppendLine(string.Format(CultureInfo.InvariantCulture,
                         "{0},{1},{2:F2},{3},{4:F2},{5:F2},{6:F3},{7:F3},{8},{9},{10}",
-                        group, Csv(name), p.Energy, p.Count, p.FWHM, expected, ratio, relative,
+                        group, Csv(name), p.Energy, p.NetArea, measured, expected, ratio, relative,
                         Csv(p.Nuclide != null ? p.Nuclide.Name : ""), origin, Csv(detail)));
                 }
             }
@@ -467,10 +474,10 @@ namespace PeakOriginProbe
             return cells;
         }
 
-        /// <summary>Окно поиска сопутствующего пика, кэВ — как у InterSpec.</summary>
-        static double Window(Peak p)
+        /// <summary>Окно поиска сопутствующего пика по формуле InterSpec, кэВ.</summary>
+        static double Window(double fwhmKev)
         {
-            return Math.Max(1.0, Math.Min(0.5 * p.FWHM, 15.0));
+            return fwhmKev > 0.0 && !double.IsInfinity(fwhmKev) ? Math.Max(1.0, Math.Min(0.5 * fwhmKev, 15.0)) : 1.0;
         }
 
         /// <summary>
@@ -542,22 +549,22 @@ namespace PeakOriginProbe
         }
 
         static string Classify(Peak p, List<Peak> peaks, double maxCounts,
-                               Coincidences coinc, out string detail)
+                               Coincidences coinc, double fwhmKev, out string detail)
         {
             detail = "";
-            double w = Window(p);
+            double w = Window(fwhmKev);
 
             // Двойной вылет проверяется раньше одиночного: иначе двойной вылет
             // сильной линии опознаётся как одиночный вылет другой, более слабой.
             Peak parent = Find(peaks, p.Energy + 2.0 * ElectronMassKev, w);
-            if (parent != null && parent.Energy > PairThresholdKev)
+            if (parent != null && parent.Energy > MinEscapeParentKev)
             {
                 detail = string.Format(CultureInfo.InvariantCulture,
                                        "двойной вылет {0:F1}", parent.Energy);
                 return "вылет двойной";
             }
             parent = Find(peaks, p.Energy + ElectronMassKev, w);
-            if (parent != null && parent.Energy > PairThresholdKev)
+            if (parent != null && parent.Energy > MinEscapeParentKev)
             {
                 detail = string.Format(CultureInfo.InvariantCulture,
                                        "одиночный вылет {0:F1}", parent.Energy);
@@ -585,7 +592,11 @@ namespace PeakOriginProbe
                     string nuc = SameNuclide(peaks[i], peaks[j]);
                     bool cascade = nuc != null
                                    && coinc.IsPair(nuc, peaks[i].Energy, peaks[j].Energy, w);
-                    double score = (double)peaks[i].Count * peaks[j].Count * (cascade ? 1.0 : 0.25);
+                    double areaA = Math.Max(0.0, peaks[i].NetArea.GetValueOrDefault());
+                    double areaB = Math.Max(0.0, peaks[j].NetArea.GetValueOrDefault());
+                    if (!cascade && (areaA <= 0.0 || areaB <= 0.0))
+                        continue;
+                    double score = areaA * areaB * (cascade ? 1.0 : 0.25);
                     if (score <= bestScore) continue;
                     bestScore = score;
                     bestA = peaks[i];
@@ -593,15 +604,11 @@ namespace PeakOriginProbe
                     bestCascade = cascade;
                 }
             }
-            if (bestA != null)
+            if (bestA != null && (bestCascade || (bestA.NetArea > 0.05 * maxCounts && bestB.NetArea > 0.05 * maxCounts)))
             {
-                bool strong = bestA.Count > 0.05 * maxCounts && bestB.Count > 0.05 * maxCounts;
-                if (bestCascade || strong)
-                {
-                    detail = string.Format(CultureInfo.InvariantCulture,
-                                           "{0:F1} + {1:F1}", bestA.Energy, bestB.Energy);
-                    return bestCascade ? "сумма каскадная" : "сумма случайная";
-                }
+                detail = string.Format(CultureInfo.InvariantCulture,
+                                       "{0:F1} + {1:F1}", bestA.Energy, bestB.Energy);
+                return bestCascade ? "сумма каскадная" : "сумма случайная";
             }
 
             // Обратное рассеяние на 180°: E = Ep / (1 + 2 Ep / mc2).
@@ -616,12 +623,12 @@ namespace PeakOriginProbe
             foreach (Peak q in peaks)
             {
                 if (q.Energy <= p.Energy) continue;
-                if (q.Count < 0.05 * maxCounts) continue;
+                if (maxCounts <= 0.0 || !(q.NetArea >= 0.05 * maxCounts)) continue;
                 double back = q.Energy / (1.0 + 2.0 * q.Energy / ElectronMassKev);
                 if (Math.Abs(back - p.Energy) <= w)
                 {
                     backCandidates++;
-                    if (backParent == null || q.Count > backParent.Count)
+                    if (backParent == null || q.NetArea > backParent.NetArea)
                     {
                         backParent = q;
                     }
@@ -633,8 +640,8 @@ namespace PeakOriginProbe
                 detail = string.Format(CultureInfo.InvariantCulture,
                                        "рассеяние от {0:F1}; родителей {1}; площадь/родителя {2:F2}",
                                        backParent.Energy, backCandidates,
-                                       backParent.Count > 0
-                                           ? (double)p.Count / backParent.Count : double.NaN);
+                                       p.NetArea.HasValue
+                                           ? p.NetArea / backParent.NetArea : null);
                 return "обратное рассеяние";
             }
 

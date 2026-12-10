@@ -26,6 +26,13 @@ namespace BecquerelMonitor.EfficiencyMaker
             }
         }
         internal GdmlSampleMesh Solid { get { return compiled?.Value; } }
+
+        // The compiled geometry is tied to the captured string. Updating Packed
+        // replaces both fields on that instance, leaving the snapshot intact.
+        internal GeometrySampleMesh Clone()
+        {
+            return (GeometrySampleMesh)this.MemberwiseClone();
+        }
     }
 
     // A closed GDML sample in the transport frame (cm). The same triangle boundaries

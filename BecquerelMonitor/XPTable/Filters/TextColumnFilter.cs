@@ -60,16 +60,13 @@ namespace XPTable.Filters
         /// <param name="e"></param>
         public void OnHeaderFilterClick(HeaderMouseEventArgs e)
         {
-            TextColumnFilterDialog dialog = CreateFilterDialog(e);
+            using (TextColumnFilterDialog dialog = CreateFilterDialog(e))
+            {
+                AddItems(dialog, e.Table, e.Index);
 
-            AddItems(dialog, e.Table, e.Index);
-
-            DialogResult result = dialog.ShowDialog();
-
-            if (result == DialogResult.Cancel)
-                return;
-
-            UpdateFilter(e, dialog);
+                if (dialog.ShowDialog() != DialogResult.Cancel)
+                    UpdateFilter(e, dialog);
+            }
         }
 
         TextColumnFilterDialog CreateFilterDialog(HeaderMouseEventArgs e)

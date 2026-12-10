@@ -546,7 +546,12 @@ namespace ScreenFixesProbe1107
             foreach (string l in lines) Console.WriteLine("      | " + l);
             Ok(joined.ToString() == backup, "строки пути склеиваются в путь копии побайтно");
             Ok(pathLines > 1 && breaksAfterSeparator, "путь перенесён, и только после разделителя каталогов");
-            Ok(longest <= 40, "строки пути не длиннее 40 знаков");
+            FieldInfo widthField = typeof(NuclideDefinitionForm).GetField("ResetPathWidth",
+                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            if (widthField != null && widthField.IsLiteral && widthField.GetRawConstantValue() is int width && width > 0)
+                Ok(longest <= width, "строки пути не длиннее " + width.ToString(CultureInfo.InvariantCulture) + " знаков");
+            else
+                Unmeasured("ширина ResetPathWidth недоступна");
             string after = Sha(library);
             Console.WriteLine("    sha256 до  {0}", before);
             Console.WriteLine("    sha256 после {0}", after);

@@ -122,11 +122,18 @@ namespace ChartCentreProbeP146
                 // 4. карта пиксель → канал в колонке E(k)
                 object[] pa = new object[] { (int)Math.Floor(xE), spike, cal, false, 0 };
                 MethodInfo map = typeof(EnergySpectrumView).GetMethod("TryMapPixelToChannel", BindingFlags.Instance | BindingFlags.NonPublic);
-                map.Invoke(view, pa);
-                int mapped = (int)pa[4];
-                Console.WriteLine("  карта «пиксель → канал» в колонке E(k) = " + Math.Floor(xE) + ": канал " + mapped
-                                  + (mapped == k ? "  (= k)" : "  ⛔ ≠ k"));
-                if (expect && mapped != k) bad++;
+                if (map == null || !(bool)map.Invoke(view, pa))
+                {
+                    Console.WriteLine("  карта «пиксель → канал» отказала в колонке E(k) = " + Math.Floor(xE));
+                    if (expect) bad++;
+                }
+                else
+                {
+                    int mapped = (int)pa[4];
+                    Console.WriteLine("  карта «пиксель → канал» в колонке E(k) = " + Math.Floor(xE) + ": канал " + mapped
+                                      + (mapped == k ? "  (= k)" : "  ⛔ ≠ k"));
+                    if (expect && mapped != k) bad++;
+                }
 
                 // 5. что покажет курсор на вершине ломаной
                 if (unit == HorizontalUnit.Energy)

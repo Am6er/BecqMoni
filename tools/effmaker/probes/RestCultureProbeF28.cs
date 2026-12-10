@@ -75,14 +75,15 @@ static class RestCultureProbeF28
 
         if (modalControl)
         {
-            ModalControl();
+            bool closed = ModalControl();
+            bool watchCompleted = ModalWatchStop();
+            bool controlPassed = closed && watchCompleted && modalSeen > 0;
             Say("");
-            Say(failures == 0
-                ? "⛔ КОНТРОЛЬ НЕ СРАБОТАЛ: сторож не засчитал ни одного окна"
-                : "РАСХОЖДЕНИЙ: " + failures + " (так и надо: это контроль сторожа)");
-            ModalWatchStop();
+            Say(controlPassed
+                ? "РАСХОЖДЕНИЙ: " + failures + " (так и надо: это контроль сторожа)"
+                : "⛔ КОНТРОЛЬ НЕ СРАБОТАЛ: обнаружение и закрытие окна не подтверждены");
             Finish(outPath);
-            return failures == 0 ? 3 : 1;
+            return controlPassed ? 1 : 3;
         }
 
         // ⛔ Обе карты примитивов ROI — ДО любого менеджера-одиночки (`T60`),
@@ -671,6 +672,8 @@ static class RestCultureProbeF28
 
     static volatile bool modalWatchStop;
     static Thread modalWatchThread;
+    static readonly List<string> ModalMessages = new List<string>();
+    static bool modalMessagesFrozen;
     static int modalSeen;
 
     static void ModalWatchStart()
@@ -702,11 +705,12 @@ static class RestCultureProbeF28
                     long key = h.ToInt64();
                     if (known.ContainsKey(key)) continue;
                     known[key] = true;
-                    modalSeen++;
-                    failures++;
-                    Say("⛔ БЕЗОКОННЫЙ ПУТЬ УПЁРСЯ В МОДАЛЬНОЕ ОКНО: «" + ModalText(h)
-                        + "» — сторож закрывает его сам; нажать «ОК» здесь некому,"
-                        + " разряд `A245`");
+                    string message = "⛔ БЕЗОКОННЫЙ ПУТЬ УПЁРСЯ В МОДАЛЬНОЕ ОКНО: «" + ModalText(h)
+                        + "» — сторож закрывает его сам; нажать «ОК» здесь некому, разряд `A245`";
+                    lock (ModalMessages)
+                    {
+                        if (!modalMessagesFrozen) ModalMessages.Add(message);
+                    }
                     try { PostMessage(h, WM_CLOSE, IntPtr.Zero, IntPtr.Zero); }
                     catch (Exception) { }
                 }
@@ -744,19 +748,39 @@ static class RestCultureProbeF28
         return acc.Length == 0 ? "(текст не прочитан)" : acc.ToString();
     }
 
-    static void ModalWatchStop()
+    static int ModalCount()
     {
-        modalWatchStop = true;
-        if (modalWatchThread != null) modalWatchThread.Join(2000);
+        lock (ModalMessages) return ModalMessages.Count;
     }
 
-    static void ModalControl()
+    static bool ModalWatchStop()
+    {
+        modalWatchStop = true;
+        bool timedOut = modalWatchThread != null && !modalWatchThread.Join(2000);
+        string[] messages;
+        lock (ModalMessages)
+        {
+            modalMessagesFrozen = true;
+            messages = ModalMessages.ToArray();
+        }
+        modalSeen = messages.Length;
+        failures += modalSeen;
+        foreach (string message in messages) Say(message);
+        if (timedOut)
+        {
+            failures++;
+            Say("⛔ сторож модальных окон не завершился за 2 секунды, проверка окон неполна");
+        }
+        return !timedOut;
+    }
+
+    static bool ModalControl()
     {
         Say("");
         Say("══════════════════════════════════════════════════════════════");
         Say("ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ СТОРОЖА ОКОН (`--modal-control`)");
         Say("══════════════════════════════════════════════════════════════");
-        int before = modalSeen;
+        int before = ModalCount();
         DateTime t0 = DateTime.UtcNow;
         Thread th = new Thread(delegate()
         {
@@ -770,8 +794,9 @@ static class RestCultureProbeF28
         double sec = (DateTime.UtcNow - t0).TotalSeconds;
         Say("  окно поднято нарочно, закрыто сторожем: " + (closed ? "да" : "⛔ НЕТ")
             + ", секунд " + sec.ToString("F1", CultureInfo.InvariantCulture)
-            + ", окон назвал сторож: " + (modalSeen - before));
+            + ", окон назвал сторож: " + (ModalCount() - before));
         if (!closed) failures++;
+        return closed;
     }
 
     // ══════════════════════════════════════════════════════════════════════
@@ -792,7 +817,9 @@ static class RestCultureProbeF28
         {
             string dir = Path.GetDirectoryName(Path.GetFullPath(outPath));
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(outPath, Log.ToString(), new UTF8Encoding(false));
+            string snapshot;
+            lock (Log) snapshot = Log.ToString();
+            File.WriteAllText(outPath, snapshot, new UTF8Encoding(false));
             Console.WriteLine("отчёт: " + Path.GetFullPath(outPath));
         }
         catch (Exception ex) { Console.WriteLine("отчёт не записан: " + ex.Message); }

@@ -475,32 +475,72 @@ static class SpectrumFilesProbeP263
 
         // Положительные контроли — на копии первого файла.
         int control = 0;
-        if (firstCopy != null && File.Exists(firstCopy))
+        if (firstCopy == null || !File.Exists(firstCopy))
         {
-            string t = File.ReadAllText(firstCopy);
-            // (а) изменённый отсчёт обязан дать расхождение полей.
-            int at = t.IndexOf("<DataPoint>", StringComparison.Ordinal);
-            int end = t.IndexOf("</DataPoint>", at, StringComparison.Ordinal);
-            int val = int.Parse(t.Substring(at + 11, end - at - 11), Inv);
-            string tamper = t.Substring(0, at + 11) + (val + 1).ToString(Inv) + t.Substring(end);
+            Console.WriteLine("контроли (а) и (б) не поставлены: нет сохранённой копии спектра");
+            return 3;
+        }
+
+        var fixture = new XmlDocument { PreserveWhitespace = true, XmlResolver = null };
+        fixture.Load(firstCopy);
+        XmlNode spectrum = fixture.SelectSingleNode("/ResultDataFile/ResultDataList/ResultData[1]/EnergySpectrum");
+
+        // (а) изменённый отсчёт обязан дать расхождение полей.
+        XmlNode count = spectrum?.SelectSingleNode("Spectrum/DataPoint[1]");
+        int value;
+        if (count == null || !int.TryParse(count.InnerText, NumberStyles.Integer, Inv, out value))
+        {
+            Console.WriteLine("контроль (а): в первом спектре нет целого отсчёта для подстановки");
+            control++;
+        }
+        else
+        {
+            int delta = value == int.MaxValue ? -1 : 1;
+            string original = count.InnerText;
+            count.InnerText = (value + delta).ToString(Inv);
             string pcA = Path.Combine(dir, "control_a.xml");
-            File.WriteAllText(pcA, tamper, new UTF8Encoding(true));
+            fixture.Save(pcA);
+            count.InnerText = original;
+
             DocEnergySpectrum da = dm.OpenDocument(firstCopy);
             var fa = Fields(da.ResultDataFile); Drop(da);
             DocEnergySpectrum db = dm.OpenDocument(pcA);
             var fb = Fields(db.ResultDataFile); Drop(db);
             var dd = Diff(fa, fb);
             bool okA = dd.Any(x => x.Contains("ES.Spectrum"));
-            Console.WriteLine("контроль (а) отсчёт +1 в копии: " + (okA ? "расхождение ВИДНО" : "НЕ ВИДНО — замер пуст") + " (" + dd.Count.ToString(Inv) + " полей)");
+            Console.WriteLine("контроль (а) отсчёт " + delta.ToString("+0;-0", Inv) + " в копии: "
+                + (okA ? "расхождение ВИДНО" : "НЕ ВИДНО — замер пуст") + " (" + dd.Count.ToString(Inv) + " полей)");
             if (!okA) control++;
-            // (б) запятая в числе — открытие обязано ОТКАЗАТЬ.
-            var m = Regex.Match(t, @"<MeasurementTime>([0-9]+)(\.[0-9]+)?</MeasurementTime>");
-            string comma = t.Substring(0, m.Index) + "<MeasurementTime>" + m.Groups[1].Value + ",5</MeasurementTime>" + t.Substring(m.Index + m.Length);
+        }
+
+        // (б) запятая в числе — открытие обязано ОТКАЗАТЬ.
+        XmlNode time = spectrum?.SelectSingleNode("MeasurementTime");
+        var timeMatch = Regex.Match(time?.InnerText.Trim() ?? "", @"^([+-]?[0-9]+)(\.[0-9]+)?([Ee][+-]?[0-9]+)?$");
+        if (!timeMatch.Success)
+        {
+            Console.WriteLine("контроль (б): в сохранённой копии не найдено число MeasurementTime для подстановки запятой");
+            control++;
+        }
+        else
+        {
+            string number = timeMatch.Groups[1].Value + "," + (timeMatch.Groups[2].Success ? timeMatch.Groups[2].Value.Substring(1) : "5")
+                + timeMatch.Groups[3].Value;
+            time.InnerText = number;
             string pcB = Path.Combine(dir, "control_b.xml");
-            File.WriteAllText(pcB, comma, new UTF8Encoding(true));
-            bool refusedB = false;
-            try { Drop(dm.OpenDocument(pcB)); } catch (Exception ex) { refusedB = true; Console.WriteLine("контроль (б) «" + m.Groups[1].Value + ",5» в MeasurementTime: ОТКАЗ — " + Short(ex.Message.Replace("\n", " "))); }
-            if (!refusedB) { Console.WriteLine("контроль (б): запятая ПРОШЛА МОЛЧА"); control++; }
+            fixture.Save(pcB);
+            try
+            {
+                Drop(dm.OpenDocument(pcB));
+                Console.WriteLine("контроль (б): запятая ПРОШЛА МОЛЧА");
+                control++;
+            }
+            catch (Exception ex)
+            {
+                Exception cause = ex.GetBaseException();
+                Console.WriteLine("контроль (б) «" + number + "» в MeasurementTime: " + cause.GetType().Name
+                    + " — " + Short(cause.Message.Replace("\n", " ")));
+                if (!(cause is FormatException)) control++;
+            }
         }
         if (control > 0) return 3;
         return (bad + canonDiff + bytesDiff + rawBad + refused) == 0 ? 0 : 1;

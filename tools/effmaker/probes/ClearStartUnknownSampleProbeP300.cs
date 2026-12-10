@@ -36,6 +36,8 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Reflection.Emit;
+using System.Collections.Generic;
 using System.Runtime.Serialization;
 using System.Text;
 using System.Threading;
@@ -71,13 +73,15 @@ static class ClearStartUnknownSampleProbeP300
             Console.WriteLine("приложение: " + App.Location);
             rule = typeof(MeasurementController).GetMethod("SampleTimeFollowsStart", S);
             Console.WriteLine("правило MeasurementController.SampleTimeFollowsStart: {0}", rule != null ? "есть" : "НЕТ");
-            // nameof, а не строки: сторож check_headless читает имена в литералах пробы как вызов
-            // отражением и находил бы одноимённые методы DCControlPanel (с окном-вопросом).
+            MethodInfo clear = typeof(MeasurementController).GetMethod("TryClearMeasurementResult", F);
             foreach (string door in new[] { nameof(MeasurementController.StartRecording),
                                             nameof(MeasurementController.AttachToDevice),
                                             nameof(MeasurementController.ClearMeasurementResult) })
             {
-                bool calls = rule != null && Calls(typeof(MeasurementController).GetMethod(door, F), rule);
+                MethodInfo entry = typeof(MeasurementController).GetMethod(door, F);
+                bool calls = door == nameof(MeasurementController.ClearMeasurementResult)
+                    ? Calls(entry, clear) && Calls(clear, rule)
+                    : Calls(entry, rule);
                 Console.WriteLine("  {0} зовёт правило (IL): {1}", door, calls ? "да" : "нет");
                 Expect(calls, door + " не зовёт SampleTimeFollowsStart");
             }
@@ -655,18 +659,50 @@ static class ClearStartUnknownSampleProbeP300
 
     static bool Calls(MethodInfo caller, MethodInfo callee)
     {
-        if (caller == null) return false;
-        byte[] il = caller.GetMethodBody().GetILAsByteArray();
-        for (int i = 0; i + 4 < il.Length; i++)
+        byte[] il = caller?.GetMethodBody()?.GetILAsByteArray();
+        if (il == null || callee == null) return false;
+        for (int i = 0; i < il.Length;)
         {
-            if (il[i] != 0x28) continue;
-            try
+            short value = il[i++];
+            if (value == 0xFE)
+                value = unchecked((short)(0xFE00 | il[i++]));
+            OpCode op = ILOps[value];
+            if (op == OpCodes.Call || op == OpCodes.Callvirt)
             {
-                if (caller.Module.ResolveMethod(BitConverter.ToInt32(il, i + 1)) == callee) return true;
+                MethodBase method = caller.Module.ResolveMethod(BitConverter.ToInt32(il, i),
+                    caller.DeclaringType?.GetGenericArguments(), caller.GetGenericArguments());
+                if (method.Equals(callee)) return true;
             }
-            catch (ArgumentException) { }
+            switch (op.OperandType)
+            {
+                case OperandType.InlineNone: break;
+                case OperandType.ShortInlineBrTarget:
+                case OperandType.ShortInlineI:
+                case OperandType.ShortInlineVar: i += 1; break;
+                case OperandType.InlineVar: i += 2; break;
+                case OperandType.InlineI8:
+                case OperandType.InlineR: i += 8; break;
+                case OperandType.InlineSwitch: i += 4 + 4 * BitConverter.ToInt32(il, i); break;
+                default: i += 4; break;
+            }
         }
         return false;
+    }
+
+    static readonly Dictionary<short, OpCode> ILOps = BuildILOps();
+
+    static Dictionary<short, OpCode> BuildILOps()
+    {
+        var result = new Dictionary<short, OpCode>();
+        foreach (FieldInfo field in typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static))
+        {
+            if (field.FieldType == typeof(OpCode))
+            {
+                var op = (OpCode)field.GetValue(null);
+                result[op.Value] = op;
+            }
+        }
+        return result;
     }
 
     static string Write(ResultData rd)

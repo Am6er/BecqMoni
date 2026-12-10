@@ -21,13 +21,18 @@ using System.Text;
 ///
 ///     matrixedgeprobea95 --matrix=&lt;rmx&gt; --arb=&lt;rmx&gt; [--e=33.44] [--tol=3]
 ///
-/// Код 0 — |смесь/арбитр − 1| ≤ `--tol` %; 1 — больше.
+/// Код 0 — |смесь/арбитр − 1| ≤ `--tol` %; 1 — больше; 2 — сравнение невозможно.
 /// </summary>
 static class MatrixEdgeProbeA95
 {
     static double PeakSum(ResponseMatrix m, int node)
     {
-        float[] row = m.HasChannels ? m.ChannelRows[(int)EfficiencySimulator.ResponseChannel.Peak][node] : m.Rows[node];
+        int peak = (int)EfficiencySimulator.ResponseChannel.Peak;
+        if (m.HasChannels && peak >= m.ChannelRows.Length) return double.NaN;
+        float[][] rows = m.HasChannels ? m.ChannelRows[peak] : m.Rows;
+        if (rows == null || node >= rows.Length) return double.NaN;
+        float[] row = rows[node];
+        if (row == null || row.Length == 0) return 0.0;
         double s = 0.0;
         if (!m.HasChannels)
         {
@@ -40,6 +45,15 @@ static class MatrixEdgeProbeA95
         }
 
         return s;
+    }
+
+    static ResponseMatrix ReadMatrix(string path)
+    {
+        ResponseMatrix m = ResponseMatrix.Load(path, out MatrixRefusal refusal, out int format);
+        if (m == null)
+            Console.Error.WriteLine("не читается матрица {0}: {1}, формат файла {2}, ожидается {3}",
+                                    path, refusal, format, ResponseMatrix.FormatVersion);
+        return m;
     }
 
     static int Main(string[] args)
@@ -67,8 +81,9 @@ static class MatrixEdgeProbeA95
             return 2;
         }
 
-        ResponseMatrix m = ResponseMatrix.Load(matrixPath);
-        ResponseMatrix arb = ResponseMatrix.Load(arbPath);
+        ResponseMatrix m = ReadMatrix(matrixPath);
+        ResponseMatrix arb = ReadMatrix(arbPath);
+        if (m == null || arb == null) return 2;
         int hi = Array.BinarySearch(m.Energies, e);
         double mixed;
         string nodes;
@@ -101,6 +116,11 @@ static class MatrixEdgeProbeA95
         }
 
         double truth = PeakSum(arb, k);
+        if (double.IsNaN(mixed) || !(truth > 0.0))
+        {
+            Console.Error.WriteLine("не измерен пик смеси или отсутствует ненулевой пик арбитра");
+            return 2;
+        }
         double ratio = mixed / truth;
         bool ok = Math.Abs(ratio - 1.0) * 100.0 <= tol;
         Console.WriteLine("{0} на {1} кэВ ({2}): пик смесью {3:E4}, арбитр {4:E4}, отношение {5} {6}",

@@ -710,7 +710,7 @@ namespace BecquerelMonitor
                             result.NotSent = AtomSpectraRestResponse.IsNotSent(ex);
                             result.Fail(ex.Status + ": " + ex.Message, NetworkText(ex));
                             result.ElapsedMs = sw.ElapsedMilliseconds;
-                            LogRequest(method, path, withToken, result);
+                            LogRequest(method, path, withToken, result, deadlineMs);
                             return result;
                         }
                     }
@@ -779,7 +779,7 @@ namespace BecquerelMonitor
             }
 
             result.ElapsedMs = sw.ElapsedMilliseconds;
-            LogRequest(method, path, withToken, result);
+            LogRequest(method, path, withToken, result, deadlineMs);
             return result;
         }
 
@@ -893,7 +893,7 @@ namespace BecquerelMonitor
             return null;
         }
 
-        private void LogRequest(string method, string path, bool withToken, AtomSpectraRestResponse result)
+        private void LogRequest(string method, string path, bool withToken, AtomSpectraRestResponse result, int deadlineMs)
         {
             // No secret goes to the log: neither the CSRF token nor the Authorization value.
             string logLine = method + " " + BaseUrl + path +
@@ -902,6 +902,7 @@ namespace BecquerelMonitor
                 ", " + result.WireBytes.ToString(CultureInfo.InvariantCulture) + " B" +
                 (result.ContentEncoding.Length > 0 ? " (compressed: " + result.ContentEncoding + ", body " + result.BodyBytes.ToString(CultureInfo.InvariantCulture) + " B)" : " (plain)") +
                 ", " + result.ElapsedMs.ToString(CultureInfo.InvariantCulture) + " ms" +
+                ", deadline " + deadlineMs.ToString(CultureInfo.InvariantCulture) + " ms" +
                 (result.Error != null ? ", " + result.Error : "");
 
             if (result.Error != null)

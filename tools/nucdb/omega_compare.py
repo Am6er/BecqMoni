@@ -6,7 +6,11 @@
   xraydb    : xraydb.sqlite, xray_levels.fluorescence_yield — свод Elam-Ravel-Sieber-2002 (Krause-1979)
 """
 import sqlite3, sys, io
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
+if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, io.UnsupportedOperation):
+        pass
 
 if len(sys.argv) != 4:
     sys.exit("usage: omega_compare.py <matdb.sqlite> <fluor_yield.dat> <xraydb.sqlite>")

@@ -202,8 +202,15 @@ public static class CascadeYieldGuardProbe
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var queue = new Queue<string>();
         string[] lines = File.ReadAllLines(manifest);
+        if (lines.Length == 0)
+            throw new InvalidDataException(manifest + " — манифест пуст");
         string[] head = lines[0].Split(',');
         int ci = Array.IndexOf(head, "chains"), ni = Array.IndexOf(head, "nuclides");
+        if (ci < 0 || ni < 0)
+        {
+            string missing = ci < 0 && ni < 0 ? "chains, nuclides" : ci < 0 ? "chains" : "nuclides";
+            throw new InvalidDataException(manifest + " — отсутствуют колонки " + missing);
+        }
         foreach (string line in lines.Skip(1))
         {
             string[] cells = line.Split(',');
@@ -282,7 +289,16 @@ public static class CascadeYieldGuardProbe
         var sw = Stopwatch.StartNew();
         using (SqliteConnection c = Open())
         {
-            HashSet<string> corpus = CorpusNuclides(c, manifest);
+            HashSet<string> corpus;
+            try
+            {
+                corpus = CorpusNuclides(c, manifest);
+            }
+            catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine("Нечем сверять — " + ex.Message);
+                return 2;
+            }
             var parents = new List<string>();
             using (SqliteCommand cmd = c.CreateCommand())
             {

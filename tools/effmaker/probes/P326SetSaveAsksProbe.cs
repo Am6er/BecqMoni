@@ -47,6 +47,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using System.Xml;
 using System.Xml.Serialization;
 using BecquerelMonitor;
 using XPTable.Models;
@@ -165,20 +166,27 @@ static class P326SetSaveAsksProbe
     /// линия не получит и останется правимой. Член первого набора файла.
     /// </summary>
     const string HandName = "Cs-134";
+    const int HandEnergy = 3100;
 
     static void AddHandLine(string path)
     {
-        UTF8Encoding utf8 = new UTF8Encoding(false);
-        string text = File.ReadAllText(path, utf8);
-        string setId = System.Text.RegularExpressions.Regex.Match(text, "<Id>([0-9a-fA-F-]{36})</Id>").Groups[1].Value;
-        string[] block =
-        {
-            "    <Nuclide>", "      <Name>" + HandName + "</Name>", "      <Energy>3100</Energy>", "      <HalfLife>2.0652</HalfLife>",
-            "      <NuclideColor>Green</NuclideColor>", "      <Note />", "      <Visible>true</Visible>", "      <Intencity>1</Intencity>",
-            "      <Sets>", "        <guid>" + setId + "</guid>", "      </Sets>", "      <Chain />", "    </Nuclide>", "",
-        };
-        text = text.Replace("  </NuclideDefinitions>", string.Join("\r\n", block) + "  </NuclideDefinitions>");
-        File.WriteAllText(path, text, utf8);
+        var xml = new XmlDocument { PreserveWhitespace = true, XmlResolver = null };
+        xml.Load(path);
+        XmlNode root = xml.DocumentElement;
+        XmlNode definitions = root?.SelectSingleNode("NuclideDefinitions");
+        string set = root?.SelectSingleNode("NuclideSets/NuclideSet[1]/Id")?.InnerText;
+        if (definitions == null || !Guid.TryParse(set, out Guid setId) || setId == Guid.Empty)
+            throw new InvalidDataException("в копии библиотеки нет списка нуклидов или идентификатора первого набора");
+        string energy = HandEnergy.ToString(Inv);
+        if (definitions.SelectSingleNode("Nuclide[Name='" + HandName + "'][Energy=" + energy + "]") != null)
+            throw new InvalidDataException("контрольная линия " + HandName + " " + energy + " кэВ уже есть в копии библиотеки");
+
+        XmlElement line = xml.CreateElement("Nuclide");
+        line.InnerXml = "<Name>" + HandName + "</Name><Energy>" + energy + "</Energy><HalfLife>2.0652</HalfLife>"
+            + "<NuclideColor>Green</NuclideColor><Note /><Visible>true</Visible><Intencity>1</Intencity>"
+            + "<Sets><guid>" + setId.ToString("D") + "</guid></Sets><Chain />";
+        definitions.AppendChild(line);
+        xml.Save(path);
     }
 
     // ================================================================ сцена
@@ -200,16 +208,16 @@ static class P326SetSaveAsksProbe
         }
         Func<NuclideDefinition, bool> unique = d => !string.IsNullOrEmpty(d.Name) && d.NuclideColor != null
             && mgr.NuclideDefinitions.Count(x => x.Name == d.Name && x.Energy == d.Energy) == 1;
-        s0 = mgr.NuclideSets.FirstOrDefault(s => mgr.NuclideDefinitions.Any(d => d.Sets.Contains(s.Id) && unique(d)));
-        if (s0 == null)
+        s0 = mgr.NuclideSets.FirstOrDefault();
+        lineL = s0 == null ? null : mgr.NuclideDefinitions.FirstOrDefault(d =>
+            d.Name == HandName && d.Energy == HandEnergy && d.Sets?.Contains(s0.Id) == true && unique(d));
+        if (lineL == null)
         {
-            Console.WriteLine("⛔ обвязка: нет набора с линией");
+            Console.WriteLine("⛔ обвязка: в первом наборе нет однозначной контрольной линии {0} {1} кэВ",
+                              HandName, HandEnergy.ToString(Inv));
             rig++;
             return false;
         }
-        lineL = mgr.NuclideDefinitions.FirstOrDefault(d => d.Name == HandName && d.Sets.Contains(s0.Id) && unique(d))
-                ?? mgr.NuclideDefinitions.Where(d => d.Sets.Contains(s0.Id) && unique(d)).Skip(1).FirstOrDefault()
-                ?? mgr.NuclideDefinitions.First(d => d.Sets.Contains(s0.Id) && unique(d));
         List<NuclideDefinition> outs = mgr.NuclideDefinitions.Where(d => !d.Sets.Contains(s0.Id) && unique(d) && d.Name != lineL.Name).ToList();
         if (outs.Count < 2)
         {

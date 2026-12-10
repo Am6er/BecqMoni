@@ -436,6 +436,27 @@ namespace
         return r;
     }
 
+    bool ReadPolygon(std::istringstream& ss, std::vector<double>& xs, std::vector<double>& ys)
+    {
+        int count;
+        if (!(ss >> count) || count < 3)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < count; ++i)
+        {
+            double x, y;
+            if (!(ss >> x >> y))
+            {
+                return false;
+            }
+            xs.push_back(x);
+            ys.push_back(y);
+        }
+        return true;
+    }
+
     bool ReadOutline(std::istringstream& ss, double& radius, std::vector<double>& xs, std::vector<double>& ys)
     {
         std::string kind;
@@ -447,23 +468,12 @@ namespace
 
         if (kind == "disk")
         {
-            ss >> radius;
-            return true;
+            return static_cast<bool>(ss >> radius);
         }
 
         if (kind == "poly")
         {
-            int n = 0;
-            ss >> n;
-            for (int k = 0; k < n; ++k)
-            {
-                double x = 0.0, y = 0.0;
-                ss >> x >> y;
-                xs.push_back(x);
-                ys.push_back(y);
-            }
-
-            return n >= 3;
+            return ReadPolygon(ss, xs, ys);
         }
 
         return false;
@@ -499,6 +509,11 @@ namespace
             if (word == "END") { break; }
             if (!inside) { continue; }
 
+            if (word == "gdml-scene")
+            {
+                std::fprintf(stderr, "GDML scene geometry is not supported by g4cf: %s\n", path);
+                return false;
+            }
             if (word == "mat")
             {
                 std::string id;
@@ -542,10 +557,25 @@ namespace
                         return false;
                     }
                 }
+                else if (shape == "box" || shape == "tub")
+                {
+                    if (!(ss >> r.mat >> r.a >> r.b >> r.z0 >> r.z1 >> flag))
+                    {
+                        std::fprintf(stderr, "Invalid %s region: %s\n", shape.c_str(), line.c_str());
+                        return false;
+                    }
+                    r.box = shape == "box";
+                }
                 else
                 {
-                    ss >> r.mat >> r.a >> r.b >> r.z0 >> r.z1 >> flag;
-                    r.box = shape == "box";
+                    std::fprintf(stderr, "Unsupported scene region type in g4cf: %s\n", shape.c_str());
+                    return false;
+                }
+
+                if ((flag != "crystal" && flag != "-") || !(ss >> std::ws).eof())
+                {
+                    std::fprintf(stderr, "Invalid region end in g4cf: %s\n", line.c_str());
+                    return false;
                 }
 
                 r.crystal = flag == "crystal";
@@ -563,17 +593,8 @@ namespace
                 if (gSceneSource.kind == "marinelli-trap")
                 {
                     // (`AMBER282`) marinelli-trap rOut z0 z1 zCap n x y …
-                    int n = 0;
-                    ss >> gSceneSource.p[0] >> gSceneSource.p[1] >> gSceneSource.p[2] >> gSceneSource.p[3] >> n;
-                    for (int k = 0; k < n; ++k)
-                    {
-                        double x = 0.0, y = 0.0;
-                        ss >> x >> y;
-                        gSceneSource.wx.push_back(x);
-                        gSceneSource.wy.push_back(y);
-                    }
-
-                    if (n < 3 || !ss)
+                    if (!(ss >> gSceneSource.p[0] >> gSceneSource.p[1] >> gSceneSource.p[2] >> gSceneSource.p[3])
+                        || !ReadPolygon(ss, gSceneSource.wx, gSceneSource.wy))
                     {
                         std::fprintf(stderr, "источник marinelli-trap не разобран: %s\n", line.c_str());
                         return false;
@@ -581,9 +602,26 @@ namespace
                 }
                 else
                 {
-                    for (int i = 0; i < 5 && (ss >> gSceneSource.p[i]); ++i)
+                    const auto& kind = gSceneSource.kind;
+                    int count = kind == "point" ? 1 : kind == "cyl" ? 3 : kind == "box" ? 4 : kind == "marinelli" ? 5 : 0;
+                    if (count == 0)
                     {
+                        std::fprintf(stderr, "Unsupported scene source type in g4cf: %s\n", kind.c_str());
+                        return false;
                     }
+                    for (int i = 0; i < count; ++i)
+                    {
+                        if (!(ss >> gSceneSource.p[i]))
+                        {
+                            std::fprintf(stderr, "Invalid %s source: %s\n", kind.c_str(), line.c_str());
+                            return false;
+                        }
+                    }
+                }
+                if (!(ss >> std::ws).eof())
+                {
+                    std::fprintf(stderr, "Unexpected source fields in g4cf: %s\n", line.c_str());
+                    return false;
                 }
             }
         }

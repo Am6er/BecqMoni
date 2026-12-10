@@ -48,6 +48,13 @@ namespace XPTable.Models
             {
                 if (drgevent.Data.GetDataPresent(typeof(DragItemData).FullName))
                 {
+                    if (_table.TableModel == null)
+                    {
+                        drgevent.Effect = DragDropEffects.None;
+                        Reset();
+                        return;
+                    }
+
                     Point point = _table.PointToClient(new Point(drgevent.X, drgevent.Y));
                     int nRow = -1;
                     if (point.Y <= _table.HeaderHeight)
@@ -138,13 +145,21 @@ namespace XPTable.Models
 
         void table_DragOver(object sender, DragEventArgs drgevent)
         {
+            if (_table.UseBuiltInDragDrop && _table.TableModel == null &&
+                drgevent.Data.GetDataPresent(typeof(DragItemData).FullName))
+            {
+                drgevent.Effect = DragDropEffects.None;
+                Reset();
+                return;
+            }
+
             //if (!drgevent.Data.GetDataPresent(typeof(DragItemData).FullName))
             //{
             //    //drgevent.Effect = DragDropEffects.None;
             //    return;
             //}
 
-            if (_table.UseBuiltInDragDrop && _table.TableModel.Rows.Count > 0)
+            if (_table.UseBuiltInDragDrop && _table.RowCount > 0)
             {
                 Point point = _table.PointToClient(new Point(drgevent.X, drgevent.Y));
                 int nRow = -1;
@@ -158,8 +173,6 @@ namespace XPTable.Models
                     nRow = _table.RowIndexAt(point);
 
                 Row hoverItem = _table.TableModel.Rows[nRow];
-
-                Graphics g = _table.CreateGraphics();
 
                 if (hoverItem == null)
                 {
@@ -197,7 +210,12 @@ namespace XPTable.Models
                         drgevent.Effect = _table.DragDropExternalTypeEffectSelector(sender, drgevent);
 
                     if (drgevent.Effect != DragDropEffects.None)
-                        _renderer.PaintDragDrop(g, hoverItem, _table.RowRect(nRow));
+                    {
+                        using (Graphics graphics = _table.CreateGraphics())
+                        {
+                            _renderer.PaintDragDrop(graphics, hoverItem, _table.RowRect(nRow));
+                        }
+                    }
                 }
                 _table.EnsureVisible(nRow, 0);
             }
@@ -205,6 +223,14 @@ namespace XPTable.Models
 
         void table_DragEnter(object sender, DragEventArgs drgevent)
         {
+            if (_table.UseBuiltInDragDrop && _table.TableModel == null &&
+                drgevent.Data.GetDataPresent(typeof(DragItemData).FullName))
+            {
+                drgevent.Effect = DragDropEffects.None;
+                Reset();
+                return;
+            }
+
             if (_table.UseBuiltInDragDrop)
             {
                 if (!drgevent.Data.GetDataPresent(typeof(DragItemData).FullName))
@@ -228,11 +254,12 @@ namespace XPTable.Models
         #region Drag drop helpers
         private DragItemData GetDataForDragDrop(int nRow)
         {
-            DragItemData data = new DragItemData(_table);
-            Row rowData = new Row();
-            rowData = _table.TableModel.Rows[nRow];
-            data.DragItems.Add(rowData);
+            Row row = _table.TableModel?.Rows[nRow];
+            if (row == null)
+                return null;
 
+            var data = new DragItemData(_table);
+            data.DragItems.Add(row);
             return data;
         }
 
@@ -288,7 +315,9 @@ namespace XPTable.Models
             if (_table.UseBuiltInDragDrop && (this._isStartDrag == false) && (this._isMouseDown == true))
             {
                 int row = _table.RowIndexAt(e.X, e.Y);
-                _table.DoDragDrop(GetDataForDragDrop(row), DragDropEffects.All);
+                DragItemData data = GetDataForDragDrop(row);
+                if (data != null)
+                    _table.DoDragDrop(data, DragDropEffects.All);
             }
         }
 

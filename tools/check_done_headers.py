@@ -345,9 +345,7 @@ def main(argv=None):
     ap.add_argument("--selftest", action="store_true",
                     help=u"положительный контроль на ВРЕМЕННОЙ копии файла")
     args = ap.parse_args(argv)
-    # ⛔ Консоль Windows — cp1251, и первая редакция падала на самом первом
-    # ✅ в выдаче (`UnicodeEncodeError`), не дойдя до отказа. Пишем utf-8 сами.
-    out = io.open(1, "w", encoding="utf-8", closefd=False)
+    out = sys.stdout
 
     if not os.path.exists(args.file):
         out.write(u"НЕТ ФАЙЛА: %s\n" % args.file)
@@ -410,4 +408,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
     sys.exit(main())

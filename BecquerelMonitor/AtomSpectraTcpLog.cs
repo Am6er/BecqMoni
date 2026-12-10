@@ -73,6 +73,35 @@ namespace BecquerelMonitor
         public static volatile Func<double> DataAgeSeconds;
         public static volatile int StaleAfterSeconds = 20;
 
+        internal static void AttachRestLog(AtomSpectraRestClient client, Func<double> age, int staleAfterSeconds)
+        {
+            lock (sync)
+            {
+                AtomSpectraRestClient.Current = client;
+                DataAgeSeconds = age;
+                StaleAfterSeconds = staleAfterSeconds;
+            }
+        }
+
+        internal static void DetachRestLog(AtomSpectraRestClient client)
+        {
+            lock (sync)
+            {
+                if (!ReferenceEquals(AtomSpectraRestClient.Current, client)) return;
+                AtomSpectraRestClient.Current = null;
+                DataAgeSeconds = null;
+                StaleAfterSeconds = 20;
+            }
+        }
+
+        internal static void SetRestLogStaleAfter(AtomSpectraRestClient client, int seconds)
+        {
+            lock (sync)
+            {
+                if (ReferenceEquals(AtomSpectraRestClient.Current, client)) StaleAfterSeconds = seconds;
+            }
+        }
+
         private static volatile string statusText;
         public static string StatusText { get { return statusText; } }
         public static void SetStatus(string transport, string host, string state)

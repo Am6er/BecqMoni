@@ -205,6 +205,14 @@ namespace FsaReportWeightsProbe
             // --- 2. пуассоновские копии ИСТИНЫ ---
             double[] truth = TruthOf(pearson, rd.EnergySpectrum.NumberOfChannels);
             if (truth == null) { Console.Error.WriteLine("⛔ модели разбора нет — истину взять неоткуда"); return 1; }
+            int first = Math.Max(0, pearson.FirstChannel);
+            int last = Math.Min(truth.Length - 1, pearson.LastChannel);
+            double baselineMean = MeanOf(truth, first, last);
+            if (!(baselineMean > 0.0) || double.IsInfinity(baselineMean))
+            {
+                Console.Error.WriteLine("⛔ нет положительного среднего модели в полосе фита");
+                return 1;
+            }
 
             Console.WriteLine();
             Console.WriteLine("=== ЧИСТАЯ ФОРМУЛА: ожидание меры на ВЕРНОЙ модели ===");
@@ -223,6 +231,7 @@ namespace FsaReportWeightsProbe
             Console.WriteLine();
             Console.WriteLine("=== ПУАССОНОВСКИЕ КОПИИ ВЕРНОЙ МОДЕЛИ (зерно {0}, розыгрышей {1}) ===",
                               seed, repeats);
+            Console.WriteLine("μ цель и μ вышло измеряются в каналах {0}…{1} исходной полосы фита", first, last);
             Console.WriteLine("⚠ отношение «наблюд/ожид» — справочно: у Неймана пол max(N,1) остался, у Пирсона снят (П136),");
             Console.WriteLine("  поэтому оно мерит пол, а не веса; приёмка — столбец «мера ячейками» (S182)");
             Console.WriteLine();
@@ -233,7 +242,7 @@ namespace FsaReportWeightsProbe
             var rng = new Random(seed);
             foreach (double mu in mus)
             {
-                double scale = mu / Math.Max(MeanOf(truth), 1.0E-12);
+                double scale = mu / baselineMean;
                 double sumA = 0.0, sumB = 0.0, sumP = 0.0, sumMu = 0.0;
                 int done = 0;
                 for (int r = 0; r < repeats; r++)
@@ -251,7 +260,7 @@ namespace FsaReportWeightsProbe
                     sumA += a.Chi2NdfPoisson;
                     sumB += b.Chi2NdfPoisson;
                     sumP += c.Chi2NdfPoisson;
-                    sumMu += MeanPerChannel(copy);
+                    sumMu += MeanPerChannel(copy, first, last);
                     if (diag) Diag.Add(b, copy, truth, scale);
                     if (diag && r == 0) Console.WriteLine("   привязка копии: {0}", b.AnchorNote ?? "—");
                     if (dumpPath != null) Dump.Add(mu, b, copy, truth, scale);
@@ -313,7 +322,7 @@ namespace FsaReportWeightsProbe
             {
                 double richest = 0.0;
                 foreach (double m in mus) if (m > richest) richest = m;
-                double scale = richest / Math.Max(MeanOf(truth), 1.0E-12);
+                double scale = richest / baselineMean;
                 double[] broken = Broken(truth, wrong);
                 EnergySpectrum copy = PoissonCopy(rd.EnergySpectrum, broken, scale, rng);
                 ResultData copyData = Rewrap(rd, copy, scale);
@@ -722,16 +731,22 @@ namespace FsaReportWeightsProbe
                 DeviceConfigReference = source.DeviceConfigReference,
                 PeakDetectionMethodConfig = source.PeakDetectionMethodConfig
             };
-            copy.MeasurementTime = (int)Math.Max(1.0, source.EnergySpectrum.MeasurementTime * scale);
+            copy.MeasurementTime = source.EnergySpectrum.MeasurementTime * scale;
+            copy.LiveTime = source.EnergySpectrum.LiveTime * scale;
             return rd;
         }
 
         static double MeanPerChannel(EnergySpectrum s)
         {
             if (s == null || s.Spectrum == null || s.NumberOfChannels <= 0) return 0.0;
+            return MeanPerChannel(s, 0, s.NumberOfChannels - 1);
+        }
+
+        static double MeanPerChannel(EnergySpectrum s, int first, int last)
+        {
             long total = 0;
-            for (int i = 0; i < s.NumberOfChannels; i++) total += s.Spectrum[i];
-            return (double)total / s.NumberOfChannels;
+            for (int i = first; i <= last; i++) total += s.Spectrum[i];
+            return (double)total / (last - first + 1);
         }
 
         /// <summary>
@@ -757,12 +772,12 @@ namespace FsaReportWeightsProbe
             }
         }
 
-        static double MeanOf(double[] v)
+        static double MeanOf(double[] v, int first, int last)
         {
-            if (v == null || v.Length == 0) return 0.0;
+            if (first > last) return 0.0;
             double sum = 0.0;
-            for (int i = 0; i < v.Length; i++) sum += v[i];
-            return sum / v.Length;
+            for (int i = first; i <= last; i++) sum += v[i];
+            return sum / (last - first + 1);
         }
 
         static string F(double value, int digits)

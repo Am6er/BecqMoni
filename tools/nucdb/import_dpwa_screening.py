@@ -40,6 +40,7 @@ import hashlib
 import io
 import math
 import os
+from pathlib import Path
 import sqlite3
 import sys
 
@@ -213,7 +214,11 @@ def main(argv):
     if apply:
         db = sqlite3.connect(path)
     else:
-        src = sqlite3.connect('file:' + path + '?mode=ro', uri=True)
+        location = Path(path).resolve().as_uri()
+        if location.startswith("file://") and not location.startswith("file:///"):
+            # SQLite expects the UNC server in the path, with an empty URI authority.
+            location = "file:////" + location[len("file://"):]
+        src = sqlite3.connect(location + "?mode=ro", uri=True)
         db = sqlite3.connect(':memory:')
         src.backup(db)
         src.close()

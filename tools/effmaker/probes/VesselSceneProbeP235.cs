@@ -53,7 +53,9 @@ static class VesselSceneProbeP235
         int fails = 0;
         if (dir != null)
         {
-            foreach (string f in Directory.GetFiles(dir, "*.in"))
+            string[] files = Directory.GetFiles(dir, "*.in");
+            Array.Sort(files, StringComparer.Ordinal);
+            foreach (string f in files)
             {
                 fails += Report("corpus/" + Path.GetFileNameWithoutExtension(f), GeometryModel.Load(f));
             }
@@ -61,7 +63,9 @@ static class VesselSceneProbeP235
 
         if (amber != null)
         {
-            foreach (string f in Directory.GetFiles(amber, "*.xml"))
+            string[] files = Directory.GetFiles(amber, "*.xml");
+            Array.Sort(files, StringComparer.Ordinal);
+            foreach (string f in files)
             {
                 var doc = new XmlDocument();
                 doc.Load(f);

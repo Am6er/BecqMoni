@@ -30,18 +30,32 @@ static class DensityFromPartsProbe
         Console.OutputEncoding = Encoding.UTF8;
         System.Threading.Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
 
-        library = new List<GeometryMaterialLibrary.Entry>(GeometryMaterialLibrary.Seed());
-        if (args.Length > 0 && File.Exists(args[0]))
+        if (args.Length > 1)
         {
-            Console.WriteLine("библиотека: {0}", args[0]);
+            Console.Error.WriteLine("ожидается один путь к GeometryMaterials.xml");
+            return 2;
         }
+        string path = args.Length == 0 ? null : args[0];
+        string source = path ?? "встроенный список";
+        try
+        {
+            library = path == null ? GeometryMaterialLibrary.Seed() : GeometryMaterialStore.ReadFromFile(path);
+        }
+        catch (Exception ex) when (ex is IOException || ex is InvalidDataException
+            || ex is UnauthorizedAccessException || ex is InvalidOperationException
+            || ex is ArgumentException || ex is NotSupportedException)
+        {
+            Console.Error.WriteLine("Ошибка чтения библиотеки {0} — {1}", source, ex.GetBaseException().Message);
+            return 2;
+        }
+        Console.WriteLine("библиотека: {0}", source);
 
         // Двуокись тория с 16.08.2026 в засеве (указание Amber). Проверяем это
         // же: если строка из засева пропадёт, «правильная запись» перестанет
         // считаться, и проба обязана это заметить, а не подставить своё.
         if (Lookup("Thorium dioxide") == null)
         {
-            Console.WriteLine("РАСХОЖДЕНИЕ: в засеве нет «Thorium dioxide»");
+            Console.WriteLine("РАСХОЖДЕНИЕ: в библиотеке нет «Thorium dioxide»");
             failures++;
         }
 

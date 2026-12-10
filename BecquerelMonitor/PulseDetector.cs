@@ -112,6 +112,11 @@ namespace BecquerelMonitor
             }
         }
 
+        internal static bool SupportsBitDepth(int bitsPerSample)
+        {
+            return bitsPerSample == 16 || bitsPerSample == 24 || bitsPerSample == 32;
+        }
+
         // Token: 0x06000746 RID: 1862 RVA: 0x00029FE4 File Offset: 0x000281E4
         public void ProcessWaveData(byte[] data)
         {
@@ -125,7 +130,7 @@ namespace BecquerelMonitor
                     this.waveData[i] = (this.negativePolarity ? (-num6) : num6);
                 }
             }
-            if (bitsPerSample == 24)
+            else if (bitsPerSample == 24)
             {
                 this.waveData = new double[data.Length / 3];
                 for (int i = 0; i < data.Length / 3; i++)
@@ -135,7 +140,7 @@ namespace BecquerelMonitor
                     this.waveData[i] = (this.negativePolarity ? (-num6) : num6);
                 }
             }
-            if (bitsPerSample == 16)
+            else if (bitsPerSample == 16)
             {
                 this.waveData = new double[data.Length / 2];
                 for (int j = 0; j < data.Length / 2; j++)
@@ -143,6 +148,10 @@ namespace BecquerelMonitor
                     double num7 = (double)BitConverter.ToInt16(data, j * 2) * 100.0 / 32768.0;
                     this.waveData[j] = (this.negativePolarity ? (-num7) : num7);
                 }
+            }
+            else
+            {
+                return;
             }
             this.DetectPulse(this.waveData);
         }

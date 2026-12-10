@@ -80,6 +80,7 @@ namespace N42RoundTripProbe
     /// </summary>
     static class Program
     {
+        const double DurationToleranceSeconds = 1e-6;
         static string mode = "export";
         static string corpus = null;
         static string outDir = null;
@@ -306,7 +307,7 @@ namespace N42RoundTripProbe
                               + ", НАЧАЛО НАБОРА потеряно у " + startBad
                               + ", ВТОРОЙ КРУГ гнался у " + start2Run
                               + " и потерял начало у " + start2Bad);
-            return bad == 0 && countsBad == 0 ? 0 : 1;
+            return bad == 0 && countsBad == 0 && timeBad == 0 && bgLiveBad == 0 ? 0 : 1;
         }
 
         static string OneSpectrum(string name, string src, string dst)
@@ -411,14 +412,13 @@ namespace N42RoundTripProbe
             //   «живое» после круга равно полному (0 → полное), и это ожидаемо: число,
             //   на которое делит приложение, то же. Спектр с заданным живым сверяется,
             //   как прежде: его знаменатель и есть поле.
-            bool timeOk = srcEs.MeasurementTime == backEs.MeasurementTime
-                          && srcEs.EffectiveLiveTime == backEs.EffectiveLiveTime;
-
             // `A147`: «разошлось» — приговор, а НЕ величина. Прежде здесь было
             //   только равенство, и потеря целой секунды выглядела так же, как
-            //   промах на единицу младшего разряда double. Мерить надо остаток.
+            //   промах на единицу младшего разряда double. Формат хранит шаг 100 нс,
+            //   проверяем с тем же микросекундным допуском, что и P139.
             double dTime = Math.Max(Math.Abs(srcEs.MeasurementTime - backEs.MeasurementTime),
                                     Math.Abs(srcEs.EffectiveLiveTime - backEs.EffectiveLiveTime));
+            bool timeOk = dTime <= DurationToleranceSeconds;
 
             // `A150`: пережил ли круг ПРИЗНАК ФОНА. До правки фон приезжал вторым
             //   равноправным спектром списка, и мерить это было нечем.
@@ -445,10 +445,11 @@ namespace N42RoundTripProbe
             //   (в файл фона уходило полное при заданном живом) так виден по-прежнему.
             double bgLiveSrc = bgSrc ? srcRd.BackgroundEnergySpectrum.EffectiveLiveTime : 0.0;
             double bgLiveBack = bgBack ? backRd.BackgroundEnergySpectrum.EffectiveLiveTime : 0.0;
-            string bgLiveOk = !bgSrc ? "-" : (bgBack && bgLiveSrc == bgLiveBack ? "1" : "0");
+            double bgLiveDiff = Math.Abs(bgLiveSrc - bgLiveBack);
+            string bgLiveOk = !bgSrc ? "-" : (bgBack && bgLiveDiff <= DurationToleranceSeconds ? "1" : "0");
 
             bool ok = countsOk && ordSrc == ordBack && coeffRel == 0.0 && timeOk
-                      && bgSrc == bgBack && startOk;
+                      && bgSrc == bgBack && bgLiveOk != "0" && startOk;
 
             Console.WriteLine("  каналов: " + chSrc + " → " + chBack
                               + (chSrc == chBack ? "  ✓" : "  ⛔ РАЗОШЛОСЬ"));
@@ -571,7 +572,7 @@ namespace N42RoundTripProbe
                 bgBack ? bgLiveBack.ToString("R", CultureInfo.InvariantCulture) : "-",
                 bgLiveOk,
                 bgSrc && bgBack
-                    ? Math.Abs(bgLiveSrc - bgLiveBack).ToString("E3", CultureInfo.InvariantCulture)
+                    ? bgLiveDiff.ToString("E3", CultureInfo.InvariantCulture)
                     : "-",
                 start2, start2 == "-" ? "-" : start2Shift.ToString("0.###", CultureInfo.InvariantCulture) });
         }

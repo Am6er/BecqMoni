@@ -70,7 +70,7 @@ VIEW_TILL = u'g.FillRectangle(Brushes.DarkGray'
 PROBE_FROM = u'int rivalRowHonest ='
 PROBE_TILL = u'Same("панель с отказом выше на "'
 
-RE_TERM = re.compile(u'^\\s*infopanel_height \\+=([^;]*);(.*)$')
+RE_TERM = re.compile(u'^\\s*infopanel_height\\s*\\+=([^;]*);(.*)$')
 # ⛔ `re.M` НЕ ЛИШНИЙ: без него `$` значит «конец всего куска», и в области
 # пробы находилось ОДНО последнее клеймо из четырёх — сторож при этом не падал,
 # а печатал неверный разбор (поймано самопроверкой при заведении).
@@ -179,16 +179,24 @@ def selftest():
         print(u'⛔ САМОПРОВЕРКА: дерево как есть уже не сходится — сначала почини его')
         return 2
 
+    def change_mark(text, start, end, name, replacement):
+        begin = text.index(start)
+        region_end = text.index(end, begin)
+        for match in RE_MARK.finditer(text[begin:region_end]):
+            if match.group(1) != name:
+                continue
+            line_end = text.index(u'\n', begin + match.start())
+            comment_end = line_end - 1 if text[line_end - 1] == u'\r' else line_end
+            return text[:begin + match.start()] + replacement + text[comment_end:]
+        return text
+
     cases = [
         (u'слагаемое без клейма',
-         view.replace(u'infopanel_height += 16; // ПАНЕЛЬ: подпись',
-                      u'infopanel_height += 16;', 1), probe),
+         change_mark(view, VIEW_FROM, VIEW_TILL, u'подпись', u''), probe),
         (u'слагаемое отрисовки без пары в пробе',
-         view, probe.replace(u'int labelRow = 16;                        // ПАНЕЛЬ: подпись',
-                             u'int labelRow = 16;', 1)),
+         view, change_mark(probe, PROBE_FROM, PROBE_TILL, u'подпись', u'')),
         (u'слагаемое пробы без пары в отрисовке',
-         view.replace(u'infopanel_height += 16; // ПАНЕЛЬ: спор',
-                      u'infopanel_height += 16; // ПАНЕЛЬ: спора-нет', 1), probe),
+         change_mark(view, VIEW_FROM, VIEW_TILL, u'спор', u'// ПАНЕЛЬ: спора-нет'), probe),
     ]
     ok = True
     for name, v, p in cases:

@@ -67,6 +67,14 @@ namespace BecquerelMonitor
             }
 
             AudioInputDeviceConfig audioInputDeviceConfig = (AudioInputDeviceConfig)deviceConfig.InputDeviceConfig;
+            if (!PulseDetector.SupportsBitDepth(audioInputDeviceConfig.BitsPerSample))
+            {
+                string message = string.Format(CultureInfo.InvariantCulture, Resources.ERRPulseAudioBitDepth,
+                    audioInputDeviceConfig.BitsPerSample);
+                if (!AppUi.HasWindows) throw new InvalidOperationException(message);
+                AppUi.Report(message, "", MessageBoxIcon.None);
+                return false;
+            }
 
             // A refused start can leave the previous input owned if its close also failed.
             ClosePreviousInput(resultDataStatus);

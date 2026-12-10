@@ -6,7 +6,9 @@
 os.path.isfile на него отвечает False, хотя файл есть. Сравниваем покомпонентно
 по NFC-нормализации.
 """
+from contextlib import contextmanager
 import os
+import tempfile
 import unicodedata
 
 
@@ -34,3 +36,16 @@ def resolve(path):
         else:
             raise IOError('нет файла: %s (не найдено «%s» в %s)' % (path, part, cur))
     return cur
+
+@contextmanager
+def atomic_output(path):
+    """Пишущий получает временный путь рядом с назначением."""
+    target = os.path.abspath(path)
+    fd, staged = tempfile.mkstemp(dir=os.path.dirname(target), suffix='.tmp')
+    os.close(fd)
+    try:
+        yield staged
+        os.replace(staged, target)
+    finally:
+        if os.path.exists(staged):
+            os.unlink(staged)

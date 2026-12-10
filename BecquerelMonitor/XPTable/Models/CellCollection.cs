@@ -94,6 +94,23 @@ namespace XPTable.Models
             return index;
         }
 
+        private void InsertSpanPlaceholders(Cell cell)
+        {
+            Cell previous = cell;
+            for (int offset = 1; offset < cell.ColSpan && cell.InternalRow == this.owner; offset++)
+            {
+                int index = this.IndexOf(previous);
+                if (index < 0)
+                    return;
+
+                index++;
+                var placeholder = new Cell(string.Empty);
+                this.List.Insert(index, placeholder);
+                this.OnCellAdded(new RowEventArgs(this.owner, placeholder, index, index));
+                previous = placeholder;
+            }
+        }
+
 
         /// <summary>
         /// Adds an array of Cell objects to the collection
@@ -224,6 +241,7 @@ namespace XPTable.Models
                 base.List.Insert(index, cell);
 
                 this.OnCellAdded(new RowEventArgs(this.owner, cell, index, index));
+                this.InsertSpanPlaceholders(cell);
             }
         }
 

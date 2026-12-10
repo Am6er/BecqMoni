@@ -308,6 +308,9 @@ namespace XPTable.Renderers
         {
             base.OnMouseLeave(e);
 
+            if (e.Cell == null)
+                return;
+
             if (this.ShowUpDownButtons || this.TableUsingNumericCellEditor(e.Table, e.CellPos))
             {
                 if (e.Table.IsCellEditable(e.CellPos))
@@ -342,6 +345,9 @@ namespace XPTable.Renderers
         public override void OnMouseUp(CellMouseEventArgs e)
         {
             base.OnMouseUp(e);
+
+            if (e.Cell == null)
+                return;
 
             //
             if (this.ShowUpDownButtons || this.TableUsingNumericCellEditor(e.Table, e.CellPos))
@@ -401,6 +407,9 @@ namespace XPTable.Renderers
         {
             base.OnMouseDown(e);
 
+            if (e.Cell == null)
+                return;
+
             //
             if (this.ShowUpDownButtons || this.TableUsingNumericCellEditor(e.Table, e.CellPos))
             {
@@ -458,6 +467,9 @@ namespace XPTable.Renderers
         public override void OnMouseMove(XPTable.Events.CellMouseEventArgs e)
         {
             base.OnMouseMove(e);
+
+            if (e.Cell == null)
+                return;
 
             if (this.ShowUpDownButtons || this.TableUsingNumericCellEditor(e.Table, e.CellPos))
             {
@@ -708,15 +720,8 @@ namespace XPTable.Renderers
                 var cellDataAsString = Convert.ToString(cellData, formatProvider);
                 if (cellData is double || cellData is float || cellData is decimal)
                 {
-                    // decimal ±1.0 × 10^−28 to ±7.9 × 10^28
-                    // float ±1.5 × 10^−45 to ±3.4 × 10^38
-                    // double ±5.0 × 10^−324 to ±1.7 × 10^308
-                    // Returns false if the cellValue has wrong format, null. empty or lies outside of the valid decimal range
-                    // (see comments above for more details), otherwise true.
-                    // It can throw an exception only if NumberStyles (here is the valid enum) is wrong.
-                    // We need at the end the float and double without the power to 10 representation (E±XX).
-                    // Default coversion double/float to string without applying a specific format has always the power.
-                    // NaN and Infinity are parsed Ok (not explicit documented by Microsoft).
+                    // Keep the existing decimal formatting when representable.
+                    // Exponential or out-of-range values are formatted by their numeric type.
                     decimal decimalVal;
                     if (decimal.TryParse(cellDataAsString, NumberStyles.Number, formatProvider, out decimalVal))
                     {
@@ -724,7 +729,7 @@ namespace XPTable.Renderers
                     }
                     else
                     {
-                        text = cellDataAsString;
+                        text = ((IFormattable)cellData).ToString(format, formatProvider);
                     }
                 }
                 else

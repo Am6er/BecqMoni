@@ -72,7 +72,7 @@ namespace BecquerelMonitor.Utils
         public void SetCalibrationPoints(List<CalibrationPoint> pts)
         {
             this.points = ClonePoints(pts);
-            this.originalpoints = pts;
+            this.originalpoints = ClonePoints(pts);
         }
 
         void PrepareData()

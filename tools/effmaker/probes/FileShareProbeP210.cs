@@ -62,7 +62,7 @@ static class FileShareProbeP210
             }
             if (mode == "save")
             {
-                return Save();
+                return Save(Arg(args, "--tmp=", Path.GetTempPath()));
             }
             return Matrix(Arg(args, "--spec=", null));
         }
@@ -96,13 +96,41 @@ static class FileShareProbeP210
     //      в список (дубль GUID, битый, занятый), — занято ли его имя.
     //      `IsFilenameTaken` берётся отражением: в старой сборке его нет, и там
     //      печатается только «по списку свободно» — прежняя логика формы.
-    static int Save()
+    static int Save(string temporaryDirectory)
     {
         string cfg = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config");
-        string lib = Path.Combine(cfg, "NuclideDefinition.xml");
-        int bad = 0;
+        string source = Path.Combine(cfg, "NuclideDefinition.xml");
+        string copy = Path.Combine(temporaryDirectory, "nuclide-share-" + Guid.NewGuid().ToString("N") + ".xml");
+        bool created = false;
+        int bad;
+        try
+        {
+            using (var input = File.OpenRead(source))
+            using (var output = new FileStream(copy, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                input.CopyTo(output);
+            }
 
-        NuclideDefinitionManager m = NuclideDefinitionManager.GetInstance();
+            bad = SaveNuclideCopy(copy);
+        }
+        finally
+        {
+            if (created) File.Delete(copy);
+        }
+
+        bad += Taken("device", DeviceConfigManager.GetInstance(), Path.Combine(cfg, "device"),
+            DeviceConfigManager.GetInstance().DeviceConfigList.Select(c => c.Filename));
+        Console.WriteLine(bad == 0 ? "ИТОГ: поверх непрочитанного не пишется" : "ИТОГ: ДЕФЕКТ, мест " + bad.ToString(CultureInfo.InvariantCulture));
+        return bad == 0 ? 0 : 1;
+    }
+
+    static int SaveNuclideCopy(string lib)
+    {
+        var m = new NuclideDefinitionManager();
+        FieldInfo filename = typeof(NuclideDefinitionManager).GetField("nuclideDefinitionFilename", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (filename == null) throw new MissingFieldException(typeof(NuclideDefinitionManager).FullName, "nuclideDefinitionFilename");
+        filename.SetValue(m, lib);
         string shaBefore = Sha(lib);
         bool loaded;
         using (new FileStream(lib, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
@@ -117,12 +145,7 @@ static class FileShareProbeP210
             + ", SaveDefinitionFile = " + saved + ", файл " + (intact ? "ЦЕЛ" : "ПЕРЕПИСАН")
             + " (sha " + shaBefore.Substring(0, 12) + " -> " + shaAfter.Substring(0, 12)
             + ", длина " + new FileInfo(lib).Length.ToString(CultureInfo.InvariantCulture) + ")");
-        if (!intact) bad++;
-
-        bad += Taken("device", DeviceConfigManager.GetInstance(), Path.Combine(cfg, "device"),
-            DeviceConfigManager.GetInstance().DeviceConfigList.Select(c => c.Filename));
-        Console.WriteLine(bad == 0 ? "ИТОГ: поверх непрочитанного не пишется" : "ИТОГ: ДЕФЕКТ, мест " + bad.ToString(CultureInfo.InvariantCulture));
-        return bad == 0 ? 0 : 1;
+        return !loaded && !saved && intact ? 0 : 1;
     }
 
     static int Taken(string what, object manager, string dir, IEnumerable<string> listed)

@@ -25,6 +25,7 @@ u"""Счётная сверка гида `docs/` и снимков конвей�
 """
 import argparse
 import glob
+from html.parser import HTMLParser
 import io
 import json
 import os
@@ -107,6 +108,92 @@ def dict_keys(block):
     return set(re.findall(r"'([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+)'\s*:", block))
 
 
+VOID_TAGS = frozenset('area base br col embed hr img input link meta param source track wbr'.split())
+
+
+class GuideElement:
+    def __init__(self, tag, attrs, parent=None):
+        self.tag = tag
+        self.attrs = attrs
+        self.parent = parent
+        self.children = []
+        self.inside_figure = parent is not None and (parent.tag == 'figure' or parent.inside_figure)
+
+    def is_inside(self, parent):
+        node = self.parent
+        while node is not None:
+            if node is parent:
+                return True
+            node = node.parent
+        return False
+
+
+class GuidePage(HTMLParser):
+    def __init__(self, html):
+        super().__init__()
+        self.stack = [GuideElement('', {})]
+        self.figures = []
+        self.id_elements = {}
+        self.legends = []
+        self.feed(html)
+        self.close()
+        self.explicit_legends = {fig.attrs.get('data-legend') for fig in self.figures
+                                 if fig.attrs.get('data-legend')}
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'li':
+            # HTML разрешает опускать </li> перед следующим пунктом того же списка.
+            for index in range(len(self.stack) - 1, 0, -1):
+                opened = self.stack[index].tag
+                if opened in ('ol', 'ul', 'menu'):
+                    break
+                if opened == 'li':
+                    del self.stack[index:]
+                    break
+        fields = {}
+        for name, value in attrs:
+            fields.setdefault(name, value)
+        parent = self.stack[-1]
+        node = GuideElement(tag, fields, parent)
+        parent.children.append(node)
+        if tag not in VOID_TAGS:
+            self.stack.append(node)
+        if fields.get('id'):
+            self.id_elements.setdefault(fields['id'], node)
+        if tag == 'figure' and fields.get('data-shot'):
+            self.figures.append(node)
+        if tag == 'ol' and 'shot-legend' in (fields.get('class') or '').split():
+            self.legends.append(node)
+
+    def handle_endtag(self, tag):
+        for index in range(len(self.stack) - 1, 0, -1):
+            if self.stack[index].tag == tag:
+                del self.stack[index:]
+                break
+
+    def legend_size(self, figure, has_hotspots):
+        # Тот же порядок, что у guide.js: ID, собственный список, список в родителе.
+        legend_id = figure.attrs.get('data-legend')
+        if legend_id:
+            legend = self.id_elements.get(legend_id)
+        else:
+            legend = next((node for node in self.legends if node.is_inside(figure)), None)
+            if legend is None:
+                legend = next((node for node in self.legends
+                               if not node.inside_figure and node.is_inside(figure.parent)), None)
+                # У кадра без точек общая легенда может принадлежать соседнему кадру.
+                if (legend is not None and not has_hotspots
+                        and legend.attrs.get('id') in self.explicit_legends):
+                    return None
+        if legend is None:
+            return None
+        return sum(item.tag == 'li' for item in legend.children)
+
+
+def reject_json_constant(value):
+    raise ValueError(value)
+
+
 def check_pages(repo, toks, errors, warnings):
     docs = os.path.join(repo, u'docs')
     pages = sorted(glob.glob(os.path.join(docs, u'*.html')))
@@ -126,39 +213,43 @@ def check_pages(repo, toks, errors, warnings):
             if kr != ke:
                 warnings.append(u'%s: ключи RU без EN %s; EN без RU %s' % (
                     name, sorted(kr - ke)[:8], sorted(ke - kr)[:8]))
-        for fig in re.finditer(r'<figure\b([^>]*)>(.*?)</figure>', html, re.S):
-            attrs, body = fig.group(1), fig.group(2)
-            shot = re.search(r'data-shot="([^"]+)"', attrs)
-            if not shot:
-                continue
+        parsed = GuidePage(html)
+        for figure in parsed.figures:
+            attrs = figure.attrs
+            sid = attrs['data-shot']
             shots += 1
-            sid = shot.group(1)
-            for lang in (u'ru', u'en'):
+            active_hotspots = {
+                lang: 'data-hot-' + lang if attrs.get('data-hot-' + lang) else 'data-hot'
+                for lang in ('ru', 'en')
+            }
+            hotspots = dict.fromkeys(hotspot for hotspot in active_hotspots.values()
+                                     if attrs.get(hotspot))
+            legend = parsed.legend_size(figure, bool(hotspots))
+            for lang, hotspot in active_hotspots.items():
                 if not os.path.isfile(os.path.join(docs, u'img', lang, sid + u'.png')):
                     errors.append(u'%s: снимка нет — img/%s/%s.png' % (name, lang, sid))
-            legend = None
-            lid = re.search(r'data-legend="([^"]+)"', attrs)
-            if lid:
-                lm = re.search(r'id="%s"[^>]*>(.*?)</ol>' % re.escape(lid.group(1)), html, re.S)
-                legend = len(re.findall(r'<li\b', lm.group(1))) if lm else None
-            else:
-                lm = re.search(r'<ol class="shot-legend[^"]*"[^>]*>(.*?)</ol>', body, re.S)
-                if not lm:
-                    # как guide.js: список легенды рядом с фигурой в той же сетке, вне фигур —
-                    # здесь: первый после фигуры, до следующей фигуры или конца раздела
-                    rest = html[fig.end():]
-                    stop = min([i for i in (rest.find(u'<figure'), rest.find(u'</section>')) if i >= 0] or [len(rest)])
-                    lm = re.search(r'<ol class="shot-legend[^"]*"[^>]*>(.*?)</ol>', rest[:stop], re.S)
-                legend = len(re.findall(r'<li\b', lm.group(1))) if lm else None
-            for hot in re.finditer(r"data-hot(-ru|-en)?='([^']*)'", attrs):
+                if legend and hotspot not in hotspots:
+                    errors.append(u'%s: %s — легенда содержит пункты, отсутствует data-hot для %s'
+                                  % (name, sid, lang))
+            for hotspot in hotspots:
                 try:
-                    rects = json.loads(hot.group(2))
-                except ValueError:
-                    errors.append(u'%s: %s — data-hot%s не читается' % (name, sid, hot.group(1) or u''))
+                    rects = json.loads(attrs[hotspot], parse_constant=reject_json_constant)
+                except (TypeError, ValueError):
+                    errors.append(u'%s: %s — %s не читается' % (name, sid, hotspot))
+                    continue
+                if not isinstance(rects, list):
+                    errors.append(u'%s: %s — %s должен содержать список прямоугольников'
+                                  % (name, sid, hotspot))
                     continue
                 for r in rects:
+                    if (not isinstance(r, list) or len(r) < 4
+                            or any(type(value) not in (int, float) for value in r[:4])):
+                        errors.append(u'%s: %s — нужны четыре числовые координаты прямоугольника %r'
+                                      % (name, sid, r))
+                        continue
                     x, y, w, h = r[:4]
-                    if not (0 <= x <= 1 and 0 <= y <= 1 and w > 0 and h > 0 and x + w <= 1.0005 and y + h <= 1.0005):
+                    if not (0 <= x <= 1 and 0 <= y <= 1 and 0 < w <= 1.0005 and 0 < h <= 1.0005
+                            and x + w <= 1.0005 and y + h <= 1.0005):
                         errors.append(u'%s: %s — прямоугольник вне кадра %s' % (name, sid, r))
                 if legend is None:
                     warnings.append(u'%s: %s — легенда не найдена, точек %d' % (name, sid, len(rects)))

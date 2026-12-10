@@ -133,7 +133,8 @@ namespace KappaPeakTotalProbe
             Type simType = typeof(EfficiencySimulator);
             MethodInfo ensureBuilt = simType.GetMethod("EnsureBuilt", BindingFlags.NonPublic | BindingFlags.Instance);
             FieldInfo sourceField = simType.GetField("source", BindingFlags.NonPublic | BindingFlags.Instance);
-            MethodInfo oneHistory = simType.GetMethod("OneHistory", BindingFlags.NonPublic | BindingFlags.Instance);
+            MethodInfo oneHistory = simType.GetMethod("OneHistory", BindingFlags.NonPublic | BindingFlags.Instance, null,
+                new[] { typeof(double), typeof(double), typeof(double), typeof(double), typeof(double[]), typeof(double) }, null);
             if (ensureBuilt == null || sourceField == null || oneHistory == null)
             {
                 Console.Error.WriteLine("⛔ отражение не нашло EnsureBuilt/source/OneHistory — симулятор переименован, проба слепа");
@@ -209,6 +210,7 @@ namespace KappaPeakTotalProbe
             Console.WriteLine("  {0,9} {1,9} {2,9} {3,7} {4,9} {5,7} {6,9} {7,7}{8}",
                               "E_пик", "E_партн.", "κ_pp", "±%", "κ_pT", "±%", "κ_Tp", "±%",
                               stored != null ? "   таблица κ_pp   расх., %" : "");
+            int measured = 0, unmeasured = 0;
             foreach (double[] pair in pairList)
             {
                 foreach (int[] order in new[] { new[] { 0, 1 }, new[] { 1, 0 } })
@@ -218,23 +220,29 @@ namespace KappaPeakTotalProbe
                     Kappa(jointPP[i][j], jointPP2[i][j], singleP[i], singleP[j], points, out kpp, out epp);
                     Kappa(jointPT[i][j], jointPT2[i][j], singleP[i], singleT[j], points, out kpt, out ept);
                     Kappa(jointPT[j][i], jointPT2[j][i], singleP[j], singleT[i], points, out ktp, out etp);
+                    foreach (double value in new[] { kpp, kpt, ktp })
+                    {
+                        if (double.IsNaN(value)) unmeasured++;
+                        else measured++;
+                    }
                     string tail = "";
                     if (stored != null)
                     {
                         double fromTable = stored.JointFactor(energies[i], energies[j]);
-                        tail = string.Format(CultureInfo.InvariantCulture, "   {0,10:F4} {1,10:F2}",
-                                             fromTable, kpp > 0.0 ? (fromTable - kpp) / kpp * 100.0 : 0.0);
+                        tail = string.Format(CultureInfo.InvariantCulture, "   {0,10:F4} {1,10}",
+                                             fromTable, F(kpp > 0.0 ? (fromTable - kpp) / kpp * 100.0 : double.NaN, "F2"));
                     }
 
-                    Console.WriteLine("  {0,9:F2} {1,9:F2} {2,9:F4} {3,7:F2} {4,9:F4} {5,7:F2} {6,9:F4} {7,7:F2}{8}",
-                                      energies[i], energies[j], kpp, epp, kpt, ept, ktp, etp, tail);
+                    Console.WriteLine("  {0,9:F2} {1,9:F2} {2,9} {3,7} {4,9} {5,7} {6,9} {7,7}{8}",
+                                      energies[i], energies[j], F(kpp, "F4"), F(epp, "F2"), F(kpt, "F4"), F(ept, "F2"), F(ktp, "F4"), F(etp, "F2"), tail);
                 }
             }
 
             Console.WriteLine();
             Console.WriteLine("κ_pT(k,j) = ⟨ε_p(k)·ε_T(j)⟩ / (⟨ε_p(k)⟩·⟨ε_T(j)⟩): k — опорный квант в пике, j — партнёр «задел кристалл»;");
             Console.WriteLine("κ_Tp — то же с обратными ролями. Вынос из пика линии k партнёром j занижен в κ_pT(k,j) раз.");
-            return 0;
+            if (unmeasured > 0) Console.WriteLine("оценок κ без одиночного счёта: {0}; измерено {1}", unmeasured, measured);
+            return measured > 0 ? 0 : 1;
         }
 
         static double History(MethodInfo oneHistory, EfficiencySimulator sim, double energy,
@@ -250,11 +258,17 @@ namespace KappaPeakTotalProbe
         static void Kappa(double joint, double joint2, double singleA, double singleB, int n,
                           out double kappa, out double errorPct)
         {
+            if (n <= 0 || !(singleA > 0.0) || !(singleB > 0.0))
+            {
+                kappa = errorPct = double.NaN;
+                return;
+            }
+
             double meanJ = joint / n;
             double meanA = singleA / n, meanB = singleB / n;
-            kappa = meanA > 0.0 && meanB > 0.0 ? meanJ / (meanA * meanB) : 1.0;
+            kappa = meanJ / (meanA * meanB);
             double var = Math.Max(0.0, joint2 / n - meanJ * meanJ);
-            errorPct = meanJ > 0.0 ? Math.Sqrt(var / n) / meanJ * 100.0 : 0.0;
+            errorPct = meanJ > 0.0 ? Math.Sqrt(var / n) / meanJ * 100.0 : double.NaN;
         }
 
         static double[][] New(int m)

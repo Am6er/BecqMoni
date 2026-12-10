@@ -3289,6 +3289,11 @@ namespace GdmlSketchProbeA304
             WerSetFlags(0x20);
             GdmlGeometry g = GdmlGeometry.Read(path);
             GdmlVolumeInstance volume = g.Volumes.Find(v => v.Solid != null && v.Solid.Kind == GdmlSolidKind.Subtraction);
+            if (volume == null)
+            {
+                Console.Error.WriteLine(path + " — нет объёма с вычитанием для --collect-one");
+                return 3;
+            }
             Console.WriteLine("мм²=" + CollectedMm2(g, volume, true).ToString("0", CultureInfo.InvariantCulture));
             return 0;
         }

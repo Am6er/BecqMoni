@@ -70,6 +70,9 @@ namespace BecquerelMonitor.EfficiencyMaker
         [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
         static extern IntPtr LoadLibrary(string path);
 
+        [DllImport("kernel32")]
+        static extern bool FreeLibrary(IntPtr module);
+
         [DllImport("kernel32", CharSet = CharSet.Ansi, ExactSpelling = true)]
         static extern IntPtr GetProcAddress(IntPtr module, string name);
 
@@ -116,6 +119,9 @@ namespace BecquerelMonitor.EfficiencyMaker
                                double[] emitCdf, double[] emitKev,
                                double[] hist, double[] histGamma, double[] scal, int scalCount, int threads);
 
+        static int contextInUse;
+        readonly object nativeGate = new object();
+        IntPtr module;
         readonly VoidFn shutdown;
         readonly LastErrorFn lastError;
         readonly InitFn init;
@@ -190,52 +196,67 @@ namespace BecquerelMonitor.EfficiencyMaker
                 this.Threads = threads;
             }
 
-            IntPtr h = LoadLibrary(this.Path);
-            if (h == IntPtr.Zero)
+            // rm_init and rm_shutdown operate on process-wide CUDA state.
+            if (Interlocked.CompareExchange(ref contextInUse, 1, 0) != 0)
+                throw new InvalidOperationException("GPU-путь: устройство уже используется в этом процессе.");
+
+            bool initAttempted = false;
+            try
             {
-                throw new InvalidOperationException("GPU-путь: LoadLibrary(" + this.Path + ") — код " + Marshal.GetLastWin32Error());
-            }
+                this.module = LoadLibrary(this.Path);
+                IntPtr h = this.module;
+                if (h == IntPtr.Zero)
+                {
+                    throw new InvalidOperationException("GPU-путь: LoadLibrary(" + this.Path + ") — код " + Marshal.GetLastWin32Error());
+                }
 
-            this.shutdown = Get<VoidFn>(h, "rm_shutdown");
-            this.lastError = Get<LastErrorFn>(h, "rm_last_error");
-            this.init = Get<InitFn>(h, "rm_init");
-            this.cfgSet = Get<CfgSetFn>(h, "rm_cfg_set");
-            this.cfgCommit = Get<VoidIntFn>(h, "rm_cfg_commit");
-            this.load = Get<LoadFn>(h, "rm_load");
-            this.run = Get<RunFn>(h, "rm_run");
-            // (`AMBER274`) Необязательная точка: у DLL до физики 28 её нет — отказ только при вызове.
-            IntPtr esrcPtr = GetProcAddress(h, "rm_esrc");
-            this.esrc = esrcPtr != IntPtr.Zero ? Marshal.GetDelegateForFunctionPointer(esrcPtr, typeof(EsrcFn)) as EsrcFn : null;
-            // (`Ф8`) Необязательная точка: у DLL до шва события её нет — отказ только при вызове.
-            IntPtr ebranchPtr = GetProcAddress(h, "rm_ebranch");
-            this.ebranch = ebranchPtr != IntPtr.Zero
-                ? Marshal.GetDelegateForFunctionPointer(ebranchPtr, typeof(EbranchFn)) as EbranchFn : null;
-            this.slots = Get<SlotsFn>(h, "rm_slots");
-            this.sizeofHistory = Get<VoidIntFn>(h, "rm_sizeof_history_out");
-            this.realBytes = Get<VoidIntFn>(h, "rm_real_bytes");
-            this.RealBytes = this.realBytes();
-            if (this.sizeofHistory() != Marshal.SizeOf(typeof(GpuHistoryOut)))
+                this.shutdown = Get<VoidFn>(h, "rm_shutdown");
+                this.lastError = Get<LastErrorFn>(h, "rm_last_error");
+                this.init = Get<InitFn>(h, "rm_init");
+                this.cfgSet = Get<CfgSetFn>(h, "rm_cfg_set");
+                this.cfgCommit = Get<VoidIntFn>(h, "rm_cfg_commit");
+                this.load = Get<LoadFn>(h, "rm_load");
+                this.run = Get<RunFn>(h, "rm_run");
+                // (`AMBER274`) Необязательная точка: у DLL до физики 28 её нет — отказ только при вызове.
+                IntPtr esrcPtr = GetProcAddress(h, "rm_esrc");
+                this.esrc = esrcPtr != IntPtr.Zero ? Marshal.GetDelegateForFunctionPointer(esrcPtr, typeof(EsrcFn)) as EsrcFn : null;
+                // (`Ф8`) Необязательная точка: у DLL до шва события её нет — отказ только при вызове.
+                IntPtr ebranchPtr = GetProcAddress(h, "rm_ebranch");
+                this.ebranch = ebranchPtr != IntPtr.Zero
+                    ? Marshal.GetDelegateForFunctionPointer(ebranchPtr, typeof(EbranchFn)) as EbranchFn : null;
+                this.slots = Get<SlotsFn>(h, "rm_slots");
+                this.sizeofHistory = Get<VoidIntFn>(h, "rm_sizeof_history_out");
+                this.realBytes = Get<VoidIntFn>(h, "rm_real_bytes");
+                this.RealBytes = this.realBytes();
+                if (this.sizeofHistory() != Marshal.SizeOf(typeof(GpuHistoryOut)))
+                {
+                    throw new InvalidOperationException("GPU-путь: HistoryOut — " + this.sizeofHistory()
+                        + " байт в нативе против " + Marshal.SizeOf(typeof(GpuHistoryOut)) + " в C# (tally.cuh ↔ GpuHistoryOut)");
+                }
+
+                initAttempted = true;
+                this.Ok(this.init(0, stackBytes), "rm_init");
+
+                // (`AMBER161`, П227) Запись вызовов для нативного повторителя `gpu\rm_replay.cpp`:
+                // `BQ_GPU_DUMP=<каталог>` — настройки, упаковка сцены, параметры каждого `rm_run`
+                // и его суммы. Повторитель зовёт ту же DLL без .NET: под ним работает Nsight
+                // Compute (проба AnyCPU с заголовком PE32 под `ncu` падает 0xC000007B), и он же —
+                // быстрый стенд сверки ядра против записанных сумм.
+                string dump = Environment.GetEnvironmentVariable("BQ_GPU_DUMP");
+                if (!string.IsNullOrEmpty(dump))
+                {
+                    Directory.CreateDirectory(dump);
+                    this.dumpDir = dump;
+                    this.dumpLog = new StreamWriter(System.IO.Path.Combine(dump, "calls.txt"), false, new UTF8Encoding(false));
+                    this.dumpLog.WriteLine("init " + stackBytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+            }
+            catch
             {
-                throw new InvalidOperationException("GPU-путь: HistoryOut — " + this.sizeofHistory()
-                    + " байт в нативе против " + Marshal.SizeOf(typeof(GpuHistoryOut)) + " в C# (tally.cuh ↔ GpuHistoryOut)");
+                try { this.ReleaseNative(initAttempted); }
+                catch (Exception) { } // Keep the setup exception.
+                throw;
             }
-
-            this.Ok(this.init(0, stackBytes), "rm_init");
-
-            // (`AMBER161`, П227) Запись вызовов для нативного повторителя `gpu\rm_replay.cpp`:
-            // `BQ_GPU_DUMP=<каталог>` — настройки, упаковка сцены, параметры каждого `rm_run`
-            // и его суммы. Повторитель зовёт ту же DLL без .NET: под ним работает Nsight
-            // Compute (проба AnyCPU с заголовком PE32 под `ncu` падает 0xC000007B), и он же —
-            // быстрый стенд сверки ядра против записанных сумм.
-            string dump = Environment.GetEnvironmentVariable("BQ_GPU_DUMP");
-            if (!string.IsNullOrEmpty(dump))
-            {
-                Directory.CreateDirectory(dump);
-                this.dumpDir = dump;
-                this.dumpLog = new StreamWriter(System.IO.Path.Combine(dump, "calls.txt"), false, new UTF8Encoding(false));
-                this.dumpLog.WriteLine("init " + stackBytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            }
-
         }
 
         static T Get<T>(IntPtr module, string name) where T : class
@@ -886,16 +907,39 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// </summary>
         public void Dispose()
         {
-            if (this.disposed) return;
-            this.disposed = true;
-            if (this.dumpLog != null)
+            lock (this.nativeGate)
             {
-                this.dumpLog.Flush();
-                this.dumpLog.Dispose();
-                this.dumpLog = null;
+                if (this.disposed) return;
+                this.disposed = true;
+                this.ReleaseNative(true);
             }
+        }
 
-            this.shutdown();
+        void ReleaseNative(bool resetDevice)
+        {
+            try
+            {
+                this.dumpLog?.Dispose();
+            }
+            finally
+            {
+                this.dumpLog = null;
+                try
+                {
+                    if (resetDevice)
+                        this.shutdown();
+                }
+                finally
+                {
+                    if (this.module != IntPtr.Zero)
+                    {
+                        FreeLibrary(this.module);
+                        this.module = IntPtr.Zero;
+                    }
+
+                    Interlocked.Exchange(ref contextInUse, 0);
+                }
+            }
         }
 
         bool disposed;
@@ -915,7 +959,14 @@ namespace BecquerelMonitor.EfficiencyMaker
             if (code != 0) throw new InvalidOperationException("GPU " + what + ": " + this.LastError());
         }
 
-        public int Slots(int branch) { return this.slots(branch); }
+        public int Slots(int branch)
+        {
+            lock (this.nativeGate)
+            {
+                this.Alive();
+                return this.slots(branch);
+            }
+        }
 
         /// <summary>
         /// Настройки и данные симулятора узла — на устройство. Настройки — каждый узел (у
@@ -925,39 +976,42 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// </summary>
         public void Prepare(EfficiencySimulator sim, bool reuse = false)
         {
-            this.Alive();
-            var watch = Stopwatch.StartNew();
-            foreach (KeyValuePair<string, double> kv in GpuPack.Settings(sim))
+            lock (this.nativeGate)
             {
-                this.Ok(this.cfgSet(kv.Key, kv.Value), "rm_cfg_set(" + kv.Key + ")");
-                if (this.dumpLog != null)
+                this.Alive();
+                var watch = Stopwatch.StartNew();
+                foreach (KeyValuePair<string, double> kv in GpuPack.Settings(sim))
                 {
-                    this.dumpLog.WriteLine("cfg " + kv.Key + " " + BitConverter.DoubleToInt64Bits(kv.Value)
-                                           .ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    this.Ok(this.cfgSet(kv.Key, kv.Value), "rm_cfg_set(" + kv.Key + ")");
+                    if (this.dumpLog != null)
+                    {
+                        this.dumpLog.WriteLine("cfg " + kv.Key + " " + BitConverter.DoubleToInt64Bits(kv.Value)
+                                               .ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    }
                 }
-            }
 
-            this.Ok(this.cfgCommit(), "rm_cfg_commit");
-            if (this.dumpLog != null) this.dumpLog.WriteLine("commit");
-            if (!reuse || this.lastBlob == null)
-            {
-                byte[] blob = GpuPack.Pack(sim);
-                this.Ok(this.load(blob, blob.Length), "rm_load");
-                this.lastBlob = blob;
-                this.LastBlobBytes = blob.Length;
-                if (this.dumpLog != null)
+                this.Ok(this.cfgCommit(), "rm_cfg_commit");
+                if (this.dumpLog != null) this.dumpLog.WriteLine("commit");
+                if (!reuse || this.lastBlob == null)
                 {
-                    string name = "blob" + (this.dumpBlobs++).ToString(System.Globalization.CultureInfo.InvariantCulture) + ".bin";
-                    File.WriteAllBytes(System.IO.Path.Combine(this.dumpDir, name), blob);
-                    this.dumpLog.WriteLine("load " + name);
+                    byte[] blob = GpuPack.Pack(sim);
+                    this.Ok(this.load(blob, blob.Length), "rm_load");
+                    this.lastBlob = blob;
+                    this.LastBlobBytes = blob.Length;
+                    if (this.dumpLog != null)
+                    {
+                        string name = "blob" + (this.dumpBlobs++).ToString(System.Globalization.CultureInfo.InvariantCulture) + ".bin";
+                        File.WriteAllBytes(System.IO.Path.Combine(this.dumpDir, name), blob);
+                        this.dumpLog.WriteLine("load " + name);
+                    }
                 }
-            }
-            else
-            {
-                sim.EnsureBuilt();
-            }
+                else
+                {
+                    sim.EnsureBuilt();
+                }
 
-            this.PackSeconds += watch.Elapsed.TotalSeconds;
+                this.PackSeconds += watch.Elapsed.TotalSeconds;
+            }
         }
 
         /// <summary>
@@ -1006,9 +1060,11 @@ namespace BecquerelMonitor.EfficiencyMaker
         {
             string env = Environment.GetEnvironmentVariable("BQ_GPU_CHUNK");
             long fixedChunk = -1;
-            if (!string.IsNullOrEmpty(env))
+            if (!string.IsNullOrEmpty(env)
+                && !long.TryParse(env, NumberStyles.Integer, CultureInfo.InvariantCulture, out fixedChunk))
             {
-                fixedChunk = long.Parse(env, CultureInfo.InvariantCulture);
+                throw new FormatException("BQ_GPU_CHUNK: ожидалось целое число историй "
+                    + "(0 — без разбиения, отрицательное — автоматический выбор размера порции).");
             }
 
             if (fixedChunk == 0)
@@ -1042,35 +1098,38 @@ namespace BecquerelMonitor.EfficiencyMaker
                         double[] hist, double[] hist2, double[] chan, double[] light, double[] scal,
                         GpuHistoryOut[] perHistory)
         {
-            this.Alive();
-            // `rm_run` ПРИБАВЛЯЕТ к массивам хоста; в запись идёт приращение этого вызова.
-            double[] pre = this.dumpLog != null
-                ? new[] { SumOf(hist), SumOf(hist2), SumOf(chan), SumOf(light) } : null;
-            double[] preScal = this.dumpLog != null ? (double[])scal.Clone() : null;
-            var watch = Stopwatch.StartNew();
-            this.Ok(this.run(branch, energyKev, binKev, bins, n, first, rngMode, states, key0, key1,
-                             hist, hist2, chan, light, scal, scal.Length, perHistory, this.Blocks, this.Threads),
-                    "rm_run(ветвь " + branch + ")");
-            this.KernelSeconds += watch.Elapsed.TotalSeconds;
-            if (this.dumpLog != null && rngMode != 0 && perHistory == null)
+            lock (this.nativeGate)
             {
-                var ci = System.Globalization.CultureInfo.InvariantCulture;
-                // run <ветвь> <E бит> <бин бит> <бинов> <n> <first> <режим> <key0> <key1>
-                //     <длины hist hist2 chan light scal> <секунд ядра>; затем строка сумм.
-                this.dumpLog.WriteLine(string.Join(" ", "run", branch.ToString(ci),
-                    BitConverter.DoubleToInt64Bits(energyKev).ToString(ci), BitConverter.DoubleToInt64Bits(binKev).ToString(ci),
-                    bins.ToString(ci), n.ToString(ci), first.ToString(ci), rngMode.ToString(ci), key0.ToString(ci), key1.ToString(ci),
-                    Len(hist), Len(hist2), Len(chan), Len(light), Len(scal),
-                    watch.Elapsed.TotalSeconds.ToString("R", ci)));
-                var d = new List<string>
+                this.Alive();
+                // `rm_run` ПРИБАВЛЯЕТ к массивам хоста; в запись идёт приращение этого вызова.
+                double[] pre = this.dumpLog != null
+                    ? new[] { SumOf(hist), SumOf(hist2), SumOf(chan), SumOf(light) } : null;
+                double[] preScal = this.dumpLog != null ? (double[])scal.Clone() : null;
+                var watch = Stopwatch.StartNew();
+                this.Ok(this.run(branch, energyKev, binKev, bins, n, first, rngMode, states, key0, key1,
+                                 hist, hist2, chan, light, scal, scal.Length, perHistory, this.Blocks, this.Threads),
+                        "rm_run(ветвь " + branch + ")");
+                this.KernelSeconds += watch.Elapsed.TotalSeconds;
+                if (this.dumpLog != null && rngMode != 0 && perHistory == null)
                 {
-                    "sums",
-                    (SumOf(hist) - pre[0]).ToString("R", ci), (SumOf(hist2) - pre[1]).ToString("R", ci),
-                    (SumOf(chan) - pre[2]).ToString("R", ci), (SumOf(light) - pre[3]).ToString("R", ci)
-                };
-                for (int i = 0; i < scal.Length; i++) d.Add((scal[i] - preScal[i]).ToString("R", ci));
-                this.dumpLog.WriteLine(string.Join(" ", d));
-                this.dumpLog.Flush();
+                    var ci = System.Globalization.CultureInfo.InvariantCulture;
+                    // run <ветвь> <E бит> <бин бит> <бинов> <n> <first> <режим> <key0> <key1>
+                    //     <длины hist hist2 chan light scal> <секунд ядра>; затем строка сумм.
+                    this.dumpLog.WriteLine(string.Join(" ", "run", branch.ToString(ci),
+                        BitConverter.DoubleToInt64Bits(energyKev).ToString(ci), BitConverter.DoubleToInt64Bits(binKev).ToString(ci),
+                        bins.ToString(ci), n.ToString(ci), first.ToString(ci), rngMode.ToString(ci), key0.ToString(ci), key1.ToString(ci),
+                        Len(hist), Len(hist2), Len(chan), Len(light), Len(scal),
+                        watch.Elapsed.TotalSeconds.ToString("R", ci)));
+                    var d = new List<string>
+                    {
+                        "sums",
+                        (SumOf(hist) - pre[0]).ToString("R", ci), (SumOf(hist2) - pre[1]).ToString("R", ci),
+                        (SumOf(chan) - pre[2]).ToString("R", ci), (SumOf(light) - pre[3]).ToString("R", ci)
+                    };
+                    for (int i = 0; i < scal.Length; i++) d.Add((scal[i] - preScal[i]).ToString("R", ci));
+                    this.dumpLog.WriteLine(string.Join(" ", d));
+                    this.dumpLog.Flush();
+                }
             }
         }
 
@@ -1085,42 +1144,46 @@ namespace BecquerelMonitor.EfficiencyMaker
         public double[] ElectronSourceRow(double te, bool positron, double binKev, double lightPerKev, long n,
                                           uint key0, uint key1, out double[] scal, CancellationToken cancellation)
         {
-            this.Alive();
-            if (this.esrc == null)
+            lock (this.nativeGate)
             {
-                throw new InvalidOperationException("GPU-путь: в " + FileName + " нет rm_esrc (раздел электрона пробы) — "
-                                                    + "пересобрать tools\\effmaker\\gpu\\build_gpu.cmd");
-            }
-
-            double top = (te + (positron ? 2.0 * 510.99895 : 0.0)) * 1.5;
-            int length = (int)Math.Ceiling(top / binKev) + 2;
-            double[] hist = new double[length];
-            scal = new double[GpuSlots.E_SLOTS];
-            long chunk = Math.Max(ChunkFloor, Math.Min(ChunkCeiling, this.EsrcChunk));
-            long done = 0;
-            while (done < n)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                long m = Math.Min(chunk, n - done);
-                var watch = Stopwatch.StartNew();
-                this.Ok(this.esrc(te, positron ? 1 : 0, binKev, lightPerKev, length, m, done, key0, key1,
-                                  hist, scal, scal.Length, this.Threads), "rm_esrc");
-                done += m;
-                double seconds = watch.Elapsed.TotalSeconds;
-                this.KernelSeconds += seconds;
-                if (seconds > 0.0)
+                this.Alive();
+                if (n <= 0) throw new ArgumentOutOfRangeException(nameof(n));
+                if (this.esrc == null)
                 {
-                    chunk = Math.Max(ChunkFloor, Math.Min(ChunkCeiling, (long)(m * ChunkTargetSeconds / seconds)));
-                    this.EsrcChunk = chunk;
+                    throw new InvalidOperationException("GPU-путь: в " + FileName + " нет rm_esrc (раздел электрона пробы) — "
+                                                        + "пересобрать tools\\effmaker\\gpu\\build_gpu.cmd");
                 }
-            }
 
-            for (int b = 0; b < length; b++)
-            {
-                hist[b] /= n;
-            }
+                double top = (te + (positron ? 2.0 * 510.99895 : 0.0)) * 1.5;
+                int length = (int)Math.Ceiling(top / binKev) + 2;
+                double[] hist = new double[length];
+                scal = new double[GpuSlots.E_SLOTS];
+                long chunk = Math.Max(ChunkFloor, Math.Min(ChunkCeiling, this.EsrcChunk));
+                long done = 0;
+                while (done < n)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    long m = Math.Min(chunk, n - done);
+                    var watch = Stopwatch.StartNew();
+                    this.Ok(this.esrc(te, positron ? 1 : 0, binKev, lightPerKev, length, m, done, key0, key1,
+                                      hist, scal, scal.Length, this.Threads), "rm_esrc");
+                    done += m;
+                    double seconds = watch.Elapsed.TotalSeconds;
+                    this.KernelSeconds += seconds;
+                    if (seconds > 0.0)
+                    {
+                        chunk = Math.Max(ChunkFloor, Math.Min(ChunkCeiling, (long)(m * ChunkTargetSeconds / seconds)));
+                        this.EsrcChunk = chunk;
+                    }
+                }
 
-            return hist;
+                for (int b = 0; b < length; b++)
+                {
+                    hist[b] /= n;
+                }
+
+                return hist;
+            }
         }
 
         /// <summary>(`AMBER274`) Порция историй `rm_esrc` — подбирается по времени предыдущей.</summary>
@@ -1138,47 +1201,51 @@ namespace BecquerelMonitor.EfficiencyMaker
         public double[][] ElectronBranchRows(ElectronBranchSpec spec, double binKev, double lightPerKev, long n,
                                              uint key0, uint key1, out double[] scal, CancellationToken cancellation)
         {
-            this.Alive();
-            if (this.ebranch == null)
+            lock (this.nativeGate)
             {
-                throw new InvalidOperationException("GPU-путь: в " + FileName + " нет rm_ebranch (строки ветвей, шов события) — "
-                                                    + "пересобрать tools\\effmaker\\gpu\\build_gpu.cmd");
-            }
-
-            int length = EfficiencySimulator.BranchRowLength(spec, binKev);
-            double[] hist = new double[length];
-            double[] gamma = new double[length];
-            scal = new double[GpuSlots.E_SLOTS];
-            long chunk = Math.Max(ChunkFloor, Math.Min(ChunkCeiling, this.EsrcChunk));
-            long done = 0;
-            while (done < n)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                long m = Math.Min(chunk, n - done);
-                var watch = Stopwatch.StartNew();
-                this.Ok(this.ebranch(spec.EndpointKev, binKev, lightPerKev, length, m, done, key0, key1,
-                                     spec.BetaT, spec.BetaCdf, spec.BetaT.Length,
-                                     spec.LevelFirst, spec.LevelCount, spec.LevelCount.Length, spec.StartLevel,
-                                     spec.TransitionCdf, spec.TransitionTo, spec.TransitionCount,
-                                     spec.EmitCdf, spec.EmitKev,
-                                     hist, gamma, scal, scal.Length, this.Threads), "rm_ebranch");
-                done += m;
-                double seconds = watch.Elapsed.TotalSeconds;
-                this.KernelSeconds += seconds;
-                if (seconds > 0.0)
+                this.Alive();
+                if (n <= 0) throw new ArgumentOutOfRangeException(nameof(n));
+                if (this.ebranch == null)
                 {
-                    chunk = Math.Max(ChunkFloor, Math.Min(ChunkCeiling, (long)(m * ChunkTargetSeconds / seconds)));
-                    this.EsrcChunk = chunk;
+                    throw new InvalidOperationException("GPU-путь: в " + FileName + " нет rm_ebranch (строки ветвей, шов события) — "
+                                                        + "пересобрать tools\\effmaker\\gpu\\build_gpu.cmd");
                 }
-            }
 
-            for (int b = 0; b < length; b++)
-            {
-                hist[b] /= n;
-                gamma[b] /= n;
-            }
+                int length = EfficiencySimulator.BranchRowLength(spec, binKev);
+                double[] hist = new double[length];
+                double[] gamma = new double[length];
+                scal = new double[GpuSlots.E_SLOTS];
+                long chunk = Math.Max(ChunkFloor, Math.Min(ChunkCeiling, this.EsrcChunk));
+                long done = 0;
+                while (done < n)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    long m = Math.Min(chunk, n - done);
+                    var watch = Stopwatch.StartNew();
+                    this.Ok(this.ebranch(spec.EndpointKev, binKev, lightPerKev, length, m, done, key0, key1,
+                                         spec.BetaT, spec.BetaCdf, spec.BetaT.Length,
+                                         spec.LevelFirst, spec.LevelCount, spec.LevelCount.Length, spec.StartLevel,
+                                         spec.TransitionCdf, spec.TransitionTo, spec.TransitionCount,
+                                         spec.EmitCdf, spec.EmitKev,
+                                         hist, gamma, scal, scal.Length, this.Threads), "rm_ebranch");
+                    done += m;
+                    double seconds = watch.Elapsed.TotalSeconds;
+                    this.KernelSeconds += seconds;
+                    if (seconds > 0.0)
+                    {
+                        chunk = Math.Max(ChunkFloor, Math.Min(ChunkCeiling, (long)(m * ChunkTargetSeconds / seconds)));
+                        this.EsrcChunk = chunk;
+                    }
+                }
 
-            return new[] { hist, gamma };
+                for (int b = 0; b < length; b++)
+                {
+                    hist[b] /= n;
+                    gamma[b] /= n;
+                }
+
+                return new[] { hist, gamma };
+            }
         }
 
         static string Len(double[] a) { return a == null ? "-1" : a.Length.ToString(System.Globalization.CultureInfo.InvariantCulture); }
@@ -1264,6 +1331,12 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// </summary>
         public static void NodeKey(ResponseMatrixOptions options, EfficiencySimulator sim, int index,
                                    out uint key0, out uint key1)
+        {
+            NodeKey(options, sim, (long)index, out key0, out key1);
+        }
+
+        internal static void NodeKey(ResponseMatrixOptions options, EfficiencySimulator sim, long index,
+                                     out uint key0, out uint key1)
         {
             int seed = options.Seed != 0 ? options.Seed : sim.Seed;
             ulong z = (ulong)seed + (ulong)(index + 1) * 0x9E3779B97F4A7C15UL + 0x9E3779B97F4A7C15UL;
@@ -1697,8 +1770,8 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// (<see cref="ResponseMatrixBuilder.MakeSimulator"/> с настройками матрицы); строка —
         /// ядро `ElectronSourceKernel` (`rm_esrc`) порциями историй, ключ Philox — от номера
         /// строки (узел 7001 + i, линия 8001 + j). Поток случайных чисел другой, чем у ЦП, —
-        /// паритет статистикой (`BetaSectionProbeA274 --parity`). Клеймо раздела — то же, что у
-        /// ЦП (раздел ЦП и GPU взаимозаменяемы), движок — <c>gpu</c>.
+        /// паритет статистикой (`BetaSectionProbeA274 --parity`). При пересечении обычных диапазонов
+        /// номера раздела переносятся в отдельный диапазон, что отмечается в клейме. Движок — <c>gpu</c>.
         /// </summary>
         public static ResponseElectronSection BuildElectronSection(RmGpu gpu, GeometryModel geometry, ResponseMatrix matrix,
                                                                    double[] grid, int histories, int seed, bool positron,
@@ -1763,11 +1836,15 @@ namespace BecquerelMonitor.EfficiencyMaker
             int nl = lineEnergies != null ? lineEnergies.Length : 0;
             List<ElectronBranchSpec> branchList = ResponseMatrixBuilder.CleanBranches(branches, log);
             int nb = branchList.Count;
+            bool separateKeys = ElectronKeysOverlap(matrix.Energies?.Length ?? 0, n, positron, nl, nb);
+            // Preserve the usual recipe. When the legacy ranges overlap, lay
+            // out this section in order beyond the int range of photon keys.
+            const long firstSectionKey = 1L << 32;
             Action<double> rowDone = ResponseMatrixBuilder.SectionRows(progress, n + nl + nb);
             var section = new ResponseElectronSection
             {
                 Stamp = ResponseElectronSection.ComputeStamp(geometry, matrix.Stamp, grid, histories, seed, positron, bin, lineEnergies,
-                                                             branchList),
+                                                             branchList, separateKeys),
                 ForMatrixStamp = matrix.Stamp,
                 BinKev = bin,
                 Energies = (double[])grid.Clone(),
@@ -1806,7 +1883,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                 int nHist = Math.Max(1000, histories);
                 gpu.Prepare(sim, true);
                 uint key0, key1;
-                GpuNode.NodeKey(keyOptions, sim, index, out key0, out key1);
+                GpuNode.NodeKey(keyOptions, sim, separateKeys ? firstSectionKey + k : index, out key0, out key1);
                 double[] scal;
                 double[] e = gpu.ElectronSourceRow(te, false, bin, lightPerKev, nHist, key0, key1, out scal, cancellation);
                 if (isLine)
@@ -1822,8 +1899,8 @@ namespace BecquerelMonitor.EfficiencyMaker
                     section.EnteredElectron[k] = scal[GpuSlots.E_ENTERED] / nHist;
                     if (positron)
                     {
-                        // Позитрон — свой ключ (строка узла + 500), чтобы поток не совпал с электроном.
-                        GpuNode.NodeKey(keyOptions, sim, index + 500, out key0, out key1);
+                        long positronKey = separateKeys ? firstSectionKey + n + nl + k : index + 500;
+                        GpuNode.NodeKey(keyOptions, sim, positronKey, out key0, out key1);
                         double[] ps;
                         double[] p = gpu.ElectronSourceRow(te, true, bin, lightPerKev, nHist, key0, key1, out ps, cancellation);
                         section.Positron[k] = ResponseElectronSection.Trim(p);
@@ -1851,7 +1928,8 @@ namespace BecquerelMonitor.EfficiencyMaker
                     int nHist = Math.Max(1000, histories);
                     gpu.Prepare(sim, true);
                     uint key0, key1;
-                    GpuNode.NodeKey(keyOptions, sim, index, out key0, out key1);
+                    long branchKey = separateKeys ? firstSectionKey + n + nl + (positron ? n : 0) + j : index;
+                    GpuNode.NodeKey(keyOptions, sim, branchKey, out key0, out key1);
                     double[] scal;
                     double[][] rows = gpu.ElectronBranchRows(spec, bin, lightPerKev, nHist, key0, key1, out scal, cancellation);
                     section.BranchEvent[j] = ResponseElectronSection.Trim(rows[0]);
@@ -1882,6 +1960,12 @@ namespace BecquerelMonitor.EfficiencyMaker
             }
 
             return section;
+        }
+
+        internal static bool ElectronKeysOverlap(int photonNodes, int nodes, bool positron, int lines, int branches)
+        {
+            return (nodes > 0 && photonNodes > 7001) || (positron && nodes > 500)
+                || (lines > 0 && nodes > 1000) || (branches > 0 && (nodes > 2000 || lines > 1000));
         }
 
         /// <summary>

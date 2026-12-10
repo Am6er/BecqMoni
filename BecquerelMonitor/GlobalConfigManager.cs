@@ -37,6 +37,25 @@ namespace BecquerelMonitor
     /// </summary>
     public static class AppUi
     {
+        internal static decimal ClampNumericValue(NumericUpDown control, decimal value)
+        {
+            return Math.Min(control.Maximum, Math.Max(control.Minimum, value));
+        }
+
+        // Check the double range before converting values read from configuration.
+        internal static decimal ClampNumericValue(NumericUpDown control, double value)
+        {
+            if (double.IsNaN(value) || value <= (double)control.Minimum)
+            {
+                return control.Minimum;
+            }
+            if (value >= (double)control.Maximum)
+            {
+                return control.Maximum;
+            }
+            return ClampNumericValue(control, (decimal)value);
+        }
+
         /// <summary>
         /// Шов для стенда (#BM-22): не null — каждый вопрос (<c>AskYesNo</c>) и каждое сообщение (<c>Report</c>)
         /// уходит сюда вместо окна и записывается стендом в журнал. Аргументы: вид ("ask"/"report"), текст,
@@ -891,10 +910,7 @@ namespace BecquerelMonitor
                 {
                     this.globalConfig = (GlobalConfigInfo)xmlSerializer.Deserialize(fileStream);
                 }
-                if (this.globalConfig.ColorConfig.SpectrumColorList == null || this.globalConfig.ColorConfig.SpectrumColorList.Count < this.MaximumSpectrumPerFile)
-                {
-                    this.globalConfig.ColorConfig.InitializeSpectrumColor();
-                }
+                this.globalConfig.ColorConfig.EnsureSpectrumColors(this.MaximumSpectrumPerFile);
                 // `S102`: назвать ОТКРЫТЫЙ файл, а не тот, который положили.
                 AppUi.Note("main config: " + AppUi.Where(this.becqMoniMainConfig));
             }
@@ -971,11 +987,13 @@ namespace BecquerelMonitor
                 Utils.AtomicFileWriter.Write(becqMoniMainConfig, fileStream =>
                 {
                     xmlSerializer.Serialize(fileStream, this.globalConfig);
-                });
+                }, uniqueTemporaryFile: true, backupPath: becqMoniMainConfig + LayoutFile.BackupSuffix);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                AppUi.Report(Resources.ERRSavingGlobalConfigFailed, Resources.ErrorDialogTitle, MessageBoxIcon.Hand);
+                string message = Resources.ERRSavingGlobalConfigFailed + "\n" + AppUi.Where(becqMoniMainConfig)
+                    + "\n" + string.Format(Resources.ERRFailureReason, AppUi.Reason(ex));
+                AppUi.Report(message, Resources.ErrorDialogTitle, MessageBoxIcon.Hand);
             }
         }
 

@@ -239,6 +239,10 @@ static class CalibrationInverseProbeP78
                 s.Name + " E=" + F(e) + ": живой ответ " + F(r) + " ≠ решатель отражением " + F(root) + " [" + tag + "]");
         }
 
+        // §3 проверяет NaN отдельно, включая путь через catch у высших порядков.
+        if (double.IsNaN(e))
+            return r;
+
         if (double.IsNaN(r) || r < 0 || r > s.N * (1.0 + 1e-12))
         {
             outOfRange++;

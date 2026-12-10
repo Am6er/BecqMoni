@@ -158,25 +158,33 @@ namespace BecquerelMonitor.EfficiencyMaker
         public static void ExportCsv(string path, IEnumerable<ROIEfficiencyData> curve,
                                      IEnumerable<string> header)
         {
-            using (StreamWriter writer = new StreamWriter(path, false, System.Text.Encoding.UTF8))
+            if (curve == null)
             {
-                if (header != null)
+                throw new ArgumentNullException(nameof(curve));
+            }
+
+            Utils.AtomicFileWriter.Write(path, stream =>
+            {
+                using (var writer = new StreamWriter(stream, System.Text.Encoding.UTF8, 1024, true))
                 {
-                    foreach (string line in header)
+                    if (header != null)
                     {
-                        // Перевод строки внутри значения (имя, клеймо) порвал
-                        // бы шапку: хвост лёг бы строкой таблицы.
-                        writer.WriteLine("# " + (line ?? "").Replace("\r", " ").Replace("\n", " "));
+                        foreach (string line in header)
+                        {
+                            // Перевод строки внутри значения (имя, клеймо) порвал
+                            // бы шапку: хвост лёг бы строкой таблицы.
+                            writer.WriteLine("# " + (line ?? "").Replace("\r", " ").Replace("\n", " "));
+                        }
+                    }
+
+                    writer.WriteLine("E_keV,eps,err_pct");
+                    foreach (ROIEfficiencyData point in curve)
+                    {
+                        writer.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                            "{0:G8},{1:G8},{2:G6}", point.Energy, point.Efficiency, point.ErrorPercent));
                     }
                 }
-
-                writer.WriteLine("E_keV,eps,err_pct");
-                foreach (ROIEfficiencyData point in curve)
-                {
-                    writer.WriteLine(string.Format(CultureInfo.InvariantCulture,
-                        "{0:G8},{1:G8},{2:G6}", point.Energy, point.Efficiency, point.ErrorPercent));
-                }
-            }
+            }, uniqueTemporaryFile: true);
         }
     }
 }

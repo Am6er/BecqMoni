@@ -493,8 +493,10 @@ def collect_store(root):
 
 def build_physics(text):
     u"""`ResponseMatrix.PhysicsVersion` — числом из исходника, не из памяти."""
-    match = re.search(u'const int PhysicsVersion\\s*=\\s*(\\d+)', text)
-    return int(match.group(1)) if match else 0
+    match = re.search(r'(?m)^\s*(?:(?:public|internal|private|protected)\s+)?const\s+int\s+PhysicsVersion\s*=\s*(\d+)\s*;',
+                      strip_comments(text))
+    value = int(match.group(1)) if match else 0
+    return value if value > 0 else None
 
 
 # ----------------------------------------------------------------------
@@ -605,6 +607,9 @@ def main(argv):
     sources = collect()
     print(u'=== поколение кривой против поколения матрицы и сборки (A119) ===')
     phys = build_physics(sources['matrix'])
+    if phys is None:
+        print(u'ОТКАЗ: не разобрано поколение сборки ResponseMatrix.PhysicsVersion в %s' % MATRIX)
+        return 2
     print(u'  поколение сборки: %d' % phys)
     found = judge(sources)
 

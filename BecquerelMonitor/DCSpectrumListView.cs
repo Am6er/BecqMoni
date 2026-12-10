@@ -120,36 +120,46 @@ namespace BecquerelMonitor
 
         private void table1_SelectionChanged(object sender, SelectionEventArgs e)
         {
-            GlobalConfigInfo globalConfig = this.globalConfigManager.GlobalConfig;
             DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
-            int num = 0;
-
-            if (this.table1.SelectedItems.Length > 0)
+            if (activeDocument == null)
             {
-                num = this.table1.SelectedItems[0].Index;
+                this.button4.Enabled = false;
+                return;
             }
 
-            for (int i = 0; i < activeDocument.ResultDataFile.ResultDataList.Count; i++)
+            GlobalConfigInfo globalConfig = this.globalConfigManager.GlobalConfig;
+            var spectra = activeDocument.ResultDataFile.ResultDataList;
+            int selectedIndex = -1;
+            foreach (Row selectedRow in this.table1.SelectedItems)
             {
-                Row row = this.tableModel1.Rows[i];
-                Cell cell = row.Cells[0];
-                ResultData resultData = (ResultData)row.Tag;
-                resultData.Selected = row.AnyCellsSelected;
+                if (!(selectedRow.Tag is ResultData selectedSpectrum)) continue;
+                selectedIndex = spectra.IndexOf(selectedSpectrum);
+                if (selectedIndex >= 0) break;
+            }
 
-                if (row.Index == num)
+            int activeIndex = selectedIndex >= 0 ? selectedIndex : activeDocument.ActiveResultDataIndex;
+            foreach (ResultData spectrum in spectra) spectrum.Selected = false;
+            bool anySelected = false;
+            foreach (Row row in this.tableModel1.Rows)
+            {
+                if (!(row.Tag is ResultData resultData)) continue;
+                int index = spectra.IndexOf(resultData);
+                if (index < 0) continue;
+
+                resultData.Selected = row.AnyCellsSelected;
+                anySelected |= resultData.Selected;
+                if (row.Cells.Count > 0)
                 {
-                    cell.Data = globalConfig.ColorConfig.ActiveSpectrumColor.Color;
-                }
-                else
-                {
-                    cell.Data = globalConfig.ColorConfig.GetSpectrumColor(i);
+                    row.Cells[0].Data = index == activeIndex
+                        ? globalConfig.ColorConfig.ActiveSpectrumColor.Color
+                        : globalConfig.ColorConfig.GetSpectrumColor(index);
                 }
             }
 
             this.table1.Refresh();
             // (П311) «Экспорт...» гаснет, когда не выделено ничего, — см. SyncSelectedFlags.
-            this.button4.Enabled = this.table1.SelectedItems.Length > 0;
-            this.mainForm.ActiveResultDataChanged(num);
+            this.button4.Enabled = anySelected;
+            if (selectedIndex >= 0) this.mainForm.ActiveResultDataChanged(selectedIndex);
             this.button5.Enabled = (activeDocument.ActiveResultDataIndex != 0);
             this.button6.Enabled = (activeDocument.ActiveResultDataIndex != activeDocument.ResultDataFile.ResultDataList.Count - 1);
         }

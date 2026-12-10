@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Globalization;
 using System.Diagnostics;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace BecquerelMonitor
@@ -12,8 +13,8 @@ namespace BecquerelMonitor
         private bool new_document_created = false;
         private string deviceGuid;
         private ResultData resultData;
-        private string status = "Unknown";
         private RadiaCodeIn subscribedInstance;
+        private int measurementGeneration;
         // ⛔ `AMBER164`, 05.10.2026. Набор запущен ЭТИМ контроллером и не
         // остановлен — ни человеком (StopMeasurement), ни прибором (статус
         // Faulted/Stopped/Disconnected). Только поток окон. Контроллер остаётся
@@ -111,11 +112,7 @@ namespace BecquerelMonitor
 
         public double getCPS()
         {
-            if (deviceGuid != null)
-            {
-                return RadiaCodeIn.getInstance(deviceGuid).CPS;
-            }
-            return 0;
+            return this.subscribedInstance?.GetLiveCountRate() ?? 0;
         }
 
         public string getTemp()
@@ -140,9 +137,9 @@ namespace BecquerelMonitor
                     AwaitFirstPacket();
                     return;
                 }
-                if (status == "Connected" || status == "Recording")
+                string deviceStatus = "Unknown";
+                if (this.subscribedInstance != null && this.subscribedInstance.TryReset(out deviceStatus))
                 {
-                    RadiaCodeIn.getInstance(deviceGuid).sendCommand("Reset");
                     // П305: начало — по первому пакету после сброса (миг сброса), а не
                     // нажатие; сброс, потерянный при обрыве, начало тоже не сдвинет.
                     AwaitFirstPacket();
@@ -154,73 +151,89 @@ namespace BecquerelMonitor
                     if (!AppUi.HasWindows)
                     {
                         throw new InvalidOperationException(
-                            "BecqMoni: RadiaCode is " + this.status + ", so its accumulated result was NOT cleared. "
+                            "BecqMoni: RadiaCode is " + deviceStatus + ", so its accumulated result was NOT cleared. "
                             + "A headless run must not continue: the old counts come back with the next update "
                             + "and look like a fresh measurement.");
                     }
-                    AppUi.Report(string.Format(CultureInfo.InvariantCulture, Properties.Resources.ERRDeviceNotClearedNotConnected, this.status), "", MessageBoxIcon.None);
+                    AppUi.Report(string.Format(CultureInfo.InvariantCulture, Properties.Resources.ERRDeviceNotClearedNotConnected, deviceStatus), "", MessageBoxIcon.None);
                 }
             }
         }
 
         public override bool StartMeasurement(ResultData resultData)
         {
+            if (!(resultData?.DeviceConfig?.InputDeviceConfig is RadiaCodeDeviceConfig deviceConfig))
+            {
+                return false;
+            }
+            if (MainForm.originalContext == null)
+            {
+                string failure = Properties.Resources.ResourceManager.GetString("RadiaCodeNoMeasurementContext");
+                if (!AppUi.HasWindows)
+                {
+                    throw new InvalidOperationException(failure);
+                }
+                AppUi.Report(failure, Properties.Resources.ErrorDialogTitle, MessageBoxIcon.Exclamation);
+                return false;
+            }
+
             ResultDataStatus currentResultDataStatus = resultData.ResultDataStatus;
             this.resultData = resultData;
             deviceGuid = resultData.DeviceConfig.Guid;
             this.resultDataStatus = currentResultDataStatus;
-            if (resultData.DeviceConfig.InputDeviceConfig.GetType() == typeof(RadiaCodeDeviceConfig))
+            this.pulseDetector.Pulses = resultData.PulseCollection;
+            this.pulseDetector.EnergySpectrum = resultData.EnergySpectrum;
+            RadiaCodeIn instance = RadiaCodeIn.getInstance(deviceGuid);
+            DeviceConfigManager.GetInstance().DeviceConfigMap.TryGetValue(resultData.DeviceConfig.Guid, out DeviceConfigInfo dci);
+            if (dci != null && (dci.InputDeviceConfig is RadiaCodeDeviceConfig))
             {
-                this.pulseDetector.Pulses = resultData.PulseCollection;
-                this.pulseDetector.EnergySpectrum = resultData.EnergySpectrum;
-                RadiaCodeDeviceConfig deviceConfig = (RadiaCodeDeviceConfig)resultData.DeviceConfig.InputDeviceConfig;
-                RadiaCodeIn instance = RadiaCodeIn.getInstance(deviceGuid);
-                DeviceConfigManager.GetInstance().DeviceConfigMap.TryGetValue(resultData.DeviceConfig.Guid, out DeviceConfigInfo dci);
-                if (dci != null && (dci.InputDeviceConfig is RadiaCodeDeviceConfig))
-                {
-                    RadiaCodeDeviceConfig dc = (RadiaCodeDeviceConfig)dci.InputDeviceConfig;
-                    instance.setDeviceSerial(dc.DeviceSerial, dc.AddressBLE);
-                }
-                else
-                {
-                    instance.setDeviceSerial(deviceConfig.DeviceSerial, deviceConfig.AddressBLE);
-                }
-
-                SubscribeToInstance(instance);
-                measuring = true;
-                currentResultDataStatus.Recording = true;
-                // П305: начало нового документа ставит первый пакет (`PacketTaken`);
-                // набор, не принёсший ни одного, документ не меняет — и конец, который
-                // такт окна (`MainForm.OnTimer`) двигает «сейчас» в ожидании данных,
-                // возвращается прежним (`setStatus`, `StopMeasurement`).
-                setStartedAt = DateTime.Now;
-                setHasData = false;
-                endBeforeSet = resultData.EndTime;
-                if (new_document_created)
-                {
-                    AwaitFirstPacket();
-                }
-                resultData.DetectorFeature = "Starting";
-                instance.sendCommand("Start");
-                return true;
+                RadiaCodeDeviceConfig dc = (RadiaCodeDeviceConfig)dci.InputDeviceConfig;
+                instance.setDeviceSerial(dc.DeviceSerial, dc.AddressBLE);
             }
-            return false;
+            else
+            {
+                instance.setDeviceSerial(deviceConfig.DeviceSerial, deviceConfig.AddressBLE);
+            }
+
+            Interlocked.Increment(ref this.measurementGeneration);
+            SubscribeToInstance(instance);
+            measuring = true;
+            currentResultDataStatus.Recording = true;
+            // П305: начало нового документа ставит первый пакет (`PacketTaken`);
+            // набор, не принёсший ни одного, документ не меняет — и конец, который
+            // такт окна (`MainForm.OnTimer`) двигает «сейчас» в ожидании данных,
+            // возвращается прежним (`setStatus`, `StopMeasurement`).
+            setStartedAt = DateTime.Now;
+            setHasData = false;
+            endBeforeSet = resultData.EndTime;
+            if (new_document_created)
+            {
+                AwaitFirstPacket();
+            }
+            resultData.DetectorFeature = "Starting";
+            instance.sendCommand("Start");
+            return true;
         }
 
         private void RadiaCodeDeviceController_Status(object sender, RadiaCodeStatusArgs e)
         {
-            this.status = e.Status;
-            if (MainForm.originalContext != null)
+            PostToMeasurement(sender, e.RunVersion, () =>
             {
-                MainForm.originalContext.Post(d => setStatus(e.Status), null);
-            }
+                if (e.StatusVersion.HasValue && ((RadiaCodeIn)sender).StatusVersion != e.StatusVersion.Value)
+                    return;
+
+                setStatus(e.Status);
+            });
         }
 
         private void setStatus(string status)
         {
             if (resultData != null && resultData.ResultDataStatus != null)
             {
-                resultData.DetectorFeature = status;
+                if (measuring)
+                {
+                    resultData.DetectorFeature = status;
+                }
                 switch (status)
                 {
                     case "Recording":
@@ -271,18 +284,17 @@ namespace BecquerelMonitor
 
         void RadiaCodeDeviceController_PortFailure(object sender, EventArgs e)
         {
-            if (MainForm.originalContext != null)
-            {
-                MainForm.originalContext.Post(d => port_failure_stop(), null);
-            }
+            PostToMeasurement(sender, (e as RadiaCodeOperationEventArgs)?.RunVersion, port_failure_stop);
         }
 
         private void port_failure_stop()
         {
-            if (resultData != null && resultData.ResultDataStatus.Recording)
+            if (resultData?.ResultDataStatus?.Recording == true)
             {
-                resultData.MeasurementController.StopRecording();
+                resultData.MeasurementController?.StopRecording();
+                measuring = false;
                 resultData.ResultDataStatus.Recording = false;
+                resultData.DetectorFeature = "Faulted";
                 // ⛔ ПОСРЕДИ НАБОРА — не бросок; разбор тот же, что у Obsidian:
                 //    набранное уже сведено строкой выше, а метод исполняется на
                 //    потоке окон (`MainForm.originalContext.Post`), где исключение
@@ -294,10 +306,26 @@ namespace BecquerelMonitor
 
         private void DataIn_DataReady(object sender, RadiaCodeInDataReadyArgs e)
         {
-            if (MainForm.originalContext != null)
+            PostToMeasurement(sender, e.RunVersion, () =>
             {
-                MainForm.originalContext.Post(d => update_hystogram(e), null);
-            }
+                if (e.Received >= this.setStartedAt)
+                {
+                    update_hystogram(e);
+                }
+            });
+        }
+
+        void PostToMeasurement(object sender, int? runVersion, Action callback)
+        {
+            int generation = Volatile.Read(ref this.measurementGeneration);
+            MainForm.originalContext?.Post(_ =>
+            {
+                if (generation == this.measurementGeneration && ReferenceEquals(sender, this.subscribedInstance)
+                    && (!runVersion.HasValue || ((RadiaCodeIn)sender).RunVersion == runVersion.Value))
+                {
+                    callback();
+                }
+            }, null);
         }
 
         private void update_hystogram(RadiaCodeInDataReadyArgs e)
@@ -315,7 +343,7 @@ namespace BecquerelMonitor
                 // leaves a stale tail with a TotalPulseCount that no longer matches the array.
                 if (e.Hystogram.Length != this.pulseDetector.EnergySpectrum.Spectrum.Length)
                 {
-                    Trace.WriteLine(string.Format(CultureInfo.InvariantCulture, "RadiaCode: histogram size {0} > document channels {1}, dropping update", e.Hystogram.Length, this.pulseDetector.EnergySpectrum.Spectrum.Length));
+                    Trace.WriteLine(string.Format(CultureInfo.InvariantCulture, "RadiaCode: histogram size {0} does not match document channels {1}, dropping update", e.Hystogram.Length, this.pulseDetector.EnergySpectrum.Spectrum.Length));
                     return;
                 }
                 e.Hystogram.CopyTo(this.pulseDetector.EnergySpectrum.Spectrum, 0);
@@ -343,10 +371,14 @@ namespace BecquerelMonitor
             measuring = false;
             if (deviceGuid != null)
             {
-                RadiaCodeIn.getInstance(deviceGuid).sendCommand("Stop");
+                this.subscribedInstance?.sendCommand("Stop");
                 // П305: «Стоп» до первого пакета набора — документ тот, что был, конец прежний.
                 resultData.EndTime = setRunning && !setHasData ? endBeforeSet : DateTime.Now;
                 currentResultDataStatus.Recording = false;
+                if (setRunning)
+                {
+                    resultData.DetectorFeature = "Stopped";
+                }
             }
         }
 

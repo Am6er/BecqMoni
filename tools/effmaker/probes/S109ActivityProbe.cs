@@ -257,7 +257,7 @@ namespace S109ActivityProbe
 
                     csv.AppendLine(string.Join(",",
                         name,
-                        F(peak.Energy, "F3"), F(peak.Count, "F1"), F(peak.FWHM, "F3"), F(fwhmKev, "F3"),
+                        F(peak.Energy, "F3"), F(peak.NetArea ?? double.NaN, "F1"), F(peak.FWHM, "F3"), F(fwhmKev, "F3"),
                         hasCurve ? "1" : "0",
                         nd == null ? "" : nd.Name.Replace(',', ';'),
                         nd == null ? "" : F(nd.Energy, "F3"),

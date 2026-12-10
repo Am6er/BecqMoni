@@ -1,6 +1,7 @@
 ﻿using BecquerelMonitor.Properties;
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -85,6 +86,12 @@ namespace BecquerelMonitor
         public bool StartRecording(WaveInDeviceCaps device, WaveFormat waveFormat, bool negativePolarity)
         {
             this.RetryPendingCleanup();
+            if (!PulseDetector.SupportsBitDepth(waveFormat.BitsPerSample))
+            {
+                AppUi.Report(string.Format(CultureInfo.InvariantCulture, Resources.ERRPulseAudioBitDepth,
+                    waveFormat.BitsPerSample), "", MessageBoxIcon.None);
+                return false;
+            }
             this.waveFormat = waveFormat;
             this.negativePolarity = negativePolarity;
             try
@@ -225,7 +232,7 @@ namespace BecquerelMonitor
                     array[i] = (this.negativePolarity ? (-num6) : num6);
                 }
             }
-            if (bitsPerSample == 24)
+            else if (bitsPerSample == 24)
             {
                 array = new double[data.Length / 3];
                 for (int i = 0; i < data.Length / 3; i++)
@@ -235,7 +242,7 @@ namespace BecquerelMonitor
                     array[i] = (this.negativePolarity ? (-num6) : num6);
                 }
             }
-            if (bitsPerSample == 16)
+            else if (bitsPerSample == 16)
             {
                 array = new double[data.Length / 2];
                 for (int j = 0; j < data.Length / 2; j++)
@@ -243,6 +250,10 @@ namespace BecquerelMonitor
                     double num7 = (double)BitConverter.ToInt16(data, j * 2) * 100.0 / 32768.0;
                     array[j] = (this.negativePolarity ? (-num7) : num7);
                 }
+            }
+            else
+            {
+                return;
             }
             this.DetectPulse(array);
         }
@@ -342,7 +353,8 @@ namespace BecquerelMonitor
             }
         }
 
-        // Shape normalization to [-1;1]
+        // Remove the mean, then scale by peak-to-peak amplitude divided by the squared norm.
+        // The recorder averages these shapes for the correlation template used during acquisition.
         double[] NormalizePulseShape(double[] shape)
         {
             double med_shape = 0.0;

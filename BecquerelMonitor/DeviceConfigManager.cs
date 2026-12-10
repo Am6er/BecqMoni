@@ -6,6 +6,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows.Forms;
+using System.Xml;
+using System.Xml.Linq;
 using System.Xml.Serialization;
 using WinMM;
 
@@ -108,14 +110,45 @@ namespace BecquerelMonitor
                         // занятый вторым экземпляром выпадал из списка приборов.
                         using (FileStream fileStream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                         {
-                            deviceConfigInfo = (DeviceConfigInfo)xmlSerializer2.Deserialize(fileStream);
-                        }
-                        if (!(deviceConfigInfo.FormatVersion == "120920"))
-                        {
-                            using (FileStream fileStream2 = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                            XElement config;
+                            using (var reader = XmlReader.Create(fileStream))
+                                config = XElement.Load(reader);
+                            XElement versionElement = config.Element(nameof(DeviceConfigInfo.FormatVersion));
+                            string version = versionElement?.Value.Trim();
+                            if (version == "120920")
                             {
-                                DeviceConfigInfo_097b old = (DeviceConfigInfo_097b)xmlSerializer.Deserialize(fileStream2);
-                                deviceConfigInfo = new DeviceConfigInfo(old);
+                                using (var currentReader = config.CreateReader())
+                                    deviceConfigInfo = (DeviceConfigInfo)xmlSerializer2.Deserialize(currentReader);
+                            }
+                            else
+                            {
+                                if (!string.IsNullOrEmpty(version) && version != "0.97b" && version != "097b")
+                                    throw new InvalidDataException(string.Format(CultureInfo.CurrentCulture,
+                                        Resources.ResourceManager.GetString("ERRUnsupportedDeviceConfigVersion", CultureInfo.CurrentUICulture),
+                                        version));
+
+                                string legacyError = Resources.ResourceManager.GetString(
+                                    "ERRInvalidLegacyDeviceConfig", CultureInfo.CurrentUICulture);
+                                if (config.Element(nameof(DeviceConfigInfo_097b.EnergyOffset)) == null
+                                    || config.Element(nameof(DeviceConfigInfo_097b.EnergyCoefficient)) == null)
+                                    throw new InvalidDataException(legacyError);
+
+                                versionElement?.Remove();
+                                using (var legacyReader = config.CreateReader())
+                                {
+                                    // The legacy serializer normally discards fields it does not recognize.
+                                    // A mixed document must be refused before it can become a lossy migration.
+                                    bool unknownField = false;
+                                    var events = new XmlDeserializationEvents
+                                    {
+                                        OnUnknownElement = (sender, args) => unknownField = true,
+                                    };
+                                    var old = (DeviceConfigInfo_097b)xmlSerializer.Deserialize(legacyReader, events);
+                                    if (unknownField)
+                                        throw new InvalidDataException(legacyError);
+
+                                    deviceConfigInfo = new DeviceConfigInfo(old);
+                                }
                             }
                         }
                         deviceConfigInfo.OriginalFilename = Path.GetFileName(path);
@@ -132,6 +165,11 @@ namespace BecquerelMonitor
                             this.deviceConfigList.Add(deviceConfigInfo);
                             this.deviceConfigMap.Add(deviceConfigInfo.Guid, deviceConfigInfo);
                         }
+                    }
+                    catch (InvalidDataException ex)
+                    {
+                        AppUi.Report(Resources.ERRLoadingDeviceConfigFailed + "\n" + path + "\n" + ex.Message,
+                                     Resources.ErrorDialogTitle, MessageBoxIcon.Hand);
                     }
                     catch (Exception)
                     {
@@ -257,9 +295,17 @@ namespace BecquerelMonitor
         }
 
         // Token: 0x060005FE RID: 1534 RVA: 0x00025C10 File Offset: 0x00023E10
+        internal static bool TryGetPolynomialCalibration(DeviceConfigInfo config, out PolynomialEnergyCalibration calibration)
+        {
+            calibration = config?.EnergyCalibration as PolynomialEnergyCalibration;
+            if (calibration != null) return true;
+            AppUi.Report(Resources.ERRDeviceCalibrationUnsupported, Resources.ErrorDialogTitle, MessageBoxIcon.Exclamation);
+            return false;
+        }
+
         public bool SaveConfig(DeviceConfigInfo devConfig)
         {
-            PolynomialEnergyCalibration pe = (PolynomialEnergyCalibration)devConfig.EnergyCalibration;
+            if (!TryGetPolynomialCalibration(devConfig, out PolynomialEnergyCalibration pe)) return false;
             if (!pe.CheckCalibration(channels: devConfig.NumberOfChannels))
             {
                 AppUi.Report(Resources.CalibrationFunctionError, Resources.ErrorDialogTitle, MessageBoxIcon.Exclamation);
@@ -427,7 +473,14 @@ namespace BecquerelMonitor
         /// </summary>
         public bool DeleteConfig(DeviceConfigInfo devConfig)
         {
-            DeviceConfigInfo deviceConfigInfo = this.deviceConfigMap[devConfig.Guid];
+            if (string.IsNullOrEmpty(devConfig?.Guid)
+                || !this.deviceConfigMap.TryGetValue(devConfig.Guid, out DeviceConfigInfo deviceConfigInfo))
+            {
+                AppUi.Report(Resources.ResourceManager.GetString("ERRDeviceConfigNotInList", CultureInfo.CurrentUICulture),
+                             Resources.ErrorDialogTitle, MessageBoxIcon.Exclamation);
+                return false;
+            }
+
             try
             {
                 File.Delete(userDirectoryConfigDevice + deviceConfigInfo.OriginalFilename);

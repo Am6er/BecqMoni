@@ -24,6 +24,9 @@ import glob
 import io
 import os
 import sys
+from statistics import median
+
+from c1.truth import nucid_to_name
 
 # T137: cp1251-консоль не роняет печать знаков вне неё (⛔, →, σ): приговор кодом важнее вида.
 for _stream in (sys.stdout, sys.stderr):
@@ -39,6 +42,7 @@ CORPUS = os.path.abspath(os.path.join(HERE, os.pardir, 'corpus'))
 # бета настолько мягкая, что тормозного из пробы не выходит.
 BETA_MAX = {
     'K-40': 1311.0, 'Cs-137': 1175.6, 'Y-90': 2280.1, 'Sr-90': 545.9,
+    'Rh-106': 3546.0, 'Pr-144': 2997.4,
     'Tl-208': 1803.0, 'Bi-212': 2254.0, 'Ac-228': 2069.0, 'Pb-212': 573.8,
     'Bi-214': 3272.0, 'Pb-214': 1023.0, 'Th-234': 199.0, 'Pa-234m': 2269.0,
     'Lu-176': 593.0, 'Co-60': 317.9, 'Eu-152': 1474.0, 'Eu-154': 1846.0,
@@ -52,6 +56,10 @@ BETA_MAX = {
 # Ряд разворачивается в самого жёсткого своего бета-излучателя.
 CHAIN_MAX = {'Th-232': 2254.0, 'U-238': 3272.0, 'Ra-226': 3272.0, 'U-235': 1400.0}
 
+# Энергии дочерних ветвей относятся к явно объявленному ряду. Изолированный
+# родитель в графе nuclides сохраняет свою собственную границу.
+BETA_DAUGHTER = {'Sr-90': 'Y-90', 'Ru-106': 'Rh-106', 'Ce-144': 'Pr-144'}
+
 
 def truth():
     u"""{ключ спектра: макс. граничная энергия беты объявленного состава}."""
@@ -60,18 +68,17 @@ def truth():
     with io.open(path, encoding='utf-8-sig', newline='') as fh:
         for row in csv.DictReader(fh):
             key = row.get('key') or row.get('spectrum')
-            names = []
-            for col in ('nuclides', 'chains'):
-                v = (row.get(col) or '').strip()
-                if v:
-                    names += [s.strip() for s in v.replace(';', ' ').split() if s.strip()]
-            top = 0.0
-            for n in names:
-                e = CHAIN_MAX.get(n, BETA_MAX.get(n))
-                if e is None:
-                    continue
-                top = max(top, e)
-            out[key] = (top, names)
+            nuclides = [nucid_to_name(token) or token for token in
+                        (row.get('nuclides') or '').replace(';', ' ').split()]
+            chains = [nucid_to_name(token) or token for token in
+                      (row.get('chains') or '').replace(';', ' ').split()]
+
+            energies = [BETA_MAX.get(name, 0.0) for name in nuclides]
+            for name in chains:
+                daughter = BETA_DAUGHTER.get(name, name)
+                energies.append(CHAIN_MAX.get(daughter, BETA_MAX.get(daughter, 0.0)))
+
+            out[key] = (max(energies, default=0.0), nuclides + chains)
     return out
 
 
@@ -116,7 +123,7 @@ def main():
         if not sel:
             print(u'%-26s %7d %10s' % (name, 0, u'—'))
             continue
-        med = sel[len(sel) // 2]
+        med = median(sel)
         avg = sum(sel) / len(sel)
         q75 = sel[int(len(sel) * 0.75)] if len(sel) > 3 else sel[-1]
         print(u'%-26s %7d %10.2f %10.2f %10.2f' % (name, len(sel), med, avg, q75))

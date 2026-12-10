@@ -208,8 +208,9 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// </summary>
         const int AirGlassSeedVersion = 8;
 
-        static List<GeometryMaterialLibrary.Entry> entries;
+        static volatile List<GeometryMaterialLibrary.Entry> entries;
         static List<string> removed = new List<string>();
+        static int loadedSeedVersion = CurrentSeedVersion;
 
         /// <summary>
         /// Чем кончилась загрузка файла. Пусто — всё в порядке (в том числе
@@ -228,16 +229,31 @@ namespace BecquerelMonitor.EfficiencyMaker
         {
             get
             {
-                EnsureLoaded();
-                return entries;
+                var current = entries;
+                if (current != null)
+                {
+                    return current;
+                }
+
+                lock (Gate)
+                {
+                    if (entries == null)
+                    {
+                        LoadLocked();
+                    }
+                    return entries;
+                }
             }
         }
 
         /// <summary>Перечитать с диска — после правки файла снаружи.</summary>
         public static void Reload()
         {
-            entries = null;
-            LoadError = null;
+            lock (Gate)
+            {
+                LoadError = null;
+                entries = null;
+            }
         }
 
         /// <summary>
@@ -247,22 +263,6 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// потока разом чистили бы его друг у друга.
         /// </summary>
         static readonly object Gate = new object();
-
-        static void EnsureLoaded()
-        {
-            if (entries != null)
-            {
-                return;
-            }
-
-            lock (Gate)
-            {
-                if (entries == null)
-                {
-                    LoadLocked();
-                }
-            }
-        }
 
         static void LoadLocked()
         {
@@ -275,13 +275,7 @@ namespace BecquerelMonitor.EfficiencyMaker
             {
                 string path = FilePath;
                 if (File.Exists(path))
-                {
-                    XmlSerializer serializer = new XmlSerializer(typeof(GeometryMaterialConfig));
-                    using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read))
-                    {
-                        config = (GeometryMaterialConfig)serializer.Deserialize(stream);
-                    }
-                }
+                    config = ReadConfig(path);
             }
             catch (Exception e)
             {
@@ -292,12 +286,35 @@ namespace BecquerelMonitor.EfficiencyMaker
                 config = null;
             }
 
+            loadedSeedVersion = config?.SeedVersion ?? CurrentSeedVersion;
             if (config == null)
             {
                 entries = seed;
                 return;
             }
 
+            entries = Merge(config, seed, removed);
+        }
+
+        /// <summary>Прочитать указанную библиотеку без изменения общего списка и пользовательских файлов.</summary>
+        public static List<GeometryMaterialLibrary.Entry> ReadFromFile(string path)
+        {
+            GeometryMaterialConfig config = ReadConfig(path);
+            if (config == null)
+                throw new InvalidDataException("Пустая библиотека веществ — " + path);
+            return Merge(config, GeometryMaterialLibrary.Seed(), new List<string>());
+        }
+
+        static GeometryMaterialConfig ReadConfig(string path)
+        {
+            var serializer = new XmlSerializer(typeof(GeometryMaterialConfig));
+            using (var stream = File.OpenRead(path))
+                return (GeometryMaterialConfig)serializer.Deserialize(stream);
+        }
+
+        static List<GeometryMaterialLibrary.Entry> Merge(GeometryMaterialConfig config,
+            List<GeometryMaterialLibrary.Entry> seed, List<string> removed)
+        {
             List<GeometryMaterialLibrary.Entry> list = new List<GeometryMaterialLibrary.Entry>();
             if (config.Materials != null)
             {
@@ -360,7 +377,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                 MigrateSeedErrata(list, seed, config.SeedVersion);
             }
 
-            entries = list;
+            return list;
         }
 
         /// <summary>
@@ -504,8 +521,13 @@ namespace BecquerelMonitor.EfficiencyMaker
             // Воздух: прежняя запись — формулой, без долей.
             Migrate(list, PreviousAir(), Find(seed, "Air, dry"));
 
-            // Кварц под именем «Glass»: преемника в засеве нет — снять.
-            Migrate(list, PreviousGlass(), null);
+            // Кварц под именем «Glass» нужен смесям, которые ссылаются на него по имени.
+            GeometryMaterialLibrary.Entry glass = PreviousGlass();
+            if (!list.Exists(entry => entry.Components.Exists(component =>
+                string.Equals(component.Material, glass.Name, StringComparison.OrdinalIgnoreCase))))
+            {
+                Migrate(list, glass, null);
+            }
 
             // Плитное стекло: прежняя запись — строка таблицы, вид `Other`.
             GeometryMaterialLibrary.Entry plate = Find(seed, "Glass, plate");
@@ -845,33 +867,39 @@ namespace BecquerelMonitor.EfficiencyMaker
                 }
             }
 
-            GeometryMaterialConfig config = new GeometryMaterialConfig
-            {
-                SeedVersion = CurrentSeedVersion,
-                Materials = ToRecords(next),
-                Removed = gone.ToArray(),
-            };
-
-            string path = FilePath;
-            string dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
-
-            // (`AMBER201`, Р4, подозрение полосы 8) Через временный файл и замену
-            // (`AtomicFileWriter`), а не `FileMode.Create` поверх файла человека:
-            // отказ посреди записи (сериализатор, диск, обрыв) прежде оставлял
-            // обрубок, и вся библиотека веществ человека при следующем запуске
-            // не читалась. Теперь прежний файл цел, пока новый не дописан.
-            XmlSerializer serializer = new XmlSerializer(typeof(GeometryMaterialConfig));
-            Utils.AtomicFileWriter.Write(path, stream => serializer.Serialize(stream, config));
-
             lock (Gate)
             {
-                entries = next;
+                if (entries == null)
+                {
+                    LoadLocked();
+                }
+
+                GeometryMaterialConfig config = new GeometryMaterialConfig
+                {
+                    SeedVersion = Math.Max(loadedSeedVersion, CurrentSeedVersion),
+                    Materials = ToRecords(next),
+                    Removed = gone.ToArray(),
+                };
+
+                string path = FilePath;
+                string dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+
+                // (`AMBER201`, Р4, подозрение полосы 8) Через временный файл и замену
+                // (`AtomicFileWriter`), а не `FileMode.Create` поверх файла человека:
+                // отказ посреди записи (сериализатор, диск, обрыв) прежде оставлял
+                // обрубок, и вся библиотека веществ человека при следующем запуске
+                // не читалась. Теперь прежний файл цел, пока новый не дописан.
+                XmlSerializer serializer = new XmlSerializer(typeof(GeometryMaterialConfig));
+                Utils.AtomicFileWriter.Write(path, stream => serializer.Serialize(stream, config));
+
+                loadedSeedVersion = config.SeedVersion;
                 removed = gone;
                 LoadError = null;
+                entries = next;
             }
         }
 

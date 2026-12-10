@@ -49,6 +49,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using System.Xml;
 using System.Xml.Serialization;
 using BecquerelMonitor;
 using BecquerelMonitor.NucBase;
@@ -173,20 +174,27 @@ static class P328NucBaseImportAsksProbe
     /// линия не получит и останется правимой. Член первого набора файла.
     /// </summary>
     const string HandName = "Cs-134";
+    const int HandEnergy = 3100;
 
     static void AddHandLine(string path)
     {
-        UTF8Encoding utf8 = new UTF8Encoding(false);
-        string text = File.ReadAllText(path, utf8);
-        string setId = System.Text.RegularExpressions.Regex.Match(text, "<Id>([0-9a-fA-F-]{36})</Id>").Groups[1].Value;
-        string[] block =
-        {
-            "    <Nuclide>", "      <Name>" + HandName + "</Name>", "      <Energy>3100</Energy>", "      <HalfLife>2.0652</HalfLife>",
-            "      <NuclideColor>Green</NuclideColor>", "      <Note />", "      <Visible>true</Visible>", "      <Intencity>1</Intencity>",
-            "      <Sets>", "        <guid>" + setId + "</guid>", "      </Sets>", "      <Chain />", "    </Nuclide>", "",
-        };
-        text = text.Replace("  </NuclideDefinitions>", string.Join("\r\n", block) + "  </NuclideDefinitions>");
-        File.WriteAllText(path, text, utf8);
+        var xml = new XmlDocument { PreserveWhitespace = true, XmlResolver = null };
+        xml.Load(path);
+        XmlNode root = xml.DocumentElement;
+        XmlNode definitions = root?.SelectSingleNode("NuclideDefinitions");
+        string set = root?.SelectSingleNode("NuclideSets/NuclideSet[1]/Id")?.InnerText;
+        if (definitions == null || !Guid.TryParse(set, out Guid setId) || setId == Guid.Empty)
+            throw new InvalidDataException("в копии библиотеки нет списка нуклидов или идентификатора первого набора");
+        string energy = HandEnergy.ToString(Inv);
+        if (definitions.SelectSingleNode("Nuclide[Name='" + HandName + "'][Energy=" + energy + "]") != null)
+            throw new InvalidDataException("контрольная линия " + HandName + " " + energy + " кэВ уже есть в копии библиотеки");
+
+        XmlElement line = xml.CreateElement("Nuclide");
+        line.InnerXml = "<Name>" + HandName + "</Name><Energy>" + energy + "</Energy><HalfLife>2.0652</HalfLife>"
+            + "<NuclideColor>Green</NuclideColor><Note /><Visible>true</Visible><Intencity>1</Intencity>"
+            + "<Sets><guid>" + setId.ToString("D") + "</guid></Sets><Chain />";
+        definitions.AppendChild(line);
+        xml.Save(path);
     }
 
     // ================================================================ сцена
@@ -218,22 +226,28 @@ static class P328NucBaseImportAsksProbe
         Func<NuclideDefinition, bool> importable = d => unique(d) && nucid(d) != null
             && mgr.NuclideDefinitions.Count(x => x.Energy == d.Energy
                    && NucBaseForm.LineIdentity(x.NuclideName, x.IsElementXray) == NucBaseForm.LineIdentity(d.NuclideName, d.IsElementXray)) == 1;
-        lineL = mgr.NuclideDefinitions.FirstOrDefault(d => d.Name == HandName && importable(d))
-                ?? mgr.NuclideDefinitions.FirstOrDefault(importable);
+        s0 = mgr.NuclideSets.FirstOrDefault();
+        lineL = s0 == null ? null : mgr.NuclideDefinitions.FirstOrDefault(d =>
+            d.Name == HandName && d.Energy == HandEnergy && d.Sets?.Contains(s0.Id) == true && importable(d));
+        if (lineL == null)
+        {
+            Console.WriteLine("⛔ обвязка: в первом наборе нет однозначной контрольной линии {0} {1} кэВ",
+                              HandName, HandEnergy.ToString(Inv));
+            rig++;
+            return false;
+        }
         lineO = mgr.NuclideDefinitions.FirstOrDefault(d => d.Name == "Am-241" && importable(d) && !ReferenceEquals(d, lineL))
                 ?? mgr.NuclideDefinitions.FirstOrDefault(d => importable(d) && !ReferenceEquals(d, lineL) && nucid(d) != nucid(lineL));
-        if (lineL == null || lineO == null)
+        if (lineO == null)
         {
-            Console.WriteLine("⛔ обвязка: нет двух линий нуклидов с однозначным ключом импорта");
+            Console.WriteLine("⛔ обвязка: нет второй линии с однозначным ключом импорта");
             rig++;
             return false;
         }
         nucidL = nucid(lineL);
         nucidO = nucid(lineO);
-        s0 = mgr.NuclideSets.FirstOrDefault();
-        lineO2 = s0 == null ? null
-            : mgr.NuclideDefinitions.FirstOrDefault(d => unique(d) && !d.Sets.Contains(s0.Id)
-                                                         && !ReferenceEquals(d, lineL) && !ReferenceEquals(d, lineO));
+        lineO2 = mgr.NuclideDefinitions.FirstOrDefault(d => unique(d) && !d.Sets.Contains(s0.Id)
+                                                        && !ReferenceEquals(d, lineL) && !ReferenceEquals(d, lineO));
         if (mgr.NuclideDefinitions.Any(d => d.Energy == NewEnergy && NucBaseForm.LineIdentity(d.NuclideName, d.IsElementXray) == "N:" + NewNucid))
         {
             Console.WriteLine("⛔ обвязка: линия {1} {0} уже есть в библиотеке — «новой» импорт её не сделает", NewEnergy.ToString(Inv), NewNucid);
@@ -244,7 +258,7 @@ static class P328NucBaseImportAsksProbe
         {
             Console.WriteLine("SETUP\tбиблиотека: линий {0}, наборов {1}; L = {2} ({3}), O = {4} ({5}), новая N = {6} {7}; s0 «{8}», O2 = {9}",
                 mgr.NuclideDefinitions.Count, mgr.NuclideSets.Count, Line(lineL), nucidL, Line(lineO), nucidO,
-                NewNucid, NewEnergy.ToString(Inv), s0 == null ? "(нет)" : s0.Name, lineO2 == null ? "(нет)" : Line(lineO2));
+                NewNucid, NewEnergy.ToString(Inv), s0.Name, lineO2 == null ? "(нет)" : Line(lineO2));
         }
         return true;
     }

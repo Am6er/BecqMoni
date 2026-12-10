@@ -137,6 +137,9 @@ namespace RestHarness
                     Check(s.Begin(true, 1000) == AtomSpectraTcpBeginOutcome.Started, "Begin returns Started");
                     Check(WaitFor(() => c.Reset != null, 10000), "c05: counters down at the same epoch = Trip");
                     Check(s.Guard.EpochChanges == 0, "no epoch change was seen");
+                    Check(s.Guard.TripReason != null
+                        && s.Guard.TripReason.StartsWith("board counters went down:", StringComparison.Ordinal),
+                        "the guard rejects the lower counters even when individual channels also drop");
                     Check(c.MinTotal == 13442130, "the smaller snapshot never reached the document");
 
                     s.Detach();

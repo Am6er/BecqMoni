@@ -121,12 +121,12 @@ namespace AmplitudaSerialTests
             FakeBlockPort fake = Fake(0);
             string error;
             AmplitudaSerialLine line = AmplitudaSerialLine.Acquire(Settings(), out error);
-            fake.Gate.Reset();                      // the worker blocks inside its first Write
+            fake.ArmHold(0, AmplitudaSerialProtocol.CommandStatus);
             AmplitudaSerialReading read = null, control = null;
             line.Enqueue(new AmplitudaSerialRequest { Kind = AmplitudaSerialRequestKind.Read, Address = 0, Channels = 1024, Completed = r => read = r });
-            System.Threading.Thread.Sleep(50);      // let the worker reach the gate inside the status step
+            T.True(fake.Held.WaitOne(5000), "the first status request is in flight");
             line.Enqueue(new AmplitudaSerialRequest { Kind = AmplitudaSerialRequestKind.Control, Address = 0, Command = AmplitudaSerialProtocol.CommandStop, Completed = r => control = r });
-            fake.Gate.Set();
+            fake.ReleaseHold();
             T.True(T.Wait(() => read != null && control != null, 5000), "both completed");
             line.Release();
             List<string> wire = new List<string>(fake.WireSnapshot());
@@ -335,12 +335,12 @@ namespace AmplitudaSerialTests
             fake.Blocks[1].Channels[700] = 33;
             string error;
             AmplitudaSerialLine line = AmplitudaSerialLine.Acquire(Settings(), out error);
-            fake.Gate.Reset();                      // the worker parks inside its first exchange
+            fake.ArmHold(1, AmplitudaSerialProtocol.CommandStatus);
             AmplitudaSerialReading foreign = null, urgent = null;
             line.Enqueue(new AmplitudaSerialRequest { Kind = AmplitudaSerialRequestKind.Read, Address = 1, Channels = 1024, Completed = r => foreign = r });
-            System.Threading.Thread.Sleep(50);
+            T.True(fake.Held.WaitOne(5000), "the foreign read is in flight");
             line.Enqueue(new AmplitudaSerialRequest { Kind = AmplitudaSerialRequestKind.Read, Address = 0, Channels = 1024, Urgent = true, Completed = r => urgent = r });
-            fake.Gate.Set();
+            fake.ReleaseHold();
             T.True(T.Wait(() => foreign != null && urgent != null, 5000), "both completed");
             line.Release();
             T.True(urgent != null && urgent.Ok && urgent.Channels[5] == 11, "urgent read data");
@@ -370,15 +370,15 @@ namespace AmplitudaSerialTests
             FakeBlockPort fake = Fake(0, 1);
             string error;
             AmplitudaSerialLine line = AmplitudaSerialLine.Acquire(Settings(), out error);
-            fake.Gate.Reset();                      // the worker parks inside the first read's first Write
+            fake.ArmHold(1, AmplitudaSerialProtocol.CommandStatus);
             AmplitudaSerialReading first = null, second = null;
             line.Enqueue(new AmplitudaSerialRequest { Kind = AmplitudaSerialRequestKind.Read, Address = 1, Channels = 1024, Completed = r => first = r });
-            System.Threading.Thread.Sleep(50);
+            T.True(fake.Held.WaitOne(5000), "the first read is in flight");
             AmplitudaSerialRequest pending = new AmplitudaSerialRequest { Kind = AmplitudaSerialRequestKind.Read, Address = 0, Channels = 1024, Completed = r => second = r };
             line.Enqueue(pending);
             line.Cancel(pending);
             T.True(second != null && !second.Ok && second.Error == "cancelled", "completed at once as cancelled: " + (second == null ? "null" : second.Error));
-            fake.Gate.Set();
+            fake.ReleaseHold();
             T.True(T.Wait(() => first != null, 5000), "the other read completed");
             line.Release();
             T.True(first != null && first.Ok, "the other read is unharmed");
@@ -391,15 +391,15 @@ namespace AmplitudaSerialTests
             FakeBlockPort fake = Fake(0, 1);
             string error;
             AmplitudaSerialLine line = AmplitudaSerialLine.Acquire(Settings(), out error);
-            fake.Gate.Reset();
+            fake.ArmHold(1, AmplitudaSerialProtocol.CommandStatus);
             AmplitudaSerialReading first = null, second = null;
             line.Enqueue(new AmplitudaSerialRequest { Kind = AmplitudaSerialRequestKind.Read, Address = 1, Channels = 1024, Completed = r => first = r });
-            System.Threading.Thread.Sleep(50);
+            T.True(fake.Held.WaitOne(5000), "the first read is in flight");
             AmplitudaSerialRequest pending = new AmplitudaSerialRequest { Kind = AmplitudaSerialRequestKind.Read, Address = 0, Channels = 1024, Urgent = true, Completed = r => second = r };
             line.Enqueue(pending);
             line.Cancel(pending);
             T.True(second != null && !second.Ok && second.Error == "cancelled", "completed at once as cancelled");
-            fake.Gate.Set();
+            fake.ReleaseHold();
             T.True(T.Wait(() => first != null, 5000), "the other read completed");
             line.Release();
             T.True(!new List<string>(fake.WireSnapshot()).Contains("A00"), "the cancelled urgent read never reached the wire");
@@ -410,14 +410,14 @@ namespace AmplitudaSerialTests
             FakeBlockPort fake = Fake(0);
             string error;
             AmplitudaSerialLine line = AmplitudaSerialLine.Acquire(Settings(), out error);
-            fake.Gate.Reset();                      // the worker is inside the status step
+            fake.ArmHold(0, AmplitudaSerialProtocol.CommandStatus);
             AmplitudaSerialReading result = null;
             AmplitudaSerialRequest request = new AmplitudaSerialRequest { Kind = AmplitudaSerialRequestKind.Read, Address = 0, Channels = 1024, Completed = r => result = r };
             line.Enqueue(request);
-            System.Threading.Thread.Sleep(50);
+            T.True(fake.Held.WaitOne(5000), "the read to cancel is in flight");
             line.Cancel(request);
             T.True(result == null, "an in-flight read is not completed by Cancel itself");
-            fake.Gate.Set();
+            fake.ReleaseHold();
             T.True(T.Wait(() => result != null, 5000), "completed");
             line.Release();
             T.True(result != null && !result.Ok && result.Error == "cancelled", "cancelled: " + (result == null ? "null" : result.Error));

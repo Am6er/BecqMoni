@@ -107,6 +107,10 @@ static class ProbeDeviceConfig
                          ? "прибора нет — та же заглушка по встроенным числам, как у спектра без кривой"
                          : "взята кривая прибора");
         }
+        else if (!string.IsNullOrEmpty(refusal))
+        {
+            said += "; модели разрешения нет: " + refusal;
+        }
 
         return said;
     }

@@ -30,8 +30,12 @@ import os
 import re
 import shutil
 import sys
+from xml.parsers import expat
 
 import numpy as np
+
+from corpus_paths import atomic_output
+from spectrum import fwhm_from_coef
 
 # T137: cp1251-консоль не роняет печать знаков вне неё (⛔, →, σ): приговор кодом важнее вида.
 for _stream in (sys.stdout, sys.stderr):
@@ -80,21 +84,34 @@ def spectra_of(group):
     return [os.path.join(d, f) for f in sorted(os.listdir(d)) if f.endswith('.xml')]
 
 
+XML_NON_ELEMENTS = re.compile(r'<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>', re.S)
+
+
+def visible_xml(text):
+    # Маскируем псевдоэлементы, сохраняя исходные смещения.
+    return XML_NON_ELEMENTS.sub(lambda m: re.sub(r'[^\r\n]', ' ', m.group()), text)
+
+
 def read_block(text, tag):
-    m = re.search(r'<%s>(.*?)</%s>' % (tag, tag), text, re.S)
-    return m
+    pattern = r"<{0}(?=[\s>])(?:[^<>\x22\x27]|\x22[^\x22]*\x22|\x27[^\x27]*\x27)*>(.*?)</{0}\s*>".format(tag)
+    return re.search(pattern, text, re.S)
 
 
 def ecal_of(text):
-    m = read_block(text, 'EnergyCalibration')
+    m = read_block(visible_xml(text), 'EnergyCalibration')
     return [float(x) for x in re.findall(r'<Coefficient>([-0-9.eE+]+)</Coefficient>', m.group(1))]
 
 
 def fwhm_of(text):
-    m = read_block(text, 'SqrtFwhmCalibration')
-    if m is None:
-        return None, None
-    return m, [float(x) for x in re.findall(r'<Coefficient>([-0-9.eE+]+)</Coefficient>', m.group(1))]
+    visible = visible_xml(text)
+    for tag in ('SqrtFwhmCalibration', 'PowerFwhmCalibration', 'SimpleSqrtFwhmCalibration'):
+        match = read_block(visible, tag)
+        coefficients = read_block(match.group(1), 'Coefficients') if match is not None else None
+        if coefficients is not None:
+            coef = [float(x) for x in re.findall(r'<Coefficient>([-0-9.eE+]+)</Coefficient>', coefficients.group(1))]
+            if len(coef) == (3 if tag == 'SqrtFwhmCalibration' else 2):
+                return match, tag, coef
+    return None, None, None
 
 
 def energy(ec, ch):
@@ -111,7 +128,7 @@ def channel_of(ec, e, nch):
 
 
 def nchannels(text):
-    m = re.search(r'<NumberOfChannels>(\d+)</NumberOfChannels>', text)
+    m = re.search(r'<NumberOfChannels>(\d+)</NumberOfChannels>', visible_xml(text))
     return int(m.group(1))
 
 
@@ -148,25 +165,95 @@ def refit_with_anchor(ec, coef, nch, anchor_e, anchor_fwhm_kev):
     return new, anchor_ch, anchor_fw
 
 
+def shape_block(text, node, shape):
+    pt, left, right = shape
+    values = {'PeakType': str(pt), 'ExpGaussExpLeftTail': repr(left),
+              'ExpGaussExpRightTail': repr(right)}
+    def offset(pos):
+        return len(text[:pos].encode('utf-8', errors='surrogateescape'))
+
+    model_start = offset(node.start())
+    body_start = offset(node.start(1))
+    body_end = offset(node.end(1))
+    data = text[node.start(1):node.end(1)].encode('utf-8', errors='surrogateescape')
+    # Парсим весь документ с исходными пространствами имён. Замена
+    # не-UTF-8 байтов в копии для парсера оставляет смещения прежними.
+    safe_text = re.sub(r'[\udc80-\udcff]', '?', text).encode('utf-8')
+    parser = expat.ParserCreate(encoding='UTF-8', namespace_separator=' ')
+    open_tag = re.compile(rb"<(?:[^<>\x22\x27]|\x22[^\x22]*\x22|\x27[^\x27]*\x27)*>")
+    edits = []
+    written = set()
+    depth = 0
+    model_depth = None
+    start = None
+
+    def begin(tag, attrs):
+        nonlocal depth, model_depth, start
+        depth += 1
+        index = parser.CurrentByteIndex
+        if index == model_start:
+            if tag not in ('SqrtFwhmCalibration', 'PowerFwhmCalibration', 'SimpleSqrtFwhmCalibration'):
+                raise expat.ExpatError('неподдерживаемое пространство имён калибровки')
+            model_depth = depth
+        elif (body_start <= index < body_end and model_depth is not None
+              and depth == model_depth + 1 and tag in values):
+            start = open_tag.match(safe_text, index)
+
+    def end(tag):
+        nonlocal depth, start
+        if start is not None and depth == model_depth + 1 and tag in values:
+            encoded = values[tag].encode('ascii')
+            end_of_tag = start.end() - body_start
+            if start.group().endswith(b'/>'):
+                edits.append((end_of_tag - 2, end_of_tag,
+                              b'>' + encoded + b'</' + tag.encode('ascii') + b'>'))
+            else:
+                edits.append((end_of_tag, parser.CurrentByteIndex - body_start, encoded))
+            written.add(tag)
+            start = None
+        depth -= 1
+
+    parser.StartElementHandler = begin
+    parser.EndElementHandler = end
+    parser.Parse(safe_text, True)
+    if model_depth is None:
+        raise expat.ExpatError('узел калибровки ПШПВ не найден в XML')
+    for begin_at, end_at, value in reversed(edits):
+        data = data[:begin_at] + value + data[end_at:]
+    block = data.decode('utf-8', errors='surrogateescape')
+    missing = ['<%s>%s</%s>' % (tag, value, tag)
+               for tag, value in values.items() if tag not in written]
+    if not missing:
+        return block
+    closing = re.search(r'(\r\n|\r|\n)([ \t]*)\Z', block)
+    if closing is None:
+        return block + ''.join(missing)
+    child = re.search(r'(?:\r\n|\r|\n)([ \t]+)<', block)
+    indent = child.group(1) if child else closing.group(2) + '  '
+    prefix = closing.group(1) + indent
+    return block[:closing.start()] + prefix + prefix.join(missing) + closing.group()
+
+
 def rewrite(path, coef=None, shape=None):
-    text = open(path, encoding='utf-8', errors='surrogateescape').read()
-    m, old = fwhm_of(text)
+    with open(path, encoding='utf-8', errors='surrogateescape', newline='') as fh:
+        text = fh.read()
+    m, _, _ = fwhm_of(text)
     if m is None:
         return False
-    block = m.group(1)
     if coef is not None:
         body = ''.join('<Coefficient>%r</Coefficient>' % float(c) for c in coef)
-        block = re.sub(r'<Coefficients>.*?</Coefficients>',
-                       '<Coefficients>%s</Coefficients>' % body, block, flags=re.S)
+        coefficients = read_block(m.group(1), 'Coefficients')
+        start = m.start(1) + coefficients.start(1)
+        end = m.start(1) + coefficients.end(1)
+        text = text[:start] + body + text[end:]
     if shape is not None:
-        pt, left, right = shape
-        block = re.sub(r'<PeakType>\d+</PeakType>', '<PeakType>%d</PeakType>' % pt, block)
-        block = re.sub(r'<ExpGaussExpLeftTail>[^<]*</ExpGaussExpLeftTail>',
-                       '<ExpGaussExpLeftTail>%r</ExpGaussExpLeftTail>' % left, block)
-        block = re.sub(r'<ExpGaussExpRightTail>[^<]*</ExpGaussExpRightTail>',
-                       '<ExpGaussExpRightTail>%r</ExpGaussExpRightTail>' % right, block)
-    text = text[:m.start(1)] + block + text[m.end(1):]
-    open(path, 'w', encoding='utf-8', errors='surrogateescape').write(text)
+        if coef is not None:
+            m, _, _ = fwhm_of(text)
+        block = shape_block(text, m, shape)
+        text = text[:m.start(1)] + block + text[m.end(1):]
+    with atomic_output(path) as staged:
+        with open(staged, 'w', encoding='utf-8', errors='surrogateescape', newline='') as fh:
+            fh.write(text)
     return True
 
 
@@ -179,21 +266,43 @@ def do_restore(groups):
 
 
 def do_shape(groups):
+    refused = 0
     for g in groups:
         if g not in SHAPES:
             print('%-10s формы в конфиге устройства нет — пропуск' % g)
             continue
         shape = SHAPES[g]
-        n = sum(1 for p in spectra_of(g) if rewrite(p, shape=shape))
+        n = 0
+        for path in spectra_of(g):
+            try:
+                written = rewrite(path, shape=shape)
+            except expat.ExpatError as exc:
+                print('%-24s не прочитан XML калибровки ПШПВ: %s'
+                      % (os.path.basename(path), exc), file=sys.stderr)
+                refused += 1
+                continue
+            if written:
+                n += 1
+            else:
+                print('%-24s нет поддерживаемой калибровки ПШПВ' % os.path.basename(path), file=sys.stderr)
+                refused += 1
         print('%-10s PeakType=%d хвосты %.2f/%.2f -> %d спектров' % ((g,) + shape + (n,)))
+    return refused
 
 
 def do_anchor(items):
+    refused = 0
     for g, (ae, af) in items:
         for p in spectra_of(g):
-            text = open(p, encoding='utf-8', errors='surrogateescape').read()
+            with open(p, encoding='utf-8', errors='surrogateescape', newline='') as fh:
+                text = fh.read()
+            _, tag, coef = fwhm_of(text)
+            if tag != 'SqrtFwhmCalibration':
+                print('%-24s якорь требует SqrtFwhmCalibration, найдено: %s'
+                      % (os.path.basename(p), tag or 'нет калибровки'), file=sys.stderr)
+                refused += 1
+                continue
             ec = ecal_of(text)
-            _, coef = fwhm_of(text)
             nch = nchannels(text)
             new, ach, afw = refit_with_anchor(ec, coef, nch, ae, af)
             before = np.sqrt(max(coef[0] + coef[1] * ach + coef[2] * ach * ach, 0.0))
@@ -202,21 +311,35 @@ def do_anchor(items):
             print('%-24s якорь %.1f кэВ: ПШПВ %.2f -> %.2f кан (цель %.2f)' %
                   (os.path.basename(p), ae, before, after, afw))
 
+    return refused
+
 
 def do_report(groups):
+    refused = 0
     for g in groups:
         for p in spectra_of(g):
-            text = open(p, encoding='utf-8', errors='surrogateescape').read()
+            with open(p, encoding='utf-8', errors='surrogateescape', newline='') as fh:
+                text = fh.read()
+            node, tag, coef = fwhm_of(text)
+            if node is None:
+                print('%-24s нет поддерживаемой калибровки ПШПВ' % os.path.basename(p), file=sys.stderr)
+                refused += 1
+                continue
             ec = ecal_of(text)
-            _, coef = fwhm_of(text)
             nch = nchannels(text)
-            pt = re.search(r'<PeakType>(\d+)</PeakType>', text).group(1)
+            pt_tag = read_block(node.group(1), 'PeakType')
+            pt = pt_tag.group(1) if pt_tag is not None else '0'
             cells = []
             for e in (59.5, 238.6, 662.0, 1460.8, 2614.5):
                 ch = channel_of(ec, e, nch)
-                fw = np.sqrt(max(coef[0] + coef[1] * ch + coef[2] * ch * ch, 0.0))
+                if tag == 'SimpleSqrtFwhmCalibration':
+                    fw = fwhm_from_coef((*coef, 0.0), ch)
+                else:
+                    fw = fwhm_from_coef(coef, ch)
                 cells.append('%5.2f%%' % (100 * fw * abs(dEdch(ec, ch)) / e))
             print('%-24s PeakType=%s  %s' % (os.path.basename(p), pt, ' '.join(cells)))
+
+    return refused
 
 
 def parse_groups(value):
@@ -243,6 +366,7 @@ def main():
     def groups(v):
         return list(WD) if v == 'all' else parse_groups(v)
 
+    refused = 0
     if args.restore:
         do_restore(groups(args.restore))
     if args.anchor:
@@ -251,12 +375,13 @@ def main():
             g, _, rest = a.partition('=')
             e, _, f = rest.partition(':')
             items.append((parse_groups(g)[0], (float(e), float(f))))
-        do_anchor(items)
+        refused += do_anchor(items)
     if args.shape:
-        do_shape(groups(args.shape))
+        refused += do_shape(groups(args.shape))
     if args.report:
-        do_report(groups(args.report))
+        refused += do_report(groups(args.report))
+    return 1 if refused else 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

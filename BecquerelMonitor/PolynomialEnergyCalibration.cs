@@ -23,7 +23,7 @@ namespace BecquerelMonitor
             set
             {
                 this.polynomialOrder = value;
-                this.dirty = true;
+                this.InvalidateCache();
             }
         }
 
@@ -40,7 +40,7 @@ namespace BecquerelMonitor
             set
             {
                 this.coefficients = value;
-                this.dirty = true;
+                this.InvalidateCache();
             }
         }
 
@@ -57,26 +57,33 @@ namespace BecquerelMonitor
         {
             this.polynomialOrder = calib.polynomialOrder;
             this.coefficients = (double[])calib.coefficients.Clone();
-            this.maxEnergy = calib.maxEnergy;
             this.maxChannels = calib.maxChannels;
         }
 
         // Token: 0x06000732 RID: 1842 RVA: 0x00029D7C File Offset: 0x00027F7C
         public override bool Equals(EnergyCalibration calib)
         {
-            PolynomialEnergyCalibration polynomialEnergyCalibration = (PolynomialEnergyCalibration)calib;
-            if (this.polynomialOrder != polynomialEnergyCalibration.polynomialOrder)
+            var other = calib as PolynomialEnergyCalibration;
+            if (other == null || this.polynomialOrder != other.polynomialOrder
+                || !this.HasValidCoefficientCount() || !other.HasValidCoefficientCount())
             {
                 return false;
             }
-            for (int i = 0; i <= this.polynomialOrder; i++)
+
+            for (int i = 0; i < this.coefficients.Length; i++)
             {
-                if (this.coefficients[i] != polynomialEnergyCalibration.coefficients[i])
+                if (this.coefficients[i] != other.coefficients[i])
                 {
                     return false;
                 }
             }
             return true;
+        }
+
+        bool HasValidCoefficientCount()
+        {
+            return this.polynomialOrder >= 1 && this.coefficients != null
+                && this.coefficients.Length - 1 == this.polynomialOrder;
         }
 
         /// <summary>
@@ -103,40 +110,27 @@ namespace BecquerelMonitor
         /// них шкала, отображающая каждый канал в <c>NaN</c>, не годна — стало
         /// быть неверен ОТВЕТ, а не места, где его спрашивают.
         ///
-        /// ⚠ Заслон стоит ПОСЛЕ строк, считающих <c>maxChannels</c> и
-        /// <c>maxEnergy</c>: их побочное действие нужно тем вызывающим, кто
-        /// зовёт проверку ради него и ответ отбрасывает
-        /// (<c>EfficiencyCurveIo.LoadResultData</c>, пробы), и на годном входе
-        /// поведение обязано остаться прежним до бита.
+        /// У годного набора коэффициентов сохраняется диапазон прямого
+        /// преобразования, в том числе у вызывающих, которые используют этот
+        /// побочный эффект (например, EfficiencyCurveIo.LoadResultData).
         /// </summary>
         public bool CheckCalibration(int channels = 8192)
         {
-            this.maxChannels = channels;
-            if (this.maxEnergy == -1 || this.dirty) { this.maxEnergy = this.ChannelToEnergy(this.maxChannels); }
-
-            // Проверяются ВСЕ коэффициенты набора, а не только участвующие в
-            // текущей степени: длина набора у всех степеней закреплена ниже
-            // (`Coefficients.Length != order + 1` — отказ), так что разницы
-            // нет, а набор, пришедший из файла с лишним `NaN` в хвосте,
-            // остаётся отвергнутым и после `Downgrade`.
-            if (this.coefficients != null)
+            if (channels <= 0 || !this.HasValidCoefficientCount())
             {
-                for (int i = 0; i < this.coefficients.Length; i++)
-                {
-                    if (double.IsNaN(this.coefficients[i]) || double.IsInfinity(this.coefficients[i]))
-                    {
-                        return false;
-                    }
-                }
+                return false;
             }
 
-            if (this.polynomialOrder == 1)
+            foreach (double coefficient in this.coefficients)
             {
-                if (this.Coefficients.Length != 2 || this.Coefficients[1] == 0)
+                if (double.IsNaN(coefficient) || double.IsInfinity(coefficient))
                 {
                     return false;
                 }
             }
+
+            this.maxChannels = channels;
+
             // ⛔ (`AMBER269`, дефект 3, 01.11.2026) НУЛЕВОЙ СТАРШИЙ КОЭФФИЦИЕНТ — НЕ
             // ПОРОК. Здесь у степеней 2…4 стояло `|| Coefficients[k] == 0` (`294f2db0`,
             // 04.07.2023, «согласованность полинома»): шкала второй степени с a₂ = 0
@@ -155,10 +149,6 @@ namespace BecquerelMonitor
             // энергия вообще зависит от канала (проверка после степеней).
             if (this.polynomialOrder == 2)
             {
-                if (this.Coefficients.Length != 3)
-                {
-                    return false;
-                }
                 double c = this.Coefficients[0];
                 double b = this.Coefficients[1];
                 double a = this.Coefficients[2];
@@ -180,42 +170,11 @@ namespace BecquerelMonitor
                     return false;
                 }
             }
-            if (this.polynomialOrder == 3)
-            {
-                if (this.Coefficients.Length != 4)
-                {
-                    return false;
-                }
-            }
-            if (this.polynomialOrder == 4)
-            {
-                if (this.Coefficients.Length != 5)
-                {
-                    return false;
-                }
-            }
-            // ⛔ (`AMBER269`, 01.11.2026) СТЕПЕНИ ВЫШЕ ЧЕТВЁРТОЙ ГОДНЫ НА ТЕХ ЖЕ
-            // УСЛОВИЯХ. Здесь стояло `polynomialOrder > 4 → false`, хотя
-            // `ChannelToEnergy` считает их схемой Горнера, а обратное
-            // (`EnrgToChannel`) ищет корень на [0, N] тем же `FindRoots`, что у
-            // степеней 3 и 4: калибровку пятой степени (её пишет SpectraLine ЛСРМ)
-            // открытие файла объявляло негодной и окно правки ставило y = x. Длина
-            // набора закреплена, как у степеней 1…4 (степень + 1: иначе
-            // `ChannelToEnergy` молча считал бы полином по меньшему набору);
-            // остальное решают общие условия ниже. Замер — проба `A269FixProbe`:
-            // монотонная пятой степени туда-обратно сходится до 1e-6 канала.
-            if (this.polynomialOrder > 4)
-            {
-                if (this.Coefficients.Length != this.polynomialOrder + 1)
-                {
-                    return false;
-                }
-            }
-            if (this.polynomialOrder < 1) { return false; }
+            // Степени выше четвёртой поддерживаются с теми же условиями.
+            // Прямое преобразование использует схему Горнера (AMBER269).
+
             // Энергия обязана зависеть от канала: цикл ниже пропускает ровную шкалу
-            // (сравнение там нестрогое), а обратное у неё — «канал 0» на любую
-            // энергию (`UnusableCalibration`). Прежде эту шкалу отсекал заслон
-            // «старший коэффициент ≠ 0»; у первой степени он остаётся выше.
+            // (сравнение там нестрогое), а у обратного нет единственного решения.
             bool dependsOnChannel = false;
             for (int i = 1; i <= this.polynomialOrder; i++)
             {
@@ -228,9 +187,9 @@ namespace BecquerelMonitor
             if (!dependsOnChannel) { return false; }
             for (int i = 1; i <= channels; i++)
             {
-                double prevEnrg = this.ChannelToEnergy(i - 1);
+                double prevEnrg = this.ChannelToEnergy(i - 1, channels);
                 if (prevEnrg <= -1000.0 || prevEnrg >= 100000.0) return false;
-                if (prevEnrg > this.ChannelToEnergy(i))
+                if (prevEnrg > this.ChannelToEnergy(i, channels))
                 {
                     return false;
                 }
@@ -319,8 +278,13 @@ namespace BecquerelMonitor
         // Token: 0x06000733 RID: 1843 RVA: 0x00029DD4 File Offset: 0x00027FD4
         public override double ChannelToEnergy(double n)
         {
+            return this.ChannelToEnergy(n, this.maxChannels);
+        }
+
+        double ChannelToEnergy(double n, int channelLimit)
+        {
             if (n < 0) n = 0;
-            if (n > this.maxChannels) n = this.maxChannels;
+            if (n > channelLimit) n = channelLimit;
             if (this.polynomialOrder == 4)
             {
                 return this.coefficients[4] * Math.Pow(n, 4) + this.coefficients[3] * Math.Pow(n, 3) + this.coefficients[2] * Math.Pow(n, 2) + this.coefficients[1] * n + this.coefficients[0];
@@ -353,73 +317,50 @@ namespace BecquerelMonitor
             return this.coefficients[1] * n + this.coefficients[0];
         }
 
-        // Token: 0x06000734 RID: 1844 RVA: 0x00029E1C File Offset: 0x0002801C
-        // Writes of the form calibration.Coefficients[i] = x mutate the array through the
-        // getter and bypass the property setter, so the dirty flag (and with it the
-        // EnergyToChannel cache) was never invalidated. Call this after such writes.
+        // Изменение элемента массива через геттер обходит сеттер.
+        // После такой записи вызывающий сбрасывает мемоизацию явно.
         public void InvalidateCache()
         {
-            this.dirty = true;
+            lock (this.memoLock)
+            {
+                Volatile.Write(ref this.memoVersion, this.memoVersion + 1);
+            }
         }
 
-        // Потолок мемоизации энергия->канал. С запасом перекрывает пиксельную
-        // ширину графика на любом мониторе, так что при фиксированном масштабе
-        // сброс не срабатывает вовсе.
         const int EnergyToChannelCacheLimit = 32768;
 
         public override double EnergyToChannel(double enrg, int maxCh = 8192)
         {
-            // Changing maxCh must also drop the cached energy->channel map, not only
-            // maxEnergy - stale entries from the previous maxChannels survived here.
-            if (this.maxChannels != maxCh) { this.maxChannels = maxCh; this.maxEnergy = -1; this.dirty = true; }
-            if (this.maxEnergy == -1 || this.dirty) this.maxEnergy = ChannelToEnergy(this.maxChannels);
-            if (enrg > this.maxEnergy && this.maxEnergy != -1) return this.maxChannels;
-            if (this.dirty || this.energytochanel == null)
+            EnergyToChannelMemo memo = Volatile.Read(ref this.energytochanel);
+            if (memo == null || memo.ChannelLimit != maxCh || memo.Version != Volatile.Read(ref this.memoVersion))
             {
-                EnergyToChannelMemo fresh = new EnergyToChannelMemo();
-                this.energytochanel = fresh;
-                this.dirty = false;
-                double value = EnrgToChannel(enrg, maxCh: this.maxChannels);
-                fresh.Add(enrg, value);
-                return value;
-            } else
-            {
-                EnergyToChannelMemo memo = this.energytochanel;
-                if (memo.Map.TryGetValue(enrg, out double value))
+                lock (this.memoLock)
                 {
-                    return value;
-                } else
-                {
-                    value = EnrgToChannel(enrg, maxCh: this.maxChannels);
-                    // Кеш чисто мемоизационный, но раньше он не имел потолка и
-                    // рос неограниченно: график зовёт EnergyToChannel по одному
-                    // ключу на пиксель, и при масштабировании КАЖДЫЙ кадр даёт
-                    // новый набор энергий - за 40 шагов зума набегало под 50 тыс.
-                    // записей, которые больше никогда не понадобятся. Сброс
-                    // безопасен: это чистая функция, пересчёт дешёвый.
-                    //
-                    // `T267` (П213, 02.10.2026): потолок сверяется со СЧЁТЧИКОМ
-                    // записей рядом со словарём, а не с `ConcurrentDictionary.Count`:
-                    // тот берёт ВСЕ замки словаря (4 на ядро) на каждом промахе, а в
-                    // разборе FSA почти каждый вызов — промах: 159 из 183 мс выборок
-                    // места, ≈2.5 % разбора `AS80_Th232Medal` (профиль П213 на
-                    // `5b6a209c`). Поведение при переполнении прежнее: на промахе
-                    // при 32768 записях словарь очищается, затем кладётся новая.
-                    if (memo.Count >= EnergyToChannelCacheLimit)
+                    memo = this.energytochanel;
+                    if (memo == null || memo.ChannelLimit != maxCh || memo.Version != this.memoVersion)
                     {
-                        memo.Clear();
+                        memo = new EnergyToChannelMemo(this.memoVersion, maxCh, this.ChannelToEnergy(maxCh, maxCh));
+                        Volatile.Write(ref this.energytochanel, memo);
                     }
-                    memo.Add(enrg, value);
-                    return value;
                 }
             }
+
+            if (enrg > memo.MaxEnergy && memo.MaxEnergy != -1) return maxCh;
+            if (memo.Map.TryGetValue(enrg, out double value)) return value;
+
+            value = EnrgToChannel(enrg, maxCh: maxCh);
+            if (memo.Count >= EnergyToChannelCacheLimit)
+            {
+                memo.Clear();
+            }
+            memo.Add(enrg, value);
+            return value;
         }
 
         /// <summary>
         /// `T267` (П213): словарь мемоизации энергия → канал вместе со счётчиком
-        /// своих записей. Счётчик живёт В ТОМ ЖЕ объекте, что и словарь, — замена
-        /// словаря при смене шкалы (`dirty`) меняет их разом, одной записью
-        /// ссылки, и окна «новый словарь, старый счёт» нет.
+        /// своих записей и с пределом диапазона. Смена диапазона запроса
+        /// заменяет весь объект и не меняет диапазон прямого преобразования.
         ///
         /// Без гонки счёт точный (растёт только на удавшемся <c>TryAdd</c>,
         /// обнуляется вместе с <c>Clear</c>). Под гонкой — приблизительный: запись
@@ -431,7 +372,17 @@ namespace BecquerelMonitor
         /// </summary>
         sealed class EnergyToChannelMemo
         {
+            public readonly int Version;
+            public readonly int ChannelLimit;
+            public readonly double MaxEnergy;
             public readonly ConcurrentDictionary<double, double> Map = new ConcurrentDictionary<double, double>();
+
+            public EnergyToChannelMemo(int version, int channelLimit, double maxEnergy)
+            {
+                this.Version = version;
+                this.ChannelLimit = channelLimit;
+                this.MaxEnergy = maxEnergy;
+            }
 
             int count;
 
@@ -564,6 +515,18 @@ namespace BecquerelMonitor
                 }
                 else
                 {
+                    // Экстремально малые коэффициенты: квадрат b и произведение a*c
+                    // могут потерять разряды или округлиться в ноль. Масштабируем уравнение
+                    // и вычисляем второй корень через произведение корней без вычитания.
+                    double scale = Math.Max(Math.Abs(a), Math.Max(Math.Abs(b), Math.Abs(c)));
+                    bool tiny = scale < 1e-150;
+                    if (tiny)
+                    {
+                        a /= scale;
+                        b /= scale;
+                        c /= scale;
+                    }
+
                     double discriminant = Math.Pow(b, 2.0) - 4.0 * a * c;
                     if (discriminant < 0.0)
                     {
@@ -572,8 +535,19 @@ namespace BecquerelMonitor
                         return 0;
                     }
                     double sqrtD = Math.Sqrt(discriminant);
-                    double root1 = (-b + sqrtD) / (2.0 * a);
-                    double root2 = (-b - sqrtD) / (2.0 * a);
+                    double root1;
+                    double root2;
+                    if (tiny)
+                    {
+                        double q = -0.5 * (b + (b < 0.0 ? -sqrtD : sqrtD));
+                        root1 = q / a;
+                        root2 = q == 0.0 ? 0.0 : c / q;
+                    }
+                    else
+                    {
+                        root1 = (-b + sqrtD) / (2.0 * a);
+                        root2 = (-b - sqrtD) / (2.0 * a);
+                    }
                     bool root1InRange = root1 >= 0.0 && root1 <= maxCh;
                     bool root2InRange = root2 >= 0.0 && root2 <= maxCh;
                     if (root1InRange && root2InRange) return Math.Min(root1, root2);
@@ -717,11 +691,9 @@ namespace BecquerelMonitor
         // Token: 0x040003A5 RID: 933
         double[] coefficients;
 
-        bool dirty = false;
-
         int maxChannels = 8192;
-        double maxEnergy = -1;
-
-        EnergyToChannelMemo energytochanel = null;
+        readonly object memoLock = new object();
+        int memoVersion;
+        EnergyToChannelMemo energytochanel;
     }
 }

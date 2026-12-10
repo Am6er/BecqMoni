@@ -282,8 +282,8 @@ namespace PeakListRowsProbeP57
                     if (fixedBuild && n > 1)
                     {
                         string[] lines = text.Split('\n');
-                        bool order = true;
-                        for (int k = 0; k < n; k++) order &= lines[k] == peak.NuclideCandidates[k].Name;
+                        bool order = lines.Length == n;
+                        for (int k = 0; order && k < n; k++) order = lines[k] == peak.NuclideCandidates[k].Name;
                         Same(what + ": имена в порядке кандидатов, победитель первым", true, order);
                         Same(what + ": выравнивание строки по верху", RowAlignment.Top, row.Alignment);
                         Console.WriteLine("       {0}  |  флажок «{1}» шириной {2} px против графы {3} px",

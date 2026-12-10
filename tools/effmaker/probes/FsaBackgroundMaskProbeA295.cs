@@ -62,7 +62,15 @@ namespace BecquerelMonitor.Probes
                 if (a.StartsWith("--spectrum=", StringComparison.Ordinal)) path = a.Substring(11);
                 else if (a.StartsWith("--medal=", StringComparison.Ordinal)) medal = a.Substring(8);
                 else if (a.StartsWith("--store=", StringComparison.Ordinal)) store = a.Substring(8);
-                else if (a.StartsWith("--lab-line=", StringComparison.Ordinal)) labLine = double.Parse(a.Substring(11), CultureInfo.InvariantCulture);
+                else if (a.StartsWith("--lab-line=", StringComparison.Ordinal))
+                {
+                    if (!double.TryParse(a.Substring(11), NumberStyles.Float, CultureInfo.InvariantCulture, out labLine)
+                        || !(labLine > 0.0) || double.IsInfinity(labLine))
+                    {
+                        Console.Error.WriteLine("--lab-line требует конечную положительную энергию");
+                        return 2;
+                    }
+                }
                 else if (a.StartsWith("--medal-chain=", StringComparison.Ordinal)) medalChain = a.Substring(14);
                 else if (a.StartsWith("--medal-shield=", StringComparison.Ordinal)) medalShield.Add(int.Parse(a.Substring(15), CultureInfo.InvariantCulture));
                 else { Console.Error.WriteLine("неизвестный ключ: " + a); return 2; }
@@ -155,7 +163,7 @@ namespace BecquerelMonitor.Probes
 
             ResultData doped = Load(path, nuclides);
             const double lo = 200.0, hi = 260.0;
-            Dope(doped, lo, hi);
+            if (!Dope(doped, lo, hi)) return;
 
             FsaResult maskedOff = Run(doped, false);
             FsaResult masked = Run(doped, true);
@@ -186,21 +194,28 @@ namespace BecquerelMonitor.Probes
             Same("(4) окно вне коридора: нож не включён", false, masked.BackgroundBandKnifeApplied);
             Same("(4) строки ножа нет", (string)null, FSAReportView.BackgroundKnifeText(masked));
 
-            ResultData lab = Load(path, nuclides);
-            double strongestKev = labLine;
-            Dope(lab, strongestKev * 0.92, strongestKev * 1.08);
-            FsaResult guardedOff = Run(lab, false);
-            FsaResult guarded = Run(lab, true);
-            Same("(7) разбор состоялся", true, guardedOff != null && guarded != null);
-            if (guardedOff != null && guarded != null)
+            if (double.IsNaN(labLine))
             {
-                Console.WriteLine("(7) фон завышен у {0:F1} кэВ; отказ сторожа: {1}", strongestKev, guarded.BackgroundMaskRefused ?? "—");
-                Same("(7) сторож отклонил маску", true, guarded.BackgroundMaskRefused != null);
-                Same("(7) снято каналов", 0, guarded.BackgroundMaskChannels);
-                Same("(7) строки маски нет", (string)null, FSAReportView.BackgroundMaskText(guarded));
-                Same("(7) красная строка горит", true, FSAReportView.BackgroundOversubtractedText(guarded) != null);
-                Same("(7) χ²П побитно как без ключей", guardedOff.Chi2NdfPoisson, guarded.Chi2NdfPoisson);
-                Same("(7) усиление побитно как без ключей", guardedOff.Gain, guarded.Gain);
+                Console.WriteLine("(7) нет --lab-line=, сторож маски не проверен");
+                bad++;
+            }
+            else
+            {
+                ResultData lab = Load(path, nuclides);
+                if (!Dope(lab, labLine * 0.92, labLine * 1.08)) return;
+                FsaResult guardedOff = Run(lab, false);
+                FsaResult guarded = Run(lab, true);
+                Same("(7) разбор состоялся", true, guardedOff != null && guarded != null);
+                if (guardedOff != null && guarded != null)
+                {
+                    Console.WriteLine("(7) фон завышен у {0:F1} кэВ; отказ сторожа: {1}", labLine, guarded.BackgroundMaskRefused ?? "—");
+                    Same("(7) сторож отклонил маску", true, guarded.BackgroundMaskRefused != null);
+                    Same("(7) снято каналов", 0, guarded.BackgroundMaskChannels);
+                    Same("(7) строки маски нет", (string)null, FSAReportView.BackgroundMaskText(guarded));
+                    Same("(7) красная строка горит", true, FSAReportView.BackgroundOversubtractedText(guarded) != null);
+                    Same("(7) χ²П побитно как без ключей", guardedOff.Chi2NdfPoisson, guarded.Chi2NdfPoisson);
+                    Same("(7) усиление побитно как без ключей", guardedOff.Gain, guarded.Gain);
+                }
             }
 
             Refusals();
@@ -208,7 +223,7 @@ namespace BecquerelMonitor.Probes
             HalfWindow(path, nuclides, labLine);
 
             ResultData corridor = Load(path, nuclides);
-            Dope(corridor, 45.0, 85.0);
+            if (!Dope(corridor, 45.0, 85.0)) return;
             FsaResult bare = Run(corridor, true);
             Same("(5) без матрицы разбор состоялся", true, bare != null);
             if (bare != null)
@@ -220,6 +235,13 @@ namespace BecquerelMonitor.Probes
             if (store == null)
             {
                 Console.WriteLine("(5) нож с матрицей: нет --store=, не мерено");
+                bad++;
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(corridor.Efficiency?.Guid))
+            {
+                Console.WriteLine("(5) нож с матрицей: у спектра нет кривой с идентификатором, не мерено");
                 bad++;
                 return;
             }
@@ -326,7 +348,7 @@ namespace BecquerelMonitor.Probes
                 {
                     edge = winLo - 0.3 * window + 0.05 * window * step;
                     ResultData candidate = Load(path, nuclides);
-                    Dope(candidate, edge - 1.5 * window, edge);
+                    if (!Dope(candidate, edge - 1.5 * window, edge)) return;
                     FsaResult seen = Run(candidate, true);
                     if (seen == null || seen.BackgroundMaskBands == null)
                     {
@@ -434,7 +456,7 @@ namespace BecquerelMonitor.Probes
                 {
                     double edge = calibration.ChannelToEnergy(channel) + 0.5 * (calibration.ChannelToEnergy(channel + 1) - calibration.ChannelToEnergy(channel));
                     ResultData candidate = Load(path, nuclides);
-                    Dope(candidate, calibration.ChannelToEnergy(channel - 8), edge, 30.0);
+                    if (!Dope(candidate, calibration.ChannelToEnergy(channel - 8), edge, 30.0)) return;
                     FsaResult seen = Run(candidate, true);
                     if (seen == null || seen.BackgroundMaskBands == null)
                     {
@@ -506,20 +528,46 @@ namespace BecquerelMonitor.Probes
         }
 
         /// <summary>Фон выше спектра на треть (или в <paramref name="factor"/> раз) в шкале пробы в полосе <paramref name="lo"/>…<paramref name="hi"/> кэВ.</summary>
-        static void Dope(ResultData rd, double lo, double hi, double factor = 1.33)
+        static bool Dope(ResultData rd, double lo, double hi, double factor = 1.33)
         {
+            EnergySpectrum sample = rd.EnergySpectrum;
             EnergySpectrum background = rd.BackgroundEnergySpectrum;
+            if (sample?.Spectrum == null || background?.Spectrum == null || background.EnergyCalibration == null
+                || sample.Spectrum.Length != background.Spectrum.Length)
+            {
+                Console.WriteLine("подмена фона требует оба массива одной длины и калибровку фона");
+                bad++;
+                return false;
+            }
+
             EnergyCalibration calibration = background.EnergyCalibration;
-            double scale = rd.EnergySpectrum.LiveTime / background.LiveTime;
-            int[] spectrum = rd.EnergySpectrum.Spectrum;
-            for (int i = 0; i < background.Spectrum.Length; i++)
+            double scale = sample.LiveTime / background.LiveTime;
+            if (!(sample.LiveTime > 0.0) || !(background.LiveTime > 0.0) || !(scale > 0.0) || double.IsInfinity(scale))
+            {
+                Console.WriteLine("подмена фона требует конечные положительные живые времена спектра и фона");
+                bad++;
+                return false;
+            }
+
+            int[] replacement = (int[])background.Spectrum.Clone();
+            for (int i = 0; i < replacement.Length; i++)
             {
                 double kev = calibration.ChannelToEnergy(i);
                 if (kev >= lo && kev <= hi)
                 {
-                    background.Spectrum[i] = (int)Math.Ceiling(factor * spectrum[i] / scale);
+                    double counts = Math.Ceiling(factor * sample.Spectrum[i] / scale);
+                    if (!(counts >= 0.0 && counts <= int.MaxValue))
+                    {
+                        Console.WriteLine("подмена фона вне диапазона отсчётов в канале " + i);
+                        bad++;
+                        return false;
+                    }
+
+                    replacement[i] = (int)counts;
                 }
             }
+            Array.Copy(replacement, background.Spectrum, replacement.Length);
+            return true;
         }
 
         /// <summary>Цепочка привязки при маске: шкала и χ² не хуже плеча без ключей, нож вне коридора не включён.</summary>
@@ -529,6 +577,13 @@ namespace BecquerelMonitor.Probes
             DeviceConfigManager.GetInstance();
             NuclideDefinitionManager nuclides = NuclideDefinitionManager.GetInstance();
             ResultData rd = Load(path, nuclides);
+            if (string.IsNullOrWhiteSpace(rd.Efficiency?.Guid))
+            {
+                Console.WriteLine("(6) у спектра нет кривой с идентификатором, не мерено");
+                bad++;
+                return;
+            }
+
             string file = Path.Combine(store, rd.Efficiency.Guid + ".rmx");
             EfficiencyMaker.ResponseMatrix matrix = EfficiencyMaker.ResponseMatrix.Load(file);
             Same("(6) матрица склада есть", true, matrix != null);

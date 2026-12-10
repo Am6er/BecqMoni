@@ -98,41 +98,7 @@ public static class AnnihOutsideProbeA256
             return 0;
         }
 
-        // Центр линии 511: максимум в 470…550 кэВ и центр тяжести трёх бинов вокруг.
-        int lo = (int)(470.0 / bin), hi = Math.Min(ch.Length - 1, (int)(550.0 / bin));
-        int m = lo;
-        for (int i = lo; i <= hi; i++) if (ch[i] > ch[m]) m = i;
-        double w0 = 0.0, w1 = 0.0;
-        for (int i = Math.Max(0, m - 1); i <= Math.Min(ch.Length - 1, m + 1); i++) { w0 += ch[i]; w1 += ch[i] * (i + 0.5) * bin; }
-        double c511 = w1 / w0;
-        double half = Math.Max(6.0, 3.0 * bin);     // полуширина окна линии, кэВ
-
-        double area511, noise511, area1022, noise1022;
-        Line(ch, bin, c511, half, out area511, out noise511);
-        Line(ch, bin, 2.0 * c511, half, out area1022, out noise1022);
-
-        double below = Band(ch, bin, 0.0, c511 - half);
-        double line511 = Band(ch, bin, c511 - half, c511 + half);
-        double between = Band(ch, bin, c511 + half, 2.0 * c511 - half);
-        double line1022 = Band(ch, bin, 2.0 * c511 - half, 2.0 * c511 + half);
-        double above = Band(ch, bin, 2.0 * c511 + half, double.MaxValue);
-        Console.WriteLine("   линия 511 у {0:F1} кэВ, окно ±{1:F0}: полосы канала 6, доля Σ канала:", c511, half);
-        Console.WriteLine("     ниже 511 (их комптон)   {0,8:F4}", below / sum6);
-        Console.WriteLine("     окно 511                {0,8:F4}", line511 / sum6);
-        Console.WriteLine("     511…1022 (сумма)        {0,8:F4}", between / sum6);
-        Console.WriteLine("     окно 1022 (у {0:F1})    {1,8:F4}", 2.0 * c511, line1022 / sum6);
-        Console.WriteLine("     выше 1022               {0,8:F4}", above / sum6);
-        Console.WriteLine("   над подложкой: линия 511 {0:E3} ± {1:E2} ({2:F4} Σ канала); линия 1022 {3:E3} ± {4:E2}; 1022/511 = {5:E2} ± {6:E2}",
-            area511, noise511, area511 / sum6, area1022, noise1022, area1022 / area511, noise1022 / area511);
-
-        Console.Write("   бины у 1022:");
-        int c2 = (int)(2.0 * c511 / bin);
-        for (int i = Math.Max(0, c2 - 8); i <= Math.Min(ch.Length - 1, c2 + 8); i++)
-        {
-            Console.Write(" {0:F0}:{1:E2}", (i + 0.5) * bin, ch[i]);
-        }
-
-        Console.WriteLine();
+        DescribeLines(ch, bin, sum6);
 
         if (csvPath != null)
         {
@@ -149,6 +115,77 @@ public static class AnnihOutsideProbeA256
         }
 
         return 0;
+    }
+
+    static void DescribeLines(double[] ch, double bin, double sum6)
+    {
+        if (!TryFindCenter(ch, bin, out double c511))
+        {
+            Console.WriteLine("   в окне 470–550 кэВ нет отсчётов для центра линии");
+            return;
+        }
+        double half = Math.Max(6.0, 3.0 * bin);     // полуширина окна линии, кэВ
+
+        bool have511 = TryMeasureLine(ch, bin, c511, half, out double area511, out double noise511);
+        bool have1022 = TryMeasureLine(ch, bin, 2.0 * c511, half, out double area1022, out double noise1022);
+
+        double below = Band(ch, bin, 0.0, c511 - half);
+        double line511 = Band(ch, bin, c511 - half, c511 + half);
+        double between = Band(ch, bin, c511 + half, 2.0 * c511 - half);
+        double line1022 = Band(ch, bin, 2.0 * c511 - half, 2.0 * c511 + half);
+        double above = Band(ch, bin, 2.0 * c511 + half, double.MaxValue);
+        Console.WriteLine("   линия 511 у {0:F1} кэВ, окно ±{1:F0}: полосы канала 6, доля Σ канала:", c511, half);
+        Console.WriteLine("     ниже 511 (их комптон)   {0,8:F4}", below / sum6);
+        Console.WriteLine("     окно 511                {0,8:F4}", line511 / sum6);
+        Console.WriteLine("     511…1022 (сумма)        {0,8:F4}", between / sum6);
+        Console.WriteLine("     окно 1022 (у {0:F1})    {1,8:F4}", 2.0 * c511, line1022 / sum6);
+        Console.WriteLine("     выше 1022               {0,8:F4}", above / sum6);
+        string line511Fit = have511 ? $"{area511:E3} ± {noise511:E2} ({area511 / sum6:F4} Σ канала)" : "—";
+        string line1022Fit = have1022 ? $"{area1022:E3} ± {noise1022:E2}" : "—";
+        string ratio = "—";
+        if (have511 && have1022 && area511 > 0.0)
+        {
+            double value = area1022 / area511, error = noise1022 / area511;
+            if (!double.IsInfinity(value) && !double.IsInfinity(error))
+                ratio = $"{value:E2} ± {error:E2}";
+        }
+        Console.WriteLine("   над подложкой: линия 511 {0}; линия 1022 {1}; 1022/511 = {2}",
+            line511Fit, line1022Fit, ratio);
+
+        Console.Write("   бины у 1022:");
+        int c2 = (int)(2.0 * c511 / bin);
+        for (int i = Math.Max(0, c2 - 8); i <= Math.Min(ch.Length - 1, c2 + 8); i++)
+        {
+            Console.Write(" {0:F0}:{1:E2}", (i + 0.5) * bin, ch[i]);
+        }
+
+        Console.WriteLine();
+
+    }
+
+    static bool TryFindCenter(double[] ch, double bin, out double center)
+    {
+        center = 0.0;
+        int lo = Math.Max(0, (int)Math.Ceiling(470.0 / bin - 0.5));
+        int hi = Math.Min(ch.Length - 1, (int)Math.Floor(550.0 / bin - 0.5));
+        if (lo > hi)
+            return false;
+        int peak = lo;
+        for (int i = lo + 1; i <= hi; i++)
+            if (ch[i] > ch[peak])
+                peak = i;
+        if (!(ch[peak] > 0.0))
+            return false;
+        double sum = 0.0, weighted = 0.0;
+        for (int i = Math.Max(0, peak - 1); i <= Math.Min(ch.Length - 1, peak + 1); i++)
+        {
+            sum += ch[i];
+            weighted += ch[i] * (i + 0.5) * bin;
+        }
+        if (!(sum > 0.0))
+            return false;
+        center = weighted / sum;
+        return true;
     }
 
     // Склад: те же полосы канала 6 по СОХРАНЁННЫМ строкам каждого узла выше порога
@@ -194,12 +231,12 @@ public static class AnnihOutsideProbeA256
                 continue;
             }
 
-            int lo = (int)(470.0 / bin), hi = Math.Min(ch.Length - 1, (int)(550.0 / bin));
-            int m = lo;
-            for (int i = lo; i <= hi; i++) if (ch[i] > ch[m]) m = i;
-            double w0 = 0.0, w1 = 0.0;
-            for (int i = Math.Max(0, m - 1); i <= Math.Min(ch.Length - 1, m + 1); i++) { w0 += ch[i]; w1 += ch[i] * (i + 0.5) * bin; }
-            double c = w0 > 0.0 ? w1 / w0 : 511.0;
+            if (!TryFindCenter(ch, bin, out double c))
+            {
+                Console.WriteLine("{0,8:F1} {1,9:E2} {2,47} {3,8:F0}",
+                    matrix.Energies[k], sum6 / all, "нет отсчётов в окне 470–550 кэВ", last);
+                continue;
+            }
             double half = Math.Max(6.0, 3.0 * bin);
             Console.WriteLine("{0,8:F1} {1,9:E2} {2,7:F1} {3,7:F4} {4,7:F4} {5,7:F4} {6,7:F4} {7,7:F4} {8,8:F0}",
                 matrix.Energies[k], sum6 / all, c,
@@ -229,23 +266,30 @@ public static class AnnihOutsideProbeA256
     // Площадь линии в окне `centre ± half` над прямой по боковым полосам
     // [centre − 3·half, centre − half) и (centre + half, centre + 3·half]; шум —
     // ср.-кв. отклонение боковых бинов от той же прямой, умноженное на √(бинов окна).
-    static void Line(double[] ch, double bin, double centre, double half, out double area, out double noise)
+    static bool TryMeasureLine(double[] ch, double bin, double centre, double half, out double area, out double noise)
     {
+        area = noise = 0.0;
         double sx = 0, sy = 0, sxx = 0, sxy = 0;
-        int k = 0;
+        int left = 0, right = 0;
         for (int i = 0; i < ch.Length; i++)
         {
             double e = (i + 0.5) * bin;
-            double d = Math.Abs(e - centre);
+            double x = e - centre;
+            double d = Math.Abs(x);
             if (d > half && d <= 3.0 * half)
             {
-                sx += e; sy += ch[i]; sxx += e * e; sxy += e * ch[i]; k++;
+                sx += x; sy += ch[i]; sxx += x * x; sxy += x * ch[i];
+                if (e < centre) left++;
+                else right++;
             }
         }
 
+        int k = left + right;
         double det = k * sxx - sx * sx;
-        double b = det != 0.0 ? (k * sxy - sx * sy) / det : 0.0;
-        double a0 = k > 0 ? (sy - b * sx) / k : 0.0;
+        if (k <= 2 || left == 0 || right == 0 || !(det > 0.0))
+            return false;
+        double b = (k * sxy - sx * sy) / det;
+        double a0 = (sy - b * sx) / k;
         double r2 = 0.0;
         for (int i = 0; i < ch.Length; i++)
         {
@@ -253,23 +297,32 @@ public static class AnnihOutsideProbeA256
             double d = Math.Abs(e - centre);
             if (d > half && d <= 3.0 * half)
             {
-                double r = ch[i] - (a0 + b * e);
+                double r = ch[i] - (a0 + b * (e - centre));
                 r2 += r * r;
             }
         }
 
-        area = 0.0;
         int inWindow = 0;
+        double magnitude = 0.0;
         for (int i = 0; i < ch.Length; i++)
         {
             double e = (i + 0.5) * bin;
             if (Math.Abs(e - centre) <= half)
             {
-                area += ch[i] - (a0 + b * e);
+                double baseline = a0 + b * (e - centre);
+                area += ch[i] - baseline;
+                magnitude += Math.Abs(ch[i]) + Math.Abs(baseline);
                 inWindow++;
             }
         }
 
-        noise = k > 2 ? Math.Sqrt(r2 / (k - 2) * inWindow) : double.NaN;
+        noise = Math.Sqrt(r2 / (k - 2) * inWindow);
+        // A sum of roundoff residuals over a flat window is not a measured line.
+        const double machineEpsilon = 2.2204460492503131e-16;
+        double roundoff = (k + inWindow + 4.0) * machineEpsilon * magnitude;
+        if (Math.Abs(area) <= roundoff)
+            area = 0.0;
+        return inWindow > 0 && !double.IsNaN(area) && !double.IsInfinity(area)
+            && !double.IsNaN(noise) && !double.IsInfinity(noise);
     }
 }

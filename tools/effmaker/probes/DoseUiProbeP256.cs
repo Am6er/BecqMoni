@@ -266,7 +266,7 @@ namespace DoseUiProbeP256
             var data = lines.Where(l => !l.StartsWith("#", StringComparison.Ordinal)).ToList();
             bool sourceOk = head.Any(l => l == "# " + expectSource);
             int badRows = 0, commaDecimal = 0;
-            double worst = 0.0;
+            double worst = 0.0, worstError = 0.0;
             if (data.Count == 0 || data[0] != "E_keV,eps,err_pct") badRows++;
             for (int i = 1; i < data.Count; i++)
             {
@@ -284,16 +284,20 @@ namespace DoseUiProbeP256
                 if (i - 1 < curve.Count)
                 {
                     ROIEfficiencyData p = curve[i - 1];
-                    worst = Math.Max(worst, Math.Max(Rel(e, p.Energy), Math.Max(Rel(eps, p.Efficiency), Rel(err, p.ErrorPercent) * 0.01)));
+                    worst = Math.Max(worst, Math.Max(Rel(e, p.Energy), Rel(eps, p.Efficiency)));
+                    worstError = Math.Max(worstError, p.ErrorPercent == 0.0 && err != 0.0
+                        ? double.PositiveInfinity : Rel(err, p.ErrorPercent));
                 }
             }
 
             foreach (string l in data) if (l.Contains(";")) commaDecimal++;
             bool countOk = data.Count - 1 == curve.Count;
-            bool ok = sourceOk && badRows == 0 && countOk && worst < 1e-6 && commaDecimal == 0;
-            Console.WriteLine("  {0}: строк данных {1} (точек {2}), шапка {3}, «source» {4}, негодных строк {5}, худшее отн. расхождение {6}; {7}",
+            // err_pct печатается с шестью значащими цифрами (G6), E и eps — с восемью (G8).
+            const double errorColumnRounding = 5e-6;
+            bool ok = sourceOk && badRows == 0 && countOk && worst < 1e-6 && worstError <= errorColumnRounding && commaDecimal == 0;
+            Console.WriteLine("  {0}: строк данных {1} (точек {2}), шапка {3}, «source» {4}, негодных строк {5}, худшие отн. расхождения E/eps {6}, err_pct {7}; {8}",
                 Path.GetFileName(path), data.Count - 1, curve.Count, head.Count, sourceOk ? "верна" : "НЕ ТА", badRows,
-                worst.ToString("G3", CultureInfo.InvariantCulture), ok ? "ok" : "!!");
+                worst.ToString("G3", CultureInfo.InvariantCulture), worstError.ToString("G3", CultureInfo.InvariantCulture), ok ? "ok" : "!!");
             Console.WriteLine("    первые строки: {0} | {1} | {2}", lines.Length > 0 ? lines[0] : "", data.Count > 1 ? data[1] : "",
                 data.Count > 2 ? data[data.Count - 1] : "");
             if (!ok)

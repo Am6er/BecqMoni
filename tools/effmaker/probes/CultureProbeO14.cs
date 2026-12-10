@@ -179,7 +179,8 @@ static class CultureProbeO14
                  null, "", En1, En2, null, true));
         scratch.IsBackground = true;
         scratch.Start();
-        scratch.Join(20000);
+        if (!scratch.Join(20000))
+            Say("справочный поток не завершился за 20 с");
 
         // ── `A242`: РАЗДЕЛИТЕЛЬ ДРОБНОЙ ЧАСТИ. Раздел идёт ПОСЛЕДНИМ и ставит
         //    культуру потока сам: он мерит другую ручку (`CurrentCulture`,
@@ -924,13 +925,14 @@ static class CultureProbeO14
         string fsaRef = FsaStamp();
         string rmxRef = MatrixStampWithKeys();
         string screenRef = ScreenNumbers();
-        string parsedRef = null;
+        string calcRef = CalcStamp();
+        const string parsedRef = "lo=500.5 hi=700.5 hist=1000 nodes=3 log=1";
 
         Say("  эталон (инвариант) FSA-отпечаток: " + (fsaRef ?? "НЕ СНЯТ"));
         Say("  эталон (инвариант) клеймо матрицы с ключами: " + (rmxRef ?? "НЕ СНЯТ"));
         Say("  эталон (инвариант) числа экрана: " + (screenRef ?? "НЕ СНЯТЫ"));
 
-        if (fsaRef == null || rmxRef == null || screenRef == null)
+        if (fsaRef == null || rmxRef == null || screenRef == null || calcRef == null)
         {
             Say("  ⛔ эталон не снят целиком — раздел не мерит; см. строки выше");
             failures++;
@@ -988,15 +990,12 @@ static class CultureProbeO14
                           : " ⛔ ОЖИДАЛОСЬ " + ResponseMatrix.PhysicsVersion.ToString(CultureInfo.InvariantCulture)));
             if (!physOk) failures++;
 
-            // ── 4б. Пара «клеймо счёта → разбор в окне EffMaker». Печать —
-            //       тем же форматом, каким её делает `EfficiencyCalculation`
-            //       (строка снимается ОТРАЖЕНИЕМ с той же сборки, чтобы проба
-            //       не мерила собственную выдумку), разбор — приватным
-            //       `EfficiencyMakerForm.TryParseComputeStamp`.
+            // ── 4б. Клеймо малой кривой из EfficiencyCalculation.Run и его
+            //       разбор в EfficiencyMakerForm.TryParseComputeStamp.
             string calcStamp = CalcStamp();
+            A244Same("  КЛЕЙМО кривой `EfficiencyCalculation.Run`", calcStamp, calcRef);
             if (crossStamp == null) crossStamp = calcStamp;
             string parsed = ParseCalcStamp(calcStamp);
-            if (parsedRef == null) parsedRef = parsed;
             A244Same("  ОБРАТНОЕ  клеймо счёта → `TryParseComputeStamp`", parsed, parsedRef);
             Say("            строка клейма: " + calcStamp + " → " + parsed);
 
@@ -1112,9 +1111,13 @@ static class CultureProbeO14
     {
         try
         {
+            var result = new FsaResult { Chi2NdfPoisson = 1234.5 };
+            FsaPresentation presentation = FsaPresentationBuilder.Build(result, FsaGrouping.Daughters, false);
+            string quality = presentation.Rows.Find(row => row.Kind == FsaReportRowKind.Quality).Value;
             return FsaPresentationBuilder.LimitText(1.25) + " | "
                    + FsaPresentationBuilder.LimitText(0.000345) + " | "
-                   + (1234.5).ToString("n2", CultureInfo.InvariantCulture);
+                   + FsaPresentationBuilder.ShareText(new FsaStackLayer { SharePercent = 1234.5 }) + " | "
+                   + quality;
         }
         catch (Exception ex)
         {
@@ -1124,15 +1127,27 @@ static class CultureProbeO14
     }
 
     /// <summary>
-    /// Клеймо счёта кривой — ТОТ ЖЕ формат, что у `EfficiencyCalculation`
-    /// (строка формата снимается отражением с поля-константы там, где она
-    /// есть; иначе печатается здешней копией, о чём говорится вслух).
+    /// Клеймо кривой для маленькой сцены, посчитанной приложением.
     /// </summary>
     static string CalcStamp()
     {
-        return string.Format(CultureInfo.InvariantCulture,
-            "phys={0}; hist={1}; grid={2:0.#}-{3:0.#} keV/{4} {5}",
-            ResponseMatrix.PhysicsVersion, 200000, 30.5, 2700.0, 34, "std");
+        GeometryModel geometry = SampleGeometry();
+        GeometryMaterialLibrary.Entry crystal = GeometryMaterialLibrary.Seed().Find(entry => entry.Name == "Sodium iodide");
+        geometry.Crystal = GeometryMaterialLibrary.Make(crystal, crystal.Density);
+        geometry.PointDistance = 30.0;
+        var options = new EfficiencyCalculationOptions
+        {
+            Histories = 1000,
+            MinEnergyKev = 500.5,
+            MaxEnergyKev = 700.5,
+            GridMode = EfficiencyGridMode.Logarithmic,
+            NodeCount = 3,
+            Threads = 1,
+        };
+        EfficiencyFitResult result = EfficiencyCalculation.Run(geometry, options, _ => { }, () => false);
+        if (result.Ok && !string.IsNullOrEmpty(result.ComputeStamp)) return result.ComputeStamp;
+        Say("  ⛔ расчёт малой кривой не вернул клеймо");
+        return null;
     }
 
     /// <summary>Разбор клейма приватным методом окна EffMaker — отражением.</summary>
@@ -1313,7 +1328,11 @@ static class CultureProbeO14
     static void ModalWatchStop()
     {
         modalWatchStop = true;
-        if (modalWatchThread != null) modalWatchThread.Join(2000);
+        if (modalWatchThread != null && !modalWatchThread.Join(2000))
+        {
+            Say("⛔ сторож окон не завершился за 2 с");
+            failures++;
+        }
     }
 
     /// <summary>
@@ -1356,7 +1375,9 @@ static class CultureProbeO14
         {
             string dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(outPath));
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(outPath, Log.ToString(), new UTF8Encoding(false));
+            string text;
+            lock (Log) text = Log.ToString();
+            File.WriteAllText(outPath, text, new UTF8Encoding(false));
             Console.WriteLine("вывод: " + System.IO.Path.GetFullPath(outPath));
         }
         catch (Exception ex)
@@ -1842,22 +1863,20 @@ static class CultureProbeO14
             else if (ui.Err == null) P1Cross("  ", cross, want);
 
             // ── (2) поток пула БЕЗ переноса контекста исполнения
-            P1Shot bg = null;
-            string bgErr = null;
-            ManualResetEventSlim done = new ManualResetEventSlim(false);
+            var completion = new TaskCompletionSource<P1Shot>(TaskCreationOptions.RunContinuationsAsynchronously);
             ThreadPool.UnsafeQueueUserWorkItem(delegate
             {
-                try { bg = P1Shoot(); }
-                catch (Exception ex) { bgErr = ex.GetType().Name + ": " + ex.Message; }
-                finally { done.Set(); }
+                try { completion.SetResult(P1Shoot()); }
+                catch (Exception ex) { completion.SetResult(new P1Shot { Err = ex.GetType().Name + ": " + ex.Message }); }
             }, null);
-            if (!done.Wait(120000)) bgErr = "поток пула не ответил за 120 с";
-            done.Dispose();
+            P1Shot bg = completion.Task.Wait(120000)
+                ? completion.Task.Result
+                : new P1Shot { Err = "поток пула не ответил за 120 с" };
             Thread.CurrentThread.CurrentCulture = os;
 
-            if (bgErr != null || bg == null)
+            if (bg.Err != null)
             {
-                Say("  ⛔ ФОНОВЫЙ ПОТОК: плечо не отработало — " + (bgErr ?? "нет ответа"));
+                Say("  ⛔ ФОНОВЫЙ ПОТОК: плечо не отработало — " + bg.Err);
                 failures++;
             }
             else

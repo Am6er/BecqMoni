@@ -178,15 +178,18 @@ def read_tree_facts():
 
 
 def parse_structure(lines):
-    u"""Заголовки вне заборов кода, собственные границы, цепочки предков."""
+    u"""Заголовки вне блоков кода, границы, предки и строка незакрытого блока."""
     in_code = [False] * (len(lines) + 2)
-    fence = False
+    fence = None
     for i, ln in enumerate(lines, 1):
-        if ln.lstrip().startswith('```'):
-            fence = not fence
+        marker = re.match(r'^ {0,3}(`{3,}|~{3,})(.*)$', ln)
+        if fence is not None:
             in_code[i] = True
-            continue
-        in_code[i] = fence
+            if marker and marker[1][0] == fence[0][0] and len(marker[1]) >= len(fence[0]) and not marker[2].strip(' \t'):
+                fence = None
+        elif marker and (marker[1][0] == '~' or '`' not in marker[2]):
+            fence = marker[1], i
+            in_code[i] = True
 
     heads = []
     for i, ln in enumerate(lines, 1):
@@ -212,7 +215,7 @@ def parse_structure(lines):
             stack.append(h)
             hi += 1
         chain_at[i] = tuple(stack)
-    return heads, own_end, chain_at, in_code
+    return heads, own_end, chain_at, in_code, None if fence is None else fence[1]
 
 
 def current_bases(lines, heads, own_end):
@@ -324,33 +327,37 @@ def rule_r3(lines, heads, own_end, facts):
     return bad
 
 
-def rule_r4(lines, facts):
-    u"""Состав частей корпуса, названный в описательных местах, — против parts.csv."""
-    text = u'\n'.join(lines)
-    bad = []
-    for name, rx, key in PARTS_RULES:
-        m = rx.search(text)
-        if not m:
-            bad.append((0, name, u'в журнале не найдено (форма записи нарушена)'))
+def part_occurrences(lines, chain_at, in_code):
+    for i, line in enumerate(lines, 1):
+        if in_code[i] or any(MARK.search(re.sub(r'\bне\s+(?:снят\w*|устарел\w*)', '', heading[2], flags=re.I))
+                             for heading in chain_at[i]):
             continue
-        got = int(m.group(1))
+        for name, rx, key in PARTS_RULES:
+            for match in rx.finditer(line):
+                yield i, name, key, match.group(1)
+
+
+def rule_r4(lines, facts, chain_at, in_code):
+    u"""Состав частей корпуса, названный в описательных местах, — против parts.csv."""
+    bad = []
+    present = set()
+    for i, name, key, value in part_occurrences(lines, chain_at, in_code):
+        present.add(name)
+        got = int(value)
         want = facts[key]
         if got != want:
-            i = text[:m.start()].count(u'\n') + 1
             bad.append((i, name, u'в журнале %d, в дереве %d' % (got, want)))
+    for name, _, _ in PARTS_RULES:
+        if name not in present:
+            bad.append((0, name, u'в журнале не найдено (форма записи нарушена)'))
     return bad
 
 
-def checked_numbers(lines, heads, own_end):
+def checked_numbers(lines, heads, own_end, chain_at, in_code):
     u"""(строка, значение) чисел, которые правила R3/R4 РЕАЛЬНО сверяют с
     деревом. Нужно сплошному разбору: без этого числа шапки и таблицы частей
     попали бы в «не проверяемо», хотя их-то сторож и держит."""
-    got = set()
-    text = u'\n'.join(lines)
-    for _, rx, _ in PARTS_RULES:
-        m = rx.search(text)
-        if m:
-            got.add((text[:m.start(1)].count(u'\n') + 1, m.group(1)))
+    got = {(i, value) for i, _, _, value in part_occurrences(lines, chain_at, in_code)}
     if heads:
         h1 = heads[0]
         base = h1[0] - 1
@@ -376,7 +383,7 @@ def audit(lines, heads, own_end, chain_at, cur, decl, in_code):
         body = u'\n'.join(lines[i - 1] for i in range(h[0], own_end[h[0]] + 1)
                           if not in_code[i])
         own_bases[h[0]] = set(BASE.findall(body))
-    guarded = checked_numbers(lines, heads, own_end)
+    guarded = checked_numbers(lines, heads, own_end, chain_at, in_code)
     for i, ln in enumerate(lines, 1):
         for m in NUM.finditer(ln):
             if (i, m.group(0)) in guarded:
@@ -415,7 +422,11 @@ def audit(lines, heads, own_end, chain_at, cur, decl, in_code):
 
 
 def run(lines, facts, quiet=False):
-    heads, own_end, chain_at, _ = parse_structure(lines)
+    heads, own_end, chain_at, in_code, unclosed = parse_structure(lines)
+    if unclosed is not None:
+        if not quiet:
+            out(u'ОТКАЗ: в журнале не закрыт блок кода, открытый на строке %d' % unclosed)
+        return 2, None
     cur, decl = current_bases(lines, heads, own_end)
     if not cur:
         if not quiet:
@@ -424,7 +435,7 @@ def run(lines, facts, quiet=False):
     r1 = rule_r1(lines, cur)
     r2 = rule_r2(lines, heads, own_end, chain_at, cur, decl)
     r3 = rule_r3(lines, heads, own_end, facts)
-    r4 = rule_r4(lines, facts)
+    r4 = rule_r4(lines, facts, chain_at, in_code)
     if not quiet:
         out(u'действующие базы (из таблицы объявления): %s' % u', '.join(sorted(cur)))
         out(u'R1 «действующая база X» с чужим X: %d' % len(r1))
@@ -449,7 +460,11 @@ def self_test(lines, facts):
     out(u'  чистый текст: код %d (ждём 0) — %s' % (code, u'ДА' if code == 0 else u'НЕТ'))
     ok = ok and code == 0
 
-    heads, own_end, _, _ = parse_structure(lines)
+    heads, own_end, _, _, _ = parse_structure(lines)
+
+    code, _ = run(lines + [u'```powershell', u'## Раздел за незакрытым блоком'], facts, quiet=True)
+    out(u'  незакрытый блок кода: код %d (ждём 2)' % code)
+    ok = ok and code == 2
 
     # (1) R1: подложить фразу настоящего времени со снятой базой
     a = list(lines)
@@ -526,6 +541,15 @@ def self_test(lines, facts):
     out(u'  подлог R4 (в таблице частей known=13): код %d, попаданий %d (ждём 1+) — %s'
         % (code, len(res[3]) if res else 0, u'ДА' if code == 1 and hit else u'НЕТ'))
     ok = ok and code == 1 and hit
+    part = next((line for line in e if re.search(r'`known`[^|\n]*\|\s*\*\*13\*\*', line)), None)
+    if part is None:
+        return 1
+    repeated = lines + [u'## Контроль состава', part]
+    code, res = run(repeated, facts, quiet=True)
+    hit = bool(res and any(item[0] == len(repeated) for item in res[3]))
+    out(u'  подлог R4 (второе описание состава): код %d, повтор назван — %s'
+        % (code, u'ДА' if code == 1 and hit else u'НЕТ'))
+    ok = ok and code == 1 and hit
     return 0 if ok else 1
 
 
@@ -551,7 +575,10 @@ def main():
         return self_test(lines, facts)
 
     if args.audit:
-        heads, own_end, chain_at, in_code = parse_structure(lines)
+        heads, own_end, chain_at, in_code, unclosed = parse_structure(lines)
+        if unclosed is not None:
+            out(u'ОТКАЗ: в журнале не закрыт блок кода, открытый на строке %d' % unclosed)
+            return 2
         cur, decl = current_bases(lines, heads, own_end)
         rows = audit(lines, heads, own_end, chain_at, cur, decl, in_code)
         tally = {}

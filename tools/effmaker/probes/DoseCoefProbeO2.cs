@@ -901,22 +901,26 @@ namespace DoseCoefProbeO2
                 withNew.Add(manager.Calculate(arm.Item2, input));
             }
 
-            for (int i = 0; i < energyField.Length; i++)
+            try
             {
-                double e = energyField[i];
-                // За краями прежней таблицы сплайн продолжает свою форму —
-                // берётся крайняя точка, как делал прежний код зажимом сетки.
-                double clamped = Math.Min(Math.Max(e, OldEnergies[0]),
-                                          OldEnergies[OldEnergies.Length - 1]);
-                valueField[i] = oldCurve.At(clamped);
-            }
+                for (int i = 0; i < energyField.Length; i++)
+                {
+                    double e = energyField[i];
+                    // Берётся крайняя точка прежней сетки, если энергия вне её.
+                    double clamped = Math.Min(Math.Max(e, OldEnergies[0]),
+                                              OldEnergies[OldEnergies.Length - 1]);
+                    valueField[i] = oldCurve.At(clamped);
+                }
 
-            foreach (var arm in arms)
+                foreach (var arm in arms)
+                {
+                    withOld.Add(manager.Calculate(arm.Item2, input));
+                }
+            }
+            finally
             {
-                withOld.Add(manager.Calculate(arm.Item2, input));
+                Array.Copy(keepValue, valueField, keepValue.Length);
             }
-
-            Array.Copy(keepValue, valueField, keepValue.Length);
 
             double maxPercent = 0.0, minPercent = double.MaxValue;
             for (int i = 0; i < arms.Count; i++)
@@ -995,15 +999,15 @@ namespace DoseCoefProbeO2
 
         /// <summary>
         /// Вероятность взаимодействия в кристалле NaI 63×63 по ослаблению XCOM.
-        /// Это НЕ эффективность полного поглощения: пробе нужна лишь физически
-        /// убывающая форма, на которую делить, и она у ОБОИХ плеч одна.
+        /// Оба плеча делят на одну и ту же вероятность взаимодействия.
         /// </summary>
         static List<ROIEfficiencyData> NaICurve()
         {
             const double Density = 3.667;    // г/см³
             const double Thickness = 6.3;    // см
+            const double UpperEnergy = 10000.0;
             var points = new List<ROIEfficiencyData>();
-            for (double e = 10.0; e <= 10000.0; e *= 1.15)
+            for (double e = 10.0; ; e = Math.Min(UpperEnergy, e * 1.15))
             {
                 double mu = 0.153373 * AttenuationData.MassAttenuation(11, e)
                             + 0.846627 * AttenuationData.MassAttenuation(53, e);
@@ -1014,9 +1018,9 @@ namespace DoseCoefProbeO2
                 }
 
                 points.Add(new ROIEfficiencyData { Energy = e, Efficiency = value, ErrorPercent = 1.0 });
+                if (e == UpperEnergy) break;
             }
 
-            points.Add(new ROIEfficiencyData { Energy = 10000.0, Efficiency = 1e-3, ErrorPercent = 1.0 });
             return points;
         }
     }

@@ -1648,6 +1648,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 // сокращается, а площади сумм-пиков без него уехали бы.
                 double scale = Scale(component, nuclide, data);
                 double strongest = 0.0;
+                var absorbingLines = new List<double>();
                 for (int i = 0; i < count; i++)
                 {
                     FsaLine line = component.Lines[i];
@@ -1670,8 +1671,13 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
                     // В образ идёт ОБРАТНАЯ величина: см. Correction.LineFactors.
                     double loss, inShare, direct;
-                    double cf = this.CoincidenceFactor(data, baseEnergy,
+                    double cf = this.CoincidenceFactor(data, baseEnergy, line.Energy,
                                                        out loss, out inShare, out direct);
+                    if (direct > 0.0)
+                    {
+                        absorbingLines.Add(line.Energy);
+                    }
+
                     notes.Add(new LineNote
                     {
                         Nuclide = nuclide,
@@ -1694,7 +1700,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 // суммарной площади сумм-пиков ЭТОГО нуклида, а не компонента.
                 var nuclidePeaks = new List<SumPeak>();
                 var nuclideDropped = new List<SumPeak>();
-                this.CollectSumPeaks(component, nuclide, data, scale, strongest, nuclidePeaks,
+                this.CollectSumPeaks(component, nuclide, data, absorbingLines, scale, strongest, nuclidePeaks,
                                      continua, nuclideDropped, pairContinua);
                 TrimByArea(nuclidePeaks, nuclideDropped);
                 sumPeaks.AddRange(nuclidePeaks);
@@ -1741,7 +1747,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         double CoincidenceFactor(NuclideData data, double energy)
         {
             double loss, inShare, direct;
-            return this.CoincidenceFactor(data, energy, out loss, out inShare, out direct);
+            return this.CoincidenceFactor(data, energy, energy, out loss, out inShare, out direct);
         }
 
         /// <summary>
@@ -1749,7 +1755,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// (<see cref="Describe"/>). Один и тот же счёт, две подписи: копия
         /// формулы ради печати однажды разошлась бы с той, по которой считают.
         /// </summary>
-        double CoincidenceFactor(NuclideData data, double energy,
+        double CoincidenceFactor(NuclideData data, double energy, double lineEnergy,
                                  out double loss, out double inShare, out double direct)
         {
             loss = 0.0;
@@ -1774,7 +1780,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             double sumIn = 0.0;
             foreach (double[] pair in data.Pairs)
             {
-                if (Math.Abs(this.ApparentSum(pair[0], pair[1]) - energy) >= SumWindowKev)
+                if (Math.Abs(this.ApparentSum(pair[0], pair[1]) - lineEnergy) >= SumWindowKev)
                 {
                     continue;
                 }
@@ -1860,7 +1866,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// вторично значило бы посчитать одно и то же дважды.
         /// </summary>
         void CollectSumPeaks(FsaComponent component, string nuclide, NuclideData data,
-                             double scale, double strongest, List<SumPeak> sumPeaks,
+                             List<double> absorbingLines, double scale, double strongest, List<SumPeak> sumPeaks,
                              List<SumContinuum> continua, List<SumPeak> dropped,
                              List<PairContinuum> pairContinua)
         {
@@ -1904,6 +1910,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             }
 
             double tripleFloor = strongestPair * SumPeakFloor;
+            List<double[]> absorbedPairs = null;
             foreach (double[] pair in data.Pairs)
             {
                 this.cancellationToken.ThrowIfCancellationRequested();
@@ -1922,9 +1929,9 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 }
 
                 bool absorbed = false;
-                foreach (FsaLine line in component.Lines)
+                foreach (double lineEnergy in absorbingLines)
                 {
-                    if (Belongs(line, nuclide) && Math.Abs(line.Energy - energy) < SumWindowKev)
+                    if (Math.Abs(lineEnergy - energy) < SumWindowKev)
                     {
                         absorbed = true;
                         break;
@@ -1933,6 +1940,12 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
                 if (absorbed)
                 {
+                    if (absorbedPairs == null)
+                    {
+                        absorbedPairs = new List<double[]>();
+                    }
+
+                    absorbedPairs.Add(pair);
                     continue;
                 }
 
@@ -1949,6 +1962,17 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
                 this.CollectTripleSums(component, nuclide, data, pair, scale, tripleFloor, sumPeaks,
                                        continua);
+            }
+
+            // Сумма пары уже в CF, но третья частица меняет энергию события.
+            // Обычные пары идут первыми, чтобы сохранить их оценку общих троек.
+            if (absorbedPairs != null)
+            {
+                foreach (double[] pair in absorbedPairs)
+                {
+                    this.cancellationToken.ThrowIfCancellationRequested();
+                    this.CollectTripleSums(component, nuclide, data, pair, scale, tripleFloor, sumPeaks, continua);
+                }
             }
         }
 
@@ -3201,10 +3225,12 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 // (`N14`) Угловая корреляция В ВЫНОСЕ: партнёр уносит событие,
                 // куда бы он ни попал, поэтому условная вероятность его задеть
                 // при опорном кванте в пике — ε_T(j)·(1 + Σ A_kk·Q_k^p(k)·Q_k^T(j))
-                // с моментами ПОЛНОЙ эффективности партнёра. Именно здесь живёт
-                // цена из строки (Cs-134 1365: CF 0.807 против 0.854 у ЛСРМ) —
-                // сумм-пик её только показывает. Ноль опорной энергии — не
-                // считается (третий квант пары, тройная совместность).
+                // с моментами полной эффективности партнёра. Для объёмного
+                // источника это произведение усреднённых моментов вместо
+                // совместного среднего по точке испускания (П49, §1.1).
+                // Сравнение CF 1365 кэВ у Cs-134 с ЛСРМ зависит также от того,
+                // попадает ли сумма 569 + 796 кэВ в окно линии (П49, §4.2).
+                // Ноль опорной энергии отключает множитель для третьего кванта.
                 if (angularKev > 0.0)
                 {
                     efficiency = Math.Min(1.0, efficiency * this.AngularLossFactor(data, angularKev, partner.Key));

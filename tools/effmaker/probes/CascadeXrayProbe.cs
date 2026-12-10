@@ -435,6 +435,13 @@ namespace BecquerelMonitor.Probes
                 Say("  ⛔ ОТКАЗ: закрытых Conditional/NuclideData нет — проба мерила бы пустоту");
                 return 1;
             }
+            System.Reflection.FieldInfo intensityField = rawType.GetField("Intensity");
+            System.Reflection.FieldInfo partnersField = rawType.GetField("Partners");
+            if (intensityField == null || partnersField == null)
+            {
+                Say("  ⛔ ОТКАЗ: NuclideData не содержит поля {0}", intensityField == null ? "Intensity" : "Partners");
+                return 1;
+            }
 
             CascadeAtomicData atomic = CascadeAtomicData.Of(Nucid);
             CascadeAtomicData.GammaLine mineRow = null, otherRow = null;
@@ -481,8 +488,8 @@ namespace BecquerelMonitor.Probes
             {
                 { One, new Dictionary<double, double> { { Two, Fraction } } }
             };
-            rawType.GetField("Intensity").SetValue(raw, intensity);
-            rawType.GetField("Partners").SetValue(raw, partners);
+            intensityField.SetValue(raw, intensity);
+            partnersField.SetValue(raw, partners);
 
             call[0] = raw;
             double withSandia = (double)conditional.Invoke(null, call);

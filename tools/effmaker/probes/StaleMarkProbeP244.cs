@@ -74,6 +74,11 @@ namespace BecquerelMonitor.Probes
                 else if (a.StartsWith("--vessel=", StringComparison.Ordinal)) vesselPath = a.Substring(9);
                 else if (a.StartsWith("--other=", StringComparison.Ordinal)) otherPath = a.Substring(8);
                 else if (a.StartsWith("--real=", StringComparison.Ordinal)) realPath = a.Substring(7);
+                else
+                {
+                    Console.Error.WriteLine("неизвестный ключ: " + a);
+                    return 2;
+                }
             }
 
             if (CurveStale == null || MatrixStale == null || EfficiencyStale == null

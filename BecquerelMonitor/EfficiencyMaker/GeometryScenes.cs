@@ -972,7 +972,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                 list.Add(Length("ShieldFloorGap", g.ShieldFloorGap));
                 for (int i = 0; i < g.ShieldLayers.Count; i++)
                 {
-                    GeometryShieldLayer layer = g.ShieldLayers[i];
+                    GeometryShieldLayer layer = g.ShieldLayerOrEmpty(i);
                     list.Add(Length(ShieldLayerField(i, "Side"), layer.SideThickness));
                     list.Add(Length(ShieldLayerField(i, "Floor"), layer.FloorThickness));
                     list.Add(Length(ShieldLayerField(i, "Lid"), layer.LidThickness));

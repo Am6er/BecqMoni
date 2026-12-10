@@ -328,7 +328,16 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// а запись заменила бы непрочитанный файл; поэтому редактор
         /// отказывает в записи и называет причину.
         /// </summary>
-        public static string LoadError { get; private set; }
+        public static string LoadError
+        {
+            get
+            {
+                lock (Gate)
+                    return loadError;
+            }
+        }
+
+        static string loadError;
 
         public static string FilePath
         {
@@ -344,37 +353,27 @@ namespace BecquerelMonitor.EfficiencyMaker
         {
             get
             {
-                EnsureLoaded();
-                return items;
-            }
-        }
-
-        /// <summary>Перечитать с диска — после правки файла снаружи.</summary>
-        public static void Reload()
-        {
-            items = null;
-            LoadError = null;
-        }
-
-        /// <summary>(`AMBER201`) Замок ленивой загрузки — тот же довод, что у
-        /// <see cref="GeometryMaterialStore"/>.</summary>
-        static readonly object Gate = new object();
-
-        static void EnsureLoaded()
-        {
-            if (items != null)
-            {
-                return;
-            }
-
-            lock (Gate)
-            {
-                if (items == null)
+                lock (Gate)
                 {
-                    LoadLocked();
+                    if (items == null)
+                        LoadLocked();
+
+                    return items;
                 }
             }
         }
+
+        /// <summary>Перечитать с диска после внешней правки файла.</summary>
+        public static void Reload()
+        {
+            lock (Gate)
+            {
+                items = null;
+                loadError = null;
+            }
+        }
+
+        static readonly object Gate = new object();
 
         static void LoadLocked()
         {
@@ -397,7 +396,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                 // Список остаётся пустым, а причина — названной: молча показать
                 // человеку список без его шаблонов значит сказать ему, что они
                 // пропали.
-                LoadError = e.Message;
+                loadError = e.Message;
                 config = null;
             }
 
@@ -515,10 +514,13 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// </summary>
         public static GeometryTemplate Add(string name, GeometryModel g)
         {
-            GeometryTemplate t = GeometryTemplate.FromModel((name ?? "").Trim(), g);
-            List<GeometryTemplate> next = new List<GeometryTemplate>(Items) { t };
-            Write(next);
-            return t;
+            lock (Gate)
+            {
+                GeometryTemplate t = GeometryTemplate.FromModel((name ?? "").Trim(), g);
+                List<GeometryTemplate> next = new List<GeometryTemplate>(Items) { t };
+                Write(next);
+                return t;
+            }
         }
 
         /// <summary>
@@ -528,46 +530,52 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// </summary>
         public static void Replace(GeometryTemplate t, GeometryModel g)
         {
-            GeometryTemplate before = t.Clone();
-            t.CaptureFrom(g);
-            try
+            lock (Gate)
             {
-                // ПО ИМЕНИ, а не по ссылке. Панель держит объект из списка,
-                // каким он был при её постройке; после `Reload` (или из второго
-                // открытого редактора) в хранилище лежит уже другой объект с
-                // тем же именем, и правка по ссылке ушла бы в файл прежними
-                // полями — измерено пробой `GeometryTemplateProbe`, плечо 2.
-                List<GeometryTemplate> next = new List<GeometryTemplate>(Items);
-                int i = IndexOf(next, t.Name);
-                if (i >= 0)
+                GeometryTemplate before = t.Clone();
+                t.CaptureFrom(g);
+                try
                 {
-                    next[i] = t;
-                }
-                else
-                {
-                    next.Add(t);
-                }
+                    // ПО ИМЕНИ, а не по ссылке. Панель держит объект из списка,
+                    // каким он был при её постройке; после `Reload` (или из второго
+                    // открытого редактора) в хранилище лежит уже другой объект с
+                    // тем же именем, и правка по ссылке ушла бы в файл прежними
+                    // полями — измерено пробой `GeometryTemplateProbe`, плечо 2.
+                    List<GeometryTemplate> next = new List<GeometryTemplate>(Items);
+                    int i = IndexOf(next, t.Name);
+                    if (i >= 0)
+                    {
+                        next[i] = t;
+                    }
+                    else
+                    {
+                        next.Add(t);
+                    }
 
-                Write(next);
-            }
-            catch (Exception)
-            {
-                t.CopyFrom(before);
-                throw;
+                    Write(next);
+                }
+                catch (Exception)
+                {
+                    t.CopyFrom(before);
+                    throw;
+                }
             }
         }
 
         /// <summary>Убрать свой шаблон — и из файла тоже. Тоже по имени (см. <see cref="Replace"/>).</summary>
         public static void Remove(GeometryTemplate t)
         {
-            List<GeometryTemplate> next = new List<GeometryTemplate>(Items);
-            int i = IndexOf(next, t.Name);
-            if (i >= 0)
+            lock (Gate)
             {
-                next.RemoveAt(i);
-            }
+                List<GeometryTemplate> next = new List<GeometryTemplate>(Items);
+                int i = IndexOf(next, t.Name);
+                if (i >= 0)
+                {
+                    next.RemoveAt(i);
+                }
 
-            Write(next);
+                Write(next);
+            }
         }
 
         static int IndexOf(List<GeometryTemplate> list, string name)
@@ -591,6 +599,9 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// </summary>
         static void Write(List<GeometryTemplate> next)
         {
+            if (!string.IsNullOrEmpty(loadError))
+                throw new InvalidOperationException(loadError);
+
             GeometryTemplateConfig config = new GeometryTemplateConfig
             {
                 Templates = next.ToArray(),
@@ -609,11 +620,7 @@ namespace BecquerelMonitor.EfficiencyMaker
             XmlSerializer serializer = new XmlSerializer(typeof(GeometryTemplateConfig));
             Utils.AtomicFileWriter.Write(path, stream => serializer.Serialize(stream, config));
 
-            lock (Gate)
-            {
-                items = next;
-                LoadError = null;
-            }
+            items = next;
         }
     }
 }

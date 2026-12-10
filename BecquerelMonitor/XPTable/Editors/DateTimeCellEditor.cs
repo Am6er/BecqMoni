@@ -85,58 +85,20 @@ namespace XPTable.Editors
         #region Methods
 
         /// <summary>
-        /// Sets the location and size of the CellEditor
-        /// </summary>
-        /// <param name="cellRect">A Rectangle that represents the size and location 
-        /// of the Cell being edited</param>
-        protected override void SetEditLocation(Rectangle cellRect)
-        {
-            // calc the size of the textbox
-            ICellRenderer renderer = this.EditingTable.ColumnModel.GetCellRenderer(this.EditingCellPos.Column);
-            int buttonWidth = ((DateTimeCellRenderer)renderer).ButtonWidth;
-
-            this.TextBox.Size = new Size(cellRect.Width - 1 - buttonWidth, cellRect.Height - 1);
-            this.TextBox.Location = cellRect.Location;
-        }
-
-
-        /// <summary>
         /// Sets the initial value of the editor based on the contents of 
         /// the Cell being edited
         /// </summary>
         protected override void SetEditValue()
         {
-            // set default values incase we can't find what we're looking for
-            DateTime date = DateTime.Now;
-            String format = DateTimeColumn.LongDateFormat;
-
-            if (this.EditingCell.Data != null && this.EditingCell.Data is DateTime)
-            {
-                date = (DateTime)this.EditingCell.Data;
-
-                if (this.EditingTable.ColumnModel.Columns[this.EditingCellPos.Column] is DateTimeColumn)
-                {
-                    DateTimeColumn dtCol = (DateTimeColumn)this.EditingTable.ColumnModel.Columns[this.EditingCellPos.Column];
-
-                    switch (dtCol.DateTimeFormat)
-                    {
-                        case DateTimePickerFormat.Short:
-                            format = DateTimeColumn.ShortDateFormat;
-                            break;
-
-                        case DateTimePickerFormat.Time:
-                            format = DateTimeColumn.TimeFormat;
-                            break;
-
-                        case DateTimePickerFormat.Custom:
-                            format = dtCol.CustomDateTimeFormat;
-                            break;
-                    }
-                }
-            }
+            DateTime date = this.EditingCell.Data is DateTime value ? value : DateTime.Now;
+            int columnIndex = this.EditingCellPos.Column;
+            var columnModel = this.EditingTable.ColumnModel;
+            var column = columnModel.Columns[columnIndex] as DateTimeColumn;
+            var renderer = columnModel.GetCellRenderer(columnIndex) as DateTimeCellRenderer;
 
             this.calendar.SelectionStart = date;
-            this.TextBox.Text = date.ToString(format, System.Globalization.CultureInfo.InvariantCulture);
+            this.TextBox.Text = DateTimeCellRenderer.FormatDate(date, column?.DateTimeFormat ?? DateTimePickerFormat.Long,
+                column?.CustomDateTimeFormat ?? "", renderer?.DateFormatProvider);
         }
 
 

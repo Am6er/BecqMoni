@@ -33,6 +33,17 @@ namespace BecquerelMonitor
 
         public static T RunWithWait<T>(Func<T> work)
         {
+            return RunWithWait(work, default(T));
+        }
+
+        internal static T RunWithWait<T>(Func<T> work, T interruptedResult)
+        {
+            return RunWithWait(work, interruptedResult, out _);
+        }
+
+        internal static T RunWithWait<T>(Func<T> work, T interruptedResult, out bool interrupted)
+        {
+            interrupted = false;
             if (!AppUi.HasWindows || !OnUiThread()) return work();
 
             T result = default(T);
@@ -54,7 +65,7 @@ namespace BecquerelMonitor
                 label.Text = Resources.AtomSpectraRestWait;
                 wait.Controls.Add(label);
 
-                wait.FormClosing += (s, e) => { if (!done) e.Cancel = true; };
+                wait.FormClosing += (s, e) => { if (!done && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
 
                 wait.Shown += (s, e) => ThreadPool.QueueUserWorkItem(_ =>
                 {
@@ -63,16 +74,26 @@ namespace BecquerelMonitor
                     finally
                     {
                         try { wait.BeginInvoke(new MethodInvoker(delegate { done = true; wait.Close(); })); }
-                        catch (InvalidOperationException) { done = true; }
+                        catch (InvalidOperationException) { }
                     }
                 });
 
                 Form outer = currentWait;   // a wait window opened inside another one (a window answered during it): the outer one is restored
                 currentWait = wait;
                 try { wait.ShowDialog(MainWindow()); }
-                finally { currentWait = outer; if (outer == null) RunAfterWait(); }   // the messages posted during the wait come now, not over it
+                finally
+                {
+                    currentWait = outer;
+                    if (done && outer == null) RunAfterWait();
+                    else if (!done) afterWait.Clear();
+                }
             }
 
+            if (!done)
+            {
+                interrupted = true;
+                return interruptedResult;
+            }
             if (error != null) throw new InvalidOperationException(error.Message, error);
             return result;
         }

@@ -49,13 +49,14 @@ namespace BecquerelMonitor
 
         public int CompareTo(object obj)
         {
-            return this.channel.CompareTo(((CalibrationPoint)obj).Channel);
+            if (obj == null) return 1;
+            if (!(obj is CalibrationPoint other)) throw new ArgumentException("Expected a calibration point.", nameof(obj));
+            return this.channel.CompareTo(other.Channel);
         }
 
         public bool Equals(CalibrationPoint other)
         {
-            if (other.energy == this.energy &&  other.channel == this.channel) return true;
-            return false;
+            return other != null && other.energy == this.energy && other.channel == this.channel;
         }
 
         int channel;

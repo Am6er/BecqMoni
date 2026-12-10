@@ -41,10 +41,8 @@ N42 это формат файла, F1 бывает клавишей, — поэ
   3. «формат числа .NET» — `N0`, `F0`, `X12`: номер 0 у строк реестра не бывает,
      а буква из DEFGNX на строке о печати чисел (формат, спецификатор, печатается,
      ToString, культура, разряды) — спецификатор `ToString`, а не строка.
-  4. «имя полосы» — полосы захода зовутся той же буквой с числом (`C12`, `F36`,
-     `O4`), и строка про «полосу», «журнал» или «обрыв» называет полосу, а не
-     строку реестра. Для строк, где слова нет, полоса перечисляется поимённо в
-     `NOT_A_REF` с причиной.
+  4. «историческая запись» — исключение для конкретного токена в конкретном
+     файле. Перечень HISTORY_REFS хранит причину, а новые ссылки проверяются.
   5. «цитата положительного контроля» — строка, сама называющая себя
      положительным контролем, цитирует подброшенный номер (`T9999`), а не
      ссылается. ⚠ Свой контроль подбрасывать БЕЗ этих слов, иначе он пройдёт.
@@ -112,8 +110,30 @@ RE_FORMAT_CONTEXT = re.compile(u'формат|спецификатор|печа�
 # Правило 3. Приоритет строки.
 RE_PRIORITY = re.compile(r'^P[0-3]$')
 
-# Правило 4. Имя полосы захода: строка говорит о полосе, журнале или обрыве.
-RE_LANE_CONTEXT = re.compile(u'полос|журнал|обрыв', re.IGNORECASE)
+# Правило 4. Историческая запись с известным смыслом, только в названном файле.
+HISTORY_REFS = {
+    'BecquerelMonitor/EfficiencyMaker/ResponseMatrix.cs': {
+        'F76': 'название полосы замера узла 06.09.2026',
+    },
+    'handover/handover-2026-09-06-f77-s42.md': {
+        'F77': 'название полосы по строке S42',
+    },
+    'handover/handover-2026-09-11-p6-build-all-guard.md': {
+        'F42': 'цитата прежнего отказа сторожа в журнале',
+    },
+    'handover/handover-2026-09-18-p103-physics20-rev30.md': {
+        'R662': 'старое имя переменной, приведённое в описании исправления',
+    },
+    'handover/p103-physics20/status.md': {
+        'R662': 'старое имя переменной, приведённое в описании исправления',
+    },
+    'handover/handover-2026-11-07-a318.md': {
+        'P8': 'сокращение имени MatrixRefusalProbeP8',
+        'P291': 'цитата прежнего отказа, имя MatrixWindowProbeP291',
+        'P292': 'цитата прежнего отказа, имя MatrixWindowDetailsProbeP292',
+    },
+}
+HISTORY_REFS = {os.path.normcase(path): items for path, items in HISTORY_REFS.items()}
 
 # Правило 5. Цитата положительного контроля.
 RE_CONTROL_CONTEXT = re.compile(u'положительн\\w*\\s+контрол', re.IGNORECASE)
@@ -131,7 +151,7 @@ RULE_NAMES = [
     (u'removed', u'удалена решением Amber; ссылка в журнале историчная'),
     (u'priority', u'приоритет строки P0–P3, а не её номер'),
     (u'format', u'формат числа .NET (номер 0 или буква DEFGNX на строке о печати чисел)'),
-    (u'lane', u'имя полосы захода на строке о полосе/журнале/обрыве'),
+    (u'lane', u'историческая запись в указанном файле'),
     (u'control', u'цитата положительного контроля (строка сама так себя называет)'),
     (u'not_a_ref', u'поимённо, NOT_A_REF с причиной'),
 ]
@@ -205,7 +225,7 @@ def is_journal(rel):
     return low.startswith('handover/') or bool(RE_JOURNAL_NAME.match(base))
 
 
-def waive(ref, line, journal):
+def waive(ref, line, journal, rel):
     u"""Возвращает (ключ правила, причина) либо None, если номер не оправдан."""
     if ref in REMOVED_BY_DECISION:
         if journal:
@@ -216,8 +236,9 @@ def waive(ref, line, journal):
         return u'priority', u'приоритет строки'
     if ref[1:] == u'0' or (ref[0] in FORMAT_LETTERS and RE_FORMAT_CONTEXT.search(line)):
         return u'format', u'спецификатор формата .NET'
-    if RE_LANE_CONTEXT.search(line):
-        return u'lane', u'имя полосы захода'
+    historical = HISTORY_REFS.get(os.path.normcase(rel), {}).get(ref)
+    if historical is not None:
+        return u'lane', historical
     if RE_CONTROL_CONTEXT.search(line):
         return u'control', u'цитата положительного контроля'
     if ref in NOT_A_REF:
@@ -255,7 +276,7 @@ def scan(repo, files, ids, prefixes, advisory):
             for ref in sorted(hits):
                 if ref in ids:
                     continue
-                w = waive(ref, line, journal)
+                w = waive(ref, line, journal, rel)
                 if w is not None:
                     rule = w[0]
                     waived.setdefault(rule, {})
@@ -269,7 +290,7 @@ def scan(repo, files, ids, prefixes, advisory):
                 bare = set(bare_re.findall(line)) - hits
                 n_bare_refs += len(bare)
                 for ref in sorted(bare):
-                    if ref not in ids and waive(ref, line, journal) is None:
+                    if ref not in ids and waive(ref, line, journal, rel) is None:
                         loose.append((rel, no, ref, line.strip()))
     return strict, loose, waived, n_strict_refs, n_bare_refs, n_journals
 

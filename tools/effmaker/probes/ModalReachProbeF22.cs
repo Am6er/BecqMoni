@@ -140,7 +140,8 @@ namespace ModalReachProbeF22
             SetField(form, "documentManager", DocumentManager.GetInstance());
 
             DCFwhmCalibrationView view = new DCFwhmCalibrationView(form);
-            SetField(view, "peakPickupProcessing", true);
+            typeof(DCFwhmCalibrationView).GetMethod("AddPeakButton_Click", BindingFlags.NonPublic | BindingFlags.Instance)
+                .Invoke(view, new object[] { null, EventArgs.Empty });
 
             int before = rd.FwhmCalibration.CalibrationPeaks.Count;
             string err = CaptureErr(delegate
@@ -148,7 +149,7 @@ namespace ModalReachProbeF22
                 MethodInfo mi = typeof(DCFwhmCalibrationView).GetMethod("EnergySpectrumView_PeakPickuped",
                     BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
                 if (mi == null) throw new InvalidOperationException("метода EnergySpectrumView_PeakPickuped НЕТ в сборке");
-                mi.Invoke(view, new object[] { null, new PeakPickupedEventArgs(510, 1020.0, 9.5, 480, 540) });
+                mi.Invoke(view, new object[] { doc.EnergySpectrumView, new PeakPickupedEventArgs(510, 1020.0, 9.5, 480, 540) });
             });
             int after = rd.FwhmCalibration.CalibrationPeaks.Count;
 

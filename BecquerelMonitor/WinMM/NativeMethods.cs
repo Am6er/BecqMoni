@@ -57,7 +57,7 @@ namespace WinMM
             }
             if (error == NativeMethods.MMSYSERROR.MMSYSERR_INVALHANDLE)
             {
-                throw new InvalidHandleException();
+                throw new InvalidHandleException(text);
             }
             throw new MMSystemException(text.ToString());
         }

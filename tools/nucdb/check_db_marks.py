@@ -48,11 +48,8 @@ DEFAULT_SCHEMEDB = os.path.join(ROOT, "BecquerelMonitor", "schemedb.sqlite")
 EXPECT_D36 = 81
 EXPECT_D38 = 662
 
-OUT = io.open(1, "w", encoding="utf-8", closefd=False)
-
-
 def w(fmt, *args):
-    OUT.write((fmt % args if args else fmt) + u"\n")
+    print(fmt % args if args else fmt)
 
 
 def main():
@@ -60,6 +57,7 @@ def main():
     p.add_argument("--nucdb", default=DEFAULT_NUCDB)
     p.add_argument("--schemedb", default=DEFAULT_SCHEMEDB)
     a = p.parse_args()
+    out = sys.stdout or io.StringIO()
 
     w(u"# Колонки-признаки в базах против правила (`D36`, `D38`)")
     failures = []
@@ -67,12 +65,7 @@ def main():
     # ── D36 ──────────────────────────────────────────────────────────────
     nuc = d36.open_db(a.nucdb, False)
     rule36 = len(d36.round_limit_rows(nuc))
-    # ⛔ У `mark_half_life_limits` СВОЙ буфер на том же дескрипторе: без этих
-    # двух сбросов его печать вылезает в конец отчёта, и приговор оказывается
-    # оторван от того, что его вызвало.
-    OUT.flush()
     code36 = d36.verify(nuc)
-    d36.OUT.flush()
     w(u"")
     w(u"1. `nuclides.half_life_is_limit` (`D36`): по правилу %d, разрешено %d",
       rule36, EXPECT_D36)
@@ -89,7 +82,7 @@ def main():
     sch = d38.open_ro(a.schemedb)
     rows = d38.load_rows(sch)
     _, would = d38.decide(d38.load_levels(nuc38), rows, 0.01)
-    code38 = max(d38.control(OUT, rows, would), d38.verify_column(OUT, sch, would))
+    code38 = max(d38.control(out, rows, would), d38.verify_column(out, sch, would))
     w(u"")
     w(u"2. `ensdf_datasets.parent_l_seqno` (`D38`): по правилу %d, разрешено %d",
       len(would), EXPECT_D38)
@@ -105,13 +98,15 @@ def main():
     w(u"")
     if failures:
         w(u"ОТКАЗ: " + u"; ".join(failures))
-        OUT.flush()
+        out.flush()
         return 1
     w(u"ОБЕ КОЛОНКИ СОШЛИСЬ с правилом и с разрешёнными числами (%d и %d).",
       EXPECT_D36, EXPECT_D38)
-    OUT.flush()
+    out.flush()
     return 0
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

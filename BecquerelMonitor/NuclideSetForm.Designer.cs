@@ -119,7 +119,7 @@ namespace BecquerelMonitor
             this.tableNuclides.Name = "tableNuclides";
             this.tableNuclides.TableModel = this.tableModelNuclides;
             this.tableNuclides.UnfocusedBorderColor = System.Drawing.Color.Black;
-            this.tableNuclides.CellClick += new XPTable.Events.CellMouseEventHandler(this.tableNuclides_CellClick);
+            this.tableNuclides.CellCheckChanged += new XPTable.Events.CellCheckBoxEventHandler(this.tableNuclides_CellCheckChanged);
             this.tableNuclides.HeaderClick += new XPTable.Events.HeaderMouseEventHandler(this.tableNuclides_HeaderClick);
             // 
             // columnModelNuclides

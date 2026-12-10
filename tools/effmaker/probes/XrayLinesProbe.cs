@@ -96,11 +96,12 @@ namespace XrayLinesProbe
                 return;
             }
 
-            // Kα1 59.318 и Kα2 57.981 — сверено со справочником при импорте
-            // таблицы (database/scheme.md). Порядок: Kα1, Kα2, Kβ.
+            // Kα1 и Kα2 — отдельные линии. Третья запись модели — центр тяжести
+            // группы Kβ (K-M и K-N), рассчитанный при импорте xray_fluorescence
+            // по правилам П180 (tools/nucdb/import_xcom_star.py).
             Near("W Kα1", lines[0].Energy, 59.318);
             Near("W Kα2", lines[1].Energy, 57.981);
-            Near("W Kβ", lines[2].Energy, 67.4765);
+            Near("W, центр тяжести Kβ", lines[2].Energy, 67.4765);
             Text("метка Kα1", lines[0].XrayType, "KA1");
 
             double sum = 0.0;

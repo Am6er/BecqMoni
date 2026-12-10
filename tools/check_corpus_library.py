@@ -69,6 +69,7 @@
 находкой быть не должен.
 """
 
+import ast
 import io
 import os
 import re
@@ -147,30 +148,113 @@ FORBIDDEN = [
      "строит библиотеку по подписям поиска пиков (список — поставочный)"),
 ]
 
-COMMENT = re.compile(r"^\s*(///|//|#)")
+CS_INTERPOLATED = ('$"', '$@"', '@$"')
+CS_NOISE = re.compile(r'''\$@"|@\$"|\$"|@"(?:""|[^"])*"|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|//[^\r\n]*|/\*[\s\S]*?\*/''')
+PY_NOISE = re.compile(
+    r"'''(?:\\[\s\S]|(?!''')[^\\])*'''|\"\"\"(?:\\[\s\S]|(?!\"\"\")[^\\])*\"\"\""
+    r"|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n])*'|\"(?:\\(?:\r\n|[\s\S])|[^\"\\\r\n])*\"|#[^\r\n]*"
+)
+
+
+def blank(text):
+    return re.sub(r'[^\r\n]', ' ', text)
+
+
+def strip_csharp(text):
+    masked = list(text)
+
+    def hide(start, end):
+        masked[start:end] = blank(text[start:end])
+
+    def field(position):
+        depth = 0
+        while position < len(text):
+            noise = CS_NOISE.match(text, position)
+            if noise:
+                position = token(noise)
+                continue
+            ch = text[position]
+            if depth == 0 and ch in '}:':
+                if text.startswith('::', position):
+                    position += 2
+                    continue
+                closing = text.find('}', position)
+                end = len(text) if closing < 0 else closing + 1
+                hide(position, end)
+                return end
+            depth += int(ch in '([{') - int(ch in ')]}')
+            position += 1
+        return position
+
+    def token(match):
+        prefix = match.group()
+        hide(match.start(), match.end())
+        position = match.end()
+        if prefix not in CS_INTERPOLATED:
+            return position
+        verbatim = '@' in prefix
+        while position < len(text):
+            ch = text[position]
+            if text.startswith('{{', position) or (verbatim and text.startswith('""', position)) or (not verbatim and ch == '\\'):
+                end = min(position + 2, len(text))
+                hide(position, end)
+                position = end
+                continue
+            hide(position, position + 1)
+            position += 1
+            if ch == '"':
+                return position
+            if ch == '{':
+                position = field(position)
+        return position
+
+    position = 0
+    while True:
+        match = CS_NOISE.search(text, position)
+        if match is None:
+            break
+        position = token(match)
+    return ''.join(masked)
+
+
+def strip_python_noise(text):
+    masked = list(PY_NOISE.sub(lambda match: blank(match.group()), text))
+    try:
+        syntax = ast.parse(text)
+    except SyntaxError:
+        return ''.join(masked)
+    lines = io.StringIO(text, newline='').readlines()
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+
+    def offset(line_no, byte_column):
+        return starts[line_no - 1] + len(lines[line_no - 1].encode('utf-8')[:byte_column].decode('utf-8'))
+
+    for node in ast.walk(syntax):
+        if isinstance(node, ast.FormattedValue):
+            value = node.value
+            start = offset(value.lineno, value.col_offset)
+            end = offset(value.end_lineno, value.end_col_offset)
+            masked[start:end] = PY_NOISE.sub(lambda match: blank(match.group()), text[start:end])
+    return ''.join(masked)
+
+
+def strip_noise(text, path):
+    """Сохраняет номера строк и оставляет пробел там, где между токенами был комментарий."""
+    if str(path).lower().endswith('.py'):
+        return strip_python_noise(text)
+    return strip_csharp(text)
 
 
 def offences(path, text, rules=FORBIDDEN):
     """Строки-нарушители: код, а не комментарий и не строковый литерал."""
     out = []
-    for n, line in enumerate(text.split("\n"), 1):
-        if COMMENT.match(line):
-            continue
-        # строковые литералы гасим целиком — в них живут сообщения отказа
-        bare = re.sub(r'"(?:[^"\\]|\\.)*"', '""', line)
+    for n, (line, bare) in enumerate(zip(text.split('\n'), strip_noise(text, path).split('\n')), 1):
         for pattern, why in rules:
             if pattern.search(bare):
                 out.append((n, why, line.strip()[:100]))
     return out
-
-
-def strip_noise(line):
-    """Строка без комментария и без содержимого строковых литералов —
-    для счёта скобок и поиска исполнения."""
-    bare = re.sub(r'"(?:[^"\\]|\\.)*"', '""', line)
-    bare = re.sub(r"'(?:[^'\\]|\\.)*'", "''", bare)
-    bare = re.sub(r"//.*$", "", bare)
-    return bare
 
 
 def lazy_offences(path, text):
@@ -179,21 +263,7 @@ def lazy_offences(path, text):
     out = []
     depth = 0          # глубина фигурных скобок ДО строки
     ctor_depth = None  # глубина, на которой открыт конструктор; None — вне его
-    in_block_comment = False
-    for n, line in enumerate(text.split("\n"), 1):
-        raw = line
-        if in_block_comment:
-            if "*/" in raw:
-                raw = raw.split("*/", 1)[1]
-                in_block_comment = False
-            else:
-                continue
-        if "/*" in raw and "*/" not in raw.split("/*", 1)[1]:
-            raw = raw.split("/*", 1)[0]
-            in_block_comment = True
-        bare = strip_noise(raw)
-        if COMMENT.match(line):
-            bare = ""
+    for n, (line, bare) in enumerate(zip(text.split('\n'), strip_noise(text, path).split('\n')), 1):
         if depth == 2 and ctor_depth is None and CTOR.search(bare):
             ctor_depth = depth
         if GET_INSTANCE.search(bare):

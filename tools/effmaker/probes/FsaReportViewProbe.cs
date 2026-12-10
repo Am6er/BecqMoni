@@ -833,20 +833,19 @@ namespace FsaReportViewProbe
             bool lined = false;
             foreach (FsaComponentResult c in real.Components)
             {
+                FsaComponentResult add = ShallowCopy(c);
                 if (c.SumPeakCurve == null && c.Curve != null)
                 {
                     var sums = new double[c.Curve.Length];
                     for (int i = 0; i < sums.Length; i++) sums[i] = c.Curve[i] * 0.1;
-                    c.SumPeakCurve = sums;
+                    add.SumPeakCurve = sums;
                 }
 
                 // (`AMBER286`) Один заметный сумм-пик поимённо — у КОПИИ первого нуклидного
                 // компонента: живой результат, из которого сцена сделана, читают и следующие
                 // разделы, и строка пика у него появилась бы и там.
-                FsaComponentResult add = c;
                 if (!lined && c.Kind != FsaComponentKind.Nuisance && c.Curve != null && real.Model != null)
                 {
-                    add = ShallowCopy(c);
                     add.SumPeakLines = new List<FsaSumPeakLine>
                     {
                         new FsaSumPeakLine

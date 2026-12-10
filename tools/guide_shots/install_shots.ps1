@@ -11,6 +11,7 @@
 # съёмки (`AMBER328`, 13.11.2026: `spectrum-bar`, `view-modes` впервые сняты конвейером).
 # Снимка, которого в docs\img нет (новый), сверять не с чем — он ставится.
 # `-Shots all` — все снимки, что лежат в <Work>\shots\<язык>\ под именами снимков гида.
+# Служебный кадр panel-control-stale от -StaleControl пропускается.
 # `-DiffOnly` — сверка без установки; в конце — сводка «снимок: разных точек / размер».
 # После установки — `python tools/docs_stamp.py` (версия снимков `IMGV`), иначе браузер
 # возьмёт прежний снимок из кэша.
@@ -34,9 +35,14 @@ $summary = @()
 foreach ($l in $Lang) {
     $names = $Shots
     if ($Shots -contains 'all') {
-        $names = @(Get-ChildItem -LiteralPath (Join-Path $Work "shots\$l") -Filter *.png |
-                   Where-Object { Test-Path -LiteralPath (Join-Path $repo "docs\img\$l\$($_.Name)") } |
-                   ForEach-Object { $_.BaseName })
+        $shotDir = Join-Path $Work "shots\$l"
+        $names = @()
+        if (Test-Path -LiteralPath $shotDir -PathType Container) {
+            $names = @(Get-ChildItem -LiteralPath $shotDir -Filter *.png -File |
+                       Where-Object { $_.BaseName -ne 'panel-control-stale' } |
+                       ForEach-Object { $_.BaseName })
+        }
+        if ($names.Count -eq 0) { Write-Host "нет снятых файлов: $l" -ForegroundColor Red; $code = 1; continue }
     }
     foreach ($s in $names) {
         $src = Join-Path $Work "shots\$l\$s.png"
@@ -56,8 +62,11 @@ foreach ($l in $Lang) {
             if ($rc -eq 2 -and $Resized -notcontains $s) { if (-not $DiffOnly) { Write-Host "размер не тот — $l/$s не установлен" -ForegroundColor Red; $code = 2 }; continue }
             if ($rc -eq 2) { Write-Host "размер другой, разрешено -Resized: точки data-hot — по $Work\shots\$l\$s.hot.txt" -ForegroundColor Yellow }
         }
+        else {
+            $summary += "$l/$($s): новый снимок"
+        }
         if (-not $DiffOnly) {
-            Copy-Item -LiteralPath $src -Destination $dst -Force
+            Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop
             Write-Host "установлен: docs\img\$l\$s.png"
         }
     }

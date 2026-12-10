@@ -1,5 +1,6 @@
 ﻿using BecquerelMonitor.Properties;
 using System;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
@@ -13,28 +14,32 @@ namespace BecquerelMonitor
         private bool new_document_created = false;
         private string deviceGuid;
         private ResultData resultData;
-        private bool already_subscribed = false;
-        private string previous_guid;
+        private AtomSpectraVCPIn subscribedInput;
+        private AtomSpectraVCPInDataReadyArgs latestSnapshot;
+        private readonly DeferredDeviceStop deferredStop = new DeferredDeviceStop();
+        private DateTime stopSentAt;
+
+        public override bool StopInProgress => deferredStop.Pending;
+        internal override bool DeferredStopPending => deferredStop.Pending;
 
         public AtomSpectraDeviceController()
         {
             new_document_created = true;
-            DeviceConfigManager.GetInstance().DeviceConfigListChanged += AtomSpectraDeviceController_DeviceConfigListChanged;
         }
 
-        private void AtomSpectraDeviceController_DeviceConfigListChanged(object sender, DeviceConfigChangedEventArgs e)
+        private void SubscribeToData(AtomSpectraVCPIn input)
         {
-            /*
-            if (deviceGuid == null) return;
-            if (!e.Guid.Equals(deviceGuid)) return;
-            DeviceConfigInfo dci = DeviceConfigManager.GetInstance().DeviceConfigMap[e.Guid];
-            if (dci == null) return;
-            if (dci.InputDeviceConfig is AtomSpectraDeviceConfig)
+            if (ReferenceEquals(subscribedInput, input)) return;
+            if (subscribedInput != null)
             {
-                AtomSpectraDeviceConfig dc = (AtomSpectraDeviceConfig)dci.InputDeviceConfig;
-                AtomSpectraVCPIn.getInstance(deviceGuid).setPort(dc.ComPortName);
-            }*/
-            already_subscribed = false;
+                subscribedInput.DataReady -= DataIn_DataReady;
+            }
+            Interlocked.Exchange(ref latestSnapshot, null);
+            subscribedInput = input;
+            if (subscribedInput != null)
+            {
+                subscribedInput.DataReady += DataIn_DataReady;
+            }
         }
 
         public double getCPS()
@@ -48,6 +53,7 @@ namespace BecquerelMonitor
 
         public string getTemp()
         {
+            if (deferredStop.Pending) return "--";
             if (deviceGuid != null)
             {
                 // `AMBER166`: у потерянного порта ответа не будет — не ждать
@@ -58,10 +64,19 @@ namespace BecquerelMonitor
                 }
                 try
                 {
-                    AtomSpectraVCPIn.getInstance(deviceGuid).sendCommand("-inf");
-                    String resultStr = AtomSpectraVCPIn.getInstance(deviceGuid).getCommandOutput(4000);
-                    String result = resultStr.Split(new string[] { "T1 " }, StringSplitOptions.None)[1].Split(' ')[0];
-                    return result;
+                    var device = AtomSpectraVCPIn.getInstance(deviceGuid);
+                    if (!MeasurementController.TryAcquireVcpCommandLease(deviceGuid, device.COMPort,
+                        this.resultData?.MeasurementController, out string leaseKey)) return "--";
+                    try
+                    {
+                        device.sendCommand("-inf");
+                        string response = device.getCommandOutput(4000);
+                        return response.Split(new string[] { "T1 " }, StringSplitOptions.None)[1].Split(' ')[0];
+                    }
+                    finally
+                    {
+                        if (leaseKey != null) MeasurementController.ReleaseTroubleshootLease(leaseKey);
+                    }
                 } catch (Exception)
                 {
                     return "--";
@@ -123,32 +138,48 @@ namespace BecquerelMonitor
 
         public override void ClearMeasurementResult(ResultData resultData)
         {
+            if (deferredStop.Pending) return;
             if (deviceGuid != null)
             {
                 // ⛔ П267 (14.10.2026): прибор пишет ДРУГОЙ спектр — его накопитель
                 //    не наш. Экземпляр прибора один на `guid`, и «Очистить» на
                 //    остановленном спектре сбрасывал «-rst» набор соседа: тот терял
                 //    всё набранное. Очищается только документ (`DCControlPanel`).
-                if (MeasurementController.IsDeviceLeasedByOther(deviceGuid, resultData.MeasurementController))
+                if (!string.Equals(deviceGuid, resultData.DeviceConfig?.Guid, StringComparison.Ordinal)
+                    || MeasurementController.IsDeviceLeasedByOther(deviceGuid, resultData.MeasurementController))
                 {
-                    System.Diagnostics.Trace.WriteLine("AtomSpectra: device " + deviceGuid
-                        + " is recording another spectrum - clear is local, no -rst");
+                    System.Diagnostics.Trace.WriteLine("AtomSpectra: clear is local because the device changed or is leased by another spectrum");
                     resultData.StartTime = DateTime.Now;
                     return;
                 }
-                AtomSpectraVCPIn.getInstance(deviceGuid).sendCommand("-rst");
-                AtomSpectraVCPIn.getInstance(resultData.DeviceConfig.Guid).waitForAnswer("-ok", 1000);
+                AtomSpectraVCPIn device = AtomSpectraVCPIn.tryGetInstance(deviceGuid);
+                if (device != null && MeasurementController.TryAcquireVcpCommandLease(deviceGuid, device.COMPort,
+                    resultData.MeasurementController, out string leaseKey))
+                {
+                    try
+                    {
+                        Interlocked.Exchange(ref latestSnapshot, null);
+                        device.sendCommand("-rst");
+                        device.waitForAnswer("-ok", 1000);
+                    }
+                    finally
+                    {
+                        if (leaseKey != null) MeasurementController.ReleaseTroubleshootLease(leaseKey);
+                    }
+                }
                 resultData.StartTime = DateTime.Now;
             }
         }
 
         public override bool StartMeasurement(ResultData resultData)
         {
+            if (deferredStop.Pending) return false;
+            Interlocked.Exchange(ref latestSnapshot, null);
             ResultDataStatus resultDataStatus = resultData.ResultDataStatus;
             this.resultData = resultData;
-            deviceGuid = resultData.DeviceConfig.Guid;
+            deviceGuid = resultData.DeviceConfig?.Guid;
             this.resultDataStatus = resultDataStatus;
-            if (resultData.DeviceConfig.InputDeviceConfig.GetType() == typeof(AtomSpectraDeviceConfig))
+            if (resultData.DeviceConfig?.InputDeviceConfig?.GetType() == typeof(AtomSpectraDeviceConfig))
             {
                 this.pulseDetector.Pulses = resultData.PulseCollection;
                 this.pulseDetector.EnergySpectrum = resultData.EnergySpectrum;
@@ -156,6 +187,8 @@ namespace BecquerelMonitor
                 DeviceConfigInfo dci;
                 // (`AMBER201`, подозрение полосы 3) прибор могли удалить в форме приборов — голый индексатор бросал KeyNotFoundException, а сторож ниже ждал null
                 DeviceConfigManager.GetInstance().DeviceConfigMap.TryGetValue(resultData.DeviceConfig.Guid ?? "", out dci);
+                if (!CheckChannelCount(resultData, dci))
+                    return false;
                 if (dci != null && (dci.InputDeviceConfig is AtomSpectraDeviceConfig))
                 {
                     AtomSpectraDeviceConfig dc = (AtomSpectraDeviceConfig)dci.InputDeviceConfig;
@@ -166,28 +199,7 @@ namespace BecquerelMonitor
                     AtomSpectraVCPIn.getInstance(resultData.DeviceConfig.Guid).setPort(deviceConfig.ComPortName, deviceConfig.BaudRate);
                 }
 
-                if (previous_guid != null)
-                {
-                    if (!previous_guid.Equals(resultData.DeviceConfig.Guid))
-                    {
-                        already_subscribed = false;
-                        try
-                        {
-                            AtomSpectraVCPIn.getInstance(previous_guid).DataReady -= DataIn_DataReady;
-                        }
-                        catch (Exception)
-                        {
-                        }
-                    }
-                }
-
-                if (!already_subscribed)
-                {
-                    AtomSpectraVCPIn.getInstance(resultData.DeviceConfig.Guid).DataReady += DataIn_DataReady;
-                    already_subscribed = true;
-                }
-
-                previous_guid = resultData.DeviceConfig.Guid;
+                SubscribeToData(AtomSpectraVCPIn.getInstance(deviceGuid));
                 //AtomSpectraVCPIn.getInstance(resultData.DeviceConfig.Guid).PortFailure += AtomSpectraDeviceController_PortFailure;
                 // ⛔ `AMBER166` (05.10.2026, решение Amber «Статус «порт потерян»»): подписка
                 //   остаётся снятой — обрыв порта набор НЕ останавливает; признак
@@ -250,11 +262,13 @@ namespace BecquerelMonitor
 
         public override bool AttachToDevice(ResultData resultData)
         {
+            if (deferredStop.Pending) return false;
+            Interlocked.Exchange(ref latestSnapshot, null);
             ResultDataStatus resultDataStatus = resultData.ResultDataStatus;
             this.resultData = resultData;
-            deviceGuid = resultData.DeviceConfig.Guid;
+            deviceGuid = resultData.DeviceConfig?.Guid;
             this.resultDataStatus = resultDataStatus;
-            if (resultData.DeviceConfig.InputDeviceConfig.GetType() == typeof(AtomSpectraDeviceConfig))
+            if (resultData.DeviceConfig?.InputDeviceConfig?.GetType() == typeof(AtomSpectraDeviceConfig))
             {
                 this.pulseDetector.Pulses = resultData.PulseCollection;
                 this.pulseDetector.EnergySpectrum = resultData.EnergySpectrum;
@@ -262,6 +276,8 @@ namespace BecquerelMonitor
                 DeviceConfigInfo dci;
                 // (`AMBER201`, подозрение полосы 3) прибор могли удалить в форме приборов — голый индексатор бросал KeyNotFoundException, а сторож ниже ждал null
                 DeviceConfigManager.GetInstance().DeviceConfigMap.TryGetValue(resultData.DeviceConfig.Guid ?? "", out dci);
+                if (!CheckChannelCount(resultData, dci))
+                    return false;
                 if (dci != null && (dci.InputDeviceConfig is AtomSpectraDeviceConfig))
                 {
                     AtomSpectraDeviceConfig dc = (AtomSpectraDeviceConfig)dci.InputDeviceConfig;
@@ -272,28 +288,7 @@ namespace BecquerelMonitor
                     AtomSpectraVCPIn.getInstance(resultData.DeviceConfig.Guid).setPort(deviceConfig.ComPortName, deviceConfig.BaudRate);
                 }
 
-                if (previous_guid != null)
-                {
-                    if (!previous_guid.Equals(resultData.DeviceConfig.Guid))
-                    {
-                        already_subscribed = false;
-                        try
-                        {
-                            AtomSpectraVCPIn.getInstance(previous_guid).DataReady -= DataIn_DataReady;
-                        }
-                        catch (Exception)
-                        {
-                        }
-                    }
-                }
-
-                if (!already_subscribed)
-                {
-                    AtomSpectraVCPIn.getInstance(resultData.DeviceConfig.Guid).DataReady += DataIn_DataReady;
-                    already_subscribed = true;
-                }
-
-                previous_guid = resultData.DeviceConfig.Guid;
+                SubscribeToData(AtomSpectraVCPIn.getInstance(deviceGuid));
                 //AtomSpectraVCPIn.getInstance(resultData.DeviceConfig.Guid).PortFailure += AtomSpectraDeviceController_PortFailure;
                 // ⛔ `AMBER166` (05.10.2026, решение Amber «Статус «порт потерян»»): подписка
                 //   остаётся снятой — обрыв порта набор НЕ останавливает; признак
@@ -339,6 +334,22 @@ namespace BecquerelMonitor
             return false;
         }
 
+        static bool CheckChannelCount(ResultData resultData, DeviceConfigInfo currentConfig)
+        {
+            int documentChannels = resultData.EnergySpectrum.Spectrum.Length;
+            int profileChannels = currentConfig?.NumberOfChannels ?? resultData.DeviceConfig.NumberOfChannels;
+            if (documentChannels == profileChannels && AtomSpectraRestSpectrum.ChannelsSupported(profileChannels))
+                return true;
+
+            resultData.ResultDataStatus.Recording = false;
+            string message = string.Format(CultureInfo.InvariantCulture, Resources.ERRAtomSpectraVcpChannels,
+                profileChannels, documentChannels);
+            if (!AppUi.HasWindows)
+                throw new InvalidOperationException(message);
+            AppUi.Report(message, Resources.ErrorString, MessageBoxIcon.Error);
+            return false;
+        }
+
         void AtomSpectraDeviceController_PortFailure(object sender, EventArgs e)
         {
             if (MainForm.originalContext != null)
@@ -358,6 +369,10 @@ namespace BecquerelMonitor
 
         private void DataIn_DataReady(object sender, AtomSpectraVCPInDataReadyArgs e)
         {
+            if (ReferenceEquals(sender, Volatile.Read(ref subscribedInput)))
+            {
+                Interlocked.Exchange(ref latestSnapshot, e);
+            }
             if (MainForm.originalContext != null)
             {
                 MainForm.originalContext.Post(d => update_hystogram(e), null);
@@ -392,49 +407,82 @@ namespace BecquerelMonitor
                     AppUi.Report(Resources.ERRIncompatibleChannelParameters, "", MessageBoxIcon.None);
                     return;
                 }
-                e.Hystogram.CopyTo(this.pulseDetector.EnergySpectrum.Spectrum, 0);
-                long sum = e.Hystogram.Sum(x => (long)x);
-                this.pulseDetector.EnergySpectrum.TotalPulseCount = sum + e.InvalidPulses;
-                this.pulseDetector.EnergySpectrum.ValidPulseCount = sum;
-                this.pulseDetector.EnergySpectrum.ChannelPitch = 1;
-                if (this.resultData != null)
-                {
-                    resultData.ResultDataStatus.TotalTime = TimeSpan.FromSeconds(e.ElapsedTime);
-                    resultData.ResultDataStatus.ElapsedTime = resultData.ResultDataStatus.TotalTime;
-                    // П267: время спектра — вместе с отсчётами ТОГО ЖЕ пакета, а не
-                    // следующим тактом окна (разбор у `MeasurementController.SetSpectrumTimes`).
-                    MeasurementController.SetSpectrumTimes(this.pulseDetector.EnergySpectrum,
-                        resultData.ResultDataStatus.ElapsedTime.TotalSeconds, resultData.DeviceConfig, false);
-                }
+                ApplyHistogram(e);
             }
+        }
+
+        private void ApplyHistogram(AtomSpectraVCPInDataReadyArgs e)
+        {
+            EnergySpectrum spectrum = this.pulseDetector.EnergySpectrum;
+            e.Hystogram.CopyTo(spectrum.Spectrum, 0);
+            long sum = e.Hystogram.Sum(x => (long)x);
+            spectrum.TotalPulseCount = sum + e.InvalidPulses;
+            spectrum.ValidPulseCount = sum;
+            spectrum.ChannelPitch = 1;
+            if (this.resultData != null)
+            {
+                TimeSpan elapsed = TimeSpan.FromSeconds(e.ElapsedTime);
+                resultData.ResultDataStatus.TotalTime = elapsed;
+                resultData.ResultDataStatus.ElapsedTime = elapsed;
+                // П267: отсчёты и время относятся к одному снимку.
+                MeasurementController.SetSpectrumTimes(spectrum, elapsed.TotalSeconds, resultData.DeviceConfig, false);
+            }
+        }
+
+        internal override bool BeginDeferredStop(ResultData resultData, Action complete)
+        {
+            if (deviceGuid == null || !deferredStop.CanBegin) return false;
+            AtomSpectraVCPIn device = AtomSpectraVCPIn.getInstance(deviceGuid);
+            bool presetReached = PresetReached(resultData);
+            deferredStop.Begin(() => StopBoard(device, presetReached), complete);
+            return true;
+        }
+
+        internal override bool CompleteDeferredStop() => deferredStop.Complete();
+
+        private static bool PresetReached(ResultData data)
+        {
+            ResultDataStatus status = data.ResultDataStatus;
+            return status.ElapsedTime.TotalSeconds >= status.PresetTime;
+        }
+
+        private bool StopBoard(AtomSpectraVCPIn device, bool presetReached)
+        {
+            if (presetReached)
+            {
+                // Allow a last snapshot on an attached AtomSpectra Pro.
+                Thread.Sleep(3100);
+            }
+            device.sendCommand("-sto");
+            stopSentAt = DateTime.Now;
+            return device.waitForAnswer("-ok", 1000);
         }
 
         public override void StopMeasurement(ResultData resultData)
         {
-            ResultDataStatus resultDataStatus = resultData.ResultDataStatus;
-            if (deviceGuid != null)
+            if (deviceGuid == null) return;
+            try
             {
-                // Preset time elapsed
-                if (resultDataStatus.ElapsedTime.TotalSeconds >= (double)resultDataStatus.PresetTime)
+                bool acknowledged = deferredStop.Pending ? deferredStop.Result
+                    : StopBoard(AtomSpectraVCPIn.getInstance(deviceGuid), PresetReached(resultData));
+                // Closing can wait synchronously while the reader's last Post is
+                // still queued. Publish its snapshot before saving the document.
+                var snapshot = Interlocked.Exchange(ref latestSnapshot, null);
+                if (snapshot != null && ReferenceEquals(this.resultData, resultData) && resultData.ResultDataStatus.Recording
+                    && snapshot.Hystogram.Length == this.pulseDetector?.EnergySpectrum?.Spectrum?.Length)
                 {
-                    // Wait 3 seconds on case user "attach" to Atomspectra Pro device with empty spectrum document
-                    for (int i = 0; i <= 30; i++)
-                    {
-                        Thread.Sleep(100);
-                    }
+                    ApplyHistogram(snapshot);
                 }
-                AtomSpectraVCPIn.getInstance(deviceGuid).sendCommand("-sto");
-                resultData.EndTime = DateTime.Now;
-                // Always leave Recording = false. The old code kept Recording = true when
-                // the device did not answer, so MeasurementController.OnTimer called
-                // StopRecording again on the next tick - an endless series of ~4-second
-                // UI freezes (the PortFailure subscription that could break the loop is
-                // commented out).
-                if (!AtomSpectraVCPIn.getInstance(deviceGuid).waitForAnswer("-ok", 1000))
+                resultData.EndTime = stopSentAt;
+                if (!acknowledged)
                 {
                     System.Diagnostics.Trace.WriteLine("AtomSpectra: no -ok answer to -sto, stopping locally anyway");
                 }
-                resultDataStatus.Recording = false;
+            }
+            finally
+            {
+                resultData.ResultDataStatus.Recording = false;
+                deferredStop.Reset();
             }
         }
 
@@ -469,21 +517,8 @@ namespace BecquerelMonitor
 
         public void Dispose()
         {
-            // Unsubscribe from the singleton manager: the subscription made in the
-            // constructor used to keep this controller (and through it the ResultData
-            // and the whole closed document) alive forever. Was throw NotImplementedException.
-            DeviceConfigManager.GetInstance().DeviceConfigListChanged -= AtomSpectraDeviceController_DeviceConfigListChanged;
-            if (previous_guid != null && already_subscribed)
-            {
-                try
-                {
-                    AtomSpectraVCPIn.getInstance(previous_guid).DataReady -= DataIn_DataReady;
-                }
-                catch (Exception)
-                {
-                }
-                already_subscribed = false;
-            }
+            if (deferredStop.Pending && this.resultData != null) StopMeasurement(this.resultData);
+            SubscribeToData(null);
         }
 
         #endregion

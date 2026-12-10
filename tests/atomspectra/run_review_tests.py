@@ -3,7 +3,6 @@ import os
 import shutil
 import subprocess
 import socket
-import time
 import json
 import tempfile
 
@@ -22,25 +21,36 @@ def get_free_port():
     s.close()
     return port
 
-def wait_for_log(path, token, timeout=10.0):
-    start = time.time()
-    while time.time() - start < timeout:
-        if os.path.exists(path):
-            try:
-                with open(path, "r", encoding="utf-8", errors="replace") as f:
-                    if token in f.read():
-                        return True
-            except Exception:
-                pass
-        time.sleep(0.05)
-    return False
-
 def run_subprocess(cmd, timeout=120):
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
         return p
     except subprocess.TimeoutExpired:
         return None
+
+def scenario_result(process):
+    results = [line.strip() for line in process.stdout.splitlines()
+               if line.startswith("RESULT: ")]
+    if len(results) != 1:
+        return None
+    result = results[0]
+    if process.returncode == 0 and result == "RESULT: PASS":
+        return True
+    if process.returncode == 1 and result.startswith("RESULT: FAIL (") and result.endswith(")"):
+        reason = result[len("RESULT: FAIL ("):-1].strip()
+        if reason and reason not in ("missing mode", "missing args", "unknown mode"):
+            return False
+    return None
+
+def scenario_label(result):
+    if result is None:
+        return "ERROR"
+    return "PASS" if result else "FAIL"
+
+def mutation_status(results, targets):
+    if not targets or set(results) != set(targets) or None in results.values():
+        return "INCOMPLETE"
+    return "RED" if False in results.values() else "GREEN"
 
 def build_exe_ref(out_dir, exe_dir):
     os.makedirs(out_dir, exist_ok=True)
@@ -137,7 +147,7 @@ namespace BecquerelMonitor { public class PolynomialEnergyCalibration { public i
         raise Exception("Failed to build CalHarness.exe (src): " + (p2.stdout + p2.stderr if p2 else "timeout"))
 
 def run_scenario(name, harness_exe, mock_path, mock_args, harness_args, run_dir):
-    port = get_free_port()
+    port = 0 if mock_path else get_free_port()
     mock_proc = None
     mock_log_path = None
     
@@ -146,14 +156,15 @@ def run_scenario(name, harness_exe, mock_path, mock_args, harness_args, run_dir)
         if os.path.exists(mock_log_path):
             os.remove(mock_log_path)
         
-        final_mock_args = mock_args + ["--port", str(port), "--log", mock_log_path]
-        mock_log_file = open(mock_log_path, "w", encoding="utf-8")
-        mock_proc = subprocess.Popen([sys.executable, "-u", mock_path] + final_mock_args, stdout=mock_log_file, stderr=subprocess.STDOUT)
+        final_mock_args = mock_args + ["--port", "0", "--log", mock_log_path]
+        mock_out_path = os.path.join(run_dir, f"{name}_mock.txt")
+        with open(mock_out_path, "w", encoding="utf-8") as mock_log_file:
+            mock_proc = subprocess.Popen([sys.executable, "-u", mock_path] + final_mock_args, stdout=mock_log_file, stderr=subprocess.STDOUT)
         
-        if not wait_for_log(mock_log_path, "LISTENING", 10.0):
-            if mock_proc:
-                mock_proc.kill()
-            mock_log_file.close()
+        port = rest_suite.wait_for_mock_port(mock_proc, mock_out_path)
+        if port is None:
+            mock_proc.kill()
+            mock_proc.wait()
             return False, "Mock failed to start"
     else:
         # For failfast, we just use the port, no mock
@@ -179,6 +190,7 @@ def run_scenario(name, harness_exe, mock_path, mock_args, harness_args, run_dir)
                 mock_proc.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 mock_proc.kill()
+                mock_proc.wait()
             if mock_log_path:
                 try:
                     with open(mock_log_path, "r", encoding="utf-8", errors="replace") as f:
@@ -205,6 +217,7 @@ def main():
             ("p1clear", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "10", "--connections", "3", "--drop-cycle", "6", "--down-ms", "2000"], lambda port, log: [f"p1clear", str(port), log]),
             ("p2fast", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "20", "--connections", "2", "--drop-cycle", "6"], lambda port, log: [f"p2fast", str(port), log]),
             ("p2deferred", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "10", "--connections", "2", "--drop-cycle", "6", "--down-ms", "3500"], lambda port, log: [f"p2deferred", str(port), log]),
+            ("p2deferred-restart", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "10", "--connections", "2", "--drop-cycle", "6", "--down-ms", "6500"], lambda port, log: ["p2deferred-restart", str(port), log]),
             ("busy", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "8", "--connections", "1"], lambda port, log: [f"busy", str(port)]),
             ("failfast", "SessionHarness.exe", None, None, lambda port, log: [f"failfast", "127.0.0.1", str(port)]),
             ("pairing-hs", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "1.0", "--cycles", "6", "--connections", "2", "--drop-cycle", "2", "--stale-join", "--expected", os.path.join(run_dir, "expected_hs.txt")], lambda port, log: [f"pairing", str(port), os.path.join(run_dir, "expected_hs.txt"), "5"]),
@@ -218,6 +231,8 @@ def main():
             # the resent -sto is read before anything is written to the closed socket) and an open socket without data
             ("fix-reset", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "16", "--connections", "2", "--drop-cycle", "3", "--reset-at", "4"], lambda port, log: ["fix-reset", str(port), log]),
             ("fix-ownreset", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "16", "--connections", "1", "--honor-rst"], lambda port, log: ["fix-ownreset", str(port), log]),
+            ("fix-clear-buffered-zero", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "24", "--connections", "1", "--buffered-zero-before-ack"], lambda port, log: ["fix-clear-buffered-zero", str(port), log]),
+            ("fix-clear-unanswered-command", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "24", "--connections", "1", "--mute", "inf", "--honor-rst"], lambda port, log: ["fix-clear-unanswered-command", str(port), log]),
             ("fix-silent", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "4", "--connections", "1", "--silent-after", "0"], lambda port, log: ["fix-silent", str(port), log]),
             ("fix-silent-ask", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "4", "--connections", "1", "--silent-after", "0"], lambda port, log: ["fix-silent-ask", str(port), log]),
             ("fix-onesample", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "1", "--connections", "1", "--stopped-at", "500", "--first-delay", "0.8"], lambda port, log: ["fix-onesample", str(port), log]),
@@ -242,7 +257,7 @@ def main():
         results = {}
         for name, harness_exe, mock_path, mock_args, harness_builder in scenario_list:
             run_dir = build_dir
-            port = get_free_port()
+            port = 0 if mock_path else get_free_port()
             mock_proc = None
             mock_log_path = None
             
@@ -251,16 +266,22 @@ def main():
                 if os.path.exists(mock_log_path):
                     os.remove(mock_log_path)
                 
-                final_mock_args = mock_args + ["--port", str(port), "--log", mock_log_path]
+                final_mock_args = mock_args + ["--port", "0", "--log", mock_log_path]
                 mock_out_path = os.path.join(run_dir, f"{name}_mock.txt")
-                mock_log_file = open(mock_out_path, "w", encoding="utf-8")
-                mock_proc = subprocess.Popen([sys.executable, "-u", os.path.join(D, "mocks", mock_path)] + final_mock_args, stdout=mock_log_file, stderr=subprocess.STDOUT)
+                try:
+                    with open(mock_out_path, "w", encoding="utf-8") as mock_log_file:
+                        mock_proc = subprocess.Popen([sys.executable, "-u", os.path.join(D, "mocks", mock_path)] + final_mock_args, stdout=mock_log_file, stderr=subprocess.STDOUT)
+                except OSError as error:
+                    print(f"    [ERROR] {name}: mock launch failed: {error}")
+                    results[name] = None
+                    continue
                 
-                if not wait_for_log(mock_out_path, "LISTENING", 10.0):
-                    if mock_proc:
-                        mock_proc.kill()
-                    mock_log_file.close()
-                    results[name] = False
+                port = rest_suite.wait_for_mock_port(mock_proc, mock_out_path)
+                if port is None:
+                    mock_proc.kill()
+                    mock_proc.wait()
+                    print(f"    [ERROR] {name}: mock did not start listening")
+                    results[name] = None
                     continue
             else:
                 # For failfast, we just use the port, no mock
@@ -277,15 +298,27 @@ def main():
                 if p.stderr:
                     for line in p.stderr.splitlines():
                         print("    [ERR] " + line)
-                results[name] = (p.returncode == 0)
-            except subprocess.TimeoutExpired:
-                results[name] = False
+                results[name] = scenario_result(p)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                print(f"    [ERROR] {name}: harness could not complete: {error}")
+                results[name] = None
             finally:
                 if mock_proc:
                     try:
                         mock_proc.wait(timeout=30)
                     except subprocess.TimeoutExpired:
                         mock_proc.kill()
+                        mock_proc.wait()
+                    try:
+                        with open(mock_out_path, "r", encoding="utf-8", errors="replace") as f:
+                            mock_output = f.read()
+                        if "Traceback (most recent call last):" in mock_output or any(
+                                line.startswith("MOCK LOG LOST:") for line in mock_output.splitlines()):
+                            print(f"    [ERROR] {name}: mock raised an exception or lost a log record")
+                            results[name] = None
+                    except OSError as error:
+                        print(f"    [ERROR] {name}: cannot read mock output: {error}")
+                        results[name] = None
                     if mock_log_path:
                         try:
                             with open(mock_log_path, "r", encoding="utf-8", errors="replace") as f:
@@ -309,7 +342,7 @@ def main():
     total_real = len(res_base_real)
     print(f"BASE real: {pass_count_real}/{total_real}")
     for name, res in res_base_real.items():
-        print(f"BASE {name}: {'PASS' if res else 'FAIL'}")
+        print(f"BASE {name}: {scenario_label(res)}")
 
     # 2. BASE on source build
     base_src_dir = os.path.join(W, "src_base")
@@ -323,7 +356,7 @@ def main():
     total_src = len(res_base_src)
     print(f"BASE src: {pass_count_src}/{total_src}")
     for name, res in res_base_src.items():
-        print(f"BASE {name}: {'PASS' if res else 'FAIL'}")
+        print(f"BASE {name}: {scenario_label(res)}")
 
     # 3. Mutations
     mutations = [
@@ -370,19 +403,14 @@ def main():
         
         res_mut = run_scenarios(mut_dir, filtered_scenarios)
         
-        # Mutation is RED if at least one listed scenario FAILS
-        is_red = any(not res_mut.get(name, False) for name in target_scenarios)
-        
-        if is_red:
+        status = mutation_status(res_mut, target_scenarios)
+        if status == "RED":
             red_count += 1
-            status = "RED"
-        else:
-            status = "GREEN"
             
         print(f"MUTATION {mid} ({desc}): {status}")
         for name in target_scenarios:
-            res = res_mut.get(name, False)
-            print(f"    {name}: {'PASS' if res else 'FAIL'}")
+            label = scenario_label(res_mut[name]) if name in res_mut else "MISSING"
+            print(f"    {name}: {label}")
 
     # 4. Summary
     print(f"mock tests (base, real build): {pass_count_real}/{total_real}")

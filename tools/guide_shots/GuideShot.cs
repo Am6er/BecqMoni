@@ -528,6 +528,9 @@ static class GuideShot
     static void WhitenCorners(Bitmap shot)
     {
         const int r = 9;
+        if (shot.Width < 2 * r || shot.Height < 2 * r)
+            return;
+
         int black = Color.Black.ToArgb();
         foreach (int cx in new[] { 0, shot.Width - r })
         {
@@ -557,6 +560,7 @@ static class GuideShot
         Rectangle r = pane.RectangleToScreen(pane.ClientRectangle);
         r.Offset(-origin.X, -origin.Y);
         r = Rectangle.FromLTRB(r.Left - 1, r.Top + 1, r.Right + 1, r.Bottom + 2);
+        r = ClipCrop(shot, r, name);
         using (Bitmap crop = shot.Clone(r, PixelFormat.Format24bppRgb)) Save(crop, name);
         Say("вырезка " + name + ": " + r);
         LogStaleMarks(panel);
@@ -571,7 +575,7 @@ static class GuideShot
         Control pane = content.Pane;
         Rectangle r = pane.RectangleToScreen(pane.ClientRectangle);
         r.Offset(-origin.X, -origin.Y);
-        r.Intersect(new Rectangle(0, 0, shot.Width, shot.Height));
+        r = ClipCrop(shot, r, name);
         using (Bitmap crop = shot.Clone(r, PixelFormat.Format24bppRgb)) Save(crop, name);
         Say("вырезка " + name + ": " + r);
         WriteHot(name, new Rectangle(r.X + origin.X, r.Y + origin.Y, r.Width, r.Height), PaneItems(content));
@@ -694,7 +698,9 @@ static class GuideShot
           .Append(", пункт: доли кадра [x, y, w, h] и точки\r\n");
         foreach (KeyValuePair<string, Rectangle> kv in items)
         {
-            Rectangle r = kv.Value;
+            Rectangle r = Rectangle.Intersect(kv.Value, crop);
+            if (r.Width <= 0 || r.Height <= 0)
+                continue;
             sb.Append(string.Format(CultureInfo.InvariantCulture, "[{0:F4},{1:F4},{2:F4},{3:F4}]\t{4},{5} {6}x{7}\t{8}\r\n",
                 (double)(r.X - crop.X) / crop.Width, (double)(r.Y - crop.Y) / crop.Height,
                 (double)r.Width / crop.Width, (double)r.Height / crop.Height,
@@ -715,10 +721,19 @@ static class GuideShot
         Rectangle screen = panel.RectangleToScreen(panel.ClientRectangle);
         Rectangle r = screen;
         r.Offset(-origin.X, -origin.Y);
-        r.Intersect(new Rectangle(0, 0, shot.Width, shot.Height));
+        r = ClipCrop(shot, r, name);
         using (Bitmap crop = shot.Clone(r, PixelFormat.Format24bppRgb)) Save(crop, name);
         Say("вырезка " + name + ": " + r);
-        WriteHot(name, screen, BarItems(doc));
+        r.Offset(origin);
+        WriteHot(name, r, BarItems(doc));
+    }
+
+    static Rectangle ClipCrop(Bitmap shot, Rectangle area, string name)
+    {
+        area.Intersect(new Rectangle(0, 0, shot.Width, shot.Height));
+        if (area.Width <= 0 || area.Height <= 0)
+            throw new InvalidOperationException("Снимок «" + name + "» не пересекается с кадром.");
+        return area;
     }
 
     /// <summary>

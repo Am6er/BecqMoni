@@ -194,7 +194,12 @@ namespace CrystalOwnActivityProbeA274
                 }
                 else if (a.StartsWith("--crit-width=", StringComparison.Ordinal))
                 {
-                    cwidth = double.Parse(a.Substring(13), CultureInfo.InvariantCulture);
+                    if (!double.TryParse(a.Substring(13), NumberStyles.Float, CultureInfo.InvariantCulture, out cwidth)
+                        || !(cwidth >= 1.0 && cwidth <= Math.Sqrt(double.MaxValue)))
+                    {
+                        Console.Error.WriteLine("--crit-width требует множитель не меньше 1, квадрат которого конечен");
+                        return 2;
+                    }
                 }
                 else if (a.StartsWith("--crit-cal=", StringComparison.Ordinal))
                 {
@@ -391,20 +396,20 @@ namespace CrystalOwnActivityProbeA274
                 ResponseMatrix revisionMatrix = Matrix(lanthanum, matrixMode);
                 BandEdges = new[] { 0.0, 28.0, 33.0, 37.0, 41.0, 45.0, 100.0, 150.0, 270.0, 700.0, 785.0, 1050.0, 1400.0, 1425.0, 1450.0, 1460.0, 1470.0, 1480.0, 1490.0, 1550.0, 2700.0, 4000.0 };
                 Parts(spectrumPath, useBackground, subtractEmbedded, inject, lanthanum, revisionMatrix, histories, RevisionArms());
-                return 0;
+                return bad == 0 ? 0 : 1;
             }
 
-            if (mode == "parts" || mode == "dump")
+            if (mode == "dump")
+            {
+                DumpParts(spectrumPath, lanthanum, histories);
+                return bad == 0 ? 0 : 1;
+            }
+
+            if (mode == "parts")
             {
                 ResponseMatrix partsMatrix = Matrix(lanthanum, matrixMode);
-                if (mode == "dump")
-                {
-                    DumpParts(spectrumPath, lanthanum, histories, partsMatrix);
-                    return 0;
-                }
-
                 Parts(spectrumPath, useBackground, subtractEmbedded, inject, lanthanum, partsMatrix, histories);
-                return 0;
+                return bad == 0 ? 0 : 1;
             }
 
             if (mode == "roundtrip")
@@ -452,7 +457,7 @@ namespace CrystalOwnActivityProbeA274
                 ScaleOwn(section, ownScale);
                 MutShift(section, mutShift, mutLo, mutHi);
                 CritAmp(section, camp, campLo, campHi);
-                CritWidth(section, rd, cwidth);
+                if (!CritWidth(section, rd, cwidth)) return 2;
                 CritCal(rd, ccal);
                 calMutated = ccal != 1.0;
                 RunPair(rd, background, lanthanum, matrix, section);
@@ -660,10 +665,13 @@ namespace CrystalOwnActivityProbeA274
             }
         }
 
-        static void CritWidth(ResponseCrystalSection section, ResultData rd, double f)
+        static bool CritWidth(ResponseCrystalSection section, ResultData rd, double f)
         {
-            if (section == null || f == 1.0) return;
+            if (section == null || f == 1.0) return true;
+            const int MaxKernelRadius = 1 << 16;
             double bin = section.BinKev;
+            double broadening = Math.Sqrt(f * f - 1.0);
+            var broadened = new List<double[]>();
             foreach (CrystalOwnEntry entry in section.Entries)
             {
                 double[] src = entry.PerDecay;
@@ -674,17 +682,28 @@ namespace CrystalOwnActivityProbeA274
                     b += src[i];
                     if (src[i] == 0.0) continue;
                     double e = Math.Max(i * bin, 5.0);
-                    double sig = Math.Sqrt(f * f - 1.0) * DeviceFwhmKev(rd, e) / 2.3548;
-                    int half = (int)Math.Ceiling(5.0 * sig / bin) + 1;
+                    double sig = broadening * DeviceFwhmKev(rd, e) / 2.3548;
+                    double radius = Math.Ceiling(5.0 * sig / bin) + 1.0;
+                    if (!(sig > 0.0 && radius >= 1.0 && radius <= MaxKernelRadius))
+                    {
+                        Console.Error.WriteLine(
+                            "--crit-width={0:R}: недопустимый радиус ядра {1:R} бинов на {2:R} кэВ (предел {3})",
+                            f, radius, e, MaxKernelRadius);
+                        return false;
+                    }
+                    int half = (int)radius;
                     double norm = 0;
                     var kern = new double[2 * half + 1];
                     for (int k = -half; k <= half; k++) { kern[k + half] = Math.Exp(-0.5 * (k * bin / sig) * (k * bin / sig)); norm += kern[k + half]; }
                     for (int k = -half; k <= half; k++) { int t = i + k; if (t >= 0 && t < dst.Length) dst[t] += src[i] * kern[k + half] / norm; }
                 }
                 for (int i = 0; i < dst.Length; i++) c += dst[i];
-                entry.PerDecay = dst;
+                broadened.Add(dst);
                 Console.WriteLine("КРИТИК: {0} ширина ×{1:F2} (добавочная σ), сумма {2:F5} -> {3:F5}", entry.Nuclide, f, b, c);
             }
+            int entryIndex = 0;
+            foreach (CrystalOwnEntry entry in section.Entries) entry.PerDecay = broadened[entryIndex++];
+            return true;
         }
 
         static void CritCal(ResultData rd, double g)
@@ -2127,8 +2146,10 @@ namespace CrystalOwnActivityProbeA274
                 first++;
             }
 
-            Console.WriteLine("данные: каналы 0…7 {0}; первый канал образа {1}, {2:F1} кэВ", string.Join(" ", new List<int>(source.Spectrum).GetRange(0, 8).ConvertAll(v => v.ToString(CultureInfo.InvariantCulture)).ToArray()), first, source.EnergyCalibration.ChannelToEnergy(first));
-            Check("образа нет в пустых каналах, есть в первом записанном", first > 0 && source.Spectrum[first] > 0 && source.Spectrum[first - 1] < 11);
+            int threshold = FsaBand.FirstSeenChannel(source.Spectrum, source.EnergyCalibration);
+            Check("контрольные добавки лежат ниже порога спектра", threshold > 2);
+            Console.WriteLine("порог спектра {0}; первый канал образа {1}, {2:F1} кэВ", threshold, first, source.EnergyCalibration.ChannelToEnergy(first));
+            Check("образ начинается на пороге спектра", first == threshold && first < reference.Length);
             foreach (int[] spike in new[] { new[] { 0, 1 }, new[] { 0, 500 }, new[] { 1, 1 }, new[] { 2, 3 } })
             {
                 var copy = (ResultData)rd.Clone();
@@ -4199,6 +4220,7 @@ namespace CrystalOwnActivityProbeA274
                 if (result == null)
                 {
                     Console.WriteLine("{0,-16} отказ", arm.Name);
+                    bad++;
                     continue;
                 }
 
@@ -4321,9 +4343,17 @@ namespace CrystalOwnActivityProbeA274
         /// (`--dump=файл.csv`): канал, энергия, спектр, встроенный фон, части La-138 в
         /// отсчётах при активности по массе, уширение гауссом ПШПВ прибора.
         /// </summary>
-        static void DumpParts(string path, GeometryModel geometry, int histories, ResponseMatrix matrix)
+        static void DumpParts(string path, GeometryModel geometry, int histories)
         {
             ResultData rd = Load(path);
+            EnergySpectrum s = rd.EnergySpectrum;
+            EnergySpectrum b = rd.BackgroundEnergySpectrum;
+            if (b != null && (b.Spectrum == null || b.Spectrum.Length != s.NumberOfChannels || b.NumberOfChannels != s.NumberOfChannels))
+            {
+                Check("встроенный фон должен содержать столько же каналов, сколько спектр", false);
+                return;
+            }
+
             var arms = new List<KeyValuePair<string, CrystalOwnParts>>
             {
                 new KeyValuePair<string, CrystalOwnParts>("beta", new CrystalOwnParts { DaughterRelaxation = false, BranchGamma = false, Capture = false, Series = false }),
@@ -4353,8 +4383,6 @@ namespace CrystalOwnActivityProbeA274
                 }
             }
 
-            EnergySpectrum s = rd.EnergySpectrum;
-            EnergySpectrum b = rd.BackgroundEnergySpectrum;
             using (var writer = new StreamWriter(dumpPath, false, new UTF8Encoding(false)))
             {
                 writer.WriteLine("channel;kev;fwhm_kev;spectrum;background;beta;branch;g1436;capture_relax");

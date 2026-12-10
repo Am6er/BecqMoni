@@ -336,13 +336,14 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
     ///   эффективности спектра доходит до `Min_Range` и ниже у 79 из 81
     ///   (исключения — `AS80_Lu176` и `ASN16_Lu176`, у них кривая с 40 кэВ);
     /// * **приборный образ калечится границей во ВСЕХ 81 спектрах**: иод
-    ///   кристалла светит Kα 28.32/28.61 кэВ (81.3 % веса K-серии) и Kβ 32.68
+    ///   кристалла светит Kα 28.32/28.61 кэВ (81.3 % веса K-серии) и даёт группу Kβ 32.426 кэВ
     ///   (18.7 %); при `Min_Range` = 30 кэВ у образа `Xray-I` остаётся ОДНА
     ///   линия Kβ. Образ, у которого выброшена главная линия, — не «неполный»,
     ///   а стоящий не там, и амплитуду он забирает чужую;
     /// * у распадов пол 10 кэВ трогает мало и точно: линии возвращаются лишь
     ///   у 15 спектров части, зато там, где они и есть, — Cd-109 (K-рентген
-    ///   серебра 21.99/22.163/25.03/25.454, ΣI = 102.3 % на распад против
+    ///   серебра 21.99/22.163/24.932/25.454 кэВ, 24.932 — центр группы K–M,
+    ///   ΣI = 102.3 % на распад против
     ///   3.64 % у единственной гаммы 88.03), Am-241 (38.9 % против 35.9 %),
     ///   Y-88 (60.6 %), Bi-207 (33.2 %). Ниже 10 кэВ не пускается ничего: там
     ///   лежат Cs 4.97, Ba 4.75, Ce 5.18, Lu 9.11 кэВ — их прибор не видит, а
@@ -1316,19 +1317,55 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             /// </summary>
             public bool Mean;
 
-            double[] values;
+            private readonly struct RampShape
+            {
+                public readonly double Mid;
+                public readonly double Width;
+                public readonly int Top;
+                private readonly bool mean;
+
+                public RampShape(RampProfile profile)
+                {
+                    Mid = profile.Mid;
+                    Width = profile.Width;
+                    Top = profile.Top;
+                    mean = profile.Mean;
+                }
+
+                public bool Matches(RampShape other)
+                {
+                    return BitConverter.DoubleToInt64Bits(Mid) == BitConverter.DoubleToInt64Bits(other.Mid)
+                        && BitConverter.DoubleToInt64Bits(Width) == BitConverter.DoubleToInt64Bits(other.Width)
+                        && Top == other.Top && mean == other.mean;
+                }
+
+                public double At(int channel)
+                {
+                    if (channel >= Top) return 1.0;
+                    return mean
+                        ? MeanLogistic(channel, Mid, Width)
+                        : 1.0 / (1.0 + Math.Exp(-(channel - Mid) / Width));
+                }
+            }
+
+            private sealed class RampTable
+            {
+                public readonly RampShape Shape;
+                public readonly double[] Values;
+
+                public RampTable(RampShape shape, double[] values)
+                {
+                    Shape = shape;
+                    Values = values;
+                }
+            }
+
+            RampTable values;
 
             /// <summary>Множитель канала <paramref name="channel"/>.</summary>
             public double At(int channel)
             {
-                if (channel >= this.Top)
-                {
-                    return 1.0;
-                }
-
-                return this.Mean
-                    ? MeanLogistic(channel, this.Mid, this.Width)
-                    : 1.0 / (1.0 + Math.Exp(-(channel - this.Mid) / this.Width));
+                return new RampShape(this).At(channel);
             }
 
             /// <summary>
@@ -1346,22 +1383,24 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 // рампу читают параллельные уширения образов, и поток, увидевший
                 // недозаполненную таблицу, умножил бы на нули. Посчитают двое —
                 // значения те же (чистая функция канала).
-                double[] table = System.Threading.Volatile.Read(ref this.values);
-                if (table == null)
+                var shape = new RampShape(this);
+                RampTable cached = System.Threading.Volatile.Read(ref this.values);
+                if (cached == null || !cached.Shape.Matches(shape))
                 {
-                    table = new double[Math.Max(0, this.Top)];
+                    var table = new double[Math.Max(0, shape.Top)];
                     for (int c = 0; c < table.Length; c++)
                     {
-                        table[c] = this.At(c);
+                        table[c] = shape.At(c);
                     }
 
-                    System.Threading.Volatile.Write(ref this.values, table);
+                    cached = new RampTable(shape, table);
+                    System.Threading.Volatile.Write(ref this.values, cached);
                 }
 
-                int n = Math.Min(curve.Length, table.Length);
+                int n = Math.Min(curve.Length, cached.Values.Length);
                 for (int c = 0; c < n; c++)
                 {
-                    curve[c] *= table[c];
+                    curve[c] *= cached.Values[c];
                 }
             }
 
@@ -1377,7 +1416,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             /// </summary>
             public const int SubBins = 16;
 
-            double[] fine;
+            RampTable fine;
 
             /// <summary>
             /// (`S207`, П225) Множитель рампы на доле канала: элемент
@@ -1385,30 +1424,28 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             /// c (c ниже <see cref="Top"/>). Среднее долей канала — ровно
             /// <see cref="At"/> того же канала (интеграл аддитивен).
             /// </summary>
-            double[] Fine()
+            double[] Fine(RampShape shape)
             {
                 // (`AMBER213`, П241) публикуется заполненной — см. <see cref="Apply"/>
-                double[] ready = System.Threading.Volatile.Read(ref this.fine);
-                if (ready != null)
+                RampTable ready = System.Threading.Volatile.Read(ref this.fine);
+                if (ready != null && ready.Shape.Matches(shape))
                 {
-                    return ready;
+                    return ready.Values;
                 }
 
+                var table = new double[Math.Max(0, shape.Top) * SubBins];
+                double h = 1.0 / SubBins;
+                for (int c = 0; c < shape.Top; c++)
                 {
-                    double[] f = new double[Math.Max(0, this.Top) * SubBins];
-                    double h = 1.0 / SubBins;
-                    for (int c = 0; c < this.Top; c++)
+                    for (int j = 0; j < SubBins; j++)
                     {
-                        for (int j = 0; j < SubBins; j++)
-                        {
-                            double x0 = c - 0.5 + j * h;
-                            f[c * SubBins + j] = MeanLogisticOver(x0, x0 + h, this.Mid, this.Width);
-                        }
+                        double x0 = c - 0.5 + j * h;
+                        table[c * SubBins + j] = MeanLogisticOver(x0, x0 + h, shape.Mid, shape.Width);
                     }
-
-                    System.Threading.Volatile.Write(ref this.fine, f);
-                    return f;
                 }
+
+                System.Threading.Volatile.Write(ref this.fine, new RampTable(shape, table));
+                return table;
             }
 
             /// <summary>
@@ -1421,12 +1458,13 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             /// </summary>
             public double Weighted(int channel, double[] weights, int offset)
             {
-                if (channel >= this.Top || channel < 0)
+                var shape = new RampShape(this);
+                if (channel >= shape.Top || channel < 0)
                 {
-                    return channel >= this.Top ? 1.0 : this.At(channel);
+                    return shape.At(channel);
                 }
 
-                double[] f = this.Fine();
+                double[] f = this.Fine(shape);
                 int k = channel * SubBins;
                 double sw = 0.0, sws = 0.0;
                 for (int j = 0; j < SubBins; j++)
@@ -1436,13 +1474,18 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                     sws += w * f[k + j];
                 }
 
-                return sw > 0.0 && !double.IsInfinity(sw) ? sws / sw : this.At(channel);
+                return sw > 0.0 && !double.IsInfinity(sw) ? sws / sw : shape.At(channel);
             }
 
             /// <summary>(`S207`, П225) Множитель доли <paramref name="sub"/> канала <paramref name="channel"/> (ниже <see cref="Top"/>).</summary>
             public double FineAt(int channel, int sub)
             {
-                return this.Fine()[channel * SubBins + sub];
+                return this.Fine(new RampShape(this))[channel * SubBins + sub];
+            }
+
+            internal ReadOnlySpan<double> FineValues()
+            {
+                return this.Fine(new RampShape(this));
             }
 
             /// <summary>Словами — для заверения.</summary>
@@ -2596,13 +2639,28 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                     // впущенного выброшено. Порог печатается всегда, даже
                     // нейтральный: контрольное плечо обязано быть узнаваемым в
                     // журнале.
+                    if (!(floorKev > 0.0))
+                    {
+                        double actualFloor = noCurveFloorKev > 0.0 ? Math.Min(minKev, noCurveFloorKev) : minKev;
+                        return string.Format(CultureInfo.InvariantCulture,
+                            "полоса сведена ОПОРОЙ ПО СТОЛБЦУ: первый проход с полом без кривой {0:F1} кэВ"
+                            + " (Min_Range {1:F1}), затем выброс подпороговых линий"
+                            + " с долей континуума > {2:F3} и ПЕРЕФИТ{3}{4}",
+                            actualFloor, minKev, DefaultShareThreshold, tail, noCurve);
+                    }
+                    if (floorKev > minKev)
+                    {
+                        return string.Format(CultureInfo.InvariantCulture,
+                            "полоса сведена ОПОРОЙ ПО СТОЛБЦУ: первый проход с полом Min_Range {0:F1} кэВ"
+                            + " (по кривой {1:F1} кэВ при {2:P1} от максимума), затем выброс подпороговых линий"
+                            + " с долей континуума > {3:F3} и ПЕРЕФИТ{4}{5}",
+                            minKev, floorKev, DefaultFloorFraction, DefaultShareThreshold, tail, noCurve);
+                    }
                     return string.Format(CultureInfo.InvariantCulture,
                         "полоса сведена ОПОРОЙ ПО СТОЛБЦУ: первый проход полом по кривой {0:F1} кэВ"
                         + " ({1:P1} от максимума, Min_Range {2:F1}), затем выброс подпороговых линий"
                         + " с долей континуума > {3:F3} и ПЕРЕФИТ{4}{5}",
-                        floorKev > 0.0
-                            ? floorKev
-                            : (noCurveFloorKev > 0.0 ? Math.Min(minKev, noCurveFloorKev) : minKev),
+                        floorKev,
                         DefaultFloorFraction, minKev,
                         DefaultShareThreshold, tail, noCurve);
                 default:
@@ -11506,6 +11564,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             List<FsaComponent> originalLibrary,
             FsaEfficiency efficiency)
         {
+            this.LastBandImage = null;
             this.CoreCheckpoint();
             if (this.shareRefit)
             {
@@ -12205,6 +12264,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             public object Spectrum, Background, Fwhm, Library, Efficiency, FixedBetaRows;
             public List<string> Trace;
             public List<string> DatabaseFailures;
+            public int DatabaseFailureCount;
             public long OncePasses;
             public System.Diagnostics.Stopwatch Clock;
             public volatile bool Cancelled;
@@ -12643,6 +12703,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             future.Task = System.Threading.Tasks.Task.Factory.StartNew(
                 () =>
                 {
+                    int failuresBefore = FsaDatabaseFailures.ThreadCount;
                     if (collect)
                     {
                         FsaDatabaseFailures.Begin();
@@ -12661,6 +12722,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                         if (collect)
                         {
                             future.DatabaseFailures = FsaDatabaseFailures.End();
+                            future.DatabaseFailureCount = FsaDatabaseFailures.ThreadCount - failuresBefore;
                         }
 
                         if (future.Trace != null)
@@ -12732,7 +12794,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 }
             }
 
-            FsaDatabaseFailures.Absorb(future.DatabaseFailures);
+            FsaDatabaseFailures.Absorb(future.DatabaseFailures, future.DatabaseFailureCount);
             System.Threading.Interlocked.Add(ref oncePassCount, future.OncePasses);
             FsaAnalyzer clone = future.Clone;
             this.AdoptCoreState(clone);
@@ -13405,6 +13467,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             // должен оставить наружу рампу прошлого спектра
             this.thresholdRamp = null;
             this.ThresholdRampNote = null;
+            this.LastBandImage = null;
 
             if (spectrum == null || spectrum.Spectrum == null || fwhmCalibration == null
                 || spectrum.EnergyCalibration == null || originalLibrary == null || originalLibrary.Count == 0)
@@ -13750,6 +13813,11 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 backgroundRejected = string.Format(CultureInfo.InvariantCulture,
                     Resources.FSABackgroundChannelMismatch,
                     background.NumberOfChannels, channels);
+                background = null;
+            }
+            else if (background != null && this.RebinBackgroundToSpectrum && background.EnergyCalibration == null)
+            {
+                backgroundRejected = Resources.FSABackgroundNoEnergyCalibration;
                 background = null;
             }
 
@@ -16416,6 +16484,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 (left, right) => string.CompareOrdinal(left.Name, right.Name));
             result.BackgroundRejected = backgroundRejected;
             result.BackgroundUsed = background != null && backgroundScale > 0.0;
+            result.FullBackground = result.BackgroundUsed ? backgroundFull : null;
             // (`AMBER91`, П148) Множитель фона — дисперсии чистого счёта у доли невязки.
             result.BackgroundScale = result.BackgroundUsed ? backgroundScale : 0.0;
             // (`AMBER123`, П166) Граница числа пар колонки наложений и то, что
@@ -17389,7 +17458,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         ///     линий другого члена»); шире, ловит и член под чужим рентгеном.
         /// Партнёр — член с наибольшей долей своими колонками.
         ///
-        /// ПОРЯДОК. От слабейшего к сильнейшему по информации остатка
+        /// ПОРЯДОК. Первый просмотр от слабейшего к сильнейшему по информации исходного остатка
         /// (‖r‖²_W — ожидаемый вклад члена в χ² при единичной активности
         /// ряда), и судится член ТОЛЬКО против членов сильнее себя: пара
         /// вырожденных членов симметрична, и привязывать надо того, чьи
@@ -17397,7 +17466,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// в колонку партнёра — линии под своими именами, веса уже несут
         /// накопленную долю ветвления (`FsaSampleLibrary`), то есть слитая
         /// колонка и есть равновесное отношение пары, — и следующие члены
-        /// судятся уже против слитых колонок. Партнёр, привязанный позже сам,
+        /// сравниваются с текущими нормами слитых колонок. Партнёр, привязанный позже сам,
         /// уносит своих привязанных с собой (цепочка «по … по …»).
         ///
         /// ⚠ Имён нуклидов здесь нет и быть не должно (правило Amber): правило
@@ -17768,6 +17837,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                     {
                         hostColumn[i] += rm[i];
                     }
+                    norm[partner] = DotWeighted(hostColumn, hostColumn, weights, chLo, chHi);
 
                     if (byLines)
                     {
@@ -19436,7 +19506,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// (`AMBER295`) Дисперсия снятого канала: вес `1/σ²` и слагаемое χ² исчезают, пропускать канал ни одному
         /// читателю весов не надо. Настоящая дисперсия канала до неё не дотягивает, ключ ВЫКЛ её не видит.
         /// </summary>
-        const double MaskedVariance = 1e30;
+        internal const double MaskedVariance = 1e30;
 
         bool backgroundMaskArmed;
 
@@ -24337,8 +24407,9 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// ниже нуля калибровка клампится, а отрицательные энергии обрезаются
         /// нулём — нижние каналы схлопывались бы в точку.
         /// </summary>
-        static double[] Edges(EnergyCalibration calibration, int channels)
+        double[] Edges(EnergyCalibration calibration, int channels)
         {
+            this.CancellationToken.ThrowIfCancellationRequested();
             double[] edges = new double[channels + 1];
             if (channels <= 0)
             {
@@ -24349,17 +24420,19 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             // (`AMBER213`, П241) Центры каналов — кусками параллельно: значение
             // канала — чистая функция калибровки, своя ячейка у каждого.
             const int Block = 1024;
-            FsaParallel.For((channels + Block - 1) / Block, block =>
+            FsaParallel.For((channels + Block - 1) / Block, this.CancellationToken, block =>
             {
                 int end = Math.Min(channels, (block + 1) * Block);
                 for (int i = block * Block; i < end; i++)
                 {
+                    if ((i & 127) == 0) this.CancellationToken.ThrowIfCancellationRequested();
                     centres[i] = calibration.ChannelToEnergy(i);
                 }
             });
 
             for (int i = 1; i < channels; i++)
             {
+                if ((i & 1023) == 0) this.CancellationToken.ThrowIfCancellationRequested();
                 edges[i] = 0.5 * (centres[i - 1] + centres[i]);
             }
 
@@ -24990,7 +25063,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 double shift = aHere > 0.0 ? coef[2] / aHere : 0.0;
                 a = aHere;
                 sigmaA = Math.Sqrt(Math.Max(inverse[0, 0], 0.0) * inflate);
-                sigmaG = fixGain ? 0.0 : (aHere > 0.0 ? g * sigmaC / aHere : double.NaN);
+                sigmaG = !fixGain && aHere > 0.0 ? g * sigmaC / aHere : double.NaN;
                 sigmaO = aHere > 0.0 ? sigmaE / aHere : double.NaN;
                 bestChi = chiHere;
                 bestG = g;
@@ -25038,6 +25111,13 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
             if (!converged || Math.Abs(g - 1.0) > BackgroundGainSpan || Math.Abs(o) > offsetSpan)
             {
+                if (fixGain)
+                {
+                    return string.Format(CultureInfo.InvariantCulture,
+                        "мера нуля при прежнем усилении не сошлась в ±{0:F1} кан. (нуль {1:+0.00;-0.00;0.00} кан., z {2:F1})",
+                        offsetSpan, o, z);
+                }
+
                 return string.Format(CultureInfo.InvariantCulture,
                     "дрейф фона не измерен: подгонка усиления и нуля не сошлась в ±{0:F1} % и ±{1:F1} кан. (g {2:F4}, нуль {3:+0.00;-0.00;0.00} кан., z {4:F1})",
                     100.0 * BackgroundGainSpan, offsetSpan, g, o, z);
@@ -25063,6 +25143,13 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             {
                 gain = 1.0;
                 offset = 0.0;
+                if (fixGain)
+                {
+                    return string.Format(CultureInfo.InvariantCulture,
+                        "усиление не измерено, нуль {0:+0.000;-0.000;0.000} кан. ± {1:F3} (z {2:F1}) — меньше {3:F3} кан.",
+                        o, sigmaO, z, BackgroundOffsetDeadband);
+                }
+
                 return string.Format(CultureInfo.InvariantCulture,
                     "дрейф фона против пробы {0:+0.000;-0.000;0.000} % ± {1:F3}, нуль {2:+0.000;-0.000;0.000} кан. ± {3:F3} (z {4:F1}) — меньше {5:F3} % и {6:F3} кан.",
                     100.0 * (g - 1.0), 100.0 * sigmaG, o, sigmaO, z, 100.0 * BackgroundGainDeadband, BackgroundOffsetDeadband);
@@ -25070,6 +25157,13 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
             gain = g;
             offset = o;
+            if (fixGain)
+            {
+                return string.Format(CultureInfo.InvariantCulture,
+                    "усиление не измерено, нуль {0:+0.000;-0.000;0.000} кан. ± {1:F3} (z {2:F1}; у {3:F0} кэВ {4:+0.00;-0.00;0.00} кан., {5:+0.0;-0.0;0.0} кэВ)",
+                    o, sigmaO, z, peakKev, shiftChannels, shiftKev);
+            }
+
             return string.Format(CultureInfo.InvariantCulture,
                 "дрейф фона против пробы {0:+0.000;-0.000;0.000} % ± {1:F3}, нуль {2:+0.000;-0.000;0.000} кан. ± {3:F3} (z {4:F1}; у {5:F0} кэВ {6:+0.00;-0.00;0.00} кан., {7:+0.0;-0.0;0.0} кэВ)",
                 100.0 * (g - 1.0), 100.0 * sigmaG, o, sigmaO, z, peakKev, shiftChannels, shiftKev);
@@ -25142,7 +25236,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             return result;
         }
 
-        static double[] Rebin(double[] source, EnergyCalibration from, EnergyCalibration to, int channels)
+        double[] Rebin(double[] source, EnergyCalibration from, EnergyCalibration to, int channels)
         {
             double[] result = new double[channels];
             if (source == null || from == null || to == null)
@@ -25168,6 +25262,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             int start = 0;
             for (int j = 0; j < source.Length && j < channels; j++)
             {
+                if ((j & 1023) == 0) this.CancellationToken.ThrowIfCancellationRequested();
                 double value = source[j];
                 if (value == 0.0)
                 {
@@ -27662,9 +27757,10 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             double top = 0.0;
             foreach (double v in deposit)
             {
-                if (v > top)
+                double magnitude = Math.Abs(v);
+                if (Finite(magnitude) && magnitude > top)
                 {
-                    top = v;
+                    top = magnitude;
                 }
             }
 
@@ -27747,7 +27843,8 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             int b = 1;
             while (b < deposit.Length)
             {
-                if (deposit[b] <= threshold)
+                double first = deposit[b];
+                if (!Finite(first) || !(Math.Abs(first) > threshold))
                 {
                     b++;
                     continue;
@@ -27787,9 +27884,15 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 for (int k = b; k < end; k++)
                 {
                     double v = deposit[k];
-                    if (v <= 0.0)
+                    if (v == 0.0 || !Finite(v))
                     {
                         continue;
+                    }
+                    // Opposite signs must not cancel the denominator of a group's centroid.
+                    if ((v < 0.0) != (first < 0.0))
+                    {
+                        end = k;
+                        break;
                     }
 
                     double q = positions[k];
@@ -27811,7 +27914,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 }
 
                 b = end;
-                if (!(area > 0.0))
+                if (area == 0.0)
                 {
                     continue;
                 }
@@ -27865,7 +27968,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 }
 
                 double weight = source[idx];
-                if (weight == 0.0)
+                if (weight == 0.0 && (partSources == null || !partSources.HasCell(idx)))
                 {
                     continue;
                 }
@@ -28001,6 +28104,11 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 return s == 0 ? 0.0 : this.values[part][s - 1];
             }
 
+            public bool HasCell(int idx)
+            {
+                return this.slots[idx] != 0;
+            }
+
             /// <summary>Снять номера занятых ячеек — запас уходит погашенным.</summary>
             public void Release()
             {
@@ -28070,7 +28178,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                           int band, ref int srcLo, ref int srcHi)
         {
             int idx = SourceIndex(pad, channels, cell);
-            if (!(weight > 0.0) || idx < 0)
+            if (weight == 0.0 || !Finite(weight) || idx < 0)
             {
                 return;
             }
@@ -28208,7 +28316,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         {
             // (П304) банк — из реестра процесса (<see cref="ShapeKernelBank.Shared"/>);
             // своя ссылка анализатора — только чтобы не ходить в реестр на каждое
-            // уширение: реестр спрашивается, когда форма пика сменилась
+            // уширение: реестр нужен при смене формы или после снятия банка.
             if (this.kernelBank == null || !this.kernelBank.Fits(fwhmCalibration, this.KernelChannelMean))
             {
                 this.kernelBank = ShapeKernelBank.Shared(fwhmCalibration, this.KernelChannelMean);
@@ -28405,7 +28513,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             /// </summary>
             public bool Fits(FwhmCalibration other, FsaKernelSampling otherMode)
             {
-                return other != null && otherMode == this.mode
+                return !this.retired && other != null && otherMode == this.mode
                        && other.PeakType == this.calibration.PeakType
                        && SameBits(other.ExpGaussExpLeftTail, this.calibration.ExpGaussExpLeftTail)
                        && SameBits(other.ExpGaussExpRightTail, this.calibration.ExpGaussExpRightTail)
@@ -28455,7 +28563,17 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 KernelCell cell;
                 if (!map.TryGetValue(key, out cell))
                 {
+                    if (this.retired)
+                    {
+                        return fine ? this.ComputeFine(band, phase) : this.Compute(band, phase);
+                    }
+
                     cell = this.AddCell(map, fine, key, band, phase);
+                    // Подрезка могла снять банк между проверкой и добавлением.
+                    if (this.retired)
+                    {
+                        RemoveCell(map, key, cell);
+                    }
                 }
 
                 int now = this.epoch;
@@ -28687,6 +28805,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             /// сравнимы и подрезка снимает давно не бравшееся во всём реестре сразу.
             /// </summary>
             int epoch;
+            volatile bool retired;
 
             /// <summary>
             /// (П304) Банк процесса для формы пика <paramref name="calibration"/> и
@@ -28738,8 +28857,8 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             /// ячейки начиная с самых давних по метке выдачи, пока не уложится;
             /// банки, оставшиеся пустыми, уходят из реестра (кроме
             /// <paramref name="keep"/> — его только что выдали). Банк, который ещё
-            /// держит идущий разбор, живёт у него по ссылке: снятая ячейка будет
-            /// посчитана им заново теми же числами.
+            /// держит идущий разбор, досчитывает ядра без кэша до следующего
+            /// обращения анализатора к реестру.
             /// </summary>
             static void TrimLocked(ShapeKernelBank keep)
             {
@@ -28777,7 +28896,18 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                     }
                 }
 
-                Registry.RemoveAll(b => !object.ReferenceEquals(b, keep) && b.values.IsEmpty && b.fineValues.IsEmpty);
+                Registry.RemoveAll(b =>
+                {
+                    if (object.ReferenceEquals(b, keep) || !b.values.IsEmpty || !b.fineValues.IsEmpty)
+                    {
+                        return false;
+                    }
+
+                    b.retired = true;
+                    b.values.Clear();
+                    b.fineValues.Clear();
+                    return true;
+                });
             }
 
             struct TrimCandidate
@@ -29166,7 +29296,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             List<double[]> hats = BuildHatBasis(fwhmCalibration, chLoGrid, chHi, channels,
                                                 this.ContinuumKnotDivisor,
                                                 knotFwhm, this.ContinuumKnotsByScale,
-                                                out knots);
+                                                this.CancellationToken, out knots);
             // ⛔ (`S204`, П189) Подложка — ТОЖЕ модель: триггер режет
             // рассеянное излучение так же, как пики образов, и сплайн,
             // не помноженный на рампу, был бы обязан нырнуть в ней к нулю
@@ -29179,12 +29309,13 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             {
                 if (this.RampOnGrid && this.ContinuumKnotsByScale)
                 {
-                    ApplyRampToHatsOnGrid(hats, knots, this.thresholdRamp);
+                    ApplyRampToHatsOnGrid(hats, knots, this.thresholdRamp, this.CancellationToken);
                 }
                 else
                 {
                     foreach (double[] hat in hats)
                     {
+                        this.CancellationToken.ThrowIfCancellationRequested();
                         this.thresholdRamp.Apply(hat);
                     }
                 }
@@ -29303,12 +29434,13 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             var trace = new List<string>();
             foreach (double step in ladder)
             {
+                this.CancellationToken.ThrowIfCancellationRequested();
                 List<double> knots;
                 List<double[]> hats = this.BuildContinuumHats(fwhmCalibration, chLoGrid, chLo, chHi, channels, step, out knots);
                 double vif = 0.0;
                 foreach (double[] image in images)
                 {
-                    double v = ColumnVif(image, hats, weights, chLo, chHi);
+                    double v = ColumnVif(image, hats, weights, chLo, chHi, this.CancellationToken);
                     if (!double.IsNaN(v))
                     {
                         vif = Math.Max(vif, v);
@@ -29349,8 +29481,10 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// в полосе пропускаются; вырожденность (неположительный ведущий элемент или остаток не
         /// больше 1e-12·g_tt) — +∞; пустая цель — NaN.
         /// </summary>
-        static double ColumnVif(double[] target, List<double[]> others, double[] weights, int chLo, int chHi)
+        static double ColumnVif(double[] target, List<double[]> others, double[] weights, int chLo, int chHi,
+                                CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
             double gtt = 0.0;
             for (int i = chLo; i <= chHi; i++)
             {
@@ -29367,6 +29501,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             var last = new List<int>();
             foreach (double[] column in others)
             {
+                token.ThrowIfCancellationRequested();
                 int a = -1, z = -1;
                 for (int i = chLo; i <= chHi; i++)
                 {
@@ -29399,6 +29534,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             int band = 0;
             for (int k = 0; k < n; k++)
             {
+                token.ThrowIfCancellationRequested();
                 for (int j = k + 1; j < n; j++)
                 {
                     if (first[j] <= last[k] && first[k] <= last[j])
@@ -29412,6 +29548,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             var gram = new double[n][];
             for (int k = 0; k < n; k++)
             {
+                token.ThrowIfCancellationRequested();
                 double[] ck = cols[k];
                 double dot = 0.0;
                 for (int i = first[k]; i <= last[k]; i++)
@@ -29439,6 +29576,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             var factor = new double[n][];
             for (int k = 0; k < n; k++)
             {
+                token.ThrowIfCancellationRequested();
                 factor[k] = new double[band + 1];
                 for (int d = Math.Min(band, k); d >= 0; d--)
                 {
@@ -29506,7 +29644,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         {
             List<double> unused;
             return BuildHatBasis(fwhmCalibration, chLo, chHi, channels, knotDivisor, knotFwhm,
-                                 byScale, out unused);
+                                 byScale, CancellationToken.None, out unused);
         }
 
         /// <summary>
@@ -29532,12 +29670,12 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// </summary>
         static List<double[]> BuildHatBasis(FwhmCalibration fwhmCalibration, int chLo, int chHi,
                                             int channels, int knotDivisor, double knotFwhm,
-                                            bool byScale, out List<double> knotChannels)
+                                            bool byScale, CancellationToken token, out List<double> knotChannels)
         {
             if (!byScale)
             {
                 return BuildHatBasisByChannel(fwhmCalibration, chLo, chHi, channels, knotDivisor,
-                                              knotFwhm, out knotChannels);
+                                              knotFwhm, token, out knotChannels);
             }
 
             List<double> knots = new List<double>();
@@ -29549,6 +29687,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             double x = x0;
             while (x < x1)
             {
+                token.ThrowIfCancellationRequested();
                 knots.Add(x);
                 // ПШПВ — в каналах ЭТОЙ шкалы и В САМОМ УЗЛЕ: точка x одна и та же
                 // энергия при любом числе каналов, а «центр следующего канала»
@@ -29582,6 +29721,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             List<double[]> hats = new List<double[]>();
             for (int n = 0; n < knots.Count; n++)
             {
+                token.ThrowIfCancellationRequested();
                 double left = n > 0 ? knots[n - 1] : knots[n];
                 double mid = knots[n];
                 double right = n + 1 < knots.Count ? knots[n + 1] : knots[n];
@@ -29636,17 +29776,22 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// доле точное). Шапки и узлы — как их отдал <see cref="BuildHatBasis"/>
         /// (по шкале), до снятия шапок под полом.
         /// </summary>
-        static void ApplyRampToHatsOnGrid(List<double[]> hats, List<double> knots, FsaBand.RampProfile ramp)
+        static void ApplyRampToHatsOnGrid(List<double[]> hats, List<double> knots, FsaBand.RampProfile ramp,
+                                          CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
             const int K = FsaBand.RampProfile.SubBins;
+            ReadOnlySpan<double> fine = ramp.FineValues();
+            int rampTop = fine.Length / K;
             double h = 1.0 / K;
             for (int n = 0; n < hats.Count && n < knots.Count; n++)
             {
+                token.ThrowIfCancellationRequested();
                 double left = n > 0 ? knots[n - 1] : knots[n];
                 double mid = knots[n];
                 double right = n + 1 < knots.Count ? knots[n + 1] : knots[n];
                 double[] hat = hats[n];
-                int top = Math.Min(ramp.Top, hat.Length);
+                int top = Math.Min(rampTop, hat.Length);
                 for (int i = 0; i < top; i++)
                 {
                     if (!(hat[i] > 0.0))
@@ -29658,7 +29803,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                     for (int j = 0; j < K; j++)
                     {
                         double a = i - 0.5 + j * h;
-                        sum += HatMean(a, a + h, left, mid, right) * ramp.FineAt(i, j);
+                        sum += HatMean(a, a + h, left, mid, right) * fine[i * K + j];
                     }
 
                     hat[i] = sum / K;
@@ -29688,7 +29833,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// </summary>
         static List<double[]> BuildHatBasisByChannel(FwhmCalibration fwhmCalibration, int chLo, int chHi,
                                                      int channels, int knotDivisor, double knotFwhm,
-                                                     out List<double> knotChannels)
+                                                     CancellationToken token, out List<double> knotChannels)
         {
             List<int> knots = new List<int>();
             // Ноль и отрицательное — от невыставленного свойства (структура
@@ -29697,6 +29842,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             int ch = chLo;
             while (ch < chHi)
             {
+                token.ThrowIfCancellationRequested();
                 knots.Add(ch);
                 double fwhm = fwhmCalibration.ChannelToFwhm(ch);
                 if (!PositiveFinite(fwhm) || fwhm < 1.0)
@@ -29726,6 +29872,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             List<double[]> hats = new List<double[]>();
             for (int k = 0; k < knots.Count; k++)
             {
+                token.ThrowIfCancellationRequested();
                 int left = k > 0 ? knots[k - 1] : knots[k];
                 int mid = knots[k];
                 int right = k + 1 < knots.Count ? knots[k + 1] : knots[k];
@@ -30294,7 +30441,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             public readonly List<KeyValuePair<string, string>> Prefixes = new List<KeyValuePair<string, string>>();
 
             /// <summary>Отказы чтения — называются в отчёте разбора, а не глотаются.</summary>
-            public readonly List<Exception> Failures = new List<Exception>();
+            public readonly List<string> Failures = new List<string>();
         }
 
         static CurveSet curves;
@@ -30316,7 +30463,8 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 {
                     if (curves == null)
                     {
-                        curves = ReadCurves(curvesPath ?? EfficiencyMaker.MaterialDatabase.DatabasePath());
+                        System.Threading.Volatile.Write(ref curves,
+                            ReadCurves(curvesPath ?? EfficiencyMaker.MaterialDatabase.DatabasePath()));
                     }
 
                     set = curves;
@@ -30339,12 +30487,9 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             }
         }
 
-        static void NoteFailures(CurveSet set)
+        static void NoteCurveFailure(CurveSet set, Exception failure)
         {
-            foreach (Exception failure in set.Failures)
-            {
-                FsaDatabaseFailures.Note("matdb.sqlite", "фотонные кривые света", failure);
-            }
+            set.Failures.Add(FsaDatabaseFailures.NoteAndGetText("matdb.sqlite", "фотонные кривые света", failure));
         }
 
         static CurveSet ReadCurves(string path)
@@ -30352,7 +30497,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             var set = new CurveSet();
             if (!System.IO.File.Exists(path))
             {
-                set.Failures.Add(new System.IO.FileNotFoundException(
+                NoteCurveFailure(set, new System.IO.FileNotFoundException(
                     "matdb.sqlite не найдена рядом с программой — световой поправки FSA нет: " + path, path));
                 return set;
             }
@@ -30407,7 +30552,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             }
             catch (Exception ex)
             {
-                set.Failures.Add(new InvalidOperationException(
+                NoteCurveFailure(set, new InvalidOperationException(
                     "фотонные кривые света не прочитаны из " + path + ": " + ex.Message, ex));
                 return set;
             }
@@ -30438,7 +30583,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
                 if (bad != null)
                 {
-                    set.Failures.Add(new InvalidOperationException(
+                    NoteCurveFailure(set, new InvalidOperationException(
                         "фотонная кривая «" + name + "» отвергнута: " + bad));
                     continue;
                 }
@@ -30450,7 +30595,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             {
                 if (!names.Contains(name))
                 {
-                    set.Failures.Add(new InvalidOperationException(
+                    NoteCurveFailure(set, new InvalidOperationException(
                         "узлы фотонной кривой «" + name + "» без строки в scint_photon_light_curves — не взяты"));
                 }
             }
@@ -30485,7 +30630,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             }
 
             CurveSet set = Curves();
-            NoteFailures(set);
+            FsaDatabaseFailures.Replay(set.Failures);
             if (set.Tables.ContainsKey(scintillator))
             {
                 return scintillator;
@@ -30511,7 +30656,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             }
 
             CurveSet set = Curves();
-            NoteFailures(set);
+            FsaDatabaseFailures.Replay(set.Failures);
             return set.Tables.ContainsKey(curve);
         }
 

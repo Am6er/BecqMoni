@@ -296,6 +296,11 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 return Properties.Resources.FSALegendContinuum;
             }
 
+            if (string.Equals(component, FsaResult.OtherLayerName, StringComparison.Ordinal))
+            {
+                return Properties.Resources.FSALegendOther;
+            }
+
             if (string.Equals(component, FsaResult.PileUpLayerName, StringComparison.Ordinal))
             {
                 return Properties.Resources.FSAPileUpName;

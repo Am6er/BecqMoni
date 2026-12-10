@@ -163,7 +163,7 @@ import check_declared_base
 #: (`check_registry`, `check_registry_refs`, `check_scheme_gaps`,
 #: `check_pending_runs`, `move_done`): один непочиненный разбор вернул бы ту же
 #: слепоту с другой стороны.
-ROW = re.compile(r"^\|\s*~*\**~*\s*([A-Z]{1,5}\d{1,3})\b(.*)$")
+ROW = re.compile(r"^\|\s*~*\**~*\s*([A-Z]{1,5}\d{1,4})(?=[*~`\s]*\|)(.*)$")
 
 #: Разделы-ПРОЕКЦИИ: таблицы, которые ПЕРЕСКАЗЫВАЮТ строки, объявленные выше,
 #: а своих задач не заводят. Строка такого раздела — вторая явка одного и того
@@ -680,16 +680,15 @@ def build_index(root):
     return names
 
 
+def git_tracked_paths(root):
+    out = subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
+    return [path for path in out.decode("utf-8", "replace").split("\0") if path]
+
+
 def tracked_set(root):
-    """Пути, которые ЗНАЕТ git, — в нижнем регистре, и путём, и именем."""
-    out = subprocess.check_output(["git", "ls-files"], cwd=root)
-    paths, names = set(), set()
-    for name in out.decode("utf-8", "replace").split("\n"):
-        name = name.strip()
-        if name:
-            paths.add(name.lower())
-            names.add(os.path.basename(name).lower())
-    return paths, names
+    '''Пути, которые знает git, в нижнем регистре.'''
+    paths = git_tracked_paths(root)
+    return {path.lower() for path in paths}, {os.path.basename(path).lower() for path in paths}
 
 
 #: Где живут ИМЕНА (проверка 3): код, оснастка, журналы, ресурсы, проект. Их
@@ -726,11 +725,7 @@ class TreeNames(object):
         self._code = []
         self._data = []
         self._blob = None
-        out = subprocess.check_output(["git", "ls-files"], cwd=root)
-        for name in out.decode("utf-8", "replace").split("\n"):
-            name = name.strip()
-            if not name:
-                continue
+        for name in git_tracked_paths(root):
             is_code = CODE_TEXT.search(name) is not None
             if not is_code and DATA_TEXT.search(name) is None:
                 continue
@@ -945,12 +940,19 @@ def check_config_copies(root, out):
     a, gone_a = config_tree(root, left)
     b, gone_b = config_tree(root, right)
     out.write(u"# Две копии `config/` (T66)\n\n")
-    # «Копии нет» — это ПУСТО В GIT, а не «пусто на диске»: копия, целиком
-    # стёртая с диска, обязана дать находки, а не пропуск проверки.
-    if not (a or gone_a) or not (b or gone_b):
-        out.write(u"  копии не найдены в git (%s: %d, %s: %d) — проверка пропущена\n\n"
-                  % (left, len(a) + len(gone_a), right, len(b) + len(gone_b)))
-        return 0
+    missing = [path for path, files, missing_files in
+               ((left, a, gone_a), (right, b, gone_b)) if not (files or missing_files)]
+    if missing:
+        if len(missing) == len(CONFIG_COPIES):
+            project = "BecquerelMonitor/BecquerelMonitor.csproj"
+            if not os.path.isfile(os.path.join(root, project)) and project.lower() not in tracked_set(root)[0]:
+                out.write(u"  копий config/ нет в индексе для этого дерева\n\n")
+                return 0
+
+        for path in missing:
+            out.write(u"  ⛔ КОПИЯ НЕ ОТСЛЕЖИВАЕТСЯ В GIT: %s\n" % path.replace(os.sep, u"/"))
+        out.write(u"\n")
+        return len(missing)
 
     bad = 0
     # Состав сравнивается по ИНДЕКСУ git, иначе пропавший с диска файл выглядел
@@ -1446,7 +1448,7 @@ def selftest_registry(root, out):
                 k += 1
             elif dup_line is None:
                 # тот же номер, что у первой подделанной строки
-                cells[1] = re.sub(r"[A-Z]{1,5}\d{1,3}", dup_num, cells[1], count=1)
+                cells[1] = re.sub(r"[A-Z]{1,5}\d{1,4}", dup_num, cells[1], count=1)
                 dup_line = i + 1
             else:
                 # CR и лишняя черта — В ОПИСАНИИ, графы не касаются

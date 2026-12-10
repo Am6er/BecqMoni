@@ -171,14 +171,23 @@ namespace XPTable.Renderers
         /// <returns></returns>
         protected string FormatDate(DateTime dateTime)
         {
-            // get the custom format
-            string format = this.Format;
+            return FormatDate(dateTime, this.DateTimeFormat, this.Format, this.DateFormatProvider);
+        }
 
+        internal IFormatProvider DateFormatProvider => this.FormatProvider;
+
+        internal static string FormatDate(DateTime dateTime, DateTimePickerFormat dateTimeFormat, string format, IFormatProvider formatProvider)
+        {
+            return dateTime.ToString(EffectiveDateFormat(dateTimeFormat, format), formatProvider);
+        }
+
+        internal static string EffectiveDateFormat(DateTimePickerFormat dateTimeFormat, string format)
+        {
             // if a custom format hasn't been defined, use 
             // one of the default formats
             if (format.Length == 0)
             {
-                switch (this.DateTimeFormat)
+                switch (dateTimeFormat)
                 {
                     case DateTimePickerFormat.Long:
                         format = DateTimeColumn.LongDateFormat;
@@ -194,10 +203,7 @@ namespace XPTable.Renderers
                 }
             }
 
-            // (A244) Same shape as DoubleCellRenderer/NumberCellRenderer: the provider
-            // is taken once into a local and handed to ToString explicitly.
-            IFormatProvider formatProvider = this.FormatProvider;
-            return dateTime.ToString(format, formatProvider);
+            return format;
         }
         #endregion
 

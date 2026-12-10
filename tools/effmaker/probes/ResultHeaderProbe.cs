@@ -129,15 +129,15 @@ namespace BecquerelMonitor.Probes
             IList columns = (IList)model.GetType().GetProperty("Columns").GetValue(model, null);
             int columnWidth = (int)columns[0].GetType().GetProperty("Width").GetValue(columns[0], null);
             Font font = (Font)table.GetType().GetProperty("HeaderFont").GetValue(table, null);
-            int need;
+            int need, lines;
             using (Graphics g = ((Control)table).CreateGraphics())
             using (var format = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center })
             {
                 SizeF size = g.MeasureString(text, font, columnWidth - 4, format);
                 need = (int)Math.Ceiling(size.Height) + 4;
+                lines = (int)Math.Round((need - 4) / (double)font.GetHeight(g));
             }
             int height = HeaderHeight(view);
-            int lines = (int)Math.Round((need - 4) / (double)font.GetHeight(((Control)table).CreateGraphics()));
             bool ok = height >= need;
             Console.WriteLine("  [{0}] «{1}»: колонка {2} точек, строк текста {3}, тексту нужно {4}, шапка {5}  {6}",
                               what, text, columnWidth, lines, need, height, ok ? "ok" : "НЕТ — срезано");

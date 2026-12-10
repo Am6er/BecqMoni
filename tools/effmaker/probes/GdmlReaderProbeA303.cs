@@ -1239,12 +1239,14 @@ namespace BecquerelMonitor.Probes
 
                 if (name.EndsWith("th232"))
                 {
-                    Near("LV_VesselWall.m", V("LV_VesselWall").MassG, 171.67, 0.01);
+                    var wall = V("LV_VesselWall");
+                    if (wall != null) Near("LV_VesselWall.m", wall.MassG, 171.67, 0.01);
                 }
 
                 if (name.EndsWith("1000ml_water"))
                 {
-                    Near("LV_VesselWall.m", V("LV_VesselWall").MassG, 251.34, 0.01);
+                    var wall = V("LV_VesselWall");
+                    if (wall != null) Near("LV_VesselWall.m", wall.MassG, 251.34, 0.01);
                 }
 
                 if (name == "RC103_detector")

@@ -222,10 +222,12 @@ def build():
     return rows, doubts
 
 
+FIELDS = ('spectrum', 'det', 'part', 'crystal', 'sample', 'shield', 'source', 'doubt', 'why')
+
+
 def write(rows, doubts):
     with io.open(OUT, 'w', encoding='utf-8-sig', newline='') as fh:
-        writer = csv.DictWriter(fh, fieldnames=[
-            'spectrum', 'det', 'part', 'crystal', 'sample', 'shield', 'source', 'doubt', 'why'])
+        writer = csv.DictWriter(fh, fieldnames=FIELDS)
         writer.writeheader()
         for row in rows:
             writer.writerow(row)
@@ -318,10 +320,29 @@ def main():
     if '--check' in sys.argv:
         if not os.path.exists(OUT):
             sys.exit('нет %s — сначала запустите без --check' % OUT)
-        have = read_csv(OUT)
+        have = []
+        with io.open(OUT, encoding='utf-8-sig', newline='') as fh:
+            reader = csv.reader(fh, strict=True)
+            try:
+                if tuple(next(reader, ())) != FIELDS or reader.line_num != 1:
+                    sys.exit('в %s неверный заголовок; ожидается %s' % (OUT, ','.join(FIELDS)))
+                for line_no, cells in enumerate(reader, 2):
+                    # Читатель корпуса воспринимает каждую физическую строку отдельно.
+                    if reader.line_num != line_no or len(cells) != len(FIELDS):
+                        sys.exit('в %s, строка %d: ожидается %d полей на одной строке'
+                                 % (OUT, line_no, len(FIELDS)))
+                    have.append(cells)
+            except csv.Error as exc:
+                sys.exit('в %s, строка %d: некорректный CSV: %s'
+                         % (OUT, reader.line_num, exc))
         if len(have) != len(rows):
             sys.exit('в %s строк %d, а спектров %d' % (OUT, len(have), len(rows)))
-        print('materials.csv: %d строк, спектров %d — сходится' % (len(have), len(rows)))
+        for recorded, expected in zip(have, rows):
+            for field, value in zip(FIELDS, recorded):
+                if value != expected[field]:
+                    sys.exit('в %s, спектр %s, поле %s: записано %r, ожидается %r'
+                             % (OUT, expected['spectrum'], field, value, expected[field]))
+        print('materials.csv: %d строк, поля совпадают с генератором' % len(rows))
         return
 
     write(rows, doubts)

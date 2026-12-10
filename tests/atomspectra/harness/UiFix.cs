@@ -48,10 +48,15 @@ namespace RestHarness
                 return;
             }
             var th = new Thread(() => { try { body(); } catch (Exception ex) { Check(false, "form test threw " + ex); } });
-            th.SetApartmentState(ApartmentState.STA);
-            th.IsBackground = true;
-            th.Start();
-            if (!th.Join(60000)) Check(false, "the form test did not finish in 60 s (a dialog waiting for a person?)");
+            StartStaFormProbe(th);
+        }
+
+        static void StartStaFormProbe(Thread thread)
+        {
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.IsBackground = true;
+            thread.Start();
+            if (!thread.Join(60000)) Check(false, "the form test did not finish in 60 s (a dialog waiting for a person?)");
         }
 
         static Control UiCtl(object owner, string name)

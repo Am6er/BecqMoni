@@ -158,12 +158,14 @@ namespace MatrixRecomputeProbe
                 bool log = string.Equals(grid.Groups[4].Value, "log", StringComparison.OrdinalIgnoreCase);
                 calc.GridMode = log ? EfficiencyGridMode.Logarithmic : EfficiencyGridMode.Standard;
                 System.Text.RegularExpressions.Match hist = System.Text.RegularExpressions.Regex.Match(
-                    stamp, @"hist=\s*([0-9]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                double h;
-                if (hist.Success && double.TryParse(hist.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out h)
-                    && h > 0.0)
+                    stamp, @"(?:^|;)\s*hist\s*=([^;]*)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (hist.Success)
                 {
-                    calc.Histories = (int)h;
+                    string count = hist.Groups[1].Value.Trim();
+                    if (!int.TryParse(count, NumberStyles.None, CultureInfo.InvariantCulture, out int histories)
+                        || histories <= 0)
+                        throw new FormatException("недопустимое число историй в клейме: " + count);
+                    calc.Histories = histories;
                 }
 
                 if (log && double.TryParse(grid.Groups[3].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out nodes)

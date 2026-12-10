@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace BecquerelMonitor.FullSpectrumAnalysis
 {
@@ -56,6 +57,8 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
     {
         /// <summary>Строка итога по Kβ.</summary>
         public const string BetaTotal = "KB";
+        public const string BetaKm = "KpB1";
+        internal const double DuplicateLineKev = 0.05;
 
         /// <summary>
         /// Допуск сравнения разложения с итогом, ОТНОСИТЕЛЬНЫЙ. У совпадающих
@@ -180,7 +183,10 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         /// Возвращается НОВЫЙ список; входные не меняются.
         /// </summary>
         public static List<double[]> BetaAtGroupEnergy(List<double[]> split, List<double[]> total,
-                                                       int splitSeries, List<double[]> alpha)
+                                                       int splitSeries,
+                                                       Dictionary<double[], string> kmChannels,
+                                                       Dictionary<string, List<double>> alphaByChannel,
+                                                       IEnumerable<double> otherEnergies)
         {
             List<double[]> chosen = Beta(split, total, splitSeries);
             var result = new List<double[]>();
@@ -190,23 +196,8 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             }
 
             bool fromSplit = !ReferenceEquals(chosen, total) || ReferenceEquals(chosen, split);
-            Dictionary<int, double[]> table = Groups();
-            var elements = new List<double[]>();
-            if (fromSplit && table != null && alpha != null)
-            {
-                foreach (double[] group in table.Values)
-                {
-                    foreach (double[] line in alpha)
-                    {
-                        if (line != null && line.Length > 0
-                            && Math.Abs(line[0] - group[0]) <= AlphaMatchKev)
-                        {
-                            elements.Add(group);
-                            break;
-                        }
-                    }
-                }
-            }
+            Dictionary<int, double[]> table = fromSplit && kmChannels.Count > 0 ? Groups() : null;
+            var original = new List<double>(chosen.Count);
 
             foreach (double[] line in chosen)
             {
@@ -216,20 +207,71 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 }
 
                 double[] copy = (double[])line.Clone();
-                foreach (double[] group in elements)
+                if (table != null && kmChannels.TryGetValue(line, out string channel)
+                    && alphaByChannel.TryGetValue(channel, out List<double> alpha))
                 {
-                    double kb = group[2];
-                    if (kb > 0.0 && Math.Abs(copy[0] - kb) <= GroupTolerance * kb)
+                    double nearest = GroupTolerance;
+                    foreach (double[] group in table.Values)
                     {
-                        copy[0] = kb;
-                        break;
+                        double kb = group[2];
+                        double distance = kb > 0.0 ? Math.Abs(line[0] - kb) / kb : double.PositiveInfinity;
+                        if (distance <= nearest && alpha.Exists(energy => Math.Abs(energy - group[0]) <= AlphaMatchKev))
+                        {
+                            copy[0] = kb;
+                            nearest = distance;
+                        }
                     }
                 }
 
                 result.Add(copy);
+                original.Add(line[0]);
+            }
+
+            // Перенос сам по себе не должен превратить две линии в дубль
+            // внутри допуска AddLine. Сверяемся с исходными и новыми центрами.
+            var adjusted = result.Select(line => line[0]).ToArray();
+            for (int i = 0; i < result.Count; i++)
+            {
+                double raw = original[i];
+                double moved = adjusted[i];
+                if (raw == moved)
+                {
+                    continue;
+                }
+
+                bool overlap = otherEnergies.Any(energy => Math.Abs(raw - energy) >= DuplicateLineKev
+                                                         && Math.Abs(moved - energy) < DuplicateLineKev);
+                for (int j = 0; !overlap && j < original.Count; j++)
+                {
+                    overlap = Math.Abs(raw - original[j]) >= DuplicateLineKev
+                              && (Math.Abs(moved - original[j]) < DuplicateLineKev
+                                  || Math.Abs(moved - adjusted[j]) < DuplicateLineKev);
+                }
+
+                if (overlap)
+                {
+                    result[i][0] = raw;
+                }
             }
 
             return result;
+        }
+
+        public static void RememberAlphaOne(string series, string channel, double energy,
+                                            Dictionary<string, List<double>> alphaByChannel)
+        {
+            if (series != "KA1")
+            {
+                return;
+            }
+
+            if (!alphaByChannel.TryGetValue(channel, out List<double> alpha))
+            {
+                alpha = new List<double>();
+                alphaByChannel.Add(channel, alpha);
+            }
+
+            alpha.Add(energy);
         }
 
         /// <summary>Таблица групп K из `matdb.fluorescence_k`; null — не читается.</summary>
@@ -246,33 +288,35 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 try
                 {
                     string path = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "matdb.sqlite");
-                    if (System.IO.File.Exists(path))
+                    if (!System.IO.File.Exists(path))
                     {
-                        // (`AMBER201`) Строка подключения — построителем, не склейкой:
-                        // `;` в имени каталога программы разрезал строку, и база не открывалась.
-                        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(
-                                   EfficiencyMaker.MaterialDatabase.ReadOnlyConnection(path, true)))
-                        {
-                            connection.Open();
-                            using (var command = connection.CreateCommand())
-                            {
-                                command.CommandText = "select z, ka1_ev, ka2_ev, kb_ev from fluorescence_k";
-                                using (var reader = command.ExecuteReader())
-                                {
-                                    while (reader.Read())
-                                    {
-                                        if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(3))
-                                        {
-                                            continue;
-                                        }
+                        throw new System.IO.FileNotFoundException("matdb.sqlite не найдена: " + path, path);
+                    }
 
-                                        read[reader.GetInt32(0)] = new[]
-                                        {
-                                            reader.GetDouble(1) / 1000.0,
-                                            reader.IsDBNull(2) ? 0.0 : reader.GetDouble(2) / 1000.0,
-                                            reader.GetDouble(3) / 1000.0
-                                        };
+                    // (`AMBER201`) Строка подключения — построителем, не склейкой:
+                    // `;` в имени каталога программы разрезал строку, и база не открывалась.
+                    using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(
+                               EfficiencyMaker.MaterialDatabase.ReadOnlyConnection(path, true)))
+                    {
+                        connection.Open();
+                        using (var command = connection.CreateCommand())
+                        {
+                            command.CommandText = "select z, ka1_ev, ka2_ev, kb_ev from fluorescence_k";
+                            using (var reader = command.ExecuteReader())
+                            {
+                                while (reader.Read())
+                                {
+                                    if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(3))
+                                    {
+                                        continue;
                                     }
+
+                                    read[reader.GetInt32(0)] = new[]
+                                    {
+                                        reader.GetDouble(1) / 1000.0,
+                                        reader.IsDBNull(2) ? 0.0 : reader.GetDouble(2) / 1000.0,
+                                        reader.GetDouble(3) / 1000.0
+                                    };
                                 }
                             }
                         }

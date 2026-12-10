@@ -20,6 +20,7 @@ u"""`AMBER151`: какие гамма-линии ENSDF (`schemedb.ensdf_gammas`)
     python tools/nucdb/missing_lines.py [--nucdb <путь>] [--schemedb <путь>] [нуклид ...]
 """
 import argparse
+from collections import defaultdict
 import csv
 import io
 import math
@@ -33,12 +34,11 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 from import_weak_gammas import HL_TOL, MODES, OWN_PK_BASE, dataset_mode, tol_kev  # noqa: E402
 
-OUT = io.open(1, "w", encoding="utf-8", closefd=False)
 CHAIN_PARENT = {"Th-232": "232TH", "Ra-226": "226RA", "U-238": "238U", "U-235": "235U"}
 
 
 def w(fmt, *args):
-    OUT.write((fmt % args if args else fmt) + u"\n")
+    print(fmt % args if args else fmt)
 
 
 def ro(path):
@@ -82,26 +82,52 @@ def corpus_nuclides(nuc):
 
 
 def measure(nuc, sch, n):
-    db = nuc.execute("select energy_num, intensity_num, dr_pk from decay_radiations where parent_nucid = ?"
-                     " and type_a = 'G' and energy_num > 0 and intensity_num > 0", (n,)).fetchall()
+    db = nuc.execute("select energy_num, intensity_num, dr_pk, parent_l_seqno from decay_radiations"
+                     " where parent_nucid = ? and type_a = 'G' and energy_num > 0 and intensity_num > 0",
+                     (n,)).fetchall()
     if not db:
         return None
-    t = None
-    rows = nuc.execute("select l_seqno, half_life_sec from nuclides where nucid = ?", (n,)).fetchall()
-    if rows:
-        t = rows[0][1]
+    periods = dict(nuc.execute("select l_seqno, half_life_sec from nuclides where nucid = ?", (n,)))
+    lines_by_level = defaultdict(list)
+    for row in db:
+        level = row[3]
+        if level is None and level not in periods and len(periods) == 1:
+            level = next(iter(periods))
+        lines_by_level[level].append(row)
     base = re.match(r"^(\d+[A-Z]+)", n).group(1)
-    sets = sch.execute("select id, dsid, parent_hl_sec from ensdf_datasets where parent_nucid = ?", (base,)).fetchall()
+    # В схемах до D38 номера уровня в ENSDF нет. Для таких наборов
+    # остаётся сопоставление по периоду и гамма-линиям.
+    has_level = any(row[1] == "parent_l_seqno" for row in sch.execute("pragma table_info(ensdf_datasets)"))
+    level_column = "parent_l_seqno" if has_level else "null"
+    sets = sch.execute(f"select id, dsid, parent_hl_sec, {level_column} from ensdf_datasets"
+                       " where parent_nucid = ?", (base,)).fetchall()
     nens, missing = 0, []
-    for did, dsid, phl in sets:
-        if dataset_mode(dsid) is None or not phl or not t or math.isinf(t) or abs(math.log(phl / t)) > HL_TOL:
+    for level, lines in lines_by_level.items():
+        period = periods.get(level)
+        if period is None or not period > 0:
+            raise ValueError(f"{n}: нет периода полураспада родительского уровня {level}")
+        count, absent = compare_level(sch, sets, level, period, lines)
+        nens += count
+        missing.extend(absent)
+    missing.sort(key=lambda m: -m[1])
+    own = sum(1 for d in db if d[2] >= OWN_PK_BASE)
+    return nens, len(db), own, sum(m[1] for m in missing), missing
+
+
+def compare_level(sch, sets, level, period, lines):
+    nens, missing = 0, []
+    for did, dsid, phl, ensdf_level in sets:
+        if level is not None and ensdf_level is not None and level != ensdf_level:
+            continue
+        if (dataset_mode(dsid) is None or not phl or phl <= 0 or math.isinf(period)
+                or abs(math.log(phl / period)) > HL_TOL):
             continue
         ens = sch.execute("select energy_kev, intensity from ensdf_gammas where dataset_id = ? and intensity > 0",
                           (did,)).fetchall()
         if not ens:
             continue
         nens += len(ens)
-        hit = [(g, d) for g in ens for d in db if abs(g[0] - d[0]) <= tol_kev(g[0])]
+        hit = [(g, d) for g in ens for d in lines if abs(g[0] - d[0]) <= tol_kev(g[0])]
         if not hit:
             continue
         # якорь — сильнейшая сопоставленная строка nucdb и БЛИЖАЙШАЯ к ней линия ENSDF (у Th-234
@@ -110,11 +136,9 @@ def measure(nuc, sch, n):
         g0 = min((g for g, d in hit if d is d0), key=lambda g: abs(g[0] - d0[0]))
         norm = d0[1] / g0[1]
         for e, ri in ens:
-            if not any(abs(e - d[0]) <= tol_kev(e) for d in db):
+            if not any(abs(e - d[0]) <= tol_kev(e) for d in lines):
                 missing.append((e, ri * norm))
-    missing.sort(key=lambda m: -m[1])
-    own = sum(1 for d in db if d[2] >= OWN_PK_BASE)
-    return nens, len(db), own, sum(m[1] for m in missing), missing
+    return nens, missing
 
 
 def main():
@@ -128,8 +152,14 @@ def main():
     w(u"nucdb: %s", a.nucdb)
     w(u"%-9s %6s %6s %5s %9s  %s", u"нуклид", u"ENSDF", u"nucdb", u"своих", u"нет,%расп", u"сильнейшие отсутствующие (кэВ: % на распад)")
     worst = (0.0, None)
+    skipped = 0
     for n in nucs:
-        r = measure(nuc, sch, n)
+        try:
+            r = measure(nuc, sch, n)
+        except ValueError as exc:
+            w(u"%s", exc)
+            skipped += 1
+            continue
         if r is None:
             w(u"%-9s нет строк в nucdb", n)
             continue
@@ -142,8 +172,10 @@ def main():
         if tot > worst[0]:
             worst = (tot, n)
     w(u"максимум «нет, %% расп» по списку: %.3f (%s)", worst[0], worst[1] or u"—")
-    return 0
+    return int(skipped > 0)
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

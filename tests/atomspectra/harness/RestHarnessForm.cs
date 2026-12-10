@@ -133,9 +133,7 @@ namespace RestHarness
                     Check(false, "form test threw " + ex);
                 }
             });
-            thread.SetApartmentState(ApartmentState.STA);
-            thread.Start();
-            thread.Join();
+            StartStaFormProbe(thread);
 
             return true;
         }

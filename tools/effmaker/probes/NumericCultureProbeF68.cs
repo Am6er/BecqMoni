@@ -38,6 +38,7 @@
 //
 // Целевая платформа процесса объявлена общим довеском `_TargetFramework.cs`.
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -681,6 +682,7 @@ static class NumericCultureProbeF68
     static volatile bool modalWatchStop;
     static Thread modalWatchThread;
     static int modalSeen;
+    static readonly ConcurrentQueue<string> modalMessages = new ConcurrentQueue<string>();
 
     static void ModalWatchStart()
     {
@@ -711,9 +713,7 @@ static class NumericCultureProbeF68
                     long key = h.ToInt64();
                     if (known.ContainsKey(key)) continue;
                     known[key] = true;
-                    modalSeen++;
-                    bad++;
-                    Say("⛔ БЕЗОКОННЫЙ ПУТЬ УПЁРСЯ В МОДАЛЬНОЕ ОКНО: «" + ModalText(h)
+                    modalMessages.Enqueue("⛔ БЕЗОКОННЫЙ ПУТЬ УПЁРСЯ В МОДАЛЬНОЕ ОКНО: «" + ModalText(h)
                         + "» — сторож закрывает его сам; нажать «ОК» здесь некому");
                     try { PostMessage(h, WM_CLOSE, IntPtr.Zero, IntPtr.Zero); }
                     catch (Exception) { }
@@ -757,6 +757,12 @@ static class NumericCultureProbeF68
     {
         modalWatchStop = true;
         if (modalWatchThread != null) modalWatchThread.Join(2000);
+        while (modalMessages.TryDequeue(out string message))
+        {
+            modalSeen++;
+            bad++;
+            Say(message);
+        }
     }
 
     /// <summary>Положительный контроль САМОГО сторожа окон.</summary>

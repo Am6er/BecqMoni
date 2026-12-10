@@ -283,8 +283,12 @@ namespace BoundProbeF59
 
             string message;
             bool refused = Refuses(whole, out message);
-            Ok(refused && message.IndexOf("1471.85", StringComparison.Ordinal) >= 0
-                       && message.IndexOf("20", StringComparison.Ordinal) >= 0,
+            string expected = string.Format(CultureInfo.InvariantCulture,
+                DoseRateCoefficients.Text("DoseRateCurveAboveOne",
+                    "Dose rate: the efficiency curve gives {0} at {1:f1} keV."
+                    + " Efficiency is the fraction of the emitted photons registered and cannot exceed 1."),
+                1471.85, 20.0);
+            Ok(refused && string.Equals(message, expected, StringComparison.Ordinal),
                "кривая с точкой 1471.85 на 20 кэВ ОТВЕРГНУТА, и отказ называет точку: " + Short(message));
 
             // Положительный контроль наоборот: та же кривая без одной точки

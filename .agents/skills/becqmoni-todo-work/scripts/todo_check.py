@@ -15,8 +15,8 @@
   ~~`T206`~~, и `--tally` считал по двум сериям из тринадцати);
 * текст файла ВНЕ строк реестра не тронут — заголовки, пояснения, таблица
   «так не делать» должны остаться в точности;
-* (`T170`) ТЕКСТ существующих строк: у каждого номера сверяются клетка
-  состояния и клетка описания со снимком, изменившиеся перечисляются
+* (`T170`) ТЕКСТ существующих строк: у каждого номера сверяются состояние
+  и весь текст справа от него, включая описание и ссылки. Изменившиеся перечисляются
   поимённо; добавленные номера, которых в снимке не было, — тоже. Так видна
   строка, переписанная или заведённая ТРЕТЬЕЙ рукой: 05.09.2026 сосед вымел
   коммитом чужие `A168`–`A170` и переписал статус `A145`, число строк
@@ -24,7 +24,8 @@
 * `--tally` даёт счёт захода: закрыто, заведено, осталось открытым — по всем
   сериям, `--series` сужает до одной (точное имя серии: `A` не значит `AMBER`).
 
-Код возврата: 0 — цел, 1 — есть потери или задвоения. С ключом `--strict`
+Код возврата: 0 — цел, 1 — есть потери, задвоения или правки текста вне
+строк реестра. С ключом `--strict`
 код 1 дают ещё и изменённые или новые строки, не названные в
 `--allow-changed=` / `--allow-new=` (перечень через запятую): перед коммитом
 распорядитель называет СВОИ правки, и всё, что сверх них, — чужая рука.
@@ -33,10 +34,13 @@
 ронять сверку).
 
 ⚠ Сравнение НЕ построчное. Вставка строки сдвигает всё, что ниже, и наивный
-`zip` объявит расхождением полфайла. Считаем множествами и мешками.
+`zip` объявит расхождением полфайла. Строки реестра сопоставляются по
+номерам. Строки автоматически собранной сводки пропускаются, остальной
+текст проверяется в исходном порядке.
 """
 import argparse
 import collections
+from difflib import SequenceMatcher
 import io
 import re
 import sys
@@ -51,16 +55,14 @@ for _stream in (sys.stdout, sys.stderr):
 # Номер строки реестра — любая серия, жирный, возможно вычеркнутый снаружи
 # (`~~**T3**~~`) или внутри (`**~~T3~~**`). Группа 3 — сам номер.
 ROW = re.compile(r'\| (~~)?\*\*(~~)?([A-Z]+\d+)(~~)?\*\*(~~)? \|')
-# `T127`: раздел «Отложенные прогоны» СОБИРАЕТСЯ из строк реестра и повторяет
-# их номера в той же разметке. Всё, что ниже его заголовка, — сводка о строках,
-# а не сами строки; сверяет её `tools/check_pending_runs.py`. Без обрезки сторож
-# печатает «задвоено» на исправном файле — поймано 06.09.2026.
-TAIL = u'## Отложенные прогоны'
-CLOSED = ('~~открыто~~', 'ЗАКРЫТА', 'ОТМЕНЕНА')
-# 19.10.2026: серия AMBER закрывается иначе — номер вычеркнут (`~~**AMBER225**~~`),
-# а состояние начинается строчным «закрыто (П329 …)» / «снято (решение Amber …)».
-# Без этого `--tally` считал двенадцать закрытых строк AMBER открытыми (19 вместо 7).
-CLOSED_HEAD = re.compile(u'\\s*(закрыт|снят)')
+# Состав строк автоматически собранной сводки сверяет tools/check_pending_runs.py.
+SUMMARY_TABLE = ('## Отложенные прогоны', '', '| # | состояние | задача | детали |', '|---|---|---|---|')
+SUMMARY_ROW = re.compile(
+    r'^\| \*\*(?P<id>[A-Z]+\d+)\*\* \| ⏳ ждёт счётного захода \| [^|]+ \| '
+    r'строка `(?P=id)` выше, TODO\.md:\d+ \|\r?$')
+STRUCK_TEXT = re.compile(r'~~[^~]+~~')
+OPEN_HEAD = re.compile(r'^[\W_]*открыт[аоы]?(?=$|[\W_])', re.IGNORECASE)
+CLOSED_HEAD = re.compile(r'^[\W_]*(?:закрыт[аоы]?|снят[аоы]?|отмен[её]н[аоы]?)(?=$|[\W_])', re.IGNORECASE)
 
 
 def read(path):
@@ -68,12 +70,21 @@ def read(path):
         return f.read().split('\n')
 
 
+def without_summary(lines):
+    in_summary = False
+    header_length = len(SUMMARY_TABLE)
+    for index, line in enumerate(lines):
+        if in_summary and SUMMARY_ROW.match(line):
+            continue
+        in_summary = (line.rstrip('\r') == SUMMARY_TABLE[-1] and index >= header_length - 1
+                      and tuple(row.rstrip('\r') for row in lines[index + 1 - header_length:index + 1]) == SUMMARY_TABLE)
+        yield line
+
+
 def rows(lines):
     out = {}
     dup = collections.Counter()
     for ln in lines:
-        if ln.startswith(TAIL):
-            break
         m = ROW.match(ln)
         if m:
             dup[m.group(3)] += 1
@@ -87,7 +98,10 @@ def is_closed(line):
         return True
     cells = line.split('|')
     st = cells[2] if len(cells) > 2 else ''
-    return any(w in st for w in CLOSED) or CLOSED_HEAD.match(st) is not None
+    active = STRUCK_TEXT.sub('', st)
+    if OPEN_HEAD.match(active):
+        return False
+    return CLOSED_HEAD.match(active) is not None or '~~открыто~~' in st.lower()
 
 
 def series_of(rid):
@@ -100,13 +114,7 @@ def key(rid):
 
 
 def cells(line):
-    u"""(состояние, описание) строки реестра.
-
-    Описание — от третьей клетки до клетки файлов; у строки из трёх клеток
-    файлов нет. Внутри описаний есть СВОИ трубы, поэтому описание берётся
-    как всё между второй клеткой и последней (`parts[-2]`), а не по счёту
-    слева — иначе строка с внутренней трубой сравнивалась бы по обрезку.
-    """
+    """Состояние и весь текст справа, в том числе ссылки на файлы."""
     parts = line.split('|')
     st = parts[2] if len(parts) > 2 else ''
     body = '|'.join(parts[3:]) if len(parts) > 3 else ''
@@ -129,28 +137,26 @@ def main():
     ap.add_argument('--allow-new', default='', help='свои новые строки: A105')
     args = ap.parse_args()
 
-    a, b = read(args.snapshot), read(args.todo)
+    a = list(without_summary(read(args.snapshot)))
+    b = list(without_summary(read(args.todo)))
     ra, dupa = rows(a)
     rb, dupb = rows(b)
 
     lost = sorted(set(ra) - set(rb), key=key)
     new = sorted(set(rb) - set(ra), key=key)
-    # (`T170`) Текст строк, живущих в обоих файлах: клетка состояния и клетка
-    # описания. Сравнивается сам текст, а не хэш: хэш ничего не добавляет,
-    # а перечень номеров нужен в любом случае.
+    # (`T170`) Сравнение состояния, описания и ссылок для общих номеров.
     changed = sorted((k for k in set(ra) & set(rb) if cells(ra[k]) != cells(rb[k])), key=key)
 
-    # Текст вне строк реестра — мешком, а не построчно.
-    a = a[:next((i for i, x in enumerate(a) if x.startswith(TAIL)), len(a))]
-    b = b[:next((i for i, x in enumerate(b) if x.startswith(TAIL)), len(b))]
-    na = collections.Counter(x for x in a if not ROW.match(x))
-    nb = collections.Counter(x for x in b if not ROW.match(x))
-    drift = sum(((na - nb) + (nb - na)).values())
+    # После удаления строк задач сравниваем остальной текст с учётом порядка.
+    na = [x for x in a if not ROW.match(x)]
+    nb = [x for x in b if not ROW.match(x)]
+    drift = sum(max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in
+                SequenceMatcher(None, na, nb, autojunk=False).get_opcodes() if tag != 'equal')
 
     print('строк было %d, стало %d' % (len(ra), len(rb)))
     print('пропало: %s' % (' '.join(lost) if lost else 'нет'))
     print('задвоено: %s' % (' '.join(sorted(set(dupa) | set(dupb))) or 'нет'))
-    print('изменено (состояние или описание): %d  %s' % (len(changed), ' '.join(changed)))
+    print('изменено (состояние, описание или ссылки): %d  %s' % (len(changed), ' '.join(changed)))
     print('добавлено: %d  %s' % (len(new), ' '.join(new)))
     print('прочий текст файла тронут в %d строках' % drift)
 
@@ -181,7 +187,7 @@ def main():
                 per[s] = (was + (k in oa), now + (k in ob))
             print('  по сериям: ' + ', '.join('%s %d -> %d' % (s, w, n) for s, (w, n) in per.items()))
 
-    bad = bool(lost or dupa or dupb)
+    bad = bool(lost or dupa or dupb or drift)
     if args.strict:
         alien_changed = [k for k in changed if k not in ids_arg(args.allow_changed)]
         alien_new = [k for k in new if k not in ids_arg(args.allow_new)]

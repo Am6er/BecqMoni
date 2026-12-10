@@ -453,9 +453,8 @@ namespace BecquerelMonitor
                     e.Cell.ContentWidth = this.checkSize.Width + (int)Math.Ceiling((double)sizeF.Width);
                 }
             }
-            else
+            else if (e.Cell.Data is Color color)
             {
-                Color color = (Color)e.Cell.Data;
                 Graphics graphics = e.Graphics;
                 Rectangle clientRectangle2 = this.ClientRectangle;
                 clientRectangle2.X += checkRect.Width + 2;

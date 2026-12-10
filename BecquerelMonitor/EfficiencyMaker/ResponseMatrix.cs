@@ -1242,7 +1242,9 @@ namespace BecquerelMonitor.EfficiencyMaker
 
             if (e.StampField("esec") != ResponseElectronSection.SectionPhysics.ToString(CultureInfo.InvariantCulture)
                 || e.StampField("phys") != PhysicsVersion.ToString(CultureInfo.InvariantCulture)
-                || PhysicsFromStamp(this.Stamp) != PhysicsVersion)
+                || PhysicsFromStamp(this.Stamp) != PhysicsVersion
+                || (e.Engine == "gpu" && e.StampField("grng") != "2"
+                    && GpuBuild.ElectronKeysOverlap(this.Energies?.Length ?? 0, e.NodeCount, e.HasPositron, e.LineCount, e.BranchCount)))
             {
                 refusal = ElectronSectionRefusal.OtherPhysics;
                 return null;
@@ -1518,17 +1520,15 @@ namespace BecquerelMonitor.EfficiencyMaker
 
         /// <summary>
         /// Худшая по узлам относительная ошибка КОНТИНУУМА строки, % (F23);
-        /// 0 — не считалось. В ФАЙЛ НЕ ПИШЕТСЯ и у прочитанной матрицы равна
-        /// нулю: это свойство прогона, а не матрицы, и ради него не стоит
-        /// поднимать версию формата — форма показывает его сразу после счёта,
-        /// то есть тогда, когда на него можно ответить числом историй.
+        /// Хранится в хвосте NOIS (T46). Ноль означает, что шум не был
+        /// рассчитан или что в старом файле нет хвоста NOIS.
         /// См. <see cref="EfficiencySimulator.LastContinuumRelativeError"/>.
         /// </summary>
         public double ContinuumRelativeError { get; set; }
 
         /// <summary>
         /// Та же ошибка континуума, но ВЗВЕШЕННАЯ по вкладу узла, % (T15);
-        /// 0 — не считалось, в файл тоже не пишется.
+        /// Хранится в хвосте NOIS вместе с невзвешенной ошибкой.
         ///
         /// Худший узел как мера шума никуда не годится: он ВСЕГДА наверху
         /// шкалы, где полная эффективность мала и континуума набирается мало
@@ -1554,17 +1554,17 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// Историй потрачено ВСЕГО, по всем узлам (`T35`). При останове по шуму
         /// у каждого узла своё число, и «сто узлов по триста тысяч» перестало
         /// быть описанием счёта — а без этого числа не сказать, во сколько раз
-        /// он подешевел. В ФАЙЛ НЕ ПИШЕТСЯ, как и ошибка континуума: это
-        /// свойство прогона, а не матрицы.
+        /// он подешевел. Хранится в хвосте NOIS; у старых файлов без него
+        /// значение равно нулю.
         /// </summary>
         public long HistoriesSpent { get; set; }
 
-        /// <summary>Самый дорогой узел, историй — им видно, кому не хватило потолка.</summary>
+        /// <summary>Число историй самого дорогого узла. Хранится в хвосте NOIS.</summary>
         public long HistoriesWorstNode { get; set; }
 
         /// <summary>
-        /// Историй на КАЖДЫЙ узел и достигнутый им шум, % (`T43`). В файл не
-        /// пишутся — это свойства прогона.
+        /// Историй на каждый узел и достигнутый им шум, % (T43). Хранятся
+        /// в хвосте NOIS. У старых файлов без этого хвоста массивы отсутствуют.
         ///
         /// Нужны для оптимизации времени: сводное «столько-то историй всего» не
         /// говорит, ГДЕ они потрачены, а весь смысл останова по шуму в том, что
@@ -1576,7 +1576,7 @@ namespace BecquerelMonitor.EfficiencyMaker
         public double[] NodeErrors { get; set; }
 
         /// <summary>
-        /// Секунды ЦП на КАЖДЫЙ узел (`T43`). Историй мало для приоритета:
+        /// Секунды на каждый узел (T43), если они записаны в NOIS. Историй мало для приоритета:
         /// низкоэнергичный квант гибнет в первом же фотопоглощении и стоит
         /// дешевле высокоэнергичного, который рассеивается десяток раз. Без
         /// времени «75 % историй уходит вниз шкалы» не значит «75 % времени».
@@ -2449,7 +2449,8 @@ namespace BecquerelMonitor.EfficiencyMaker
 
         public bool IsValidFor(GeometryModel geometry, ResponseMatrixOptions options)
         {
-            return !string.IsNullOrEmpty(this.Stamp)
+            return this.Normalization == NormalizationOf(geometry)
+                && !string.IsNullOrEmpty(this.Stamp)
                 && string.Equals(this.Stamp, ComputeStamp(geometry, options), StringComparison.Ordinal);
         }
 
@@ -2554,16 +2555,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                 // (П19) множитель положения по свету — на ВЫХОД, после
                 // масштаба узла; единица не меняет ни бита.
                 double position = b * scale * lightScale + shiftBins;
-                int at = (int)position;
-                double frac = position - at;
-
-                // Границы ЗАЖИМАЮТСЯ, а не отбрасываются. Номер бина пика узла —
-                // уже округлённая величина, и умножение на масштаб способно
-                // вынести его на долю бина за конец приёмника. Молчаливое
-                // отбрасывание съедало при этом четверть пика: перенос обязан
-                // сохранять площадь, а не терять её на краю.
-                Add(target, at, weight * value * (1.0 - frac));
-                Add(target, at + 1, weight * value * frac);
+                Put(target, position, weight * value);
             }
         }
 
@@ -3504,6 +3496,14 @@ namespace BecquerelMonitor.EfficiencyMaker
 
         public void Save(string path)
         {
+            if (this.Energies == null || this.ChannelRows == null
+                || Array.Exists(this.ChannelRows, channel => channel == null
+                    || channel.Length != this.Energies.Length || Array.Exists(channel, row => row == null)))
+            {
+                throw new InvalidOperationException(GeometryModel.Res("ResponseMatrixIncompleteBody",
+                    "The response matrix is missing its energy grid or response rows."));
+            }
+
             string directory = Path.GetDirectoryName(Path.GetFullPath(path));
             if (!string.IsNullOrEmpty(directory))
             {
@@ -3609,9 +3609,8 @@ namespace BecquerelMonitor.EfficiencyMaker
                 // геометрии, и хвост появляется у каждой в свой черёд; пересчёт
                 // склада ради одних только полей шума стоит часов, а дописывать
                 // числа в готовые файлы задним числом — риск испортить то, что
-                // считалось верно. ⚠ Пока хвоста нет, поля читаются нулями, и
-                // «шум был нулевой» от «не записано» отличается только по дате
-                // файла; знать это надо тому, кто их читает.
+                // считалось верно. Без хвоста числа остаются нулями, а массивы
+                // отсутствуют. Ноль сам по себе не подтверждает измерение шума.
                 //
                 // ДОСТИГНУТЫЙ ШУМ И ЦЕНА ПРОГОНА — ХВОСТОМ, ЗА ДАННЫМИ (`T46`).
                 // Прежде их не было в файле вовсе: посчитанной матрице нельзя
@@ -4074,15 +4073,23 @@ namespace BecquerelMonitor.EfficiencyMaker
             int nodes = reader.ReadInt32();
             if (nodes != matrix.Energies.Length)
             {
+                stream.Position = start;
                 return;
             }
 
             var rows = new float[nodes][];
             for (int i = 0; i < nodes; i++)
             {
+                if (stream.Length - stream.Position < sizeof(int))
+                {
+                    stream.Position = start;
+                    return;
+                }
+
                 int length = reader.ReadInt32();
                 if (length < 0 || 4L * length > stream.Length - stream.Position)
                 {
+                    stream.Position = start;
                     return;
                 }
 
@@ -4126,7 +4133,7 @@ namespace BecquerelMonitor.EfficiencyMaker
         }
 
         /// <summary>SHA-256 байтов потока со смещения <paramref name="start"/> до <paramref name="end"/>, hex.</summary>
-        static string HashRange(Stream stream, long start, long end)
+        internal static string HashRange(Stream stream, long start, long end)
         {
             stream.Position = start;
             using (var sha = SHA256.Create())
@@ -4195,10 +4202,10 @@ namespace BecquerelMonitor.EfficiencyMaker
         static long[] ReadLongs(BinaryReader reader)
         {
             int n = reader.ReadInt32();
-            if (n <= 0)
-            {
+            if (n == 0)
                 return null;
-            }
+            if (n < 0 || (long)n * sizeof(long) > reader.BaseStream.Length - reader.BaseStream.Position)
+                throw new InvalidDataException("BQRM: invalid NOIS array length");
 
             long[] a = new long[n];
             for (int i = 0; i < n; i++)
@@ -4212,10 +4219,10 @@ namespace BecquerelMonitor.EfficiencyMaker
         static double[] ReadDoubles(BinaryReader reader)
         {
             int n = reader.ReadInt32();
-            if (n <= 0)
-            {
+            if (n == 0)
                 return null;
-            }
+            if (n < 0 || (long)n * sizeof(double) > reader.BaseStream.Length - reader.BaseStream.Position)
+                throw new InvalidDataException("BQRM: invalid NOIS array length");
 
             double[] a = new double[n];
             for (int i = 0; i < n; i++)
@@ -4254,6 +4261,27 @@ namespace BecquerelMonitor.EfficiencyMaker
             writer.Write(o.Seed);
         }
 
+        // Older files end between blocks. Crystal and electron sections carry
+        // their own framing and are found independently from the end of the file.
+        static bool ReadOptionalMarker(BinaryReader reader, string expected, int minimumLength)
+        {
+            Stream stream = reader.BaseStream;
+            long start = stream.Position;
+            long remaining = stream.Length - start;
+            if (remaining < 4)
+                return false;
+
+            string marker = Encoding.ASCII.GetString(reader.ReadBytes(4));
+            if (marker == expected && remaining >= minimumLength)
+                return true;
+
+            stream.Position = start;
+            if (marker == ResponseCrystalSection.Magic || marker == "ELSC" || marker == expected)
+                return false;
+
+            throw new InvalidDataException("BQRM: unexpected marker in place of " + expected);
+        }
+
         /// <summary>
         /// Шестой хвост, `JNTK` (`S112`): таблица совместной эффективности пар.
         /// Нулевой размер — «не считалась», и <see cref="JointFactor"/> отдаёт
@@ -4262,8 +4290,7 @@ namespace BecquerelMonitor.EfficiencyMaker
         /// </summary>
         static void ReadJoint(ResponseMatrix matrix, Stream stream, BinaryReader reader)
         {
-            if (stream.Length - stream.Position < 12
-                || Encoding.ASCII.GetString(reader.ReadBytes(4)) != "JNTK")
+            if (!ReadOptionalMarker(reader, "JNTK", 12))
             {
                 return;
             }
@@ -4281,8 +4308,15 @@ namespace BecquerelMonitor.EfficiencyMaker
             // идёт седьмой хвост, он пишется ВСЕГДА, и выйти отсюда значило
             // бы потерять `JointHistories` у матрицы с выключенной парой.
             int nodes = reader.ReadInt32();
+            if (nodes < 0 || nodes > 100000)
+                throw new InvalidDataException("BQRM: invalid JNTK grid size");
             if (nodes > 0)
             {
+                long required = sizeof(long) + (long)nodes * sizeof(double)
+                    + 2L * nodes * nodes * sizeof(double);
+                if (required > stream.Length - stream.Position)
+                    throw new InvalidDataException("BQRM: incomplete JNTK grid");
+
                 matrix.JointPoints = reader.ReadInt64();
                 double[] grid = new double[nodes];
                 for (int i = 0; i < nodes; i++)
@@ -4329,8 +4363,7 @@ namespace BecquerelMonitor.EfficiencyMaker
             // файле») смотрит тело `Load` и тела ЕГО вызовов на один
             // уровень, и поле, прочитанное на два уровня вглубь, для него
             // не существует.
-            if (matrix.Options != null && stream.Length - stream.Position >= 8
-                && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "JNTH")
+            if (matrix.Options != null && ReadOptionalMarker(reader, "JNTH", 8))
             {
                 matrix.Options.JointHistories = reader.ReadInt32();
 
@@ -4340,8 +4373,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                 // `Load` и тела его вызовов на один уровень, а у файлов до
                 // 11.09.2026 хвоста нет — флаг остаётся `false`, то есть ровно
                 // тем, чем он был при их счёте, и клеймо сходится само с собой.
-                if (stream.Length - stream.Position >= 5
-                    && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "PKBN")
+                if (ReadOptionalMarker(reader, "PKBN", 5))
                 {
                     matrix.Options.PeakToleranceHalfBin = reader.ReadBoolean();
 
@@ -4352,8 +4384,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                     // его вызовов на один уровень, а у файлов до 11.09.2026
                     // хвоста нет — флаг остаётся `false`, то есть ровно тем,
                     // чем он был при их счёте, и клеймо сходится само с собой.
-                    if (stream.Length - stream.Position >= 5
-                        && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "XRKL")
+                    if (ReadOptionalMarker(reader, "XRKL", 5))
                     {
                         matrix.Options.SplitXrayShells = reader.ReadBoolean();
 
@@ -4362,12 +4393,10 @@ namespace BecquerelMonitor.EfficiencyMaker
                         // причинам, что хвосты выше; у файлов до 11.09.2026 их
                         // нет — поля остаются 0, то есть ровно тем, чем были
                         // при их счёте, и клеймо сходится само с собой.
-                        if (stream.Length - stream.Position >= 8
-                            && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "KDIP")
+                        if (ReadOptionalMarker(reader, "KDIP", 8))
                         {
                             matrix.Options.KDipLight = reader.ReadInt32();
-                            if (stream.Length - stream.Position >= 12
-                                && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "LETA")
+                            if (ReadOptionalMarker(reader, "LETA", 12))
                             {
                                 matrix.Options.LightEtaEh = reader.ReadDouble();
 
@@ -4377,11 +4406,10 @@ namespace BecquerelMonitor.EfficiencyMaker
                                 // 12.09.2026 его нет — поле остаётся
                                 // `PerEmittedQuantum`, то есть ровно тем, чем
                                 // они и были при счёте.
-                                if (stream.Length - stream.Position >= 5
-                                    && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "NORM")
+                                if (ReadOptionalMarker(reader, "NORM", 4))
                                 {
-                                    matrix.Normalization =
-                                        (ResponseMatrixNormalization)reader.ReadByte();
+                                    matrix.Normalization = (ResponseMatrixNormalization)(-1);
+                                    matrix.Normalization = (ResponseMatrixNormalization)stream.ReadByte();
 
                                     // ⛔ ХВОСТЫ `LBIN`, `PKCH`, `LYSP` (П23
                                     // 12.09.2026: `A267`, `A306`, `M9`):
@@ -4391,16 +4419,13 @@ namespace BecquerelMonitor.EfficiencyMaker
                                     // `false`/`false`/0, то есть ровно тем,
                                     // чем были при их счёте, и клеймо
                                     // сходится само с собой.
-                                    if (stream.Length - stream.Position >= 5
-                                        && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "LBIN")
+                                    if (ReadOptionalMarker(reader, "LBIN", 5))
                                     {
                                         matrix.Options.LightBinUnified = reader.ReadBoolean();
-                                        if (stream.Length - stream.Position >= 5
-                                            && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "PKCH")
+                                        if (ReadOptionalMarker(reader, "PKCH", 5))
                                         {
                                             matrix.Options.PeakChannelByTolerance = reader.ReadBoolean();
-                                            if (stream.Length - stream.Position >= 8
-                                                && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "LYSP")
+                                            if (ReadOptionalMarker(reader, "LYSP", 8))
                                             {
                                                 matrix.Options.LYieldSupply = reader.ReadInt32();
 
@@ -4409,8 +4434,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                                                 // 12.09.2026 его нет — поле
                                                 // остаётся `false`, чем и
                                                 // было при их счёте.
-                                                if (stream.Length - stream.Position >= 5
-                                                    && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "ETRN")
+                                                if (ReadOptionalMarker(reader, "ETRN", 5))
                                                 {
                                                     matrix.Options.ElectronTransport = reader.ReadBoolean();
 
@@ -4419,8 +4443,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                                                     // 13.09.2026 его нет — поле
                                                     // остаётся `false`, чем и
                                                     // было при их счёте.
-                                                    if (stream.Length - stream.Position >= 5
-                                                        && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "IMPS")
+                                                    if (ReadOptionalMarker(reader, "IMPS", 5))
                                                     {
                                                         matrix.Options.ImportanceSampling = reader.ReadBoolean();
 
@@ -4431,12 +4454,10 @@ namespace BecquerelMonitor.EfficiencyMaker
                                                         // (с физики 18 — `true` и 2);
                                                         // все такие файлы старше
                                                         // физики 18 и негодны по версии.
-                                                        if (stream.Length - stream.Position >= 5
-                                                            && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "ECMP")
+                                                        if (ReadOptionalMarker(reader, "ECMP", 5))
                                                         {
                                                             matrix.Options.ElectronAnyMaterial = reader.ReadBoolean();
-                                                            if (stream.Length - stream.Position >= 8
-                                                                && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "BPTH")
+                                                            if (ReadOptionalMarker(reader, "BPTH", 8))
                                                             {
                                                                 matrix.Options.BremAlongPath = reader.ReadInt32();
 
@@ -4448,8 +4469,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                                                                 // такие файлы старше физики 19 и
                                                                 // негодны по версии (как `ECMP`/
                                                                 // `BPTH` у склада физики 17).
-                                                                if (stream.Length - stream.Position >= 5
-                                                                    && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "ELTR")
+                                                                if (ReadOptionalMarker(reader, "ELTR", 5))
                                                                 {
                                                                     matrix.Options.ElectronLayerTransport = reader.ReadBoolean();
 
@@ -4462,8 +4482,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                                                                     // негодны по версии (склад физики
                                                                     // 19 с П100 несёт хвост `false`,
                                                                     // но негоден по `phys=`).
-                                                                    if (stream.Length - stream.Position >= 5
-                                                                        && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "ELMX")
+                                                                    if (ReadOptionalMarker(reader, "ELMX", 5))
                                                                     {
                                                                         matrix.Options.ElectronLayerMixedScattering = reader.ReadBoolean();
 
@@ -4476,8 +4495,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                                                                         // версии (склад физики 20 с П106
                                                                         // несёт хвост `false`, но негоден
                                                                         // по `phys=`).
-                                                                        if (stream.Length - stream.Position >= 5
-                                                                            && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "LBRM")
+                                                                        if (ReadOptionalMarker(reader, "LBRM", 5))
                                                                         {
                                                                             matrix.Options.ElectronLayerBremAlongPath = reader.ReadBoolean();
 
@@ -4490,8 +4508,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                                                                             // версии (склад физики 21 с П111
                                                                             // несёт хвост `false`, но негоден
                                                                             // по `phys=`).
-                                                                            if (stream.Length - stream.Position >= 5
-                                                                                && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "LBAN")
+                                                                            if (ReadOptionalMarker(reader, "LBAN", 5))
                                                                             {
                                                                                 matrix.Options.ElectronLayerBremAngular2BS = reader.ReadBoolean();
 
@@ -4504,8 +4521,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                                                                                 // метка раздела `ELSC` — она не
                                                                                 // `ESTR`, поле остаётся умолчанием,
                                                                                 // а раздел читается с конца файла.
-                                                                                if (stream.Length - stream.Position >= 5
-                                                                                    && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "ESTR")
+                                                                                if (ReadOptionalMarker(reader, "ESTR", 5))
                                                                                 {
                                                                                     matrix.Options.ElectronStraggling = reader.ReadBoolean();
 
@@ -4517,8 +4533,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                                                                                     // 12 на этом месте может стоять метка
                                                                                     // `ELSC` — она не `EMIX`, раздел
                                                                                     // читается с конца файла.
-                                                                                    if (stream.Length - stream.Position >= 5
-                                                                                        && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "EMIX")
+                                                                                    if (ReadOptionalMarker(reader, "EMIX", 5))
                                                                                     {
                                                                                         matrix.Options.ElectronMixedTransport = reader.ReadBoolean();
 
@@ -4528,8 +4543,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                                                                                         // клеймо их `mott=1` не несёт — негодны
                                                                                         // по клейму. На этом месте может стоять
                                                                                         // `ELSC` — раздел читается с конца файла.
-                                                                                        if (stream.Length - stream.Position >= 5
-                                                                                            && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "MOTT")
+                                                                                        if (ReadOptionalMarker(reader, "MOTT", 5))
                                                                                         {
                                                                                             matrix.Options.ElectronMottHeavy = reader.ReadBoolean();
 
@@ -4539,16 +4553,13 @@ namespace BecquerelMonitor.EfficiencyMaker
                                                                                             // физики 30 и негодны по версии. На этом
                                                                                             // месте может стоять `ELSC` — раздел
                                                                                             // читается с конца файла.
-                                                                                            if (stream.Length - stream.Position >= 5
-                                                                                                && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "EREF")
+                                                                                            if (ReadOptionalMarker(reader, "EREF", 5))
                                                                                             {
                                                                                                 matrix.Options.ElectronElasticRefine = reader.ReadBoolean();
-                                                                                                if (stream.Length - stream.Position >= 5
-                                                                                                    && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "DPWA")
+                                                                                                if (ReadOptionalMarker(reader, "DPWA", 5))
                                                                                                 {
                                                                                                     matrix.Options.ElectronScreeningDpwa = reader.ReadBoolean();
-                                                                                                    if (stream.Length - stream.Position >= 5
-                                                                                                        && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "CKVA")
+                                                                                                    if (ReadOptionalMarker(reader, "CKVA", 5))
                                                                                                     {
                                                                                                         matrix.Options.CascadeCkVacancy = reader.ReadBoolean();
                                                                                                         ReadBackscatterRows(matrix, stream, reader);
@@ -4769,12 +4780,23 @@ namespace BecquerelMonitor.EfficiencyMaker
                     };
 
                     matrix.Options = ReadOptions(reader);
+                    if (double.IsNaN(matrix.BinKev) || double.IsInfinity(matrix.BinKev)
+                        || double.IsNaN(matrix.Options.MinEnergyKev) || double.IsInfinity(matrix.Options.MinEnergyKev)
+                        || double.IsNaN(matrix.Options.MaxEnergyKev) || double.IsInfinity(matrix.Options.MaxEnergyKev)
+                        || double.IsNaN(matrix.Options.BinKev) || double.IsInfinity(matrix.Options.BinKev))
+                    {
+                        throw new InvalidDataException("BQRM: non-finite response matrix range or bin width.");
+                    }
+
 
                     // Границы ТЕЛА — для отпечатка (`A121`): от конца блока
                     // параметров до конца строк по каналам, ровно то, что
                     // `RenderBody` кладёт в файл.
                     long bodyStart = stream.Position;
                     int nodes = reader.ReadInt32();
+                    if (nodes <= 0 || nodes > 100000 || (long)nodes * sizeof(double) + sizeof(int) > stream.Length - stream.Position)
+                        throw new InvalidDataException("BQRM: неверное число узлов " + nodes.ToString(CultureInfo.InvariantCulture));
+
                     matrix.Energies = new double[nodes];
                     for (int i = 0; i < nodes; i++)
                     {
@@ -4782,6 +4804,10 @@ namespace BecquerelMonitor.EfficiencyMaker
                     }
 
                     int channels = reader.ReadInt32();
+                    if (channels < 0 || channels > EfficiencySimulator.ResponseRowCount
+                        || (long)channels * nodes * sizeof(int) > stream.Length - stream.Position)
+                        throw new InvalidDataException("BQRM: неверное число каналов " + channels.ToString(CultureInfo.InvariantCulture));
+
                     matrix.ChannelRows = new float[channels][][];
                     for (int c = 0; c < channels; c++)
                     {
@@ -4789,6 +4815,9 @@ namespace BecquerelMonitor.EfficiencyMaker
                         for (int i = 0; i < nodes; i++)
                         {
                             int length = reader.ReadInt32();
+                            if (length < 0 || length > 10000000 || (long)length * sizeof(float) > stream.Length - stream.Position)
+                                throw new InvalidDataException("BQRM: неверная длина строки " + length.ToString(CultureInfo.InvariantCulture));
+
                             float[] row = new float[length];
                             for (int b = 0; b < length; b++)
                             {
@@ -4928,12 +4957,12 @@ namespace BecquerelMonitor.EfficiencyMaker
                     // Хвост с достигнутым шумом (`T46`). У файлов, записанных
                     // раньше, его нет — поля остаются нулями и null, ровно тем
                     // значением, которое их описание уже называет «не считалось».
-                    // Хвост читается ПОСЛЕ данных и на них не влияет: битый или
-                    // обрезанный хвост оставляет матрицу годной, а не роняет её.
+                    // Старый файл может заканчиваться после любого полного блока.
+                    // Неизвестная метка внутри цепочки означает повреждение:
+                    // после неё могут быть настройки клейма и нормировка.
                     try
                     {
-                        if (stream.Length - stream.Position >= 4
-                            && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "NOIS")
+                        if (ReadOptionalMarker(reader, "NOIS", 4))
                         {
                             matrix.ContinuumRelativeError = reader.ReadDouble();
                             matrix.ContinuumWeightedError = reader.ReadDouble();
@@ -4947,8 +4976,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                             // матрица, посчитанная с ключом, не сходится сама
                             // с собой и числится негодной навсегда.
                             if (matrix.Options != null
-                                && stream.Length - stream.Position >= 4
-                                && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "OPTF")
+                                && ReadOptionalMarker(reader, "OPTF", 4))
                             {
                                 matrix.Options.XcomPairThreshold = reader.ReadBoolean();
                                 matrix.Options.PositronTransport = reader.ReadBoolean();
@@ -4983,8 +5011,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                                 // Третий хвост, `BODY` (`A121`): записанный
                                 // отпечаток тела. У файлов до 05.09.2026 его
                                 // нет — поле остаётся null, «отпечатка нет».
-                                if (stream.Length - stream.Position >= 36
-                                    && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "BODY")
+                                if (ReadOptionalMarker(reader, "BODY", 36))
                                 {
                                     matrix.StoredBodyFingerprint = Hex(reader.ReadBytes(32));
 
@@ -4993,8 +5020,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                                     // нет — флаг остаётся `false`, то есть ровно
                                     // тем, чем он был при их счёте, и клеймо
                                     // сходится само с собой.
-                                    if (stream.Length - stream.Position >= 5
-                                        && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "PKWT")
+                                    if (ReadOptionalMarker(reader, "PKWT", 5))
                                     {
                                         matrix.Options.PeakToleranceFromGeometry = reader.ReadBoolean();
 
@@ -5004,8 +5030,7 @@ namespace BecquerelMonitor.EfficiencyMaker
                                         // умолчаниями (0 и `true`), то есть тем,
                                         // чем они были при их счёте, и клеймо
                                         // сходится само с собой.
-                                        if (stream.Length - stream.Position >= 13
-                                            && Encoding.ASCII.GetString(reader.ReadBytes(4)) == "RLFL")
+                                        if (ReadOptionalMarker(reader, "RLFL", 13))
                                         {
                                             matrix.Options.ScatterRoulette = reader.ReadDouble();
                                             matrix.Options.SampleFluorescence = reader.ReadBoolean();
@@ -5016,10 +5041,16 @@ namespace BecquerelMonitor.EfficiencyMaker
                             }
                         }
                     }
-                    catch (Exception)
+                    catch (EndOfStreamException)
                     {
-                        // Хвост — уточнение, а не условие годности матрицы.
+                        // Старые файлы могут оканчиваться внутри необязательного блока.
                     }
+
+                    // A missing NORM block is legacy dimensionless data. A recognized
+                    // NORM block must have a valid byte even if optional fields later fail.
+                    if (matrix.Normalization != ResponseMatrixNormalization.PerEmittedQuantum
+                        && matrix.Normalization != ResponseMatrixNormalization.PerUnitFluence)
+                        throw new InvalidDataException("BQRM: недопустимое значение NORM");
 
                     // Отпечаток ПЕРЕСЧИТЫВАЕТСЯ по байтам файла, а не берётся
                     // из хвоста (`A121`): правленое тело обязано перестать
@@ -7015,6 +7046,13 @@ namespace BecquerelMonitor.EfficiencyMaker
                                           int histories, int seed, bool positron, double binKev, double[] lines,
                                           IList<ElectronBranchSpec> branches)
         {
+            return ComputeStamp(geometry, matrixStamp, grid, histories, seed, positron, binKev, lines, branches, false);
+        }
+
+        internal static string ComputeStamp(GeometryModel geometry, string matrixStamp, double[] grid,
+                                            int histories, int seed, bool positron, double binKev, double[] lines,
+                                            IList<ElectronBranchSpec> branches, bool separateGpuKeys)
+        {
             var sb = new StringBuilder();
             sb.Append("esec=").Append(SectionPhysics.ToString(CultureInfo.InvariantCulture))
               .Append(";phys=").Append(ResponseMatrix.PhysicsVersion.ToString(CultureInfo.InvariantCulture))
@@ -7072,6 +7110,8 @@ namespace BecquerelMonitor.EfficiencyMaker
                 sb.Append(";scr=").Append(BecquerelMonitor.FullSpectrumAnalysis.FsaBetaLibrary.FermiScreeningVersion);
             }
 
+            if (separateGpuKeys)
+                sb.Append(";grng=2");
             sb.Append(";cap=").Append(CapsuleText(geometry));
             return sb.ToString();
         }
@@ -8083,6 +8123,11 @@ namespace BecquerelMonitor.EfficiencyMaker
                 return "таблица формы беты пуста или разной длины";
             }
 
+            return this.CascadeProblem();
+        }
+
+        internal string CascadeProblem()
+        {
             int levels = this.LevelCount != null ? this.LevelCount.Length : 0;
             if (this.LevelFirst == null || this.LevelFirst.Length != levels || this.StartLevel < 0 || this.StartLevel >= levels)
             {
@@ -8091,14 +8136,14 @@ namespace BecquerelMonitor.EfficiencyMaker
 
             int n = this.TransitionCount;
             if (this.TransitionCdf == null || this.TransitionCdf.Length != n || this.EmitCdf == null
-                || this.EmitCdf.Length != n * EmitKinds || this.EmitKev == null || this.EmitKev.Length != n * EmitKinds)
+                || this.EmitCdf.Length != (long)n * EmitKinds || this.EmitKev == null || this.EmitKev.Length != (long)n * EmitKinds)
             {
                 return "таблица переходов не согласована";
             }
 
             for (int i = 0; i < levels; i++)
             {
-                if (this.LevelFirst[i] < 0 || this.LevelFirst[i] + this.LevelCount[i] > n)
+                if (this.LevelFirst[i] < 0 || this.LevelCount[i] < 0 || this.LevelFirst[i] > n - this.LevelCount[i])
                 {
                     return "переходы уровня вне таблицы";
                 }

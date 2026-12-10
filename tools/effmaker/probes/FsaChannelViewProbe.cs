@@ -337,9 +337,11 @@ namespace FsaChannelViewProbe
         // Вид: собрать кадр отражением, как FsaStackShot
         // ==================================================================
 
-        sealed class Frame
+        sealed class Frame : IDisposable
         {
             public EnergySpectrumView View;
+
+            public void Dispose() => View.Dispose();
             public FsaMatrixLayer Requested;
             public FsaMatrixLayer Built;
             public List<FsaStackLayer> Presentation;
@@ -369,64 +371,72 @@ namespace FsaChannelViewProbe
             }
 
             var view = new EnergySpectrumView();
-            Set(view, "energySpectrum", spectrum);
-            Set(view, "activeResultData", rd);
-            if (rd.BackgroundEnergySpectrum != null)
+            try
             {
-                Set(view, "backgroundEnergySpectrum", rd.BackgroundEnergySpectrum);
-                Set(view, "backgroundEnergyCalibration", rd.BackgroundEnergySpectrum.EnergyCalibration);
-                Set(view, "backgroundNumberOfChannels", rd.BackgroundEnergySpectrum.NumberOfChannels);
+                Set(view, "energySpectrum", spectrum);
+                Set(view, "activeResultData", rd);
+                if (rd.BackgroundEnergySpectrum != null)
+                {
+                    Set(view, "backgroundEnergySpectrum", rd.BackgroundEnergySpectrum);
+                    Set(view, "backgroundEnergyCalibration", rd.BackgroundEnergySpectrum.EnergyCalibration);
+                    Set(view, "backgroundNumberOfChannels", rd.BackgroundEnergySpectrum.NumberOfChannels);
+                }
+
+                Set(view, "energyCalibration", calibration);
+                Set(view, "numberOfChannels", spectrum.NumberOfChannels);
+                Set(view, "backgroundMode", BackgroundMode.ShowFSA);
+                Set(view, "horizontalUnit", HorizontalUnit.Energy);
+                Set(view, "verticalUnit", VerticalUnit.Counts);
+                Set(view, "verticalScaleType", VerticalScaleType.PowerScale);
+                Set(view, "pownum", 4.0);
+                Set(view, "totalMinValuePow", 0.0);
+                Set(view, "valueRangePow", Math.Pow(ceiling, 0.25));
+                Set(view, "totalMinValueLog", 0.0);
+                Set(view, "valueRangeLog", Math.Log10(ceiling));
+                Set(view, "height", height);
+                Set(view, "width", width - left);
+                Set(view, "left", left);
+                Set(view, "scrollX", 0);
+                Set(view, "scrollY", 0);
+                Set(view, "scrollBaseY", 0.0);
+                Set(view, "verticalScale", 1.0);
+                Set(view, "horizontalScale", 1.0);
+                Set(view, "totalMinValue", 0.0);
+                Set(view, "valueRange", ceiling);
+                Set(view, "energyViewOffset", 0.0);
+                Set(view, "pixelPerEnergy", (width - left) / toKev);
+                Set(view, "dirty", false);
+                Set(view, "fsaMatrixLayer", layer);
+
+                object session = typeof(EnergySpectrumView).GetProperty(
+                    "FsaSession", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(view, null);
+                Field(session.GetType(), "result").SetValue(session, result);
+
+                // Кадр собирает САМ вид — тем же вызовом, что перед отрисовкой.
+                MethodInfo get = typeof(EnergySpectrumView).GetMethod(
+                    "GetFsaPresentation", BindingFlags.Instance | BindingFlags.NonPublic);
+                var presentation = (FsaPresentation)get.Invoke(view, new object[] { result });
+
+                return new Frame
+                {
+                    View = view,
+                    Requested = layer,
+                    Built = (FsaMatrixLayer)Field(typeof(EnergySpectrumView), "fsaFrameLayer").GetValue(view),
+                    Presentation = presentation.Layers,
+                    Stack = (List<FsaStackLayer>)Field(typeof(EnergySpectrumView), "fsaStack").GetValue(view),
+                    Cumulative = (double[][])Field(typeof(EnergySpectrumView), "fsaCumulative").GetValue(view),
+                    SumPeakLevel = (double[][])Field(typeof(EnergySpectrumView), "fsaSumPeakLevel").GetValue(view),
+                    StackCurves = (double[][])Field(typeof(EnergySpectrumView), "fsaStackCurves").GetValue(view),
+                    ModelTop = (double[])Field(typeof(EnergySpectrumView), "fsaModelTop").GetValue(view),
+                    Zero = (double[])Field(typeof(EnergySpectrumView), "fsaZeroLevel").GetValue(view),
+                    Channels = spectrum.NumberOfChannels
+                };
             }
-
-            Set(view, "energyCalibration", calibration);
-            Set(view, "numberOfChannels", spectrum.NumberOfChannels);
-            Set(view, "backgroundMode", BackgroundMode.ShowFSA);
-            Set(view, "horizontalUnit", HorizontalUnit.Energy);
-            Set(view, "verticalUnit", VerticalUnit.Counts);
-            Set(view, "verticalScaleType", VerticalScaleType.PowerScale);
-            Set(view, "pownum", 4.0);
-            Set(view, "totalMinValuePow", 0.0);
-            Set(view, "valueRangePow", Math.Pow(ceiling, 0.25));
-            Set(view, "totalMinValueLog", 0.0);
-            Set(view, "valueRangeLog", Math.Log10(ceiling));
-            Set(view, "height", height);
-            Set(view, "width", width - left);
-            Set(view, "left", left);
-            Set(view, "scrollX", 0);
-            Set(view, "scrollY", 0);
-            Set(view, "scrollBaseY", 0.0);
-            Set(view, "verticalScale", 1.0);
-            Set(view, "horizontalScale", 1.0);
-            Set(view, "totalMinValue", 0.0);
-            Set(view, "valueRange", ceiling);
-            Set(view, "energyViewOffset", 0.0);
-            Set(view, "pixelPerEnergy", (width - left) / toKev);
-            Set(view, "dirty", false);
-            Set(view, "fsaMatrixLayer", layer);
-
-            object session = typeof(EnergySpectrumView).GetProperty(
-                "FsaSession", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(view, null);
-            Field(session.GetType(), "result").SetValue(session, result);
-
-            // Кадр собирает САМ вид — тем же вызовом, что перед отрисовкой.
-            MethodInfo get = typeof(EnergySpectrumView).GetMethod(
-                "GetFsaPresentation", BindingFlags.Instance | BindingFlags.NonPublic);
-            var presentation = (FsaPresentation)get.Invoke(view, new object[] { result });
-
-            return new Frame
+            catch
             {
-                View = view,
-                Requested = layer,
-                Built = (FsaMatrixLayer)Field(typeof(EnergySpectrumView), "fsaFrameLayer").GetValue(view),
-                Presentation = presentation.Layers,
-                Stack = (List<FsaStackLayer>)Field(typeof(EnergySpectrumView), "fsaStack").GetValue(view),
-                Cumulative = (double[][])Field(typeof(EnergySpectrumView), "fsaCumulative").GetValue(view),
-                SumPeakLevel = (double[][])Field(typeof(EnergySpectrumView), "fsaSumPeakLevel").GetValue(view),
-                StackCurves = (double[][])Field(typeof(EnergySpectrumView), "fsaStackCurves").GetValue(view),
-                ModelTop = (double[])Field(typeof(EnergySpectrumView), "fsaModelTop").GetValue(view),
-                Zero = (double[])Field(typeof(EnergySpectrumView), "fsaZeroLevel").GetValue(view),
-                Channels = spectrum.NumberOfChannels
-            };
+                view.Dispose();
+                throw;
+            }
         }
 
         /// <summary>Нарисовать кадр настоящим `ShowFsaOverlay`; вернуть число закрашенных пикселей.</summary>
@@ -481,132 +491,142 @@ namespace FsaChannelViewProbe
 
             // (а) «All» = прежняя стопка бит в бит.
             Console.WriteLine("--- (а) «All»: верх каждой ленты = независимое накопление лент Curve ---");
-            Frame all = Build(rd, withMatrix, FsaMatrixLayer.All);
-            Same("(а) кадр собран как All", FsaMatrixLayer.All, all.Built);
-            Same("(а) стопка — все слои представления", all.Presentation.Count, all.Stack.Count);
-            double[] running = new double[all.Channels];
-            int exact = 0, total = 0;
-            for (int k = 0; k < all.Presentation.Count; k++)
+            using (Frame all = Build(rd, withMatrix, FsaMatrixLayer.All))
             {
-                double[] curve = all.Presentation[k].Curve;
-                for (int i = 0; i < all.Channels; i++)
+                Same("(а) кадр собран как All", FsaMatrixLayer.All, all.Built);
+                Same("(а) стопка — все слои представления", all.Presentation.Count, all.Stack.Count);
+                double[] running = new double[all.Channels];
+                int exact = 0, total = 0;
+                for (int k = 0; k < all.Presentation.Count; k++)
                 {
-                    running[i] = running[i] + (i < curve.Length ? curve[i] : 0.0);
-                    total++;
-                    if (BitConverter.DoubleToInt64Bits(running[i]) == BitConverter.DoubleToInt64Bits(all.Cumulative[k][i]))
+                    double[] curve = all.Presentation[k].Curve;
+                    for (int i = 0; i < all.Channels; i++)
                     {
-                        exact++;
+                        running[i] = running[i] + (i < curve.Length ? curve[i] : 0.0);
+                        total++;
+                        if (BitConverter.DoubleToInt64Bits(running[i]) == BitConverter.DoubleToInt64Bits(all.Cumulative[k][i]))
+                        {
+                            exact++;
+                        }
+                    }
+
+                    if (!ReferenceEquals(all.StackCurves[k], all.Presentation[k].Curve))
+                    {
+                        Console.WriteLine("  ⛔ (а) слой {0}: кривая стопки — не лента слоя", all.Presentation[k].Name);
+                        bad++;
                     }
                 }
 
-                if (!ReferenceEquals(all.StackCurves[k], all.Presentation[k].Curve))
+                Console.WriteLine("  накоплений сверено {0}, побитово равны {1}", total, exact);
+                if (exact != total)
                 {
-                    Console.WriteLine("  ⛔ (а) слой {0}: кривая стопки — не лента слоя", all.Presentation[k].Name);
+                    Console.WriteLine("  ⛔ (а) стопка «All» разошлась с независимым накоплением на {0} точках", total - exact);
                     bad++;
                 }
-            }
 
-            Console.WriteLine("  накоплений сверено {0}, побитово равны {1}", total, exact);
-            if (exact != total)
-            {
-                Console.WriteLine("  ⛔ (а) стопка «All» разошлась с независимым накоплением на {0} точках", total - exact);
-                bad++;
-            }
+                Same("(а) верх полной модели — та же ссылка, что верх стопки", true,
+                     all.Stack.Count > 0 && ReferenceEquals(all.ModelTop, all.Cumulative[all.Stack.Count - 1]));
+                int paintedAll = Paint(all, outDir != null ? Path.Combine(outDir, "channel_view_all.png") : null);
+                Console.WriteLine("  закрашено пикселей: {0}", paintedAll);
 
-            Same("(а) верх полной модели — та же ссылка, что верх стопки", true,
-                 all.Stack.Count > 0 && ReferenceEquals(all.ModelTop, all.Cumulative[all.Stack.Count - 1]));
-            int paintedAll = Paint(all, outDir != null ? Path.Combine(outDir, "channel_view_all.png") : null);
-            Console.WriteLine("  закрашено пикселей: {0}", paintedAll);
-
-            // (б) каждый канал.
-            var tops = new List<double[]>();
-            var painted = new Dictionary<FsaMatrixLayer, int>();
-            var hidden = new List<FsaStackLayer>();
-            foreach (FsaStackLayer layer in all.Presentation)
-            {
-                if (layer.ChannelCurves == null)
+                // (б) каждый канал.
+                var tops = new List<double[]>();
+                var painted = new Dictionary<FsaMatrixLayer, int>();
+                var hidden = new List<FsaStackLayer>();
+                foreach (FsaStackLayer layer in all.Presentation)
                 {
-                    hidden.Add(layer);
-                }
-            }
-
-            Console.WriteLine("  слоёв без каналов (прячутся в режиме слоя): {0} — {1}", hidden.Count, Names(hidden));
-            foreach (FsaMatrixLayer layer in FsaMatrixLayers.Channels)
-            {
-                Console.WriteLine("--- (б) канал {0} ---", layer);
-                Frame frame = Build(rd, withMatrix, layer);
-                JudgeB(frame, all, spoilFrame && layer == FsaMatrixLayer.Peak);
-                double[] top = frame.Stack.Count > 0 ? frame.Cumulative[frame.Stack.Count - 1] : frame.Zero;
-                tops.Add(top);
-                Console.WriteLine("  Σ стопки канала по спектру: {0}", Sum(top).ToString("F3", CultureInfo.InvariantCulture));
-
-                // Верх полной модели при канале — бит в бит верх стопки «All».
-                int diff = 0;
-                for (int i = 0; i < all.Channels; i++)
-                {
-                    if (BitConverter.DoubleToInt64Bits(frame.ModelTop[i]) != BitConverter.DoubleToInt64Bits(all.ModelTop[i]))
+                    if (layer.ChannelCurves == null)
                     {
-                        diff++;
+                        hidden.Add(layer);
                     }
                 }
 
-                if (diff > 0)
+                Console.WriteLine("  слоёв без каналов (прячутся в режиме слоя): {0} — {1}", hidden.Count, Names(hidden));
+                foreach (FsaMatrixLayer layer in FsaMatrixLayers.Channels)
                 {
-                    Console.WriteLine("  ⛔ (в) верх полной модели при канале {0} разошёлся с верхом «All» на {1} точках", layer, diff);
+                    Console.WriteLine("--- (б) канал {0} ---", layer);
+                    using (Frame frame = Build(rd, withMatrix, layer))
+                    {
+                        JudgeB(frame, all, spoilFrame && layer == FsaMatrixLayer.Peak);
+                        double[] top = frame.Stack.Count > 0 ? frame.Cumulative[frame.Stack.Count - 1] : frame.Zero;
+                        tops.Add(top);
+                        Console.WriteLine("  Σ стопки канала по спектру: {0}", Sum(top).ToString("F3", CultureInfo.InvariantCulture));
+
+                        // Верх полной модели при канале — бит в бит верх стопки «All».
+                        int diff = 0;
+                        for (int i = 0; i < all.Channels; i++)
+                        {
+                            if (BitConverter.DoubleToInt64Bits(frame.ModelTop[i]) != BitConverter.DoubleToInt64Bits(all.ModelTop[i]))
+                            {
+                                diff++;
+                            }
+                        }
+
+                        if (diff > 0)
+                        {
+                            Console.WriteLine("  ⛔ (в) верх полной модели при канале {0} разошёлся с верхом «All» на {1} точках", layer, diff);
+                            bad++;
+                        }
+
+                        painted[layer] = Paint(frame, outDir != null
+                            ? Path.Combine(outDir, "channel_view_" + layer.ToString().ToLowerInvariant() + ".png") : null);
+                        Console.WriteLine("  закрашено пикселей: {0}", painted[layer]);
+                    }
+                }
+
+                // (в) Σ каналов = All − подложка (у слоёв с каналами) − ленты слоёв без каналов;
+                // хвост слоёв с каналами — в стопке Compton (П112).
+                Console.WriteLine("--- (в) Σ по каналам верхов стопок против верха «All» ---");
+                JudgeC(all, tops, hidden);
+
+                // (е) (П112) Числом в одном бине и в полосе 60–100 кэВ: канал, хвост, нарисованное.
+                Console.WriteLine("--- (е) хвост в канале Compton: бин наибольшего хвоста и полоса 60–100 кэВ ---");
+                using (Frame compton = Build(rd, withMatrix, FsaMatrixLayer.Compton))
+                using (Frame peak = Build(rd, withMatrix, FsaMatrixLayer.Peak))
+                {
+                    JudgeE(rd, all, compton, peak);
+                }
+
+                // (г) без матрицы.
+                Console.WriteLine("--- (г) спектр без матрицы: режим канала недостижим ---");
+                using (Frame none = Build(rd, noMatrix, FsaMatrixLayer.Compton))
+                {
+                    Same("(г) просили Compton", FsaMatrixLayer.Compton, none.Requested);
+                    Same("(г) кадр собран как All", FsaMatrixLayer.All, none.Built);
+                    Same("(г) стопка — все слои представления", none.Presentation.Count, none.Stack.Count);
+                    Same("(г) у слоёв без матрицы каналов нет", false, FsaMatrixLayers.HasChannels(none.Presentation));
+                }
+                string tipDead = JudgeWindow(rd, noMatrix, FsaMatrixLayer.Compton, false);
+                string tipAlive = JudgeWindow(rd, withMatrix, FsaMatrixLayer.Compton, true);
+                if (string.Equals(tipDead, tipAlive, StringComparison.Ordinal))
+                {
+                    Console.WriteLine("  ⛔ (г) подсказка погашенного комбо та же, что у живого, — причины нет: «{0}»", tipDead);
+                    bad++;
+                }
+                else
+                {
+                    Console.WriteLine("  (г) подсказка погашенного комбо называет причину, у живого — иная");
+                }
+
+                // (д) картинка канала — другая.
+                Console.WriteLine("--- (д) картинка канала отличается от «All» ---");
+                if (painted[FsaMatrixLayer.Peak] >= paintedAll)
+                {
+                    Console.WriteLine("  ⛔ (д) канал Peak закрасил не меньше пикселей, чем «All» ({0} против {1})",
+                                      painted[FsaMatrixLayer.Peak], paintedAll);
                     bad++;
                 }
 
-                painted[layer] = Paint(frame, outDir != null
-                    ? Path.Combine(outDir, "channel_view_" + layer.ToString().ToLowerInvariant() + ".png") : null);
-                Console.WriteLine("  закрашено пикселей: {0}", painted[layer]);
+                if (painted[FsaMatrixLayer.Peak] == painted[FsaMatrixLayer.Compton])
+                {
+                    Console.WriteLine("  ⛔ (д) каналы Peak и Compton закрасили одинаково ({0}) — картинки неотличимы",
+                                      painted[FsaMatrixLayer.Peak]);
+                    bad++;
+                }
+
+                Console.WriteLine("  All {0}, Peak {1}, Compton {2} пикселей", paintedAll,
+                                  painted[FsaMatrixLayer.Peak], painted[FsaMatrixLayer.Compton]);
             }
-
-            // (в) Σ каналов = All − подложка (у слоёв с каналами) − ленты слоёв без каналов;
-            // хвост слоёв с каналами — в стопке Compton (П112).
-            Console.WriteLine("--- (в) Σ по каналам верхов стопок против верха «All» ---");
-            JudgeC(all, tops, hidden);
-
-            // (е) (П112) Числом в одном бине и в полосе 60–100 кэВ: канал, хвост, нарисованное.
-            Console.WriteLine("--- (е) хвост в канале Compton: бин наибольшего хвоста и полоса 60–100 кэВ ---");
-            JudgeE(rd, all, Build(rd, withMatrix, FsaMatrixLayer.Compton), Build(rd, withMatrix, FsaMatrixLayer.Peak));
-
-            // (г) без матрицы.
-            Console.WriteLine("--- (г) спектр без матрицы: режим канала недостижим ---");
-            Frame none = Build(rd, noMatrix, FsaMatrixLayer.Compton);
-            Same("(г) просили Compton", FsaMatrixLayer.Compton, none.Requested);
-            Same("(г) кадр собран как All", FsaMatrixLayer.All, none.Built);
-            Same("(г) стопка — все слои представления", none.Presentation.Count, none.Stack.Count);
-            Same("(г) у слоёв без матрицы каналов нет", false, FsaMatrixLayers.HasChannels(none.Presentation));
-            string tipDead = JudgeWindow(rd, noMatrix, FsaMatrixLayer.Compton, false);
-            string tipAlive = JudgeWindow(rd, withMatrix, FsaMatrixLayer.Compton, true);
-            if (string.Equals(tipDead, tipAlive, StringComparison.Ordinal))
-            {
-                Console.WriteLine("  ⛔ (г) подсказка погашенного комбо та же, что у живого, — причины нет: «{0}»", tipDead);
-                bad++;
-            }
-            else
-            {
-                Console.WriteLine("  (г) подсказка погашенного комбо называет причину, у живого — иная");
-            }
-
-            // (д) картинка канала — другая.
-            Console.WriteLine("--- (д) картинка канала отличается от «All» ---");
-            if (painted[FsaMatrixLayer.Peak] >= paintedAll)
-            {
-                Console.WriteLine("  ⛔ (д) канал Peak закрасил не меньше пикселей, чем «All» ({0} против {1})",
-                                  painted[FsaMatrixLayer.Peak], paintedAll);
-                bad++;
-            }
-
-            if (painted[FsaMatrixLayer.Peak] == painted[FsaMatrixLayer.Compton])
-            {
-                Console.WriteLine("  ⛔ (д) каналы Peak и Compton закрасили одинаково ({0}) — картинки неотличимы",
-                                  painted[FsaMatrixLayer.Peak]);
-                bad++;
-            }
-
-            Console.WriteLine("  All {0}, Peak {1}, Compton {2} пикселей", paintedAll,
-                              painted[FsaMatrixLayer.Peak], painted[FsaMatrixLayer.Compton]);
         }
 
         /// <summary>
@@ -1044,36 +1064,44 @@ namespace FsaChannelViewProbe
         /// <summary>Только тождество (в) — для положительного контроля 1.</summary>
         static int JudgeIdentityC(ResultData rd, FsaResult result)
         {
-            Frame all = Build(rd, result, FsaMatrixLayer.All);
-            var tops = new List<double[]>();
-            foreach (FsaMatrixLayer layer in FsaMatrixLayers.Channels)
+            using (Frame all = Build(rd, result, FsaMatrixLayer.All))
             {
-                Frame frame = Build(rd, result, layer);
-                tops.Add(frame.Stack.Count > 0 ? frame.Cumulative[frame.Stack.Count - 1] : frame.Zero);
-            }
-
-            var hidden = new List<FsaStackLayer>();
-            foreach (FsaStackLayer layer in all.Presentation)
-            {
-                if (layer.ChannelCurves == null)
+                var tops = new List<double[]>();
+                foreach (FsaMatrixLayer layer in FsaMatrixLayers.Channels)
                 {
-                    hidden.Add(layer);
+                    using (Frame frame = Build(rd, result, layer))
+                    {
+                        tops.Add(frame.Stack.Count > 0 ? frame.Cumulative[frame.Stack.Count - 1] : frame.Zero);
+                    }
                 }
-            }
 
-            int before = bad;
-            JudgeC(all, tops, hidden);
-            return bad - before;
+                var hidden = new List<FsaStackLayer>();
+                foreach (FsaStackLayer layer in all.Presentation)
+                {
+                    if (layer.ChannelCurves == null)
+                    {
+                        hidden.Add(layer);
+                    }
+                }
+
+                int before = bad;
+                JudgeC(all, tops, hidden);
+                return bad - before;
+            }
         }
 
         /// <summary>Только тождество (б) на одном канале — для положительных контролей 2, 3 и 4.</summary>
         static int JudgeIdentityB(ResultData rd, FsaResult result, FsaMatrixLayer layer, bool spoil, int tailSpoil = 0)
         {
-            Frame all = Build(rd, result, FsaMatrixLayer.All);
-            Frame frame = Build(rd, result, layer);
-            int before = bad;
-            JudgeB(frame, all, spoil, tailSpoil);
-            return bad - before;
+            using (Frame all = Build(rd, result, FsaMatrixLayer.All))
+            {
+                using (Frame frame = Build(rd, result, layer))
+                {
+                    int before = bad;
+                    JudgeB(frame, all, spoil, tailSpoil);
+                    return bad - before;
+                }
+            }
         }
 
         /// <summary>

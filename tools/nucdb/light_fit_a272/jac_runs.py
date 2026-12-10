@@ -40,11 +40,15 @@ split('npr', 'GAGG_38x38_point5.in', npr, 4)
 split('kole', 'GAGG_6x6x15_point5.in', kole, 2)
 procs = []
 for name, scene, part in jobs:
-    out = open(os.path.join(O, name + '.txt'), 'w')
     args = [P, '--geometry=' + os.path.join(S, scene), '--n=%d' % N, '--energies=' + ','.join('%g' % e for e in part),
             '--jac=' + os.path.join(O, name + '.csv')]
-    procs.append((name, subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, cwd=os.path.dirname(P)), out))
-for name, p, out in procs:
+    with open(os.path.join(O, name + '.txt'), 'w', encoding='utf-8') as out:
+        try:
+            p = subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT, cwd=os.path.dirname(P))
+        except OSError as exc:
+            print(f'{name}: {exc}', file=out)
+            raise
+    procs.append((name, p))
+for name, p in procs:
     rc = p.wait()
-    out.close()
     print(name, 'rc', rc, flush=True)

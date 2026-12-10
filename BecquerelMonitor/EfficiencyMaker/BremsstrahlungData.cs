@@ -311,18 +311,25 @@ namespace BecquerelMonitor.EfficiencyMaker
             string cacheKey = electron.Name + "|"
                 + minKev.ToString("R", System.Globalization.CultureInfo.InvariantCulture)
                 + "|" + ElectronData.CompositionKey(material);
+            ThickTargetBrem table;
+            string warning;
             lock (Gate)
             {
-                ThickTargetBrem found;
-                if (cache.TryGetValue(cacheKey, out found))
+                if (cache.TryGetValue(cacheKey, out table))
                 {
-                    return found;
+                    return table;
                 }
 
-                ThickTargetBrem built = Build(material, electron, minKev);
-                cache[cacheKey] = built;
-                return built;
+                table = Build(material, electron, minKev, out warning);
+                cache[cacheKey] = table;
             }
+
+            if (warning != null)
+            {
+                AppLog.TryTraceWarning(warning);
+            }
+
+            return table;
         }
 
         /// <summary>Среднее число квантов выше <see cref="MinKev"/> у электрона T.</summary>
@@ -495,24 +502,30 @@ namespace BecquerelMonitor.EfficiencyMaker
 
         static ThickTargetBrem Build(GeometryMaterial material,
                                      ElectronData.Material electron,
-                                     double minKev)
+                                     double minKev, out string warning)
         {
+            warning = null;
             List<int> zs = new List<int>();
             List<double> weights = new List<double>();
             List<SeltzerBergerData.Element> tables = new List<SeltzerBergerData.Element>();
+            SortedSet<int> missing = null;
             foreach (KeyValuePair<int, double> pair in material.Fractions)
             {
-                double mass;
-                if (!(pair.Value > 0.0)
-                    || !MaterialDatabase.AtomicMass.TryGetValue(pair.Key, out mass)
-                    || !(mass > 0.0))
+                if (!(pair.Value > 0.0))
                 {
                     continue;
                 }
 
-                SeltzerBergerData.Element table = SeltzerBergerData.Of(pair.Key);
+                bool hasMass = MaterialDatabase.AtomicMass.TryGetValue(pair.Key, out double mass) && mass > 0.0;
+                SeltzerBergerData.Element table = hasMass ? SeltzerBergerData.Of(pair.Key) : null;
                 if (table == null)
                 {
+                    if (missing == null)
+                    {
+                        missing = new SortedSet<int>();
+                    }
+
+                    missing.Add(pair.Key);
                     continue;
                 }
 
@@ -520,6 +533,15 @@ namespace BecquerelMonitor.EfficiencyMaker
                 // атомов на грамм вещества, с массовой долей элемента
                 weights.Add(pair.Value * Avogadro / mass);
                 tables.Add(table);
+            }
+
+            if (missing != null)
+            {
+                string format = tables.Count == 0
+                    ? Properties.Resources.BremDataUnavailable
+                    : Properties.Resources.BremDataIncomplete;
+                warning = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    format, material.Name, string.Join(", ", missing));
             }
 
             if (tables.Count == 0)

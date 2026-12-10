@@ -26,6 +26,7 @@
 
 
 using System;
+using System.Runtime.ExceptionServices;
 using System.Collections;
 using System.ComponentModel;
 using System.Drawing;
@@ -212,7 +213,7 @@ namespace XPTable.Models
             for (int i = 0; i < this.Rows.Count; i++)
             {
                 Row row = this.Rows[i];
-                if (row.Parent == null || row.Parent.ExpandSubRows)
+                if (!row.IsHiddenByCollapsedAncestor())
                 {
                     height += row.Height;
                     if (yPosition < height)
@@ -464,8 +465,19 @@ namespace XPTable.Models
                     RowAdded(this, e);
                 }
             }
+
+            e.Row.AttachSubRows(this);
         }
 
+
+        internal int IndexAfterSubtree(Row root)
+        {
+            int index = root.Index + 1;
+            while (index < this.Rows.Count && this.Rows[index].IsDescendantOf(root))
+                index++;
+
+            return index;
+        }
 
         /// <summary>
         /// Raises the RowRemoved event
@@ -473,20 +485,49 @@ namespace XPTable.Models
         /// <param name="e">A TableModelEventArgs that contains the event data</param>
         protected internal virtual void OnRowRemoved(TableModelEventArgs e)
         {
+            ExceptionDispatchInfo failure = null;
             if (e.Row != null && e.Row.TableModel == this)
             {
                 e.Row.InternalTableModel = null;
                 e.Row.InternalIndex = -1;
 
-                if (e.Row.AnyCellsSelected)
-                {
+                bool wasSelected = e.Row.AnyCellsSelected;
+                if (wasSelected)
                     e.Row.ClearSelection();
 
-                    this.Selections.RemoveRow(e.Row);
+                try
+                {
+                    e.Row.DetachSubRows(this);
+                }
+                catch (Exception exception)
+                {
+                    failure = ExceptionDispatchInfo.Capture(exception);
+                }
+
+                try
+                {
+                    if (wasSelected)
+                        this.Selections.RemoveRow(e.Row);
+                }
+                catch (Exception exception)
+                {
+                    if (failure == null)
+                        failure = ExceptionDispatchInfo.Capture(exception);
+                }
+
+                if (e.Row.TableModel is TableModel destination)
+                {
+                    // A callback can have moved the parent while its children were being detached.
+                    e.Row.AttachSubRows(destination, exception =>
+                    {
+                        if (failure == null)
+                            failure = ExceptionDispatchInfo.Capture(exception);
+                    });
                 }
             }
 
             this.UpdateRowIndicies(e.RowFromIndex);
+            failure?.Throw();
 
             if (this.CanRaiseEvents)
             {
@@ -713,7 +754,7 @@ namespace XPTable.Models
 
                 this.InternalClear();
 
-                if (this.InternalAddCells(startRow, startColumn, endRow, endColumn))
+                if (this.InternalAddCells(startRow, startColumn, endRow, endColumn) || oldSelectedIndicies.Length > 0)
                 {
                     this.owner.OnSelectionChanged(new SelectionEventArgs(this.owner, oldSelectedIndicies, this.SelectedIndicies));
                 }
@@ -1286,7 +1327,7 @@ namespace XPTable.Models
                 if (this.owner.Table != null && this.owner.Table.ColumnModel != null)
                     bounds.Width = this.owner.Table.ColumnModel.VisibleColumnsWidth;
 
-                if (this.owner.Table.EnableWordWrap)
+                if (this.owner.Table?.EnableWordWrap == true)
                 {
                     // v1.1.1 fix - this Y value used to include the border + header height
 

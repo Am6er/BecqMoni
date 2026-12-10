@@ -222,9 +222,7 @@ namespace RestHarness
                 try { F5dFormCalibRun(t, hook, target); }
                 catch (Exception ex) { Check(false, "form test threw " + ex); }
             });
-            th.SetApartmentState(ApartmentState.STA);
-            th.Start();
-            th.Join();
+            StartStaFormProbe(th);
         }
 
         static void F5dFormCalibRun(Type t, FieldInfo hook, FieldInfo target)

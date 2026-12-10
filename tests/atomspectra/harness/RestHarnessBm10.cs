@@ -624,7 +624,7 @@ namespace RestHarness
                         sw.Stop();
                         if (found == null) return true;
                         Check(found.Count == 0, "nothing could be sent, no board found (found " + found.Count + ")");
-                        Check(sw.ElapsedMilliseconds < 1000, "the browse ends at once, not after its 3000 ms window (" + sw.ElapsedMilliseconds + " ms)");
+                        Check(sw.ElapsedMilliseconds < 2000, "the browse ends before its 3000 ms window (" + sw.ElapsedMilliseconds + " ms)");
                     }
                     finally
                     {

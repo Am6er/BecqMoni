@@ -92,6 +92,8 @@ namespace XPTable.Models
         /// The list of all default CellRenderers used by the Columns in the ColumnModel
         /// </summary>
         private Dictionary<string, ICellRenderer> cellRenderers;
+        private readonly List<ICellRenderer> ownedRenderers = new List<ICellRenderer>();
+        private readonly HashSet<string> borrowedRendererNames = new HashSet<string>();
 
         /// <summary>
         /// The list of all default CellEditors used by the Columns in the ColumnModel
@@ -189,7 +191,7 @@ namespace XPTable.Models
             this.headerHeight = ColumnModel.DefaultHeaderHeight;
 
             this.cellRenderers = new Dictionary<string, ICellRenderer>();
-            this.SetCellRenderer(DefaultKey, new TextCellRenderer());
+            this.SetCellRenderer(DefaultKey, new TextCellRenderer(), ownsRenderer: true);
 
             this.cellEditors = new Dictionary<string, ICellEditor>();
             this.SetCellEditor(DefaultKey, new TextCellEditor());
@@ -294,12 +296,21 @@ namespace XPTable.Models
             {
                 if (this.cellRenderers != null)
                 {
-                    foreach (var renderer in this.cellRenderers.Values)
+                    var toDispose = new List<ICellRenderer>(this.ownedRenderers);
+                    foreach (var entry in this.cellRenderers)
                     {
-                        if (renderer != null)
+                        if (!this.borrowedRendererNames.Contains(entry.Key)
+                            && !toDispose.Exists(renderer => ReferenceEquals(renderer, entry.Value)))
                         {
-                            renderer.Dispose();
+                            toDispose.Add(entry.Value);
                         }
+                    }
+                    this.cellRenderers.Clear();
+                    this.ownedRenderers.Clear();
+                    this.borrowedRendererNames.Clear();
+                    foreach (var renderer in toDispose)
+                    {
+                        renderer.Dispose();
                     }
                 }
             }
@@ -324,7 +335,7 @@ namespace XPTable.Models
                 return null;
             }
 
-            name = name.ToUpper();
+            name = name.ToUpperInvariant();
 
             if (!this.cellEditors.ContainsKey(name))
             {
@@ -377,7 +388,7 @@ namespace XPTable.Models
                 return;
             }
 
-            name = name.ToUpper();
+            name = name.ToUpperInvariant();
 
             if (this.cellEditors.ContainsKey(name))
             {
@@ -402,7 +413,7 @@ namespace XPTable.Models
                 return false;
             }
 
-            return this.cellEditors.ContainsKey(name);
+            return this.cellEditors.ContainsKey(name.ToUpperInvariant());
         }
 
 
@@ -433,13 +444,13 @@ namespace XPTable.Models
                 name = DefaultKey;
             }
 
-            name = name.ToUpper();
+            name = name.ToUpperInvariant();
 
             if (!this.cellRenderers.ContainsKey(name))
             {
                 if (!this.cellRenderers.ContainsKey(DefaultKey))
                 {
-                    this.SetCellRenderer(DefaultKey, new TextCellRenderer());
+                    this.SetCellRenderer(DefaultKey, new TextCellRenderer(), ownsRenderer: true);
                 }
 
                 return this.cellRenderers[DefaultKey];
@@ -474,19 +485,82 @@ namespace XPTable.Models
         /// <param name="renderer">The ICellRenderer to be added to the ColumnModel</param>
         public void SetCellRenderer(string name, ICellRenderer renderer)
         {
+            this.RegisterCellRenderer(name, renderer, null);
+        }
+
+        /// <summary>Registers a renderer with an explicit lifetime contract.</summary>
+        /// <param name="name">Name used to look up the renderer.</param>
+        /// <param name="renderer">Renderer to register.</param>
+        /// <param name="ownsRenderer">True transfers exclusive ownership to this model.
+        /// False leaves disposal to the caller, including for renderers shared between models.</param>
+        /// <remarks>An instance already owned by this model cannot be registered as borrowed.
+        /// Register shared instances as borrowed in every model.</remarks>
+        public void SetCellRenderer(string name, ICellRenderer renderer, bool ownsRenderer)
+        {
+            this.RegisterCellRenderer(name, renderer, ownsRenderer);
+        }
+
+        private void RegisterCellRenderer(string name, ICellRenderer renderer, bool? ownsRenderer)
+        {
             if (name == null || renderer == null)
             {
                 return;
             }
 
-            name = name.ToUpper();
-
-            if (this.cellRenderers.ContainsKey(name))
+            name = name.ToUpperInvariant();
+            bool alreadyOwned = this.ownedRenderers.Exists(item => ReferenceEquals(item, renderer));
+            if (ownsRenderer == false && alreadyOwned)
             {
-                this.cellRenderers.Remove(name);
+                throw new InvalidOperationException("An owned renderer cannot be registered as borrowed.");
             }
 
-            this.cellRenderers.Add(name, renderer);
+            this.cellRenderers.TryGetValue(name, out ICellRenderer previous);
+            this.cellRenderers[name] = renderer;
+            if (ownsRenderer == false)
+            {
+                this.borrowedRendererNames.Add(name);
+            }
+            else
+            {
+                this.borrowedRendererNames.Remove(name);
+            }
+            if (ownsRenderer == true && !alreadyOwned)
+            {
+                this.ownedRenderers.Add(renderer);
+            }
+
+            if (previous != null && !ReferenceEquals(previous, renderer))
+            {
+                this.DisposeReplacedRenderer(previous);
+            }
+        }
+
+        private void DisposeReplacedRenderer(ICellRenderer renderer)
+        {
+            int index = this.ownedRenderers.FindIndex(item => ReferenceEquals(item, renderer));
+            if (index < 0)
+            {
+                return;
+            }
+            foreach (var registered in this.cellRenderers.Values)
+            {
+                if (ReferenceEquals(registered, renderer))
+                {
+                    return;
+                }
+            }
+            if (this.columns != null)
+            {
+                foreach (Column column in this.columns)
+                {
+                    if (ReferenceEquals(column.Renderer, renderer))
+                    {
+                        return;
+                    }
+                }
+            }
+            this.ownedRenderers.RemoveAt(index);
+            renderer.Dispose();
         }
 
         /// <summary>
@@ -503,7 +577,7 @@ namespace XPTable.Models
                 return false;
             }
 
-            return this.cellRenderers.ContainsKey(name);
+            return this.cellRenderers.ContainsKey(name.ToUpperInvariant());
         }
 
 
@@ -791,7 +865,7 @@ namespace XPTable.Models
 
             if (!this.ContainsCellRenderer(e.Column.GetDefaultRendererName()))
             {
-                this.SetCellRenderer(e.Column.GetDefaultRendererName(), e.Column.CreateDefaultRenderer());
+                this.SetCellRenderer(e.Column.GetDefaultRendererName(), e.Column.CreateDefaultRenderer(), ownsRenderer: true);
             }
 
             if (!this.ContainsCellEditor(e.Column.GetDefaultEditorName()))

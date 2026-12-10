@@ -29,12 +29,17 @@ namespace RestHarness
                     Check(p1 && a.EffectivePeriodMs == 2000, "first poll taken, period 2 s");
 
                     Thread.Sleep(1300);
+                    int timedRequestsBefore = LoggedSpectrumRequests(2000);
                     var w = Stopwatch.StartNew();
                     bool p2 = a.PollOnce();
                     long took = w.ElapsedMilliseconds;
                     Console.WriteLine("timed out poll took " + took + " ms: " + a.LastError);
 
-                    Check(!p2 && took >= 1900 && took < 4000, "the hanging poll is cut at its deadline (2 s)");
+                    string error = a.LastError ?? string.Empty;
+                    bool timedOut = error.StartsWith("Timeout:", StringComparison.Ordinal)
+                        || error.StartsWith("RequestCanceled:", StringComparison.Ordinal);
+                    Check(!p2 && timedOut && LoggedSpectrumRequests(2000) == timedRequestsBefore + 1 && took >= 1900,
+                        "the hanging poll fails at its 2 s deadline");
                     Check(a.EffectivePeriodMs == 4000 && a.Failures == 1, "a poll past its deadline is a skipped poll: period x2 = 4 s");
                     Check(!g.Tripped && lost == 0 && !a.IsLinkLost, "a skipped poll by timeout: no Trip, no link loss");
 

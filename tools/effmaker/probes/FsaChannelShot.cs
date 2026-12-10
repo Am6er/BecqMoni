@@ -32,7 +32,7 @@ namespace FsaChannelShot
     ///   * тонкой линией — полная модель;
     ///   * заливкой — ОДИН канал отклика, сумма по всем компонентам состава.
     ///
-    /// И одна общая картинка, где все ШЕСТЬ каналов сложены стопкой — по ней
+    /// И одна общая картинка, где все каналы сложены стопкой — по ней
     /// видно, что они и составляют модель. (Было четыре; пятым 10.09.2026 стал
     /// двойной вылет аннигиляции, `AMBER15`; шестым 11.09.2026 — L-вылет
     /// рентгена, `AMBER16` п. 1. ⚠ Шестой пуст у всякой матрицы, посчитанной
@@ -432,7 +432,7 @@ namespace FsaChannelShot
                 // ⛔ (`AMBER52`, П125, формат 10) СЕДЬМАЯ — `ann_out`: аннигиляция
                 // вне кристалла (511 и её комптон), вынута из `compton`.
                 rows.Add("channel;energy_kev;measured;model;peak;compton;esc_se;"
-                         + "esc_xray_k;esc_de;esc_xray_l;ann_out");
+                         + "esc_xray_k;esc_de;esc_xray_l;ann_out;sample_beta");
                 for (int i = 0; i < channels; i++)
                 {
                     double e = calibration.ChannelToEnergy(i);
@@ -442,10 +442,10 @@ namespace FsaChannelShot
                     }
 
                     rows.Add(string.Format(CultureInfo.InvariantCulture,
-                        "{0};{1:F3};{2:F4};{3:F4};{4:F4};{5:F4};{6:F4};{7:F4};{8:F4};{9:F4};{10:F4}",
+                        "{0};{1:F3};{2:F4};{3:F4};{4:F4};{5:F4};{6:F4};{7:F4};{8:F4};{9:F4};{10:F4};{11:F4}",
                         i, e, measured[i], result.Model[i],
                         byChannel[0][i], byChannel[1][i], byChannel[2][i], byChannel[3][i],
-                        byChannel[4][i], byChannel[5][i], byChannel[6][i]));
+                        byChannel[4][i], byChannel[5][i], byChannel[6][i], byChannel[7][i]));
                 }
 
                 File.WriteAllLines(dumpPath, rows, new UTF8Encoding(true));
@@ -472,9 +472,9 @@ namespace FsaChannelShot
 
                 Console.WriteLine();
                 Console.WriteLine("=== кто даёт {0:F1} кЭВ (канал АЦП {1}) ===", who, bin);
-                Console.WriteLine("{0,-16} {1,12} {2,12} {3,12} {4,12} {5,12} {6,12} {7,12}",
+                Console.WriteLine("{0,-16} {1,12} {2,12} {3,12} {4,12} {5,12} {6,12} {7,12} {8,12}",
                                   "компонент", "пик", "комптон", "вылет SE", "вылет xK", "вылет DE",
-                                  "вылет xL", "анниг. извне");
+                                  "вылет xL", "анниг. извне", "β пробы");
                 foreach (FsaComponentResult component in result.Components)
                 {
                     if (component.ChannelCurves == null)
@@ -496,14 +496,14 @@ namespace FsaChannelShot
                         continue;
                     }
 
-                    Console.WriteLine("{0,-16} {1,12:F1} {2,12:F1} {3,12:F1} {4,12:F1} {5,12:F1} {6,12:F1} {7,12:F1}",
-                                      component.Name, v[0], v[1], v[2], v[3], v[4], v[5], v[6]);
+                    Console.WriteLine("{0,-16} {1,12:F1} {2,12:F1} {3,12:F1} {4,12:F1} {5,12:F1} {6,12:F1} {7,12:F1} {8,12:F1}",
+                                      component.Name, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
                 }
 
-                Console.WriteLine("{0,-16} {1,12:F1} {2,12:F1} {3,12:F1} {4,12:F1} {5,12:F1} {6,12:F1} {7,12:F1}   ← всего",
+                Console.WriteLine("{0,-16} {1,12:F1} {2,12:F1} {3,12:F1} {4,12:F1} {5,12:F1} {6,12:F1} {7,12:F1} {8,12:F1}   ← всего",
                                   "ИТОГО", byChannel[0][bin], byChannel[1][bin],
                                   byChannel[2][bin], byChannel[3][bin], byChannel[4][bin],
-                                  byChannel[5][bin], byChannel[6][bin]);
+                                  byChannel[5][bin], byChannel[6][bin], byChannel[7][bin]);
             }
 
             var files = new List<string>();
@@ -628,8 +628,8 @@ namespace FsaChannelShot
             {
                 Frame(g, scene, ChannelNames[index],
                       string.Format(CultureInfo.InvariantCulture,
-                                    "канал {0} из 4 · {1:F2} % площади модели в полосе",
-                                    index + 1, share));
+                                    "канал {0} из {1} · {2:F2} % площади модели в полосе",
+                                    index + 1, FsaMatrixLayers.Channels.Length, share));
                 Fill(g, scene, channel, ChannelColors[index]);
                 Line(g, scene, model, Color.FromArgb(150, 20, 20, 20), 1.4f);
                 Line(g, scene, measured, Color.FromArgb(190, 90, 90, 90), 1.0f);
@@ -649,7 +649,7 @@ namespace FsaChannelShot
             using (var bmp = new Bitmap(scene.Width, scene.Height))
             using (Graphics g = Graphics.FromImage(bmp))
             {
-                Frame(g, scene, "все четыре канала стопкой",
+                Frame(g, scene, "все каналы стопкой",
                       "сумма каналов и есть модель · шкала ЛИНЕЙНАЯ, чтобы высота отвечала доле");
 
                 // ⛔ ПОРЯДОК ЗАЛИВОК — ОТ БОЛЬШЕЙ СУММЫ К МЕНЬШЕЙ, иначе стопка
@@ -659,7 +659,7 @@ namespace FsaChannelShot
                 // синий канал пика, а комптона не было видно вовсе, хотя по
                 // числам он больше половины.
                 //
-                // Поэтому рисуется «хвост от c и выше»: сначала все четыре
+                // Поэтому рисуется «хвост от c и выше»: сначала все каналы
                 // (цветом первого), потом без первого, и так далее. Каждая
                 // следующая заливка строго меньше предыдущей и ложится поверх —
                 // видно и целое, и каждую часть.
@@ -882,8 +882,12 @@ namespace FsaChannelShot
                 case 0: return "пик";
                 case 1: return "комптон";
                 case 2: return "вылет-SE";
+                case 3: return "esc_xray_k";
                 case 4: return "вылет-DE";
-                default: return "рентген";
+                case 5: return "esc_xray_l";
+                case 6: return "ann_out";
+                case 7: return "sample_beta";
+                default: throw new ArgumentOutOfRangeException(nameof(channel));
             }
         }
 

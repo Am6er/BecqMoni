@@ -16,7 +16,7 @@ namespace Rc110MarinelliSketchA269
     /// глазом — и её текст `.in`: геометрия берётся из `config\device\&lt;прибор&gt;.xml` по имени кривой
     /// (тем же <see cref="XmlSerializer"/>, что читает приложение), чертёж — <see cref="GeometrySketch"/>
     /// обоих видов (детектор и источник), как <c>SketchShot</c>, текст — <see cref="GeometryWriter.Save"/>.
-    /// Печатает объём и массу пробы по сцене (<see cref="GeometryScenes"/> не зовётся — только поля модели).
+    /// Печатает объём и массу пробы по той же геометрии, которую использует эскиз.
     ///
     ///   rc110marinellisketcha269 --device=&lt;файл прибора .xml&gt; --curve=&lt;имя кривой&gt; --png=&lt;куда.png&gt; [--in=&lt;куда.in&gt;]
     /// Коды: 0 — нарисовано; 2 — ключи/файлы.
@@ -59,15 +59,17 @@ namespace Rc110MarinelliSketchA269
                 return 2;
             }
             GeometryModel g = eff.Geometry;
-            double rIn = 0.5 * g.MarinelliHoleDiameter + g.MarinelliHoleSideThickness;
-            double rOut = 0.5 * g.MarinelliBeakerDiameter - g.MarinelliSideThickness;
-            double cap = Math.Max(0.0, g.MarinelliSourceHeight - g.MarinelliHoleHeight);
-            double volume = Math.PI * (rOut * rOut - rIn * rIn) * g.MarinelliSourceHeight + Math.PI * rIn * rIn * cap;
+            double volume = GeometryScenes.SampleVolumeCm3(g);
+            if (!(volume > 0.0) || double.IsInfinity(volume))
+            {
+                Console.Error.WriteLine("объём пробы не определён: кривая «{0}», сцена {1}", eff.Name, g.SourceType);
+                return 2;
+            }
             Console.WriteLine("кривая «{0}» {1}: сцена {2}; проба {3} ρ {4} г/см³; объём пробы {5} см³, масса {6} г",
                               eff.Name, eff.Guid, g.SourceType, g.Source.Name,
                               g.Source.Density.ToString("0.#####", CultureInfo.InvariantCulture),
-                              (volume / 1000.0).ToString("F2", CultureInfo.InvariantCulture),
-                              (volume / 1000.0 * g.Source.Density).ToString("F1", CultureInfo.InvariantCulture));
+                              volume.ToString("F2", CultureInfo.InvariantCulture),
+                              (volume * g.Source.Density).ToString("F1", CultureInfo.InvariantCulture));
             if (inPath != null)
             {
                 GeometryWriter.Save(g, inPath);

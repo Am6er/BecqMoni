@@ -759,38 +759,43 @@ namespace BecquerelMonitor.N42
 
         public int N42_2006_getChannels(N42InstrumentData rad)
         {
-            string[] chanData = rad.Measurement.Spectrum.ChannelData.Split(N42Whitespace.Separators, StringSplitOptions.RemoveEmptyEntries);
-            chanData = Array.FindAll(chanData, isNotN42SpectrumValid);
-            return chanData.Length;
+            return rad.Measurement?.Spectrum?.ChannelData?.Split(N42Whitespace.Separators,
+                StringSplitOptions.RemoveEmptyEntries).Length ?? 0;
+        }
+
+        internal static N42_2006_EnergyCalibration ValidateN42_2006Fields(N42InstrumentData rad)
+        {
+            string missing = null;
+            if (rad.Measurement == null)
+                missing = "Measurement";
+            else if (rad.Measurement.Spectrum == null)
+                missing = "Measurement/Spectrum";
+            else if (string.IsNullOrWhiteSpace(rad.Measurement.Spectrum.ChannelData))
+                missing = "Measurement/Spectrum/ChannelData";
+
+            N42_2006_EnergyCalibration calibration = null;
+            if (missing == null)
+            {
+                calibration = Array.Find(rad.Calibration ?? Array.Empty<N42_2006_EnergyCalibration>(), c => c?.Type == "Energy");
+                if (calibration == null)
+                    missing = "Calibration (Energy)";
+                else if (calibration.Equation == null)
+                    missing = "Calibration/Equation";
+                else if (string.IsNullOrWhiteSpace(calibration.Equation.Coefficients))
+                    missing = "Calibration/Equation/Coefficients";
+            }
+
+            if (missing != null)
+                throw new FormatException(string.Format(CultureInfo.InvariantCulture, Resources.ERRN42MissingField2006, missing));
+            return calibration;
         }
 
         public DocEnergySpectrum ImportFromN42(N42InstrumentData rad, DocEnergySpectrum doc, string filename)
         {
+            N42_2006_EnergyCalibration calibration = ValidateN42_2006Fields(rad);
             string SpectrumName = Path.GetFileNameWithoutExtension(filename);
-            doc.Filename = SpectrumName + ".xml";
-            doc.Text = SpectrumName;
-
-            N42_2006_EnergyCalibration calibration = null;
-
-            // (П311, 15.10.2026) Нет ни одного элемента Calibration — `rad.Calibration` null, и
-            // цикл бросал NullReferenceException без причины; теперь — тот же названный отказ,
-            // что у файла, где разделы Calibration есть, а энергетического среди них нет.
-            for (int i = 0; rad.Calibration != null && i < rad.Calibration.Length; i++)
-            {
-                if (rad.Calibration[i].Type == "Energy")
-                {
-                    calibration = rad.Calibration[i];
-                    break;
-                }
-            }
-
-            if (calibration == null)
-            {
-                throw new InvalidOperationException("No calibration section found in N42InstrumentData.");
-            }
-
+            N42_2006_Spectrum spectrum = rad.Measurement.Spectrum;
             string[] enCalibrationCoeff = calibration.Equation.Coefficients.Split(N42Whitespace.Separators, StringSplitOptions.RemoveEmptyEntries);
-            enCalibrationCoeff = Array.FindAll(enCalibrationCoeff, isNotN42SpectrumValid);
 
             // ⛔ ШКАЛА РАЗБИРАЕТСЯ ДО ТОГО, КАК ДОКУМЕНТ ПЕРЕЗАПИСАН (05.09.2026).
             //
@@ -853,7 +858,7 @@ namespace BecquerelMonitor.N42
             //    Equation/Coefficients, и пустой отвергнут выше (`A140`).
             coefficients = EdgePolynomialToChannelCentres(coefficients);
 
-            string[] chanData = rad.Measurement.Spectrum.ChannelData.Split(N42Whitespace.Separators, StringSplitOptions.RemoveEmptyEntries);
+            string[] chanData = spectrum.ChannelData.Split(N42Whitespace.Separators, StringSplitOptions.RemoveEmptyEntries);
             chanData = Array.FindAll(chanData, isNotN42SpectrumValid);
 
             int NumberOfChanels = chanData.Length;
@@ -864,9 +869,11 @@ namespace BecquerelMonitor.N42
             //   (приведения к int не было), но промах на единицу младшего разряда
             //   был тот же, и второго соглашения о чтении времени в одном файле
             //   быть не должно.
-            double lifetime = N42Seconds(rad.Measurement.Spectrum.LiveTime);
-            double realtime = N42Seconds(rad.Measurement.Spectrum.RealTime);
-            string starttime = rad.Measurement.Spectrum.StartTime;
+            bool noLiveTime = string.IsNullOrWhiteSpace(spectrum.LiveTime);
+            bool noRealTime = string.IsNullOrWhiteSpace(spectrum.RealTime);
+            double lifetime = noLiveTime ? 0.0 : N42Seconds(spectrum.LiveTime);
+            double realtime = noRealTime ? 0.0 : N42Seconds(spectrum.RealTime);
+            string starttime = spectrum.StartTime;
             N42_2006_InstrumentInformation instrument = rad.Measurement.InstrumentInformation;
             // ⛔ (П311, 15.10.2026) ПРИМЕЧАНИЕ — ДО ПЕРЕЗАПИСИ И БЕЗ БРОСКА (`A217`): без
             //    элемента InstrumentInformation разыменование ниже черты перезаписи бросало
@@ -880,7 +887,7 @@ namespace BecquerelMonitor.N42
                   $"InstrumentID = {instrument.InstrumentID}, " +
                   $"ProbeType = {instrument.ProbeType}";
 
-            string spectrumtype = rad.Measurement.Spectrum.Type;
+            string spectrumtype = spectrum.Type;
 
             // ⛔ `A217` (06.09.2026): ОТСЧЁТЫ И ШКАЛА ПРОВЕРЯЮТСЯ ДО ПЕРЕЗАПИСИ
             //    ДОКУМЕНТА, А НЕ ПОСЛЕ.
@@ -1064,6 +1071,14 @@ namespace BecquerelMonitor.N42
                              "", MessageBoxIcon.None);
             }
 
+            doc.Filename = SpectrumName + ".xml";
+            doc.Text = SpectrumName;
+            if (noLiveTime || noRealTime)
+            {
+                string fields = noLiveTime && noRealTime ? "LiveTime, RealTime" : noLiveTime ? "LiveTime" : "RealTime";
+                AppUi.Report(string.Format(CultureInfo.InvariantCulture, Resources.ERRN42MissingDuration2006, fields),
+                             "", MessageBoxIcon.None);
+            }
             return doc;
         }
 
@@ -1071,10 +1086,39 @@ namespace BecquerelMonitor.N42
         {
             // Use ChannelData.SpectrumToArray() so CountedZeroes (N42 run-length) files
             // report the expanded channel count, not the compressed token count.
-            return rad.RadMeasurement[0].Spectrum[0].ChannelData.SpectrumToArray().Length;
+            if (rad.RadMeasurement != null)
+            {
+                foreach (RadMeasurement measurement in rad.RadMeasurement)
+                {
+                    if (SkipMeasurementClass(measurement))
+                        continue;
+                    Spectrum spectrum = MeasurementSpectrum(measurement);
+                    if (spectrum != null)
+                        return spectrum.ChannelData.SpectrumToArray().Length;
+                }
+            }
+            return 0;
+        }
+
+        static bool SkipMeasurementClass(RadMeasurement measurement)
+        {
+            return measurement?.MeasurementClassCode == "Calibration"
+                || measurement?.MeasurementClassCode == "IntrinsicActivity";
+        }
+
+        static Spectrum MeasurementSpectrum(RadMeasurement measurement)
+        {
+            return measurement?.Spectrum == null ? null : Array.Find(measurement.Spectrum, s => s?.ChannelData != null);
         }
 
         public DocEnergySpectrum ImportFromN42(RadInstrumentData rad, DocEnergySpectrum doc, string filename)
+        {
+            ResultDataFile prepared = ReadN42Spectra(rad, filename, doc.ActiveResultData);
+            CommitN42Spectra(doc, filename, prepared);
+            return doc;
+        }
+
+        internal ResultDataFile ReadN42Spectra(RadInstrumentData rad, string filename, ResultData template)
         {
             // ⛔ ФАЙЛ БЕЗ ЭЛЕМЕНТА EnergyCalibration — ТО ЖЕ ПОЛОЖЕНИЕ,
             //    что и в catch ниже, и соглашение здесь ТО ЖЕ (`A137`).
@@ -1112,13 +1156,9 @@ namespace BecquerelMonitor.N42
             bool writtenByAtomSpectra = IsWrittenByAtomSpectra(filename);
 
             string SpectrumName = Path.GetFileNameWithoutExtension(filename);
-            doc.Filename = SpectrumName + ".xml";
-            doc.Text = SpectrumName;
-
-            // Сколько спектров УЖЕ положено в список. Это не то же самое, что
-            // номер измерения i (`A150`): фоновое измерение своей строки в списке
-            // не занимает, оно цепляется к предыдущему спектру.
-            int added = 0;
+            // Спектры и их фоны переходят в документ после успешного разбора файла.
+            var imported = new List<ResultData>();
+            int missingSpectrum = 0;
 
             // `A160`: какие классы измерений пропущены — говорится ОДИН раз на файл.
             // `A157`: у скольких измерений не прочиталось время начала — тоже.
@@ -1133,18 +1173,6 @@ namespace BecquerelMonitor.N42
             //   никуда (шкала взята по номеру) — говорится один раз на файл.
             int badCalibrationRef = 0;
             string badCalibrationRefSample = null;
-
-            // ⛔ `A239` (06.09.2026): НАСТРОЙКИ ПРИБОРА — У ДОКУМЕНТА, А НЕ У
-            //    ВСТРОЕННЫХ УМОЛЧАНИЙ. Здесь каждый спектр заводился голым
-            //    `new ResultData()`, и человек получал конфигурацию прибора «»,
-            //    свежий ROI и настройки поиска пиков 15/3756/103, по которым
-            //    CheckDocument достраивал кривую разрешения выдуманного прибора
-            //    — измерено 06.09.2026 у 12 из 12 корпусных .n42 (подробности
-            //    и соглашение — DocumentManager.NewResultDataLike).
-            //    ⚠ Шаблон берётся ДО цикла нарочно: первый же спектр ЗАМЕЩАЕТ
-            //    ResultDataList[0], и после этого ActiveResultData указывал бы
-            //    уже на него, а не на документ, каким его застала дверь.
-            ResultData template = doc.ActiveResultData;
 
             for (int i = 0; i < SpectrumCount; i++)
             {
@@ -1162,8 +1190,7 @@ namespace BecquerelMonitor.N42
                 //    ⚠ Пропуск — НЕ молчаливый: разбор, отбрасывающий часть файла
                 //    без единого слова, есть отказ без читателя, а список импортируемого
                 //    здесь меняется НАРОЧНО.
-                if (radMeasurement.MeasurementClassCode == "Calibration"
-                    || radMeasurement.MeasurementClassCode == "IntrinsicActivity")
+                if (SkipMeasurementClass(radMeasurement))
                 {
                     if (!skippedClasses.Contains(radMeasurement.MeasurementClassCode))
                     {
@@ -1171,6 +1198,13 @@ namespace BecquerelMonitor.N42
                     }
                     continue;
                 }
+                Spectrum spectrum = MeasurementSpectrum(radMeasurement);
+                if (spectrum == null)
+                {
+                    missingSpectrum++;
+                    continue;
+                }
+
                 EnergyCalibration radCalibration;
                 if (rad.EnergyCalibration == null)
                 {
@@ -1195,10 +1229,7 @@ namespace BecquerelMonitor.N42
                     //    для файлов без ссылки или со ссылкой в никуда; во втором
                     //    случае об этом говорится один раз на файл.
                     radCalibration = null;
-                    string calibrationRef = (radMeasurement.Spectrum != null && radMeasurement.Spectrum.Length > 0
-                                             && radMeasurement.Spectrum[0] != null)
-                                            ? radMeasurement.Spectrum[0].energyCalibrationReference
-                                            : null;
+                    string calibrationRef = spectrum.energyCalibrationReference;
                     if (!string.IsNullOrEmpty(calibrationRef))
                     {
                         radCalibration = Array.Find(rad.EnergyCalibration,
@@ -1324,9 +1355,9 @@ namespace BecquerelMonitor.N42
                 //    его вид — не эта работа.
                 double LiveTime = 0.0;
                 double ElapsedTime = 0.0;
-                if (radMeasurement.Spectrum[0].LiveTimeDuration != null && radMeasurement.Spectrum[0].LiveTimeDuration != "")
+                if (spectrum.LiveTimeDuration != null && spectrum.LiveTimeDuration != "")
                 {
-                    LiveTime = N42Seconds(radMeasurement.Spectrum[0].LiveTimeDuration);
+                    LiveTime = N42Seconds(spectrum.LiveTimeDuration);
                 }
                 if (radMeasurement.RealTimeDuration != null && radMeasurement.RealTimeDuration != "")
                 {
@@ -1347,7 +1378,7 @@ namespace BecquerelMonitor.N42
                 // ChannelData.SpectrumToArray() handles compressionCode="CountedZeroes"
                 // (N42 run-length); the old manual split ignored it and produced a wrong
                 // spectrum for compressed files.
-                int[] n42Spectrum = radMeasurement.Spectrum[0].ChannelData.SpectrumToArray();
+                int[] n42Spectrum = spectrum.ChannelData.SpectrumToArray();
                 int NumberOfChanels = n42Spectrum.Length;
                 // (П311) Пустой ChannelData — отказ, а не спектр из нуля каналов (замер П311:
                 // файл с пустым ChannelData импортировался документом «каналов 0, сумма 0»).
@@ -1572,22 +1603,15 @@ namespace BecquerelMonitor.N42
                 //    спектром — так же, как у соседа. Иначе файл из одних только
                 //    фоновых измерений импортировался бы пустым.
                 bool isBackground = radMeasurement.MeasurementClassCode == "Background";
-                ResultData host = added > 0 ? doc.ResultDataFile.ResultDataList[added - 1] : null;
+                ResultData host = imported.Count > 0 ? imported[imported.Count - 1] : null;
                 if (isBackground && host != null && host.BackgroundEnergySpectrum == null)
                 {
                     host.BackgroundEnergySpectrum = resultData.EnergySpectrum;
-                    host.BackgroundSpectrumFile = "BackgroundEnergySpectrum" + " (" + (added - 1) + ")";
+                    host.BackgroundSpectrumFile = "BackgroundEnergySpectrum" + " (" + (imported.Count - 1) + ")";
                 }
                 else
                 {
-                    if (added == 0)
-                    {
-                        doc.ResultDataFile.ResultDataList[0] = resultData;
-                    } else
-                    {
-                        doc.ResultDataFile.ResultDataList.Add(resultData);
-                    }
-                    added++;
+                    imported.Add(resultData);
                 }
             }
 
@@ -1601,7 +1625,13 @@ namespace BecquerelMonitor.N42
                 // `A160`: что именно выброшено из файла и сколько осталось.
                 AppUi.Report(string.Format(CultureInfo.InvariantCulture, Resources.ERRSkippedMeasurementClassN42,
                                            string.Join(", ", skippedClasses.ToArray()),
-                                           added),
+                                           imported.Count),
+                             "", MessageBoxIcon.None);
+            }
+            if (missingSpectrum > 0 && imported.Count > 0)
+            {
+                AppUi.Report(string.Format(CultureInfo.InvariantCulture, Resources.ERRSkippedNoSpectrumN42,
+                                           missingSpectrum, imported.Count),
                              "", MessageBoxIcon.None);
             }
             if (badStart > 0)
@@ -1644,11 +1674,13 @@ namespace BecquerelMonitor.N42
             //    ⚠ Голос `A160` («Спектров импортировано: 0») звучит ПЕРЕД этим и
             //    остаётся: он говорит, ЧТО выброшено, а бросок — что показывать
             //    после этого нечего.
-            if (added == 0)
+            if (imported.Count == 0)
             {
                 throw new Exception(
                     "в файле N42 не осталось ни одного импортируемого спектра"
-                    + (skippedClasses.Count > 0
+                    + (missingSpectrum > 0
+                       ? ": измерений без спектра с данными каналов " + missingSpectrum
+                       : skippedClasses.Count > 0
                        ? ": все измерения файла имеют класс "
                          + string.Join(", ", skippedClasses.ToArray())
                          + ", а приложение импортирует только передние и фоновые"
@@ -1656,8 +1688,19 @@ namespace BecquerelMonitor.N42
                     + " — документ остался бы пустым, и считать по нему нечего");
             }
 
-            doc.ResultDataFile.ResultDataList[0].Visible = true;
-            return doc;
+            return new ResultDataFile { ResultDataList = imported };
+        }
+
+        internal static void CommitN42Spectra(DocEnergySpectrum doc, string filename, ResultDataFile prepared)
+        {
+            string spectrumName = Path.GetFileNameWithoutExtension(filename);
+            doc.Filename = spectrumName + ".xml";
+            doc.Text = spectrumName;
+            List<ResultData> imported = prepared.ResultDataList;
+            doc.ResultDataFile.ResultDataList[0] = imported[0];
+            for (int i = 1; i < imported.Count; i++)
+                doc.ResultDataFile.ResultDataList.Add(imported[i]);
+            imported[0].Visible = true;
         }
 
         /// <summary>
@@ -1846,10 +1889,12 @@ namespace BecquerelMonitor.N42
                     {
                         return false;
                     }
-                    while (reader.Read())
+                    reader.Read();
+                    while (!reader.EOF)
                     {
                         if (reader.NodeType != XmlNodeType.Element)
                         {
+                            reader.Read();
                             continue;
                         }
                         string name = reader.LocalName;
@@ -1860,18 +1905,28 @@ namespace BecquerelMonitor.N42
                         if (name == "RadInstrumentDataCreatorName")
                         {
                             creator = reader.ReadElementContentAsString();
+                            continue;
                         }
-                        else if (name == "RadInstrumentVersion")
+                        if (name == "RadInstrumentVersion")
                         {
                             string component = null;
                             string version = null;
                             using (XmlReader sub = reader.ReadSubtree())
                             {
-                                while (sub.Read())
+                                sub.Read();
+                                while (!sub.EOF)
                                 {
-                                    if (sub.NodeType != XmlNodeType.Element) continue;
-                                    if (sub.LocalName == "RadInstrumentComponentName") component = sub.ReadElementContentAsString();
-                                    else if (sub.LocalName == "RadInstrumentComponentVersion") version = sub.ReadElementContentAsString();
+                                    if (sub.NodeType == XmlNodeType.Element && sub.LocalName == "RadInstrumentComponentName")
+                                    {
+                                        component = sub.ReadElementContentAsString();
+                                        continue;
+                                    }
+                                    if (sub.NodeType == XmlNodeType.Element && sub.LocalName == "RadInstrumentComponentVersion")
+                                    {
+                                        version = sub.ReadElementContentAsString();
+                                        continue;
+                                    }
+                                    sub.Read();
                                 }
                             }
                             if (string.Equals((component ?? "").Trim(), "SoftwareName", StringComparison.OrdinalIgnoreCase)
@@ -1880,6 +1935,7 @@ namespace BecquerelMonitor.N42
                                 softwareIsAtomSpectra = true;
                             }
                         }
+                        reader.Read();
                     }
                 }
                 bool otherCreator = !string.IsNullOrWhiteSpace(creator)
@@ -1999,35 +2055,55 @@ namespace BecquerelMonitor.N42
         /// Коэффициенты f(x) = g(x + <paramref name="delta"/>) по коэффициентам g —
         /// биномиальным сдвигом: f_k = Σ_{j ≥ k} C(j, k)·g_j·delta^(j − k).
         ///
-        /// ⚠ Точность: ±½ — точное двоичное число, биномиальные множители целые
-        /// (порядок не выше 4), поэтому перекладка не вносит ничего сверх
-        /// округления последнего разряда. Целочисленный пересчёт
-        /// C(j, k) = C(j − 1, k)·j/(j − k) точен на каждом шаге.
+        /// До степени 61 целочисленная рекурсия для C(j,k) безопасна.
+        /// Для более высокой степени перенос делается схемой Горнера с
+        /// множителем (x + delta). Она не хранит независимый вес, который
+        /// мог бы переполниться или обратиться в ноль до умножения на
+        /// фактический коэффициент.
         /// </summary>
         private static double[] ShiftPolynomial(double[] coefficients, double delta)
         {
             if (coefficients == null || coefficients.Length == 0)
-            {
                 return coefficients;
-            }
-            int n = coefficients.Length;
-            double[] shifted = new double[n];
-            for (int k = 0; k < n; k++)
+
+            int degree = coefficients.Length - 1;
+            var shifted = new double[coefficients.Length];
+            if (degree <= 61)
             {
-                double sum = 0.0;
-                double power = 1.0;
-                long binomial = 1L;
-                for (int j = k; j < n; j++)
+                for (int k = 0; k <= degree; k++)
                 {
-                    if (j > k)
+                    double power = 1.0;
+                    long binomial = 1L;
+                    for (int j = k; j <= degree; j++)
                     {
-                        binomial = binomial * j / (j - k);
-                        power *= delta;
+                        if (j > k)
+                        {
+                            binomial = binomial * j / (j - k);
+                            power *= delta;
+                        }
+                        double term = binomial * coefficients[j];
+                        shifted[k] += double.IsInfinity(term)
+                            ? (binomial * power) * coefficients[j]
+                            : term * power;
                     }
-                    sum += binomial * coefficients[j] * power;
                 }
-                shifted[k] = sum;
             }
+            else
+            {
+                shifted[0] = coefficients[degree];
+                for (int j = degree - 1; j >= 0; j--)
+                {
+                    int order = degree - j;
+                    shifted[order] = shifted[order - 1];
+                    for (int k = order - 1; k > 0; k--)
+                        shifted[k] = shifted[k - 1] + delta * shifted[k];
+                    shifted[0] = coefficients[j] + delta * shifted[0];
+                }
+            }
+
+            foreach (double coefficient in shifted)
+                if (double.IsInfinity(coefficient) || double.IsNaN(coefficient))
+                    throw new FormatException(Resources.ERRN42ShiftNonFinite);
             return shifted;
         }
 

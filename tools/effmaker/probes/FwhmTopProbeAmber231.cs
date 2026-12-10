@@ -356,8 +356,11 @@ static class FwhmTopProbeAmber231
         Console.WriteLine();
         Console.WriteLine("== плечо 4: корпус, все спектры с 137CS, пик 661.657 кэВ, окно ±1.5 FWHM модели группы ==");
         List<Dictionary<string, string>> rows = Csv(Path.Combine(corpus, "manifest.csv"));
-        Dictionary<string, string> parts = Csv(Path.Combine(corpus, "parts.csv"))
-            .ToDictionary(r => r["spectrum"], r => r["part"]);
+        string partsPath = Path.Combine(corpus, "parts.csv");
+        bool haveParts = File.Exists(partsPath);
+        Check(haveParts, "разметка частей корпуса: " + partsPath);
+        Dictionary<string, string> parts = haveParts ? Csv(partsPath).ToDictionary(r => r["spectrum"], r => r["part"])
+                                                     : new Dictionary<string, string>();
         List<Dictionary<string, string>> cs = rows
             .Where(r => r["nuclides"].IndexOf("137CS", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
         Console.WriteLine("  спектров: {0}", cs.Count);
@@ -374,19 +377,25 @@ static class FwhmTopProbeAmber231
             double[] y;
             PolynomialEnergyCalibration cal;
             Load(Path.Combine(corpus, "spectra", key + ".xml"), index, out y, out cal);
-            double c0 = ChannelOf(cal, 661.657, y.Length);
-            double dedc = cal.ChannelToEnergy(c0 + 0.5) - cal.ChannelToEnergy(c0 - 0.5);
-            double fw = pct / 100.0 * 661.657 / dedc;
-            int lo = (int)(c0 - 0.5 * fw), hi = (int)(c0 + 0.5 * fw) + 1;
-            int top = lo;
-            double bestSm = double.MinValue;
-            for (int i = Math.Max(lo, 1); i < Math.Min(hi, y.Length - 2); i++)
+            const double peakEnergy = 661.657;
+            double firstEnergy = cal.ChannelToEnergy(0);
+            double lastEnergy = cal.ChannelToEnergy(y.Length - 1);
+            if (double.IsInfinity(firstEnergy) || double.IsInfinity(lastEnergy) ||
+                !(firstEnergy <= peakEnergy && peakEnergy <= lastEnergy))
             {
-                double sm = (y[i - 1] + y[i] + y[i + 1]) / 3.0;
-                if (sm > bestSm) { bestSm = sm; top = i; }
+                Check(false, key + ": линия 661.657 кэВ вне диапазона калибровки спектра");
+                continue;
             }
 
-            int a = (int)Math.Round(top - 1.5 * fw), b = (int)Math.Round(top + 1.5 * fw);
+            double c0 = ChannelOf(cal, peakEnergy, y.Length);
+            double dedc = cal.ChannelToEnergy(c0 + 0.5) - cal.ChannelToEnergy(c0 - 0.5);
+            double fw = pct / 100.0 * peakEnergy / dedc;
+            if (!TryCorpusPeakWindow(y, c0, fw, out int a, out int b))
+            {
+                Check(false, key + ": не удалось построить окно вершины 661.657 кэВ в спектре");
+                continue;
+            }
+
             double wo = OldWidth(y, a, b);
             EnergyResolutionResult rn = EnergyResolutionCalculator.CalculateFWHM(y, y.Length, cal, a, b);
             double wn = rn == null ? double.NaN : rn.RightChannel - rn.LeftChannel;
@@ -411,6 +420,27 @@ static class FwhmTopProbeAmber231
             Console.WriteLine("  часть {0}: спектров {1}, (новый − прежний)/прежний: медиана {2} %, размах {3} … {4} %",
                               kv.Key, d.Count, F(100 * d[d.Count / 2]), F(100 * d[0]), F(100 * d[d.Count - 1]));
         }
+    }
+
+    static bool TryCorpusPeakWindow(double[] y, double centre, double width, out int from, out int to)
+    {
+        from = to = 0;
+        if (y.Length < 4 || !(centre >= 0.0 && centre < y.Length) || !(width > 0.0) || double.IsInfinity(width)) return false;
+
+        int first = (int)Math.Max(1.0, centre - 0.5 * width);
+        int end = (int)Math.Min(y.Length - 1.0, Math.Truncate(centre + 0.5 * width) + 1.0);
+        int top = -1;
+        double best = double.NegativeInfinity;
+        for (int i = first; i < end; i++)
+        {
+            double smooth = (y[i - 1] + y[i] + y[i + 1]) / 3.0;
+            if (smooth > best) { best = smooth; top = i; }
+        }
+
+        if (top < 0) return false;
+        from = (int)Math.Max(1.0, Math.Round(top - 1.5 * width));
+        to = (int)Math.Min(y.Length - 2.0, Math.Round(top + 1.5 * width));
+        return from < top && top < to;
     }
 
     static void Load(string path, int index, out double[] y, out PolynomialEnergyCalibration cal)

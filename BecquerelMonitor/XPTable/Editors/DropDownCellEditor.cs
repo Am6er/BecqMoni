@@ -193,6 +193,19 @@ namespace XPTable.Editors
         }
 
 
+        protected override void SetEditLocation(Rectangle cellRect)
+        {
+            this.TextBox.Size = new Size(cellRect.Width - 1 - this.GetDropDownButtonWidth(), cellRect.Height - 1);
+            this.TextBox.Location = cellRect.Location;
+        }
+
+        private int GetDropDownButtonWidth()
+        {
+            var renderer = this.EditingTable.ColumnModel.GetCellRenderer(this.EditingCellPos.Column) as DropDownCellRenderer;
+            return renderer?.ButtonWidth ?? 0;
+        }
+
+
         /// <summary>
         /// Displays the drop down portion to the user
         /// </summary>
@@ -210,8 +223,7 @@ namespace XPTable.Editors
 
             if (p.X + this.dropDownContainer.Width > screenBounds.Right)
             {
-                ICellRenderer renderer = this.EditingTable.ColumnModel.GetCellRenderer(this.EditingCellPos.Column);
-                int buttonWidth = ((DropDownCellRenderer)renderer).ButtonWidth;
+                int buttonWidth = this.GetDropDownButtonWidth();
 
                 p.X = p.X + this.TextBox.Width + buttonWidth - this.dropDownContainer.Width;
             }
@@ -318,7 +330,7 @@ namespace XPTable.Editors
                     }
                     else
                     {
-                        this.containsMouse = true;
+                        this.containsMouse = false;
                     }
                 }
             }
@@ -398,6 +410,7 @@ namespace XPTable.Editors
                 if (this.droppedDown != value)
                 {
                     this.droppedDown = value;
+                    this.containsMouse = false;
 
                     if (value)
                     {

@@ -115,7 +115,7 @@ namespace BecquerelMonitor
                 if (s0 != null) s0.AskStopJoined = manual ? StopJoinedQuestion(s0) : null;   // a joined acquisition - stop it on the board too?
                 // REST Stop behind the wait window, the UI thread does not block on the network
                 AtomSpectraTcpStopOutcome outcome = s0 == null ? AtomSpectraTcpStopOutcome.NotRunning
-                    : s0 is AtomSpectraRestSession ? AtomSpectraRestUi.RunWithWait(delegate { return s0.Stop(CommandTimeoutMs); })
+                    : s0 is AtomSpectraRestSession ? AtomSpectraRestUi.RunWithWait(delegate { return s0.Stop(CommandTimeoutMs); }, AtomSpectraTcpStopOutcome.NotRunning)
                     : s0.Stop(CommandTimeoutMs);
 
                 if (deviceGuid != null)
@@ -135,7 +135,8 @@ namespace BecquerelMonitor
                 }
                 else if (outcome == AtomSpectraTcpStopOutcome.Unconfirmed && s != null)
                 {
-                    ReportLater(string.Format(CultureInfo.InvariantCulture, Resources.ERRAtomSpectraRestStopUnconfirmed, s.Host, s.Port), "Stop: unconfirmed");
+                    string message = s is AtomSpectraRestSession ? Resources.ERRAtomSpectraRestStopUnconfirmed : Resources.ERRAtomSpectraTcpStopUnconfirmed;
+                    ReportLater(string.Format(CultureInfo.InvariantCulture, message, s.Host, s.Port), "Stop: unconfirmed");
                 }
             }
             finally
@@ -182,23 +183,27 @@ namespace BecquerelMonitor
 
         public override void ClearMeasurementResult(ResultData r)
         {
+            TryClearMeasurementResult(r);
+        }
+
+        internal override bool TryClearMeasurementResult(ResultData r)
+        {
             if (deviceGuid == null)
             {
-                return;
+                return true;
             }
 
             if (MeasurementController.IsDeviceLeasedByOther(deviceGuid, r.MeasurementController))
             {
                 Trace.WriteLine("AtomSpectraTcp: device leased by other, skipping clear");
                 r.StartTime = DateTime.Now;
-                return;
+                return true;
             }
 
             AtomSpectraTcpDeviceConfig restConfig = ConfigOf(r);
             if (restConfig != null && restConfig.Transport == AtomSpectraTransport.Rest)
             {
-                ClearRest(r, restConfig);   // only now, after a confirmation with the board's numbers; never deferred
-                return;
+                return ClearRest(r, restConfig);   // only after confirmation; never deferred
             }
 
             if (session != null)
@@ -211,12 +216,13 @@ namespace BecquerelMonitor
                 {
                     AtomSpectraTcpLog.Info("Session", "Clear of a joined acquisition: declined, the board is not reset");
                     AppUi.Report(Resources.MSGAtomSpectraTcpNotReset, "", MessageBoxIcon.Information);
-                    return;
+                    return false;
                 }
 
                 // The explicit Clear is the only user action that resets the analyzer's spectrum;
                 // with the link down it is kept and executed later, see AtomSpectraTcpSession.Clear.
-                session.Clear(CommandTimeoutMs);
+                if (!TryClearSession())
+                    return false;
             }
             else
             {
@@ -225,15 +231,31 @@ namespace BecquerelMonitor
                 if (config != null)
                 {
                     OpenSession(config);
-                    if (session != null)
-                    {
-                        session.Clear(CommandTimeoutMs);
-                    }
+                    if (session != null && !TryClearSession())
+                        return false;
                 }
             }
 
             RestorePreset(r);
             r.StartTime = DateTime.Now;
+            return true;
+        }
+
+        bool TryClearSession()
+        {
+            if (!(session is AtomSpectraTcpSession tcp))
+            {
+                session.Clear(CommandTimeoutMs);
+                return true;
+            }
+            if (tcp.TryClear(CommandTimeoutMs))
+                return true;
+
+            string message = Resources.ERRAtomSpectraTcpClearUnconfirmed;
+            if (!AppUi.HasWindows)
+                throw new InvalidOperationException(message);
+            AppUi.Report(message, Resources.ErrorDialogTitle, MessageBoxIcon.Warning);
+            return false;
         }
 
         // with no open acquisition (recording stopped) Clear sends nothing now, the board is reset at the next Start: the text says so
@@ -495,7 +517,7 @@ namespace BecquerelMonitor
                     if (config.RestUrlIsTcpHost()) boardFirmware = AtomSpectraFirmware.ReadVersion(config.CreateRestClient(out urlError), AtomSpectraRestSession.FirmwareReadMs);   // not another board's version (a RestUrl left over from another board)
                 }
                 return o;
-            });
+            }, AtomSpectraTcpBeginOutcome.Cancelled);
             if (outcome == AtomSpectraTcpBeginOutcome.Cancelled)
             {
                 SetStatus(s, Resources.AtomSpectraTcpStatusCancelled);

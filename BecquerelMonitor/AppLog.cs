@@ -56,6 +56,18 @@ namespace BecquerelMonitor
             get { return path ?? string.Empty; }
         }
 
+        internal static void TryTraceWarning(string warning)
+        {
+            try
+            {
+                Trace.TraceWarning(warning);
+            }
+            catch (Exception)
+            {
+                // A failed log write must not interrupt the calculation.
+            }
+        }
+
         internal static void TryTraceError(string operation, Exception error)
         {
             try

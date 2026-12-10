@@ -408,7 +408,7 @@ namespace BecquerelMonitor
             }
             set
             {
-                this.efficiencyConfigs = value;
+                this.efficiencyConfigs = value ?? new List<EfficiencyConfigData>();
             }
         }
 

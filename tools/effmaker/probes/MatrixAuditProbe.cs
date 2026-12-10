@@ -639,7 +639,8 @@ namespace MatrixAuditProbe
 
             double[] copy = (double[])values.Clone();
             Array.Sort(copy);
-            return copy[copy.Length / 2];
+            int mid = copy.Length / 2;
+            return copy.Length % 2 == 0 ? 0.5 * copy[mid - 1] + 0.5 * copy[mid] : copy[mid];
         }
 
         /// <summary>

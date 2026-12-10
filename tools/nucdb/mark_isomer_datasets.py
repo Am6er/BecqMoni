@@ -249,7 +249,7 @@ def main():
                    help=u"только сверка колонки с правилом; код 1 при"
                         u" расхождении")
     a = p.parse_args()
-    out = io.open(1, "w", encoding="utf-8", closefd=False)
+    out = sys.stdout or io.StringIO()
 
     nuc = open_ro(a.nucdb)
     sch = open_rw(a.schemedb) if a.apply else open_ro(a.schemedb)
@@ -380,4 +380,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

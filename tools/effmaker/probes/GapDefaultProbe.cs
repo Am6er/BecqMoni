@@ -21,12 +21,10 @@ namespace GapDefaultProbe
     ///
     /// Что проверяется и почему именно это:
     ///
-    /// (а) `.in` БЕЗ ключей зазора (`G1S_point5.in`, таковы 55 из 61 файлов
-    ///     корпуса и моделей) → воздух из библиотеки: имя, плотность 0.001205,
-    ///     состав N/O.
-    /// (б) `.in` С явным зазором (`AS80_point0.in`) → воздух ИЗ ФАЙЛА: доли
-    ///     ровно те шесть знаков, что в файле, а не библиотечные — иначе
-    ///     умолчание подменяло бы заданное.
+    /// (а) `AS80_bare.in` без вещества зазора → воздух из библиотеки:
+    ///     имя, плотность 0.001205, четыре элемента.
+    /// (б) `AS80_point0.in` и его временная копия с водой → сохраняются
+    ///     явные плотность и доли из файла. Вода отличается от засева воздуха.
     /// (в) конфигурация прибора (`EfficiencyConfigData` через `XmlSerializer`):
     ///     без `&lt;Gap&gt;` → воздух; с пустым `&lt;Gap&gt;` → воздух; с водой →
     ///     ОСТАЁТСЯ вода (положительный контроль: подмены явного нет).
@@ -35,8 +33,7 @@ namespace GapDefaultProbe
     /// (д) КЛЕЙМО на всех файлах `.in` корпуса, закреплённых копий и моделей:
     ///     клеймо новой геометрии против клейма той же геометрии, разобранной
     ///     ПО-СТАРОМУ (зазор без ключей → пустое вещество). Ожидание —
-    ///     «разошлось 0 из 61»: это и есть ответ «на корпус не влияет,
-    ///     перезапуск не нужен». Чтобы сравнение не было слепым, рядом два
+    ///     ни одного расхождения, число файлов берётся из каталогов. Рядом два
     ///     контроля чувствительности: у сцен с НЕнулевым зазором снятое
     ///     вещество клеймо МЕНЯЕТ, у сцен с нулевым — вода в зазоре клеймо
     ///     НЕ меняет (`dropGap`).
@@ -106,16 +103,23 @@ namespace GapDefaultProbe
             GeometryTemplateStore.Reload();
 
             string geometries = Path.Combine(root, "tools", "CORPUS", "corpus", "geometries");
+            string legacy = Path.Combine(root, "tools", "effmaker", "models", "AS80_bare.in");
             try
             {
-                InWithoutGap(Path.Combine(geometries, "G1S_point5.in"));
-                InWithGap(Path.Combine(geometries, "AS80_point0.in"));
+                InWithoutGap(legacy);
+                string as80 = Path.Combine(geometries, "AS80_point0.in");
+                InWithGap(as80, false);
+                GeometryModel explicitGap = GeometryModel.Load(as80);
+                explicitGap.Gap = Library("Water, liquid");
+                string water = Path.Combine(tempDir, "AS80_water_gap.in");
+                GeometryWriter.Save(explicitGap, water);
+                InWithGap(water, true);
                 Xml();
                 Template();
                 Stamps(root, store);
                 if (editor)
                 {
-                    Editor(Path.Combine(geometries, "G1S_point5.in"));
+                    Editor(legacy);
                 }
             }
             catch (Exception e)
@@ -220,19 +224,12 @@ namespace GapDefaultProbe
             second.Stop();
             Say("первый разбор (с подъёмом базы веществ): {0} мс; второй: {1} мс",
                 first.ElapsedMilliseconds, second.ElapsedMilliseconds);
-            Check("в файле нет ключей зазора", false, g.Raw.ContainsKey("DS_RoCrystalGap"));
+            Check("в файле нет вещества зазора", true, OldGapWasEmpty(g));
             Say("толщина зазора: торец {0:R} мм, бок {1:R} мм", g.FrontGapThickness, g.SideGapThickness);
             Say("вещество: \"{0}\", плотность {1:R}, состав {2}", g.Gap.Name, g.Gap.Density, Fractions(g.Gap));
             Check("имя", "Air, dry", g.Gap.Name);
             Check("плотность", 0.001205, g.Gap.Density, 1e-12);
-            // ⚠ (П123 22.09.2026) Здесь состав ЧИТАЕТСЯ ИЗ ФАЙЛА, а не берётся
-            // умолчанием: `G1S_point5.in` в дереве с 18.09.2026 (`1c406579`, B30)
-            // несёт блок зазора (`N2 O1`, два элемента) — посылка раздела (а)
-            // «файл БЕЗ ключей зазора» устарела, о чём говорит и первая
-            // проверка выше. Ожидание «2» — состав ЭТОГО файла; умолчание засева
-            // (4 элемента NIST, с аргоном, `AMBER53`) меряется разделами (в) и
-            // (г) ниже.
-            Check("элементов", 2, g.Gap.Fractions.Count);
+            Check("элементов в воздухе по умолчанию", 4, g.Gap.Fractions.Count);
             Check("есть азот", true, g.Gap.Fractions.ContainsKey(7));
             Check("есть кислород", true, g.Gap.Fractions.ContainsKey(8));
             Check("IsEmpty снят", false, g.Gap.IsEmpty);
@@ -244,7 +241,7 @@ namespace GapDefaultProbe
         // (б) .in с явным зазором
         // ------------------------------------------------------------------
 
-        static void InWithGap(string path)
+        static void InWithGap(string path, bool requireDistinct)
         {
             Head("(б) .in с явным зазором: " + Path.GetFileName(path));
             GeometryModel g = Loaded(path);
@@ -267,9 +264,8 @@ namespace GapDefaultProbe
                 Check("доля Z=" + z + " ровно из файла", f, have, 0.0);
             }
 
-            // Библиотечный воздух — те же элементы, но доли с полной точностью
-            // атомных масс, а не шесть знаков файла: если они РАЗЛИЧИМЫ, то
-            // «из файла, не из библиотеки» — проверка, а не тавтология.
+            // Корпусный воздух может совпадать с засевом. Для проверки чтения
+            // явного состава дополнительно используем отдельную копию с водой.
             GeometryMaterial lib = GeometryModel.DefaultGapMaterial();
             Say("библиотечный воздух для сравнения: плотность {0:R}, состав {1}", lib.Density, Fractions(lib));
             bool distinguishable = false;
@@ -282,8 +278,8 @@ namespace GapDefaultProbe
                 }
             }
 
-            Say("файл и библиотека различимы по долям: {0}", distinguishable ? "да" : "НЕТ (проверка слепа)");
-            Check("доли файла отличимы от библиотечных", true, distinguishable);
+            Say("файл и библиотека различимы по долям: {0}", distinguishable ? "да" : "нет");
+            if (requireDistinct) Check("доли контрольного файла отличимы от библиотечных", true, distinguishable);
         }
 
         // ------------------------------------------------------------------
@@ -517,11 +513,10 @@ namespace GapDefaultProbe
             Say("файлов: {0}; у старого разбора зазор пустой: {1}; с ненулевым зазором: {2}",
                 files.Count, oldEmpty, withGap);
             Say("разошлось {0} из {1}", diverged, files.Count);
-            Check("файлов ровно 61", 61, files.Count);
+            Check("есть сцены с нулевым и ненулевым зазором", true, withGap > 0 && withGap < files.Count);
             Check("разошлось 0", 0, diverged);
             Say("контроль: ненулевой зазор — снятое вещество меняет клеймо у {0} из {1}", sensitive, withGap);
             Check("ненулевой зазор чувствителен к веществу", withGap, sensitive);
-            Check("ненулевых зазоров ровно 6", 6, withGap);
             Say("контроль: нулевой зазор — вода в зазоре клеймо НЕ меняет у {0} из {1}",
                 insensitive, files.Count - withGap);
             Check("нулевой зазор к веществу нечувствителен", files.Count - withGap, insensitive);

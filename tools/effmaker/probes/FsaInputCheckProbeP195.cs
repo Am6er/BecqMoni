@@ -91,6 +91,16 @@ namespace FsaInputCheckProbeP195
         [STAThread]
         static int Main(string[] args)
         {
+            try { return Run(args); }
+            catch (TimeoutException ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 1;
+            }
+        }
+
+        static int Run(string[] args)
+        {
             Console.OutputEncoding = Encoding.UTF8;
             Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
             string path = null;
@@ -302,25 +312,28 @@ namespace FsaInputCheckProbeP195
         static List<string[]> Window(FSAReportView report, FsaAnalysisSession session, ResultData rd, string title)
         {
             bool slow = delayComputeMs > 0 && (delayScene == null || delayScene == title);
-            if (slow)
-            {
-                Gate(new DelayGate(delayComputeMs));
-            }
-
+            DelayGate delay = null;
+            WaitHandle previous = null;
+            bool installed = false, settled = false;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             try
             {
+                if (slow)
+                {
+                    delay = new DelayGate(delayComputeMs);
+                    previous = Gate(delay);
+                    installed = true;
+                }
                 Track(session);
                 int before = session.RunCount;
                 session.EnsureUpToDate(rd, true);
                 Settle(session, before, title);
+                settled = true;
             }
             finally
             {
-                if (slow)
-                {
-                    Gate(null);
-                }
+                if (installed) Gate(previous);
+                if (delay != null) delay.Release(settled || !installed);
             }
 
             report.SetProbeSource(session, rd);
@@ -361,23 +374,30 @@ namespace FsaInputCheckProbeP195
         static int delayComputeMs;
         static string delayScene;
 
-        sealed class DelayGate : WaitHandle
+        sealed class DelayGate : EventWaitHandle
         {
-            readonly int ms;
+            readonly System.Threading.Timer timer;
 
-            public DelayGate(int ms)
+            public DelayGate(int ms) : base(false, EventResetMode.ManualReset)
             {
-                this.ms = ms;
+                this.timer = new System.Threading.Timer(_ => Set(), null, ms, Timeout.Infinite);
             }
 
-            public override bool WaitOne()
+            public void Release(bool settled)
             {
-                Thread.Sleep(this.ms);
-                return true;
+                using (var stopped = new ManualResetEvent(false))
+                {
+                    this.timer.Dispose(stopped);
+                    stopped.WaitOne();
+                }
+
+                Set();
+                // После тайм-аута работник ещё может держать ссылку на событие.
+                if (settled) Dispose();
             }
         }
 
-        static void Gate(WaitHandle gate)
+        static WaitHandle Gate(WaitHandle gate)
         {
             System.Reflection.FieldInfo f = typeof(FsaAnalysisSession).GetField("probeGate",
                 System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
@@ -386,7 +406,9 @@ namespace FsaInputCheckProbeP195
                 throw new InvalidOperationException("нет FsaAnalysisSession.probeGate — проба смотрит не туда");
             }
 
+            var previous = (WaitHandle)f.GetValue(null);
             f.SetValue(null, gate);
+            return previous;
         }
 
         static readonly object doneGate = new object();
@@ -440,9 +462,8 @@ namespace FsaInputCheckProbeP195
                 Thread.Sleep(20);
             }
 
-            Console.WriteLine("  ⛔ обвязка: окно «{0}» — сеанс не дошёл до покоя за {1} с (состояние: {2})", what, timeoutS,
-                              session.Status ?? "—");
-            bad++;
+            throw new TimeoutException(string.Format(CultureInfo.InvariantCulture,
+                "обвязка: окно «{0}» — сеанс не дошёл до покоя за {1} с (состояние: {2})", what, timeoutS, session.Status ?? "—"));
         }
 
         /// <summary>

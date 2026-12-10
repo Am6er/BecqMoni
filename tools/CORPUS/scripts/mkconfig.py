@@ -223,7 +223,7 @@ def build(det, path, kinds=('real', 'decoy')):
         out.append('    <Nuclide>')
         out.append('      <Name>%s</Name>' % esc(row['name']))
         out.append('      <Energy>%s</Energy>' % repr(row['energy']))
-        out.append('      <HalfLife>%s</HalfLife>' % repr(max(row['hl'], 1e-12)))
+        out.append('      <HalfLife>%s</HalfLife>' % repr(row['hl']))
         out.append('      <NuclideColor>Green</NuclideColor>')
         out.append('      <Note />')
         out.append('      <Visible>true</Visible>')

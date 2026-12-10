@@ -57,6 +57,7 @@ namespace EffSim
                 bool total = false;
                 bool dumpScene = false;
                 double histBin = 0.0;
+                string peakWidthOption = null;
                 double escSlope = -1.0;         // < 0 — умолчание симулятора
                 double escT0 = -1.0;
                 foreach (string arg in args)
@@ -100,6 +101,7 @@ namespace EffSim
                         // разрешение прибора: ПШПВ на 662 кэВ в процентах; даёт
                         // допуск пика по энергии, как DS_Fwhm662 в геометрии
                         case "--fwhm662":
+                            peakWidthOption = key;
                             fwhm662 = double.Parse(value, CultureInfo.InvariantCulture); break;
                         // наклон эффективной глубины вылета электрона, 1/МэВ
                         case "--esc-slope":
@@ -108,6 +110,7 @@ namespace EffSim
                         case "--esc-t0":
                             escT0 = double.Parse(value, CultureInfo.InvariantCulture); break;
                         case "--peak-halfwidth":
+                            peakWidthOption = key;
                             halfWidth = double.Parse(value, CultureInfo.InvariantCulture); break;
                         // допуск как доля энергии: пик имеет ширину, и она
                         // пропорциональна энергии, а не постоянна в кэВ
@@ -126,6 +129,7 @@ namespace EffSim
                         case "--hist":
                             histBin = double.Parse(value, CultureInfo.InvariantCulture); break;
                         case "--hw-frac":
+                            peakWidthOption = key;
                             halfWidthFraction = double.Parse(value, CultureInfo.InvariantCulture); break;
                         default: throw new ArgumentException("Unknown option: " + arg);
                     }
@@ -165,6 +169,12 @@ namespace EffSim
 
                 if (histBin > 0.0)
                 {
+                    if (peakWidthOption != null)
+                    {
+                        Console.Error.WriteLine(peakWidthOption + " используется для расчёта пика и несовместим с --hist.");
+                        return 1;
+                    }
+
                     if (string.IsNullOrEmpty(list))
                     {
                         Console.Error.WriteLine("--hist требует --energies");

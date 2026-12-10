@@ -225,6 +225,12 @@
   <data name="ChartHeaderNetCounts" xml:space="preserve">
     <value>Имп. над фоном:</value>
   </data>
+  <data name="ERRUnsupportedDeviceConfigVersion" xml:space="preserve">
+    <value>Версия конфигурации прибора {0} не поддерживается.</value>
+  </data>
+  <data name="ERRInvalidLegacyDeviceConfig" xml:space="preserve">
+    <value>В файле нет корректной конфигурации прибора формата 0.97b.</value>
+  </data>
   <data name="ERRLoadingDeviceConfigFailed" xml:space="preserve">
     <value>Не удалось загрузить файлы конфигураций устройств.</value>
   </data>
@@ -380,6 +386,9 @@
     <value>Конфигурация не переименована и не сохранена: прежний файл «{0}» удалить не удалось.
 Скорее всего он открыт другой программой или защищён от записи. На диске ничего не изменилось, конфигурация осталась в списке — освободите файл и сохраните ещё раз.</value>
   </data>
+  <data name="ERRDeviceConfigNotInList" xml:space="preserve">
+    <value>Этой конфигурации прибора нет в списке.</value>
+  </data>
   <data name="ERRConfigFileDeleteFailed" xml:space="preserve">
     <value>Файл конфигурации «{0}» удалить не удалось, поэтому конфигурация не удалена и осталась в списке.
 Скорее всего он открыт другой программой или защищён от записи.</value>
@@ -392,6 +401,9 @@
   </data>
   <data name="ERRNotSupportedWavFormat" xml:space="preserve">
     <value>Выбранный формат WAV не поддерживается аудио устройством.</value>
+  </data>
+  <data name="ERRPulseAudioBitDepth" xml:space="preserve">
+    <value>Для обработки импульсов нужна разрядность звука 16, 24 или 32 бита. В профиле указано {0} бит.</value>
   </data>
   <data name="ThermometerTypeNone" xml:space="preserve">
     <value>Нет</value>
@@ -505,6 +517,9 @@
   <data name="FSALegendContinuum" xml:space="preserve">
     <value>континуум</value>
   </data>
+  <data name="FSALegendOther" xml:space="preserve">
+    <value>Прочие нуклиды</value>
+  </data>
   <data name="FSANoEfficiencyMark" xml:space="preserve">
     <value> (без кривой)</value>
   </data>
@@ -538,6 +553,9 @@
   </data>
   <data name="FSABackgroundNoLiveTime" xml:space="preserve">
     <value>у фона не задано время измерения</value>
+  </data>
+  <data name="FSABackgroundNoEnergyCalibration" xml:space="preserve">
+    <value>у фона нет энергетической калибровки для перекладки</value>
   </data>
   <data name="FSACascadeMark" xml:space="preserve">
     <value> · суммирование</value>
@@ -787,6 +805,24 @@
   <data name="ERRTooFewCalibrationPointsN42" xml:space="preserve">
     <value>В файле N42 меньше пяти точек калибровки, полином не подгоняется. Подставлена калибровка по умолчанию y=x: номер канала принят за энергию.</value>
   </data>
+  <data name="ERRN42ShiftNonFinite" xml:space="preserve">
+    <value>После пересчёта между краями и центрами каналов в энергетической калибровке N42 получился неконечный коэффициент.</value>
+  </data>
+  <data name="ERRN42MissingField2006" xml:space="preserve">
+    <value>В файле N42-2006 отсутствует обязательное поле {0}.</value>
+  </data>
+  <data name="ERRN42MissingDuration2006" xml:space="preserve">
+    <value>В файле N42-2006 не задана длительность измерения в полях {0}.</value>
+  </data>
+  <data name="ERRN42ExpandedChannelCount" xml:space="preserve">
+    <value>Сжатый спектр N42 содержит неверную длину серии нулей или превышает предел {0} каналов.</value>
+  </data>
+  <data name="ERRSkippedNoSpectrumN42" xml:space="preserve">
+    <value>Пропущено измерений N42 без спектра с данными каналов: {0}. Импортировано спектров: {1}.</value>
+  </data>
+  <data name="ERRSpecUtilsSpectrumEntryLimit" xml:space="preserve">
+    <value>{0}: измерений не импортировано из-за ограничения числа записей спектра ({2}): {1}.</value>
+  </data>
   <data name="ERRSkippedMeasurementClassN42" xml:space="preserve">
     <value>В файле N42 есть измерения класса {0}; они пропущены, потому что приложение импортирует только передние и фоновые спектры. Спектров импортировано: {1}.</value>
   </data>
@@ -911,6 +947,9 @@
   <data name="VCPDeviceStatusBusy" xml:space="preserve">
     <value>Занято</value>
   </data>
+  <data name="VCPCommandPortBusy" xml:space="preserve">
+    <value>Прибор занят.</value>
+  </data>
   <data name="Uncertain" xml:space="preserve">
     <value>Неопред.</value>
   </data>
@@ -938,6 +977,9 @@
   </data>
   <data name="CalcRepairCalibrationLine" xml:space="preserve">
     <value>{0}: калибровка по энергии {1} → {2}</value>
+  </data>
+  <data name="CalcRepairUnsupportedCalibration" xml:space="preserve">
+    <value>неподдерживаемый тип калибровки</value>
   </data>
   <data name="CalcRepairNoCalibration" xml:space="preserve">
     <value>нет</value>
@@ -1246,6 +1288,18 @@
   <data name="EfficiencyMakerGrid" xml:space="preserve">
     <value>Сетка:</value>
   </data>
+  <data name="BremDataIncomplete" xml:space="preserve">
+    <value>Табличный спектр тормозного излучения для «{0}» рассчитан без элементов, для которых отсутствуют сечения или атомные массы (Z = {1}).</value>
+  </data>
+  <data name="BremDataUnavailable" xml:space="preserve">
+    <value>Для «{0}» нет табличного спектра тормозного излучения. Сечения или атомные массы отсутствуют для всех элементов (Z = {1}).</value>
+  </data>
+  <data name="EfficiencyMakerGridCalculated" xml:space="preserve">
+    <value>полученная кривая: {0} точек, {1:G8}–{2:G8} кэВ</value>
+  </data>
+  <data name="EfficiencyMakerGridSkipped" xml:space="preserve">
+    <value>    {0:G8} кэВ пропущено (эффективность {1:G8}, ожидалось положительное значение)</value>
+  </data>
   <data name="EfficiencyMakerGridStandard" xml:space="preserve">
     <value>Штатная</value>
   </data>
@@ -1253,7 +1307,7 @@
     <value>Логарифмическая</value>
   </data>
   <data name="EfficiencyMakerGridSummary" xml:space="preserve">
-    <value>сетка: {0} точек, {1:F0}–{2:F0} кэВ ({3}); потоков: {4}</value>
+    <value>сетка для расчёта: {0} точек, {1:G8}–{2:G8} кэВ ({3}), потоков {4}</value>
   </data>
   <data name="EfficiencyMakerGridWidened" xml:space="preserve">
     <value>диапазон раздвинут: верх {0:F1} кэВ не выше низа, посчитано до {2:F1} кэВ ({1:F1} + 1 кэВ)</value>
@@ -1644,6 +1698,21 @@
   <data name="EfficiencySketchIso" xml:space="preserve">
     <value>Изотропное поле, радиус сферы</value>
   </data>
+  <data name="ResultDecayTimeUnknown" xml:space="preserve">
+    <value>Для поправки на распад нужны известные время отбора и время начала измерения.</value>
+  </data>
+  <data name="ResultDecayOutsideRange" xml:space="preserve">
+    <value>Результат с поправкой на распад выходит за числовой диапазон.</value>
+  </data>
+  <data name="FwhmDiagnosticNoAnchors" xml:space="preserve">
+    <value>Для экспорта ПШПВ в спектре должны быть оба опорных канала.</value>
+  </data>
+  <data name="FwhmDiagnosticNonFinite" xml:space="preserve">
+    <value>Скорость счёта для экспорта ПШПВ выходит за числовой диапазон.</value>
+  </data>
+  <data name="ResultNoCountingTime" xml:space="preserve">
+    <value>Требуется корректное время измерения.</value>
+  </data>
   <data name="ResultNoCoefficient" xml:space="preserve">
     <value>нет K</value>
   </data>
@@ -1670,6 +1739,9 @@
   </data>
   <data name="ActivityNoEpsilonRefused" xml:space="preserve">
     <value>кривая эффективности не даёт значения на {0:0.##} кэВ: активность не показана</value>
+  </data>
+  <data name="ChartBackgroundWithoutCalibration" xml:space="preserve">
+    <value>Фон не показан и не вычитается: у фонового спектра нет энергетической калибровки.</value>
   </data>
   <data name="ActivityNoBackgroundRefused" xml:space="preserve">
     <value>фонового спектра нет: активность не показана</value>
@@ -1857,8 +1929,11 @@
   <data name="ResponseMatrixStateOldFormat" xml:space="preserve">
     <value>Устарела: посчитана форматом файла {0}, а эта сборка читает формат {1}. Нужно пересчитать.</value>
   </data>
+  <data name="ResponseMatrixIncompleteBody" xml:space="preserve">
+    <value>В матрице отклика отсутствует сетка энергий или часть строк отклика.</value>
+  </data>
   <data name="ResponseMatrixStateUnreadable" xml:space="preserve">
-    <value>Файл наш и нынешнего формата, но чтение оборвалось — файл обрублен. Нужно пересчитать.</value>
+    <value>Файл матрицы отклика повреждён или записан не полностью. Пересчитайте матрицу.</value>
   </data>
   <data name="ResponseMatrixStateNotOurs" xml:space="preserve">
     <value>На месте матрицы лежит файл, который матрицей отклика не является. Расчёт его заменит.</value>
@@ -2630,6 +2705,12 @@ http://xptable.sourceforge.net/</value>
   <data name="DoseRateNoScale" xml:space="preserve">
     <value>Мощность дозы: ни у конфигурации прибора, ни у спектра нет шкалы энергии — диапазоны строить не на чём.</value>
   </data>
+  <data name="DoseRateInvalidResponseStep" xml:space="preserve">
+    <value>Мощность дозы: шаг энергии в матрице отклика должен быть конечным и положительным.</value>
+  </data>
+  <data name="DoseRateResponseRowLimit" xml:space="preserve">
+    <value>Мощность дозы: длина строки отклика превышает допустимое число бинов ({0}).</value>
+  </data>
   <data name="DoseRateNoSpectrum" xml:space="preserve">
     <value>Мощность дозы: эталонный спектр не выбран.</value>
   </data>
@@ -2916,10 +2997,16 @@ http://xptable.sourceforge.net/</value>
     <value>AtomSpectra TCP: плата {0}:{1} уже занята другим измерением этой программы. Плата обслуживает одного клиента — сначала остановите то измерение.</value>
   </data>
   <data name="ERRAtomSpectraTcpStopDeferred" xml:space="preserve">
-    <value>AtomSpectra TCP: нет связи с {0}:{1}, команду остановки отправить не удалось. Анализатор может продолжать счёт; BecqMoni отправит остановку, как только плата ответит. Проверьте спектр, прежде чем продолжать это измерение.</value>
+    <value>AtomSpectra TCP: нет связи с {0}:{1}. Анализатор может продолжать счёт. BecqMoni повторит команду остановки после восстановления связи. Успешный «Пуск» отменяет повтор остановки. Если «Пуск» не удался, остановка остаётся в очереди.</value>
   </data>
   <data name="MSGAtomSpectraTcpLinkLost" xml:space="preserve">
     <value>AtomSpectra TCP: связь с {0}:{1} потеряна. Измерение не остановлено; спектр и время не меняются, пока BecqMoni не переподключится (повтор каждые 60 с).</value>
+  </data>
+  <data name="ERRDeviceCalibrationUnsupported" xml:space="preserve">
+    <value>Для этих операций нужна полиномиальная энергетическая калибровка прибора.</value>
+  </data>
+  <data name="ERRAtomSpectraCalibrationFormat" xml:space="preserve">
+    <value>Прибор вернул неверный ответ на запрос калибровки.</value>
   </data>
   <data name="ERRAtomSpectraTcpCalGap" xml:space="preserve">
     <value>AtomSpectra TCP: в калибровке прибора за пустым коэффициентом идёт заполненный; коэффициенты сдвинулись бы на чужие степени, поэтому они не применены.</value>
@@ -2931,7 +3018,10 @@ http://xptable.sourceforge.net/</value>
     <value>AtomSpectra REST: плата не подтвердила команду остановки. BecqMoni повторяет её, пока программа открыта (до 30 мин), и только для этого измерения; если программу закрыть, остановите плату сами.</value>
   </data>
   <data name="ERRAtomSpectraTcpStopUnanswered" xml:space="preserve">
-    <value>AtomSpectra TCP: анализатор за {0}:{1} не ответил на команду остановки. Он может продолжать набор; BecqMoni повторит остановку, как только плата примет новое подключение. Проверьте спектр, прежде чем продолжать этот набор.</value>
+    <value>AtomSpectra TCP: анализатор за {0}:{1} не ответил на команду остановки. Он может продолжать набор; BecqMoni повторит остановку, когда плата примет новое подключение. Успешный «Пуск» отменяет повтор остановки. Если «Пуск» не удался, остановка остаётся в очереди. Проверьте спектр, прежде чем продолжать этот набор.</value>
+  </data>
+  <data name="ERRAtomSpectraTcpStopUnconfirmed" xml:space="preserve">
+    <value>AtomSpectra TCP: анализатор за {0}:{1} не подтвердил остановку после переподключения. Прежде чем продолжить, проверьте, идёт ли на приборе набор.</value>
   </data>
   <data name="MSGAtomSpectraTcpBoardReset" xml:space="preserve">
     <value>AtomSpectra TCP: счётчики анализатора за {0}:{1} уменьшились (время {2} с → {3} с, импульсов {4} → {5}): его сбросили или перезапустили извне. Документ не перезаписан, запись остановлена; плате ничего не отправлялось.</value>
@@ -2950,6 +3040,9 @@ http://xptable.sourceforge.net/</value>
   </data>
   <data name="ERRAtomSpectraTcpHeadlessClearPending" xml:space="preserve">
     <value>AtomSpectra TCP: «Очистить» отложило сброс анализатора до этого «Старт», но на анализаторе набор, которого та очистка не видела (с тех пор он набирал или его сбросили извне), а запуск без окон не может спросить, стирать ли его. Плате ничего не отправлено.</value>
+  </data>
+  <data name="ERRAtomSpectraTcpClearUnconfirmed" xml:space="preserve">
+    <value>AtomSpectra TCP не подтвердил сброс. Документ сохранён в прежнем состоянии.</value>
   </data>
   <data name="MSGAtomSpectraTcpNotReset" xml:space="preserve">
     <value>Анализатор НЕ сброшен; его спектр цел. Пока идёт набор, документ заполняется с анализатора заново.</value>
@@ -3214,6 +3307,12 @@ http://xptable.sourceforge.net/</value>
   </data>
   <data name="ERRAmplitudaSerialBlockBusy" xml:space="preserve">
     <value>Блок (адрес {1}, {0}) уже набирается в другом документе (другая конфигурация устройства указывает тот же порт и адрес). Сначала остановите тот набор.</value>
+  </data>
+  <data name="AmplitudaSerialStopping" xml:space="preserve">
+    <value>Остановка…</value>
+  </data>
+  <data name="ERRAmplitudaSerialSaveWhileStopping" xml:space="preserve">
+    <value>Прибор ещё завершает набор. Сохраните документ после остановки.</value>
   </data>
   <data name="ERRAmplitudaSerialStopIncomplete" xml:space="preserve">
     <value>Блок (адрес {1}, {0}) не отдал последнее чтение при остановке измерения. В спектре — данные до последнего удачного опроса; того, что блок насчитал после него (один период опроса, а если опросы уже сбоили — больше), не хватает.</value>
@@ -3622,6 +3721,9 @@ http://xptable.sourceforge.net/</value>
   <data name="ERRAtomSpectraRestStopUnconfirmed" xml:space="preserve">
     <value>AtomSpectra REST: команда остановки дошла до {0}:{1}, но ясного ответа не пришло. BecqMoni её не повторяет, чтобы не остановить чужое измерение. Проверьте на плате, остановился ли анализатор.</value>
   </data>
+  <data name="ERRAtomSpectraVcpChannels" xml:space="preserve">
+    <value>AtomSpectra USB: каналов в профиле {0}, в спектре {1}. Число каналов в профиле и спектре должно совпадать и делить 8192 без остатка. Задайте число каналов в профиле прибора и примените его к пустому спектру.</value>
+  </data>
   <data name="ERRAtomSpectraRestChannels" xml:space="preserve">
     <value>AtomSpectra REST: в профиле {0} каналов, а плата даёт 8192 канала и сворачивает их только в целое число раз (8192, 4096, 2048, 1024, 512 …). Задайте число каналов, на которое делится 8192, и снова нажмите «Старт». Плате ничего не послано.</value>
   </data>
@@ -4003,6 +4105,12 @@ http://xptable.sourceforge.net/</value>
   <data name="GeometryEditorErrorShieldLow" xml:space="preserve">
     <value>Высота полости защиты меньше сцены внутри вместе с зазором до низа: {0:F1} мм против {1:F1} мм.</value>
   </data>
+  <data name="GeometryInvalidShieldLayerCount" xml:space="preserve">
+    <value>{0}: неверное число слоёв защиты (DS_nShieldLayers = {1}).</value>
+  </data>
+  <data name="GeometryMissingShieldLayer" xml:space="preserve">
+    <value>{0}: отсутствует слой защиты {1}, указанный в DS_nShieldLayers.</value>
+  </data>
   <data name="GeometryEditorShieldLayerCaption" xml:space="preserve">
     <value>Слой защиты {0}</value>
   </data>
@@ -4326,6 +4434,9 @@ http://xptable.sourceforge.net/</value>
   </data>
   <data name="GdmlWarnSymbolClash" xml:space="preserve">
     <value>ссылка {0} — и символ элемента, и вещество; читается элемент, как в Geant4</value>
+  </data>
+  <data name="GdmlWarnTessInlineLunit" xml:space="preserve">
+    <value>tessellated {0}: lunit="{1}" у тела применяется только к встроенным вершинам; Geant4 их не читает</value>
   </data>
   <data name="GdmlWarnTessLunit" xml:space="preserve">
     <value>tessellated {0}: lunit="{1}" у тела не читается, как и в Geant4; единицу несёт только грань</value>
@@ -5234,4 +5345,13 @@ http://xptable.sourceforge.net/</value>
   <data name="GdmlTransportActive" xml:space="preserve"><value>Расчёт выполняется по исходным объёмам и материалам GDML.</value></data>
   <data name="GdmlTransportMissing" xml:space="preserve"><value>Исходная сцена GDML отсутствует. Для расчёта повторите импорт файла.</value></data>
   <data name="GdmlMeshMissing" xml:space="preserve"><value>Выберите замкнутую пробу при импорте GDML.</value></data>
+  <data name="PeakSpectrumChannelMismatch" xml:space="preserve"><value>Поиск пиков невозможен: длина массива спектра не совпадает с заявленным числом каналов.</value></data>
+  <data name="PulseRecordTruncated" xml:space="preserve"><value>Данные исходных импульсов заканчиваются неполной записью импульса.</value></data>
+  <data name="ObsCalReadRejected" xml:space="preserve"><value>Прибор отклонил чтение калибровки. Статус Bluetooth: {0}.</value></data>
+  <data name="ObsCalReadTooShort" xml:space="preserve"><value>Прибор вернул неполное значение коэффициента калибровки.</value></data>
+  <data name="ObsCalReadFailed" xml:space="preserve"><value>Не удалось прочитать калибровку Obsidian</value></data>
+  <data name="ObsCalReadTransportError" xml:space="preserve"><value>Ошибка Bluetooth при чтении калибровки. Код 0x{0:X8}.</value></data>
+  <data name="RadiaCodeNoMeasurementContext" xml:space="preserve"><value>Для набора RadiaCode нужен оконный контекст, принимающий данные спектра.</value></data>
+  <data name="RadiaCodeNoRadio" xml:space="preserve"><value>Windows не предоставила доступ к модулю Bluetooth.</value></data>
+  <data name="FwhmDiagnosticNoRows" xml:space="preserve"><value>В диапазоне выгрузки ПШПВ (627–780 кэВ) нет центров каналов спектра.</value></data>
 </root>
