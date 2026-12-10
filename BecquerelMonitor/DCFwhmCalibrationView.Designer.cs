@@ -311,6 +311,7 @@
             this.CollectedPeaksTable.GridLines = XPTable.Models.GridLines.Both;
             this.CollectedPeaksTable.GridLinesContrainedToData = false;
             this.CollectedPeaksTable.HeaderFont = new System.Drawing.Font("Microsoft Sans Serif", 9F);
+            this.CollectedPeaksTable.MultiSelect = true;
             this.CollectedPeaksTable.Name = "CollectedPeaksTable";
             this.CollectedPeaksTable.TableModel = this.tableModel1;
             this.CollectedPeaksTable.UnfocusedBorderColor = System.Drawing.Color.Black;

@@ -226,6 +226,7 @@ namespace BecquerelMonitor
             if (activeResultData == null)
             {
                 fwhmCalibration = null;
+                tableModel1.Selections.Clear();
                 tableModel1.Rows.Clear();
                 UpdateCalibrateButtonState();
                 return;
@@ -325,6 +326,7 @@ namespace BecquerelMonitor
         void UpdateTable()
         {
             CollectedPeaksTable.SuspendLayout();
+            tableModel1.Selections.Clear();
             tableModel1.Rows.Clear();
             ResultData resultData = ActiveResultData;
             if (resultData == null)
@@ -795,7 +797,8 @@ namespace BecquerelMonitor
         void CollectedPeaksTable_CellClick(object sender, XPTable.Events.CellMouseEventArgs e)
         {
             ResultData resultData = ActiveResultData;
-            if (e == null || e.Column != 2 || resultData == null || freshLines.Count == 0)
+            if (e == null || e.Column != 2 || (ModifierKeys & (Keys.Shift | Keys.Control)) != Keys.None ||
+                resultData == null || freshLines.Count == 0)
             {
                 return;
             }
@@ -936,28 +939,22 @@ namespace BecquerelMonitor
                 return;
             }
             List<CalibrationPeak> lines = resultData.CalibrationLines;
-            int selectedItemIndex;
-            if (CollectedPeaksTable.SelectedItems.Length >= 1)
-            {
-                selectedItemIndex = CollectedPeaksTable.SelectedItems[0].Index;
-            }
-            else
-            {
-                // (`AMBER201`, мелочь 4.10) Без выделенной строки НИЧЕГО не удаляется.
-                selectedItemIndex = -1;
-            }
-            if (selectedItemIndex < 0 || selectedItemIndex >= lines.Count)
+            int[] selectedIndices = CollectedPeaksTable.SelectedIndicies
+                .Where(index => index >= 0 && index < lines.Count)
+                .OrderByDescending(index => index)
+                .ToArray();
+            if (selectedIndices.Length == 0)
             {
                 UpdateCalibrateButtonState();
                 return;
             }
-            // Плохой для одной из подгонок пик удаляется целиком (решение Amber
-            // 29.10.2026: «Строка идёт в обе подгонки»).
-            freshLines.Remove(lines[selectedItemIndex]);
-            lines.RemoveAt(selectedItemIndex);
+            foreach (int index in selectedIndices)
+            {
+                freshLines.Remove(lines[index]);
+                lines.RemoveAt(index);
+            }
             mainForm.ActiveDocument.Dirty = true;
             MarkModified();
-            tableModel1.Selections.Clear();
             UpdateFwhmCalibration();
             UpdateCalibrateButtonState();
         }
