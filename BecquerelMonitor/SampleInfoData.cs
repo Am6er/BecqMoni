@@ -129,6 +129,12 @@ namespace BecquerelMonitor
             }
         }
 
+        /// <summary>Масса введена человеком или взята из файла, а не по умолчанию; сохраняется в .xml, чтобы экспорт LSRM .spe после перезагрузки не терял массу.</summary>
+        public bool WeightEntered { get; set; }
+
+        /// <summary>Объём введён человеком или взят из файла, а не по умолчанию; сохраняется в .xml.</summary>
+        public bool VolumeEntered { get; set; }
+
         public SampleInfoData Clone()
         {
             SampleInfoData sampleInfoData = new SampleInfoData();
@@ -138,6 +144,8 @@ namespace BecquerelMonitor
             sampleInfoData.Note = this.Note;
             sampleInfoData.Weight = this.Weight;
             sampleInfoData.Time = this.Time;
+            sampleInfoData.WeightEntered = this.WeightEntered;
+            sampleInfoData.VolumeEntered = this.VolumeEntered;
 
             return sampleInfoData;
         }

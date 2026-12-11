@@ -1017,6 +1017,9 @@
   <data name="selectCurveComboBox.Items2" xml:space="preserve">
     <value>Power law</value>
   </data>
+  <data name="selectCurveComboBox.Items3" xml:space="preserve">
+    <value>LSRM: sqrt-energy polynomial</value>
+  </data>
   <data name="&gt;&gt;selectCurveComboBox.Name" xml:space="preserve">
     <value>selectCurveComboBox</value>
   </data>

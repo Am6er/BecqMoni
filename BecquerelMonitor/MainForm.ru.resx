@@ -306,6 +306,12 @@
   <data name="GBSFileToolStripMenuItem.Text" xml:space="preserve">
     <value>SpectraLine GBS</value>
   </data>
+  <data name="LsrmSpeFileToolStripMenuItem.Text" xml:space="preserve">
+    <value>SpectraLine ЛСРМ (.spe)</value>
+  </data>
+  <data name="LsrmSpeExpStripMenuItem.Text" xml:space="preserve">
+    <value>SpectraLine ЛСРМ (.spe)</value>
+  </data>
   <data name="exportToFileStripMenuItem.Text" xml:space="preserve">
     <value>&amp;Экспорт спектра в файл</value>
   </data>

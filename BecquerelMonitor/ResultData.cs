@@ -381,6 +381,9 @@ namespace BecquerelMonitor
             }
         }
 
+        /// <summary>Пометки импорта из LSRM .spe (null — спектр пришёл не оттуда). Пишутся в .xml: без них экспорт обратно в .spe теряет поля карточки.</summary>
+        public LsrmImportMarks LsrmMarks { get; set; }
+
         public int PresetTime
         {
             get
@@ -533,6 +536,7 @@ namespace BecquerelMonitor
         [XmlElement(typeof(SimpleSqrtFwhmCalibration))]
         [XmlElement(typeof(SqrtFwhmCalibration))]
         [XmlElement(typeof(PowerFwhmCalibration))]
+        [XmlElement(typeof(LsrmSqrtPolyFwhmCalibration))]
         public FwhmCalibration FwhmCalibration { get => fwhmCalibration; set => fwhmCalibration = value; }
 
         /// <summary>
@@ -802,6 +806,7 @@ namespace BecquerelMonitor
                 DeviceConfigReference = this.DeviceConfigReference,
                 Efficiency = efficiencyCopy,
                 StartTime = this.StartTime,
+                LsrmMarks = this.LsrmMarks != null ? this.LsrmMarks.Clone() : null,
                 EndTime = this.EndTime,
                 PresetTime = this.PresetTime,
                 BackgroundEnergySpectrum = this.BackgroundEnergySpectrum != null ? this.BackgroundEnergySpectrum.Clone() : null,

@@ -24,6 +24,133 @@ namespace BecquerelMonitor.Properties {
     [global::System.Runtime.CompilerServices.CompilerGeneratedAttribute()]
     public class Resources {
         
+        public static string ImportLsrmSpeFileDialogTitle {
+            get {
+                return ResourceManager.GetString("ImportLsrmSpeFileDialogTitle", resourceCulture);
+            }
+        }
+        
+        public static string LsrmSpeExportDialogTitle {
+            get {
+                return ResourceManager.GetString("LsrmSpeExportDialogTitle", resourceCulture);
+            }
+        }
+        
+        public static string LsrmSpeFileFilter {
+            get {
+                return ResourceManager.GetString("LsrmSpeFileFilter", resourceCulture);
+            }
+        }
+        
+        public static string ERRLsrmSpeTextVariant {
+            get {
+                return ResourceManager.GetString("ERRLsrmSpeTextVariant", resourceCulture);
+            }
+        }
+        
+        public static string ERRLsrmSpeNoMarker {
+            get {
+                return ResourceManager.GetString("ERRLsrmSpeNoMarker", resourceCulture);
+            }
+        }
+        
+        public static string ERRLsrmSpeNoData {
+            get {
+                return ResourceManager.GetString("ERRLsrmSpeNoData", resourceCulture);
+            }
+        }
+
+        public static string ERRLsrmSpeTruncated {
+            get { return ResourceManager.GetString("ERRLsrmSpeTruncated", resourceCulture); }
+        }
+
+        public static string LsrmSpeNoteNoEnergy {
+            get { return ResourceManager.GetString("LsrmSpeNoteNoEnergy", resourceCulture); }
+        }
+
+        public static string LsrmSpeNoteNoLiveTime {
+            get { return ResourceManager.GetString("LsrmSpeNoteNoLiveTime", resourceCulture); }
+        }
+
+        public static string LsrmSpeNoteNomer {
+            get {
+                return ResourceManager.GetString("LsrmSpeNoteNomer", resourceCulture);
+            }
+        }
+        
+        public static string LsrmSpeNoteGeometry {
+            get {
+                return ResourceManager.GetString("LsrmSpeNoteGeometry", resourceCulture);
+            }
+        }
+        
+        public static string LsrmSpeNoteDetector {
+            get {
+                return ResourceManager.GetString("LsrmSpeNoteDetector", resourceCulture);
+            }
+        }
+        
+        public static string LsrmSpeNoteOperator {
+            get {
+                return ResourceManager.GetString("LsrmSpeNoteOperator", resourceCulture);
+            }
+        }
+        
+        public static string LsrmSpeNoteEnergyFit {
+            get {
+                return ResourceManager.GetString("LsrmSpeNoteEnergyFit", resourceCulture);
+            }
+        }
+        
+        public static string LsrmSpeNoteBadMassVolume {
+            get {
+                return ResourceManager.GetString("LsrmSpeNoteBadMassVolume", resourceCulture);
+            }
+        }
+
+        public static string LsrmSpeFwhmRejected {
+            get {
+                return ResourceManager.GetString("LsrmSpeFwhmRejected", resourceCulture);
+            }
+        }
+
+        public static string LsrmSpeNoteFwhmSkipped {
+            get {
+                return ResourceManager.GetString("LsrmSpeNoteFwhmSkipped", resourceCulture);
+            }
+        }
+
+        
+        public static string LsrmSpeFwhmNotWritten {
+            get {
+                return ResourceManager.GetString("LsrmSpeFwhmNotWritten", resourceCulture);
+            }
+        }
+        
+        public static string LsrmSpeReasonDefault {
+            get {
+                return ResourceManager.GetString("LsrmSpeReasonDefault", resourceCulture);
+            }
+        }
+        
+        public static string LsrmSpeReasonFit {
+            get {
+                return ResourceManager.GetString("LsrmSpeReasonFit", resourceCulture);
+            }
+        }
+        
+        public static string LsrmSpeReasonNegative {
+            get {
+                return ResourceManager.GetString("LsrmSpeReasonNegative", resourceCulture);
+            }
+        }
+        
+        public static string LsrmSpeReasonDeviation {
+            get {
+                return ResourceManager.GetString("LsrmSpeReasonDeviation", resourceCulture);
+            }
+        }
+        
         private static global::System.Resources.ResourceManager resourceMan;
         
         private static global::System.Globalization.CultureInfo resourceCulture;
