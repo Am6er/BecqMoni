@@ -100,6 +100,11 @@ namespace BecquerelMonitor
         {
             if (this.attachBtn.Text == Resources.Attach_BTN)
             {
+                if (this.mainForm.ActiveWaterfall?.SourcePath != null)
+                {
+                    ResumeWaterfall(this.mainForm.ActiveWaterfall, true);
+                    return;
+                }
                 bool result = this.AttachToDevice();
                 if (!result) return;
                 this.attachBtn.Text = Resources.Detach_BTN;
@@ -145,7 +150,9 @@ namespace BecquerelMonitor
             }
             if (this.mainForm.ActiveWaterfall != null)
             {
-                StartWaterfall(this.mainForm.ActiveWaterfall, false);
+                var doc = this.mainForm.ActiveWaterfall;
+                if (doc.SourcePath != null) ResumeWaterfall(doc, false);
+                else StartWaterfall(doc, false);
                 return;
             }
             activeDocument.Dirty = true;

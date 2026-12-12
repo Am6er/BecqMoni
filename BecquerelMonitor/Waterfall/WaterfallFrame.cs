@@ -216,7 +216,7 @@ namespace BecquerelMonitor
                         if (!quick) completeScan.Wait(token);
                         try
                         {
-                            using (var file = snapshot.Open())
+                            using (var file = snapshot.Open(token))
                             {
                                 if (file.Count < view.End)
                                     throw new IOException(Get("Replaced"));

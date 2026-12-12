@@ -161,7 +161,13 @@ namespace BecquerelMonitor
         }
 
         const double WheelStep = 0.65;
-        void FitBand() { left = bandLow; right = bandHigh; Navigate(); }
+        void FitBand()
+        {
+            if (bandLow >= ChannelLimit) return;
+            left = bandLow;
+            right = bandHigh;
+            Navigate();
+        }
         void FitChannels() { left = 0; right = channels; Navigate(); }
         void FitTime() { top = 0; bottom = Math.Max(0, count - 1); Navigate(); }
 
@@ -378,10 +384,11 @@ namespace BecquerelMonitor
             if (action == Drag.Pan)
             {
                 long n = bottom - top + 1;
-                int width = right - left;
+                int width = Math.Min(ChannelLimit, right) - left;
                 top = Math.Max(0, Math.Min(count - n, panTop + (anchor.Y - e.Y) * n / map.Height));
-                left = Math.Max(0, Math.Min(channels - width, panLeft + (anchor.X - e.X) * width / map.Width));
-                bottom = top + n - 1; right = left + width;
+                left = Math.Max(0, Math.Min(ChannelLimit - width, panLeft + (anchor.X - e.X) * width / map.Width));
+                bottom = top + n - 1;
+                right = width == ChannelLimit ? channels : left + width;
                 follow.Checked = false;
                 Navigate();
             }
@@ -409,10 +416,10 @@ namespace BecquerelMonitor
 
         void ZoomX(double factor, double focus)
         {
-            int old = right - left;
-            int width = Math.Max(1, Math.Min(channels, (int)Math.Round(old * factor)));
-            left = Math.Max(0, Math.Min(channels - width, left + (int)Math.Round(focus * (old - width))));
-            right = left + width;
+            int old = Math.Min(ChannelLimit, right) - left;
+            int width = Math.Max(1, Math.Min(ChannelLimit, (int)Math.Round(old * factor)));
+            left = Math.Max(0, Math.Min(ChannelLimit - width, left + (int)Math.Round(focus * (old - width))));
+            right = width == ChannelLimit ? channels : left + width;
             Navigate();
         }
     }

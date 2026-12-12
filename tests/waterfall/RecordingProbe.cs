@@ -224,6 +224,32 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
                 path, Get<long>(file, "Count"), (uint)Get<long>(file, "HdrCrc"), Get<int>(file, "IntervalSeconds") });
         Set(rec, "Append", true);
         Set(rec, "Enabled", true);
+        var corrupt = (byte[])prefix.Clone();
+        corrupt[4104 + 16426] ^= 1;
+        File.WriteAllBytes(path, corrupt);
+        try
+        {
+            rec.GetType().GetMethod("SaveCompleted", All).Invoke(rec, new object[] { path, null });
+            throw new Exception("Save accepted a damaged middle row");
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException) { }
+        string rejected = path + ".rejected.aswf";
+        try
+        {
+            rec.GetType().GetMethod("SaveCompleted", All).Invoke(rec, new object[] { path, rejected });
+            throw new Exception("Save As accepted a damaged middle row");
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException) { }
+        Check(!File.Exists(rejected) && !controller.StartRecording() && device.Starts == 0 &&
+            File.ReadAllBytes(path).SequenceEqual(corrupt), "corrupted recording copied or resumed");
+        File.WriteAllBytes(path, prefix);
+        data.EnergySpectrum.SerialNumber = null;
+        data.DeviceConfig.InputDeviceConfig = new RadiaCodeDeviceConfig { DeviceSerial = "Test\"01" };
+        DeviceConfigManager.GetInstance().DeviceConfigMap[data.DeviceConfig.Guid] = new DeviceConfigInfo
+            { InputDeviceConfig = new RadiaCodeDeviceConfig { DeviceSerial = "Other" } };
+        Check(!controller.StartRecording() && device.Starts == 0, "managed device serial mismatch");
+        DeviceConfigManager.GetInstance().DeviceConfigMap[data.DeviceConfig.Guid] = data.DeviceConfig;
+        data.DeviceConfig.InputDeviceConfig = null;
         data.EnergySpectrum.SerialNumber = "Other";
         Check(!controller.StartRecording() && device.Starts == 0, "serial mismatch");
         data.EnergySpectrum.SerialNumber = "Test\"01";
@@ -314,6 +340,38 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
             Console.WriteLine("PASS channels " + n + ", live read, delayed snapshot, final partial row, baseline");
         }
 
+        var managed = Bind(null, 1024);
+        managed.EnergySpectrum.SerialNumber = null;
+        managed.DeviceConfig.InputDeviceConfig = new AmplitudaUsbDeviceConfig { SerialNumber = "Test\"01" };
+        var managedPath = Path.Combine(dir, "managed.aswf");
+        var managedRec = Arm(managed, managedPath);
+        Check(managed.MeasurementController.StartRecording(), "start with device serial only");
+        Feed(managed, 105, 5);
+        Feed(managed, 106, 10);
+        Feed(managed, 107, -2);
+        bool stopped = !Get<bool>(managedRec, "Running");
+        managed.MeasurementController.StopRecording();
+        WaitForClose(managedRec);
+        Check(stopped && Get<string>(managedRec, "LastError") != null, "rollback inside interval");
+        Verify(managedPath, 1024, 1, 5, 5, true);
+        Console.WriteLine("PASS configured device serial and counter rollback between boundaries");
+
+        var scaleData = Bind(null, 1024);
+        var scalePath = Path.Combine(dir, "scale.aswf");
+        var scaleRec = Arm(scaleData, scalePath);
+        Check(scaleData.MeasurementController.StartRecording(), "start calibration test");
+        Feed(scaleData, 105, 5);
+        var poly = (PolynomialEnergyCalibration)scaleData.EnergySpectrum.EnergyCalibration;
+        poly.Coefficients[1] = 0.6;
+        Feed(scaleData, 106, 1);
+        poly.Coefficients[1] = 0.5;
+        bool scaleStopped = !Get<bool>(scaleRec, "Running");
+        scaleData.MeasurementController.StopRecording();
+        WaitForClose(scaleRec);
+        Check(scaleStopped && Get<string>(scaleRec, "LastError") != null, "transient calibration change ignored");
+        Verify(scalePath, 1024, 1, 5, 5, true);
+        Console.WriteLine("PASS calibration change between interval boundaries");
+
         var source = Bind(null, 1024);
         var c = source.MeasurementController;
         var fake = (RecordingProbe)c.DeviceController;
@@ -384,7 +442,7 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         var reference = type.Assembly.GetType("BecquerelMonitor.WaterfallReference");
         var sp = source.EnergySpectrum;
         sp.Spectrum[1023] = 100000;
-        Check((bool)type.GetMethod("Prepare", All).Invoke(recording, new object[] { sp }), "prepare reset");
+        Check((bool)type.GetMethod("Prepare", All).Invoke(recording, new object[] { source }), "prepare reset");
         type.GetMethod("Begin", All).Invoke(recording, new[] { sp, Enum.Parse(reference, "Reset") });
         type.GetMethod("Tick", All).Invoke(recording, new object[] { sp });
         sp.LiveTime = 6;

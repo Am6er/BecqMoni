@@ -252,6 +252,8 @@
   <data name="RecoverBadRow" xml:space="preserve"><value>Строка {0} не прошла проверку целостности.</value></data>
   <data name="RecoverError" xml:space="preserve"><value>Не удалось восстановить спектрограмму. {0} Исходный файл открыт для просмотра.</value></data>
   <data name="RecordIncomplete" xml:space="preserve"><value>Запись не завершена или файл был заменён.</value></data>
+  <data name="RecordVerifying" xml:space="preserve"><value>Проверка записи перед продолжением…</value></data>
+  <data name="ViewDestination" xml:space="preserve"><value>Выберите файл с расширением {0}.</value></data>
   <data name="RecordSaving" xml:space="preserve"><value>Сохранение спектрограммы…</value></data>
   <data name="RecordSaved" xml:space="preserve"><value>Спектрограмма сохранена в {0}</value></data>
   <data name="RecordSaveError" xml:space="preserve"><value>Не удалось сохранить спектрограмму. {0}</value></data>

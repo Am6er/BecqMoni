@@ -608,7 +608,7 @@ namespace BecquerelMonitor
                 AppUi.Report(busy, "", MessageBoxIcon.None);
                 return false;
             }
-            if (!this.CreateDeviceController() || !Waterfall.Prepare(this.resultData.EnergySpectrum))
+            if (!this.CreateDeviceController() || !Waterfall.Prepare(this.resultData))
             {
                 this.ReleaseDeviceLease();
                 return false;
@@ -693,7 +693,7 @@ namespace BecquerelMonitor
                 AppUi.Report(busy, "", MessageBoxIcon.None);
                 return false;
             }
-            if (!this.CreateDeviceController() || !Waterfall.Prepare(this.resultData.EnergySpectrum))
+            if (!this.CreateDeviceController() || !Waterfall.Prepare(this.resultData))
             {
                 this.ReleaseDeviceLease();
                 return false;

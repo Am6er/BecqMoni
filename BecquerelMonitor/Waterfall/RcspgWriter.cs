@@ -24,7 +24,7 @@ namespace BecquerelMonitor
             this.android = android;
             channels = Math.Min(1024, source.ChannelCount);
             var original = source.Calibration;
-            if (original == null)
+            if (original == null || original.Length < 2)
             {
                 if (android) throw new InvalidDataException(Get("RcNeedScale"));
                 return;
@@ -89,9 +89,10 @@ namespace BecquerelMonitor
                     ",\"spectrums\":[");
                 return 0;
             }
+            string timestamp = Time(ticks);
             output.Write("Spectrogram: " + SingleLine(title) + "\tTime: " +
                 new DateTime(ticks, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", Inv) +
-                "\tTimestamp: " + Time(ticks) + "\tAccumulation time: ");
+                "\tTimestamp: " + timestamp + "\tAccumulation time: ");
             output.Flush();
             long position = output.BaseStream.Position;
             output.WriteLine("0000000000000000000\tChannels: " + channels.ToString(Inv) +

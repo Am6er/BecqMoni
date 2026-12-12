@@ -199,6 +199,53 @@ class WaterfallProbe
                     if (channels == 2048) Check(bins[0] == 12 && bins[1] == 6, "channel pairs");
                 }
             }
+            // The tab still knows about one row when the writer flushes the second.
+            string live = Path.Combine(dir, "live.aswf");
+            try
+            {
+                File.Copy("live.aswf", live);
+                var stampType = Reader.Assembly.GetType("BecquerelMonitor.DocWaterfall+SourceStamp", true);
+                var stamp = stampType.GetMethod("Read", All).Invoke(null, new object[] { live });
+                using (var file = Open(live))
+                {
+                    stampType.GetField("Rows", All).SetValue(stamp, 1L);
+                    stampType.GetField("Header", All).SetValue(stamp, Reader.GetProperty("HdrCrc").GetValue(file));
+                    stampType.GetField("Checkpoints", All).SetValue(stamp,
+                        Reader.GetMethod("Checkpoints", All).Invoke(file, new object[] { 1L }));
+                }
+                IDisposable Snapshot() => (IDisposable)stampType.GetMethod("OpenForExport", All)
+                    .Invoke(stamp, new object[] { CancellationToken.None });
+                using (var output = File.Open(live, FileMode.Append))
+                using (var append = File.OpenRead("append.aswf")) append.CopyTo(output);
+                using (var file = Snapshot())
+                {
+                    long rows = (long)Reader.GetProperty("Count").GetValue(file);
+                    Check(rows == 2, "export sees all rows flushed before the next poll");
+                    Export(file, rows, false, CancellationToken.None);
+                }
+                using (var store = Import(path, CancellationToken.None))
+                using (var file = (IDisposable)Store.GetMethod("Open", All).Invoke(store, null))
+                    Check(Field<long>(Sum(file, 0, 1), "Total") == 10, "new row exported exactly once");
+                using (var output = File.OpenWrite(live)) output.SetLength(4104);
+                Reject<IOException>(() => Snapshot());
+            }
+            finally { File.Delete(live); }
+            string txt = Path.Combine(dir, "constant.txt");
+            try
+            {
+                File.WriteAllText(txt, "FORMAT: 3\nnote\n0\n0\n0\n0\nname\nid\n0\n2\n0\n0\n0\n0\n1800000000000\n0\n0\n2\n1\t2\n");
+                using (var store = Import(txt, CancellationToken.None))
+                using (var file = (IDisposable)Store.GetMethod("Open", All).Invoke(store, null))
+                {
+                    Reject<InvalidDataException>(() => Export(file, 1, true, CancellationToken.None));
+                    Export(file, 1, false, CancellationToken.None);
+                }
+                using (var store = Import(path, CancellationToken.None))
+                using (var file = (IDisposable)Store.GetMethod("Open", All).Invoke(store, null))
+                    Check(Field<long>(Sum(file, 0, 0), "Total") == 3 &&
+                        file.GetType().GetProperty("Calibration").GetValue(file) == null, "constant scale treated as uncalibrated");
+            }
+            finally { File.Delete(txt); }
             File.WriteAllText(path, "previous");
             using (var file = Open("issues.aswf"))
             {
@@ -461,7 +508,14 @@ class WaterfallProbe
         Check(Field<long>(doc, "top") == rows - 13, "one row at 64-bit offset");
         Move(time, ScrollEventType.First, 0);
         Check(Field<long>(doc, "top") == 0 && Field<long>(doc, "bottom") == 11, "first time page");
-        Console.WriteLine("PASS scrolling, including 64-bit row offsets");
+        var hide = Field<CheckBox>(doc, "hideLast");
+        bool prior = hide.Checked;
+        hide.Checked = true;
+        Set("left", 0); Set("right", 8192);
+        type.GetMethod("ZoomX", All).Invoke(doc, new object[] { 0.5, 1.0 });
+        Check(Field<int>(doc, "right") == 8191 && Field<int>(doc, "left") == 4095, "right zoom excludes hidden bin");
+        hide.Checked = prior;
+        Console.WriteLine("PASS scrolling, including 64-bit row offsets and zoom with hidden last channel");
     }
 
     static void CheckGlobalPreferences()

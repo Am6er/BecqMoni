@@ -50,9 +50,12 @@ namespace BecquerelMonitor
                     if (!closed && exporting == job && !token.IsCancellationRequested)
                         status.Text = Format("RcProgress", n, rows);
                 });
-                using (var source = await Task.Run(() => version.Open(), token))
+                using (var source = await Task.Run(() => version.OpenForExport(token), token))
                 {
                     token.ThrowIfCancellationRequested();
+                    // The writer can have flushed several rows since the last UI poll.
+                    rows = source.Count;
+                    status.Text = Format("RcProgress", 0, rows);
                     var writer = new RcspgWriter(source, android);
                     if (writer.ApproximationError.HasValue &&
                         !AppUi.AskYesNo(this, Format("RcApproximation", writer.ApproximationError.Value),
@@ -61,12 +64,7 @@ namespace BecquerelMonitor
                         status.Text = Get("Cancelled");
                         return;
                     }
-                    await Task.Run(() =>
-                    {
-                        if (source.Count < rows || (source is AswfReader file && file.Checkpoints(rows) != version.Checkpoints))
-                            throw new IOException(Get("Replaced"));
-                        writer.Save(source, rows, destination, token, progress);
-                    }, token);
+                    await Task.Run(() => writer.Save(source, rows, destination, token, progress), token);
                 }
                 if (!closed) status.Text = Format("RcDone", rows, destination);
             }

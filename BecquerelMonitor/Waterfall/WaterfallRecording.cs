@@ -81,7 +81,7 @@ namespace BecquerelMonitor
         string path, serial;
         long lastEnd;
         int interval;
-        int[] previous;
+        int[] previous, latest;
         double[] calibration;
         double origin, lastLive, lastWrittenLive;
         long elapsed, rows, lost;
@@ -92,10 +92,11 @@ namespace BecquerelMonitor
 
         // Reserve the name before touching the device. Only an explicit
         // continuation may open an existing file, under a single-writer lock.
-        internal bool Prepare(EnergySpectrum spectrum)
+        internal bool Prepare(ResultData data)
         {
             if (Busy) return false;
             if (!Enabled) return true;
+            var spectrum = data.EnergySpectrum;
             string priorError = LastError;
             LastError = null;
             try
@@ -109,7 +110,17 @@ namespace BecquerelMonitor
                 path = Path.GetFullPath(FilePath);
                 interval = IntervalSeconds;
                 previous = new int[n];
+                latest = new int[n];
                 Baseline(spectrum);
+                // The device controllers prefer the manager's current copy to
+                // the one retained by a document opened before a config edit.
+                var device = data.DeviceConfig;
+                var input = device?.InputDeviceConfig;
+                if (device?.Guid != null && DeviceConfigManager.GetInstance().DeviceConfigMap.TryGetValue(device.Guid, out var saved)
+                    && saved?.InputDeviceConfig != null && saved.InputDeviceConfig.GetType() == input?.GetType())
+                    input = saved.InputDeviceConfig;
+                string configured = input?.InstrumentSerialNumber;
+                serial = string.IsNullOrWhiteSpace(configured) ? DocumentManager.SerialOfSpectrum(data) : configured.Trim();
                 expectedSerial = null;
                 if (Append)
                 {
@@ -138,9 +149,40 @@ namespace BecquerelMonitor
             }
         }
 
+        FileStream verified;
+        internal FileStream VerifyContinuation(string source, CancellationToken token)
+        {
+            var stream = new FileStream(source, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, 32768);
+            try
+            {
+                using (var file = new AswfReader(source, null, token))
+                {
+                    if (file.Count != Rows || file.HdrCrc != headerCrc || file.Length != stream.Length)
+                        throw new InvalidDataException(Get("RecordIncomplete"));
+                    file.CheckCompletedRecording(null, token);
+                }
+                return stream;
+            }
+            catch { stream.Dispose(); throw; }
+        }
+
+        // Transfer the already locked, verified stream only during this start.
+        internal void StartVerified(FileStream stream, Action start)
+        {
+            verified = stream;
+            try { start(); }
+            finally
+            {
+                verified = null;
+                if (!ReferenceEquals(stream, output)) stream.Dispose();
+            }
+        }
+
         void OpenContinuation(EnergySpectrum spectrum)
         {
-            var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, 32768);
+            if (verified != null && !string.Equals(verified.Name, path, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException(Get("Replaced"));
+            var stream = verified ?? VerifyContinuation(path, CancellationToken.None);
             try
             {
                 using (var file = new AswfReader(path))
@@ -153,7 +195,8 @@ namespace BecquerelMonitor
                     if (!(file.Calibration ?? Array.Empty<double>()).SequenceEqual(Coefficients(spectrum) ?? Array.Empty<double>()))
                         throw new InvalidDataException(Get("ResumeScale"));
                     expectedSerial = file.Serial;
-                    CheckSerial(spectrum);
+                    CheckSerial(serial);
+                    CheckSerial(spectrum.SerialNumber?.ToString());
                     calibration = file.Calibration;
                     continuation = new AswfWriter(stream, file);
                 }
@@ -166,10 +209,10 @@ namespace BecquerelMonitor
             }
         }
 
-        void CheckSerial(EnergySpectrum spectrum)
+        void CheckSerial(string current)
         {
-            string current = spectrum.SerialNumber?.ToString();
-            if (!string.IsNullOrEmpty(expectedSerial) && !string.IsNullOrEmpty(current) && current != expectedSerial)
+            if (!string.IsNullOrWhiteSpace(expectedSerial) && !string.IsNullOrWhiteSpace(current) &&
+                !string.Equals(current.Trim(), expectedSerial.Trim(), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException(Get("ResumeSerial"));
         }
 
@@ -179,6 +222,7 @@ namespace BecquerelMonitor
                 throw new InvalidDataException(Get("RecordChannels"));
             origin = lastLive = lastWrittenLive = Live(spectrum);
             Array.Copy(spectrum.Spectrum, previous, previous.Length);
+            Array.Copy(previous, latest, previous.Length);
         }
 
         static double Live(EnergySpectrum spectrum)
@@ -194,7 +238,7 @@ namespace BecquerelMonitor
             if (!Busy) return;
             fromZero = reference == WaterfallReference.Reset;
             awaitPacket = fromZero || reference == WaterfallReference.FirstPacket;
-            serial = spectrum?.SerialNumber?.ToString();
+            if (serial == null) serial = spectrum?.SerialNumber?.ToString();
             if (continuation == null) calibration = Coefficients(spectrum);
             queue = new BlockingCollection<Sample>(8);
             lock (active) active.Add(path);
@@ -215,6 +259,7 @@ namespace BecquerelMonitor
                 // -rst has been acknowledged. Ignore the loaded document until
                 // this packet, then count the first fresh interval in full.
                 Array.Clear(previous, 0, previous.Length);
+                Array.Clear(latest, 0, latest.Length);
                 origin = lastLive = lastWrittenLive = 0;
                 awaitPacket = false;
                 Tick(spectrum);
@@ -261,23 +306,32 @@ namespace BecquerelMonitor
             if (awaitPacket) return;
             if (spectrum?.Spectrum?.Length != previous.Length)
                 throw new InvalidDataException(Get("RecordChannels"));
-            if (continuation != null) CheckSerial(spectrum);
+            if (continuation != null) CheckSerial(spectrum.SerialNumber?.ToString());
             double live = Live(spectrum);
             if (live < lastLive - 0.000001) throw new InvalidDataException(Get("RecordClock"));
             if (live > lastLive) lastEnd = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             lastLive = live;
+            // A reset can be hidden by subsequent counts before the next
+            // output boundary. Compare every snapshot with its predecessor.
+            for (int i = 0; i < latest.Length; i++)
+            {
+                int value = spectrum.Spectrum[i];
+                if (value < latest[i]) throw new InvalidDataException(Get("RecordDecreased"));
+                latest[i] = value;
+            }
+            var coeff = Coefficients(spectrum);
+            if (haveRows && !(calibration ?? Array.Empty<double>()).SequenceEqual(coeff ?? Array.Empty<double>()))
+                throw new InvalidDataException(Get("RecordScaleChanged"));
             // Quantise the accumulated exposure once, never round every interval
             // independently. A delayed packet forms one actual, longer row.
             double total = live - origin;
             if (!final && total + 0.000001 < elapsed + interval) return;
             double seconds = Math.Round(total, MidpointRounding.AwayFromZero) - elapsed;
-            var next = (int[])spectrum.Spectrum.Clone();
-            var delta = new int[next.Length];
+            var delta = new int[latest.Length];
             bool counts = false;
-            for (int i = 0; i < next.Length; i++)
+            for (int i = 0; i < latest.Length; i++)
             {
-                if (next[i] < previous[i]) throw new InvalidDataException(Get("RecordDecreased"));
-                delta[i] = next[i] - previous[i];
+                delta[i] = latest[i] - previous[i];
                 counts |= delta[i] != 0;
             }
             if (final)
@@ -287,9 +341,6 @@ namespace BecquerelMonitor
                 if (seconds <= 0) seconds = 1;
             }
             if (seconds > ushort.MaxValue) throw new InvalidDataException(Get("RecordTooLong"));
-            var coeff = Coefficients(spectrum);
-            if (haveRows && !(calibration ?? Array.Empty<double>()).SequenceEqual(coeff ?? Array.Empty<double>()))
-                throw new InvalidDataException(Get("RecordScaleChanged"));
             calibration = coeff;
             if (!queue.TryAdd(new Sample { Delta = delta, Seconds = (int)seconds,
                     End = lastEnd, Calibration = coeff }))
@@ -297,7 +348,7 @@ namespace BecquerelMonitor
             haveRows = true;
             lastWrittenLive = live;
             elapsed += (int)seconds;
-            previous = next;
+            Array.Copy(latest, previous, latest.Length);
         }
 
         // Only the writer touches the stream. Bound the queue so a stalled
@@ -338,9 +389,12 @@ namespace BecquerelMonitor
             using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 using (var file = new AswfReader(source))
-                    if (file.Version != 6 || !file.TrailerValid || file.Count != Rows || file.HdrCrc != headerCrc)
+                {
+                    if (file.Count != Rows || file.HdrCrc != headerCrc || input.Length != file.Length)
                         throw new InvalidDataException(Get("RecordIncomplete"));
-                if (destination != null) SaveCopy(destination, copy => input.CopyTo(copy), CancellationToken.None);
+                    if (destination == null) file.CheckCompletedRecording(null, CancellationToken.None);
+                    else SaveCopy(destination, copy => file.CheckCompletedRecording(copy, CancellationToken.None), CancellationToken.None);
+                }
             }
         }
 
@@ -405,7 +459,7 @@ namespace BecquerelMonitor
                     if (continuation == null) File.Delete(path);
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { LastError = ex.Message; }
-                finally { output = null; continuation = null; previous = null; }
+                finally { output = null; continuation = null; previous = latest = null; }
                 return;
             }
             try { if (failure == null) Capture(spectrum, true); }
@@ -425,7 +479,7 @@ namespace BecquerelMonitor
             queue.Dispose();
             queue = null;
             completed = null;
-            previous = null;
+            previous = latest = null;
             LastError = failure?.Message ?? reason;
             if (continuation?.RestoredCheckpoint == true) failure = null;
             continuation = null;

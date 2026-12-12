@@ -447,6 +447,7 @@ namespace BecquerelMonitor
             AddTool(refresh, "Refresh", () => ReadBackground(true));
             AddTool(stop, "Stop", () =>
             {
+                verifying?.Cancel();
                 exporting?.Cancel();
                 indexing?.Cancel();
                 render?.Cancel();
@@ -495,11 +496,12 @@ namespace BecquerelMonitor
             UpdateCursorInfo(MapBounds());
             zoomXIn.Enabled = ready && end - left > 1;
             zoomXOut.Enabled = fitChannels.Enabled = ready && (left != 0 || end < ChannelLimit);
-            fitBand.Enabled = ready && (left != bandLow || right != bandHigh);
+            fitBand.Enabled = ready && bandLow < ChannelLimit &&
+                (left != bandLow || end != Math.Min(ChannelLimit, bandHigh));
             zoomTimeIn.Enabled = ready && top < bottom;
             zoomTimeOut.Enabled = allTime.Enabled = ready && (top != 0 || bottom < count - 1);
             fitSelection.Enabled = ready && (top != First || bottom != Last);
-            stop.Enabled = exporting != null || indexing != null || render != null || sum != null;
+            stop.Enabled = verifying != null || exporting != null || indexing != null || render != null || sum != null;
         }
 
         void RefreshTools()
@@ -670,6 +672,9 @@ namespace BecquerelMonitor
                 if (dialog.ShowDialog(this) != DialogResult.OK || frame == null) return;
                 try
                 {
+                    string extension = csv ? ".csv" : ".png";
+                    if (!string.Equals(Path.GetExtension(dialog.FileName), extension, StringComparison.OrdinalIgnoreCase))
+                        throw new IOException(Format("ViewDestination", extension));
                     if (csv)
                     {
                         using (var writer = new StreamWriter(dialog.FileName))

@@ -35,8 +35,40 @@ namespace BecquerelMonitor
             {
                 var data = Acquisition?.ActiveResultData;
                 var recording = data?.MeasurementController.Waterfall;
-                return !closed && !Saving && SourcePath != null && recording != null &&
+                return !closed && !Saving && verifying == null && SourcePath != null && recording != null &&
                     !data.ResultDataStatus.NeedsDeviceStop && recording.HasSavedRows;
+            }
+        }
+
+        CancellationTokenSource verifying;
+
+        internal async Task<FileStream> CheckBeforeResumeAsync(WaterfallRecording recording)
+        {
+            string path = SourcePath;
+            using (var job = verifying = new CancellationTokenSource())
+            {
+                var token = job.Token;
+                status.Text = Get("RecordVerifying");
+                UpdateBarState();
+                try
+                {
+                    var stream = await Task.Run(() => recording.VerifyContinuation(path, token), token);
+                    if (!closed && !token.IsCancellationRequested && path == SourcePath && Visible) return stream;
+                    stream.Dispose();
+                    if (!closed) status.Text = Get("Cancelled");
+                }
+                catch (OperationCanceledException) { if (!closed) status.Text = Get("Cancelled"); }
+                catch (Exception ex)
+                {
+                    if (!closed) AppUi.Report(Format("RecordStartError", ex.Message), Get("Title"), MessageBoxIcon.Error);
+                }
+                finally
+                {
+                    verifying = null;
+                    if (!closed && status.Text == Get("RecordVerifying")) status.Text = readyStatus ?? "";
+                    UpdateBarState();
+                }
+                return null;
             }
         }
 
@@ -182,7 +214,7 @@ namespace BecquerelMonitor
                 if (!Visible) ShowModifiers(Keys.None);
                 if (!started || closed) return;
                 if (Visible) { CheckSource(); RequestFrame(); }
-                else { render?.Cancel(); SetFrame(null); }
+                else { verifying?.Cancel(); render?.Cancel(); SetFrame(null); }
             };
         }
 
@@ -196,6 +228,7 @@ namespace BecquerelMonitor
                 poll.Dispose();
                 tips.Dispose();
                 canvasTips.Dispose();
+                verifying?.Cancel();
                 exporting?.Cancel();
                 indexing?.Cancel();
                 stamp?.Imported?.Dispose();
@@ -216,13 +249,30 @@ namespace BecquerelMonitor
             internal WaterfallImportStore Imported;
             internal AswfReader.TimeIndex Times;
 
-            internal IWaterfallReader Open()
+            internal IWaterfallReader Open(CancellationToken token = default)
             {
+                token.ThrowIfCancellationRequested();
                 if (Imported != null) return Imported.Open();
-                var file = new AswfReader(Source, Times, CancellationToken.None);
+                var file = new AswfReader(Source, Times, token);
                 if (file.HdrCrc == Header) return file;
                 file.Dispose();
                 throw new IOException(Get("Replaced"));
+            }
+
+            internal IWaterfallReader OpenForExport(CancellationToken token)
+            {
+                var now = Read(Source);
+                if (now.Created != Created || now.Size < Size ||
+                    (now.Size == Size && now.Modified != Modified) || (Imported != null && !Same(now)))
+                    throw new IOException(Get("Replaced"));
+                var source = Open(token);
+                try
+                {
+                    if (source.Count < Rows || (source is AswfReader file && file.Checkpoints(Rows) != Checkpoints))
+                        throw new IOException(Get("Replaced"));
+                    return source;
+                }
+                catch { source.Dispose(); throw; }
             }
 
             internal static SourceStamp Read(string path)
@@ -322,6 +372,7 @@ namespace BecquerelMonitor
                             Dose = (file as AswfReader)?.HasDose == true, Scale = Scale(file.Calibration, file.ChannelCount) };
                     }
                 });
+                token.ThrowIfCancellationRequested();
                 if (closed || path != SourcePath || drag != Drag.None) return;
                 if (info.recoveryTail >= 0 && Acquisition == null && !token.IsCancellationRequested)
                 {
@@ -406,6 +457,12 @@ namespace BecquerelMonitor
             catch (Exception ex)
             {
                 if (closed || path != SourcePath) return;
+                if (ex is OperationCanceledException && stamp != null)
+                {
+                    failedIndex = pending;
+                    status.Text = Get("Cancelled");
+                    return;
+                }
                 stamp?.Imported?.Dispose();
                 if (imported || ex is OperationCanceledException) failedIndex = pending;
                 stamp = null;
@@ -413,6 +470,7 @@ namespace BecquerelMonitor
                 render?.Cancel();
                 sum?.Cancel();
                 Selection = null;
+                ClearBackground();
                 SetFrame(null);
                 ShowError(ex is OperationCanceledException ? new IOException(Get("Cancelled")) : ex);
             }
@@ -458,7 +516,7 @@ namespace BecquerelMonitor
             {
                 var result = await Task.Run(() =>
                 {
-                    using (var source = snapshot.Open())
+                    using (var source = snapshot.Open(token))
                     {
                         if (end >= source.Count)
                             throw new IOException(Get("Replaced"));

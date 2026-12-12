@@ -209,6 +209,30 @@ namespace BecquerelMonitor
             return true;
         }
 
+        async void ResumeWaterfall(DocWaterfall doc, bool attach)
+        {
+            if (!doc.CanStartRecording) return;
+            var recording = doc.Acquisition.ActiveResultData.MeasurementController.Waterfall;
+            var check = doc.CheckBeforeResumeAsync(recording);
+            mainForm.UpdateSaveCommands();
+            UpdateWaterfallRecordPanel();
+            var stream = await check;
+            if (doc.IsDisposed || MainForm.ApplicationClosing || mainForm.ActiveWaterfall != doc)
+            {
+                stream?.Dispose();
+                return;
+            }
+            mainForm.UpdateSaveCommands();
+            UpdateWaterfallRecordPanel();
+            if (stream == null) return;
+            recording.StartVerified(stream, () =>
+            {
+                if (attach) AttachToDevice();
+                else if (PresetTime >= 0 && !WaterfallLimitReached(doc.Acquisition.ActiveResultData.ResultDataStatus))
+                    StartWaterfall(doc, false);
+            });
+        }
+
         bool StartWaterfall(DocWaterfall doc, bool attach)
         {
             if (!doc.CanStartRecording) return false;

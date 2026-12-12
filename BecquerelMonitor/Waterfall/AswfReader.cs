@@ -384,13 +384,29 @@ namespace BecquerelMonitor
         internal void CopyForRecovery(Stream output, CancellationToken token)
         {
             if (!RecordingLayout || TrailerValid) throw Invalid(WaterfallText.Get("RecordIncomplete"));
+            CheckRecordingRows(output, token, true);
+        }
+
+        // A valid trailer authenticates only the boundary rows. Check the entire
+        // sequence under the caller's file lock before saving or resuming it.
+        internal void CheckCompletedRecording(Stream copy, CancellationToken token)
+        {
+            if (RecordingTrailer == null) throw Invalid(WaterfallText.Get("RecordIncomplete"));
+            CheckRecordingRows(copy, token, false);
+        }
+
+        void CheckRecordingRows(Stream output, CancellationToken token, bool recover)
+        {
             var bins = new ushort[Channels];
             uint saturatedRows = 0, saturatedCounts = 0;
             long end = 0;
             lock (streamLock)
             {
-                ReadAt(0, rowBuffer, 0, (int)dataOffset);
-                output.Write(rowBuffer, 0, (int)dataOffset);
+                if (output != null)
+                {
+                    ReadAt(0, rowBuffer, 0, (int)dataOffset);
+                    output.Write(rowBuffer, 0, (int)dataOffset);
+                }
                 for (long i = 0; i < Count; i++)
                 {
                     token.ThrowIfCancellationRequested();
@@ -408,11 +424,15 @@ namespace BecquerelMonitor
                         saturatedCounts = (uint)Math.Min(uint.MaxValue, (long)saturatedCounts + lost);
                     }
                     end = row.HasDate ? row.Timestamp : 0;
-                    output.Write(rowBuffer, 0, RowBytes);
+                    output?.Write(rowBuffer, 0, RowBytes);
                 }
             }
-            var trailer = AswfWriter.BuildTrailer(Count, session, (uint)HdrCrc, saturatedRows, saturatedCounts, end);
-            output.Write(trailer, 0, trailer.Length);
+            byte[] trailer = recover
+                ? AswfWriter.BuildTrailer(Count, session, (uint)HdrCrc, saturatedRows, saturatedCounts, end)
+                : RecordingTrailer;
+            if (U32(trailer, 36) != saturatedRows || U32(trailer, 40) != saturatedCounts)
+                throw Invalid(WaterfallText.Get("RecordIncomplete"));
+            output?.Write(trailer, 0, trailer.Length);
         }
 
         bool ValidateTrailer(long offset, Dictionary<string, object> h, long rows)

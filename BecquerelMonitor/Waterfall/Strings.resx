@@ -252,6 +252,8 @@
   <data name="RecoverBadRow" xml:space="preserve"><value>Row {0} failed the integrity check.</value></data>
   <data name="RecoverError" xml:space="preserve"><value>Could not recover the spectrogram. {0} The original is open for viewing.</value></data>
   <data name="RecordIncomplete" xml:space="preserve"><value>The recording is incomplete or has been replaced.</value></data>
+  <data name="RecordVerifying" xml:space="preserve"><value>Checking the recording before resuming…</value></data>
+  <data name="ViewDestination" xml:space="preserve"><value>Choose a file with the {0} extension.</value></data>
   <data name="RecordSaving" xml:space="preserve"><value>Saving the spectrogram…</value></data>
   <data name="RecordSaved" xml:space="preserve"><value>Spectrogram saved to {0}</value></data>
   <data name="RecordSaveError" xml:space="preserve"><value>Could not save the spectrogram. {0}</value></data>
