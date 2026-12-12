@@ -715,6 +715,7 @@
     <Compile Include="SerializableColor.cs" />
     <Compile Include="ShowEnergyCalibrationViewEventArgs.cs" />
     <Compile Include="ShowEnergyCalibrationViewEventHandler.cs" />
+    <Compile Include="LsrmSqrtPolyFwhmCalibration.cs" />
     <Compile Include="SimpleSqrtFwhmCalibration.cs" />
     <Compile Include="SmoothingMethod.cs" />
     <Compile Include="SoundConfig.cs" />
@@ -789,6 +790,8 @@
     </Compile>
     <Compile Include="Utils\AtomicFileWriter.cs" />
     <Compile Include="Utils\CalibrationSolver.cs" />
+    <Compile Include="Utils\LsrmImportMarks.cs" />
+    <Compile Include="Utils\LsrmSpeFile.cs" />
     <Compile Include="Utils\FWHMCalibrationGraph.cs">
       <SubType>UserControl</SubType>
     </Compile>

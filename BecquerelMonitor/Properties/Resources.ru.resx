@@ -1110,6 +1110,72 @@
   <data name="ERROpenGBSFormat" xml:space="preserve">
     <value>Ошибка. Не могу импортировать файл SpectraLine GBS. Ожидался заголовок в начале файла $SPEC_ID, получен: {0}</value>
   </data>
+  <data name="ImportLsrmSpeFileDialogTitle" xml:space="preserve">
+    <value>Импорт файла SpectraLine ЛСРМ</value>
+  </data>
+  <data name="LsrmSpeExportDialogTitle" xml:space="preserve">
+    <value>Экспорт файла SpectraLine ЛСРМ</value>
+  </data>
+  <data name="LsrmSpeFileFilter" xml:space="preserve">
+    <value>Спектры SpectraLine ЛСРМ (*.spe)|*.spe|Все файлы (*.*)|*.*</value>
+  </data>
+  <data name="ERRLsrmSpeTextVariant" xml:space="preserve">
+    <value>Ошибка. Не могу импортировать {0}: это текстовый вариант формата .spe (файл начинается с $). Здесь поддерживается только бинарный вариант ЛСРМ; файлы GBS импортируются пунктом SpectraLine GBS.</value>
+  </data>
+  <data name="ERRLsrmSpeNoMarker" xml:space="preserve">
+    <value>Ошибка. Не могу импортировать {0}: маркер SPECTR= не найден, это не бинарный файл ЛСРМ .spe.</value>
+  </data>
+  <data name="ERRLsrmSpeNoData" xml:space="preserve">
+    <value>Ошибка. Не могу импортировать {0}: после SPECTR= нет данных каналов.</value>
+  </data>
+  <data name="ERRLsrmSpeTruncated" xml:space="preserve">
+    <value>Ошибка. Не могу импортировать {0}: файл обрезан, данных каналов меньше, чем должно быть.</value>
+  </data>
+  <data name="LsrmSpeNoteNoEnergy" xml:space="preserve">
+    <value>В файле нет годной калибровки энергии: шкала энергий взята не из файла, проверьте её. Ширина пика (FWHM) из файла не перенесена.</value>
+  </data>
+  <data name="LsrmSpeNoteNoLiveTime" xml:space="preserve">
+    <value>В файле нет годного живого времени (TLIVE): оно принято равным 0, скорости счёта и активности неверны.</value>
+  </data>
+  <data name="LsrmSpeNoteNomer" xml:space="preserve">
+    <value>Номер пробы: {0}</value>
+  </data>
+  <data name="LsrmSpeNoteGeometry" xml:space="preserve">
+    <value>Геометрия: {0}</value>
+  </data>
+  <data name="LsrmSpeNoteDetector" xml:space="preserve">
+    <value>Детектор: {0}</value>
+  </data>
+  <data name="LsrmSpeNoteOperator" xml:space="preserve">
+    <value>Оператор: {0}</value>
+  </data>
+  <data name="LsrmSpeNoteEnergyFit" xml:space="preserve">
+    <value>ENERGY файла имеет степень {0}; приложение поддерживает до 4, поэтому она заменена подгонкой степени 4.</value>
+  </data>
+  <data name="LsrmSpeNoteBadMassVolume" xml:space="preserve">
+    <value>Поле {0} файла не перенесено: значение «{1}» не положительное число (0 означает «не задано»).</value>
+  </data>
+  <data name="LsrmSpeFwhmRejected" xml:space="preserve">
+    <value>Кривую FWHM из файла нельзя использовать как модель ширины: полином даёт положительную неубывающую ширину только на каналах {0}–{1} из {2} (нужно: начало не позже 10 % шкалы, конец не раньше её половины).</value>
+  </data>
+  <data name="LsrmSpeNoteFwhmSkipped" xml:space="preserve">
+    <value>FWHM из файла не перенесено: ширина не положительна или убывает на шкале каналов этого спектра.</value>
+  </data>
+  <data name="LsrmSpeFwhmNotWritten" xml:space="preserve">
+    <value>FWHM не записан в файл: {0}.</value>
+  </data>
+  <data name="LsrmSpeReasonDefault" xml:space="preserve">
+    <value>кривая ширины документа — умолчание приложения, а не данные измерения</value>
+  </data>
+  <data name="LsrmSpeReasonFit" xml:space="preserve">
+    <value>кривую ширины не удалось приблизить полиномом от √E</value>
+  </data>
+  <data name="LsrmSpeReasonNegative" xml:space="preserve">
+    <value>приближающий полином не положителен при {0} кэВ</value>
+  </data>
+  <data name="LsrmSpeReasonDeviation" xml:space="preserve">
+    <value>приближающий полином отличается от кривой ширины документа на {0} % при {1} кэВ (допустимо {2} %)</value>
+  </data>
   <data name="ClickToRefresh" xml:space="preserve">
     <value>Нажмите чтобы обновить статус</value>
   </data>

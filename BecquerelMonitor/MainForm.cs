@@ -3325,6 +3325,41 @@ namespace BecquerelMonitor
             }
         }
 
+        void LsrmSpeFileToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            OpenFileDialog openFileDialog = new OpenFileDialog();
+            openFileDialog.Title = Resources.ImportLsrmSpeFileDialogTitle;
+            openFileDialog.Filter = Resources.LsrmSpeFileFilter;
+            openFileDialog.FilterIndex = 1;
+            openFileDialog.RestoreDirectory = true;
+            openFileDialog.Multiselect = true;
+            if (openFileDialog.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+
+            foreach (string filePath in openFileDialog.FileNames)
+            {
+                if (!CreateDocument()) return; // документ не создан — не писать в прежний
+                this.documentManager.ImportDocumentLsrmSpe(this.activeDocument, filePath);
+                this.activeDocument.Dirty = true;
+                this.UpdateAllView();
+                if (this.activeDocument.EnergySpectrumView.HorizontalMagnification == HorizontalMagnification.Fit)
+                {
+                    this.activeDocument.EnergySpectrumView.FitHorizontalScale();
+                }
+            }
+        }
+
+        void LsrmSpeExpStripMenuItem_Click(object sender, EventArgs e)
+        {
+            if (this.activeDocument != null)
+            {
+                this.documentManager.ExportDocumentLsrmSpe(this.activeDocument);
+                this.UpdateAllView();
+            }
+        }
+
         void SpecUtilsToolStripMenuItem_Click(object sender, EventArgs e)
         {
             OpenFileDialog openFileDialog = new OpenFileDialog();
