@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>BecqMoni гид</title>
 <script src="assets/theme.js?v=7b7024a7"></script>
-<meta name="description" content="Гид по BecqMoni: установка, приборы, набор спектра, калибровка, нуклиды, геометрия, FSA и активность — наглядно и интерактивно.">
+<meta name="description" content="Гид по BecqMoni: установка, приборы, набор спектра, калибровка, нуклиды, геометрия, FSA, активность и спектрограмма — наглядно и интерактивно.">
 <link rel="stylesheet" href="assets/guide.css?v=7307f135">
 <style>
 .path{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:12px}
@@ -67,7 +67,7 @@
 
 <footer><div class="wrap" data-t="foot"></div></footer>
 
-<script src="assets/guide.js?v=2455c457"></script>
+<script src="assets/guide.js?v=b5a6bace"></script>
 <script src="assets/quanta.js?v=b92ab866"></script>
 <script>
 'use strict';
@@ -85,6 +85,7 @@ const ICONS = {
   fsa: '<svg viewBox="0 0 48 48"><path d="M4 40 C12 38 14 14 20 14 S28 34 34 30 40 20 44 22 V44 H4Z" fill="#FF11CC" opacity=".85"/><path d="M4 40 C12 39 16 30 22 30 S30 38 36 36 42 32 44 33 V44 H4Z" fill="#CCDD88"/><path d="M4 42 C14 41 22 39 30 40 S40 41 44 41 V44 H4Z" fill="#B0B7BD"/></svg>',
   result: '<svg viewBox="0 0 48 48" fill="none" stroke-width="2.6" stroke-linecap="round"><path d="M8 34a16 16 0 1 1 32 0" stroke="#5be38a"/><path d="M24 34l8-11" stroke="#ffcc33"/><circle cx="24" cy="34" r="3" fill="#ffcc33"/><text x="24" y="47" fill="#eef3ff" font-size="9" text-anchor="middle" stroke="none" font-family="system-ui">Bq/kg</text></svg>',
   how: '<svg viewBox="0 0 48 48" fill="none" stroke-width="2.4" stroke-linecap="round"><path d="M4 30c4-8 6-8 9 0s5 8 9 0 6-8 9 0" stroke="#ff4d6d"/><path d="M31 30l11-14" stroke="#ffd166"/><circle cx="42" cy="16" r="2.5" fill="#ffd166"/><path d="M31 30l9 9" stroke="#4dd0e1"/></svg>',
+  spectrogram: '<svg viewBox="0 0 48 48" fill="none" stroke-width="2.4" stroke-linecap="round"><rect x="4" y="5" width="40" height="27" rx="3" stroke="#6aa8ff"/><path d="M12 9v19M17 9v19M34 9v19" stroke="#4dd0e1"/><path d="M26 14v10M5 13h38M5 25h38" stroke="#ffcc33"/><path d="M5 37l7-2 5 5 5 1 4-7 4 7 4-3 5 4h4" stroke="#5be38a"/></svg>',
   files: '<svg viewBox="0 0 48 48" fill="none" stroke="#93a3c4" stroke-width="2.4" stroke-linecap="round"><path d="M12 6h16l8 8v28H12z"/><path d="M28 6v8h8"/><path d="M17 24h14M17 30h14M17 36h8" stroke="#ffcc33"/></svg>',
 };
 GUIDE.texts({ru:{
@@ -101,7 +102,7 @@ GUIDE.texts({ru:{
 's3':'Откалибровать','s3d':'каналы превращаются в кэВ','s4':'Разобрать FSA','s4d':'спектр раскладывается на нуклиды','s5':'Получить результат','s5d':'Бк, Бк/кг и предел обнаружения',
 'cv.ch':'канал','cv.kev':'энергия, кэВ','cv.cnt':'отсчёты','cv.res':'Результат','cv.bqkg':'Бк/кг','cv.lim':'предел обнаружения',
 'cv.dev':'прибор','cv.pc':'BecqMoni',
-'c.k':'Оглавление','c.h':'Двенадцать глав — от предисловия до файлов',
+'c.k':'Оглавление','c.h':'Тринадцать глав — от предисловия до файлов',
 'c.lead':'Можно читать по порядку, а можно сразу открыть нужное. Вверху каждой страницы — кнопка <b>Оглавление</b>, внизу — переход к следующей главе.',
 'b.k':'Перед началом','b.h':'Что полезно знать заранее',
 'b.f1':'<b>Windows и .NET Framework 4.8.</b> BecqMoni — программа для Windows; ставится установщиком с сайта программы и обновляется оттуда же — по пункту «Помощь → Проверить обновление...».',
@@ -124,7 +125,7 @@ GUIDE.texts({ru:{
 's3':'Calibrate','s3d':'channels turn into keV','s4':'Run FSA','s4d':'the spectrum splits into nuclides','s5':'Get the result','s5d':'Bq, Bq/kg and the detection limit',
 'cv.ch':'channel','cv.kev':'energy, keV','cv.cnt':'counts','cv.res':'Result','cv.bqkg':'Bq/kg','cv.lim':'detection limit',
 'cv.dev':'detector','cv.pc':'BecqMoni',
-'c.k':'Contents','c.h':'Twelve chapters — from the preface to files',
+'c.k':'Contents','c.h':'Thirteen chapters — from the preface to files',
 'c.lead':'Read them in order or jump straight to what you need. Every page has a <b>Contents</b> button at the top and a link to the next chapter at the bottom.',
 'b.k':'Before you start','b.h':'Good to know in advance',
 'b.f1':'<b>Windows and .NET Framework 4.8.</b> BecqMoni is a Windows program; it installs from the program\'s website and updates from there too — via Help → Check for updates....',

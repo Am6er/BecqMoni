@@ -1,0 +1,90 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="ShortHeader" xml:space="preserve"><value>File shorter than the ASWF header</value></data>
+  <data name="BadSignature" xml:space="preserve"><value>Invalid ASWF signature</value></data>
+  <data name="BadLength" xml:space="preserve"><value>Invalid JSON header length</value></data>
+  <data name="BadObject" xml:space="preserve"><value>Expected a JSON object in the header</value></data>
+  <data name="MissingKind" xml:space="preserve"><value>ASWF v6 header is missing kind</value></data>
+  <data name="UnknownKind" xml:space="preserve"><value>Unsupported ASWF v6 kind </value></data>
+  <data name="BaselineFormat" xml:space="preserve"><value>Unsupported baseline layout</value></data>
+  <data name="ShortBaseline" xml:space="preserve"><value>Truncated baseline</value></data>
+  <data name="BaselineCRC" xml:space="preserve"><value>Baseline CRC mismatch</value></data>
+  <data name="MissingBaseline" xml:space="preserve"><value>Missing segment baseline</value></data>
+  <data name="BadOffset" xml:space="preserve"><value>Data offset exceeds file length</value></data>
+  <data name="Tail" xml:space="preserve"><value>Incomplete row or tail of </value></data>
+  <data name="Bytes" xml:space="preserve"><value> bytes</value></data>
+  <data name="StitchedTail" xml:space="preserve"><value>Incomplete row at end of stitched file</value></data>
+  <data name="TooLong" xml:space="preserve"><value>More than 64 rows in segment. Verify the source type and segment boundaries.</value></data>
+  <data name="Trailer" xml:space="preserve"><value>Missing or invalid trailer. Verify individual row CRCs.</value></data>
+  <data name="NoJournal" xml:space="preserve"><value>Incomplete segment history. No .segments.jsonl sidecar found.</value></data>
+  <data name="Buffer" xml:space="preserve"><value>Expected 8192 unsigned 16-bit integers</value></data>
+  <data name="Session" xml:space="preserve"><value>Row session differs from header</value></data>
+  <data name="EarlyTime" xml:space="preserve"><value>Timestamp before clock synchronisation</value></data>
+  <data name="Clock" xml:space="preserve"><value>Unknown time without CLOCK_UNSYNCED</value></data>
+  <data name="Duration" xml:space="preserve"><value>Zero duration without DEV_TIME_BACK</value></data>
+  <data name="Saturation" xml:space="preserve"><value>Saturated row. Values are lower bounds.</value></data>
+  <data name="Reset" xml:space="preserve"><value>Device accumulation was reset before this row</value></data>
+  <data name="Loss" xml:space="preserve"><value>Data loss or baseline resynchronisation before row</value></data>
+  <data name="Sequence" xml:space="preserve"><value>Invalid row_seq in segment</value></data>
+  <data name="Row" xml:space="preserve"><value>Row </value></data>
+  <data name="CRC" xml:space="preserve"><value> failed CRC. </value></data>
+  <data name="SessionMismatch" xml:space="preserve"><value>Selection contains an invalid session key</value></data>
+  <data name="BrokenSequence" xml:space="preserve"><value>Discontinuous row_seq inside segment</value></data>
+  <data name="Conflict" xml:space="preserve"><value>Conflicting duplicate row key </value></data>
+  <data name="Duplicate" xml:space="preserve"><value>Duplicate row </value></data>
+  <data name="Once" xml:space="preserve"><value> counted once. </value></data>
+  <data name="Gap" xml:space="preserve"><value>Sequence gap before row </value></data>
+  <data name="Junction" xml:space="preserve"><value>Unexpected boundary within segment</value></data>
+  <data name="Excluded" xml:space="preserve"><value> excluded due to zero live time. </value></data>
+  <data name="Resync" xml:space="preserve"><value>Possible loss of counts after resynchronisation. </value></data>
+  <data name="LostTail" xml:space="preserve"><value>Data lost immediately before reset. </value></data>
+  <data name="ResetWarning" xml:space="preserve"><value>Accumulation reset. </value></data>
+  <data name="NoRows" xml:space="preserve"><value>No rows with valid CRC in selection</value></data>
+  <data name="NoTime" xml:space="preserve"><value>No rows with positive live time</value></data>
+  <data name="Version" xml:space="preserve"><value>ASWF v6 is required</value></data>
+  <data name="Layout" xml:space="preserve"><value>Incompatible ASWF v6 row layout</value></data>
+  <data name="Fields" xml:space="preserve"><value>Expected 13 row_fields entries</value></data>
+  <data name="Field" xml:space="preserve"><value>Invalid field name, data type or offset</value></data>
+  <data name="ChannelCRC" xml:space="preserve"><value>Invalid channel count or row CRC description</value></data>
+  <data name="MissingCRC" xml:space="preserve"><value>Missing hdr_crc32 value</value></data>
+  <data name="FinalCRC" xml:space="preserve"><value>Invalid final hdr_crc32 field</value></data>
+  <data name="HeaderCRC" xml:space="preserve"><value>ASWF header CRC mismatch</value></data>
+  <data name="Marker" xml:space="preserve"><value>Missing hdr_crc32 marker</value></data>
+  <data name="JournalLine" xml:space="preserve"><value>Segment journal line too long</value></data>
+  <data name="JournalRecord" xml:space="preserve"><value>Invalid segment journal record</value></data>
+  <data name="Bounds" xml:space="preserve"><value>Segment boundaries do not match stitched file</value></data>
+  <data name="SourceHeader" xml:space="preserve"><value>Missing original segment header. </value></data>
+  <data name="Mixed" xml:space="preserve"><value>Different devices or calibration curves in selection</value></data>
+  <data name="Unconfirmed" xml:space="preserve"><value>Segment confirmation missing or revoked. </value></data>
+  <data name="Unchecked" xml:space="preserve"><value>Segment header CRC not confirmed. </value></data>
+  <data name="Incomplete" xml:space="preserve"><value>Segment history does not cover all rows. </value></data>
+  <data name="Empty" xml:space="preserve"><value>Segment journal empty. </value></data>
+  <data name="Damaged" xml:space="preserve"><value>Incomplete or damaged segment history </value></data>
+  <data name="Changed" xml:space="preserve"><value>Source changed or truncated during read</value></data>
+  <data name="Json" xml:space="preserve"><value>Missing header JSON object</value></data>
+  <data name="Depth" xml:space="preserve"><value>JSON depth limit exceeded</value></data>
+  <data name="Truncated" xml:space="preserve"><value>Truncated JSON header</value></data>
+  <data name="Polynomial" xml:space="preserve"><value>Invalid calibration polynomial</value></data>
+  <data name="Coefficient" xml:space="preserve"><value>Invalid calibration coefficient</value></data>
+  <data name="Number" xml:space="preserve"><value>Invalid numeric field </value></data>
+  <data name="LegacyVersion" xml:space="preserve"><value>Supported ASWF versions are 1, 2, 3, 5 and 6</value></data>
+  <data name="LegacyLayout" xml:space="preserve"><value>Unsupported legacy ASWF row layout</value></data>
+  <data name="LegacyInterval" xml:space="preserve"><value>Legacy ASWF interval_sec must be positive</value></data>
+  <data name="LegacyStart" xml:space="preserve"><value>Invalid legacy ASWF start time</value></data>
+  <data name="LegacyNoRows" xml:space="preserve"><value>Legacy ASWF file contains no complete rows</value></data>
+  <data name="LegacyNoCRC" xml:space="preserve"><value>ASWF versions 1 to 3 have no per-row checksum. Row corruption cannot be detected. </value></data>
+  <data name="LegacyNominal" xml:space="preserve"><value>The duration is unknown. The nominal interval from the header was used.</value></data>
+  <data name="LegacyUnknownTime" xml:space="preserve"><value>Legacy row has no synchronised timestamp. </value></data>
+</root>

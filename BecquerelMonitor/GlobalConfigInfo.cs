@@ -6,6 +6,8 @@ namespace BecquerelMonitor
     // Token: 0x0200011D RID: 285
     public class GlobalConfigInfo
     {
+        public SpectrogramSettings Spectrogram { get; set; } = new SpectrogramSettings();
+
         // Token: 0x170003DB RID: 987
         // (get) Token: 0x06000F15 RID: 3861 RVA: 0x00056BB4 File Offset: 0x00054DB4
         // (set) Token: 0x06000F16 RID: 3862 RVA: 0x00056BBC File Offset: 0x00054DBC

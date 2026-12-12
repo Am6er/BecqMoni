@@ -1,0 +1,264 @@
+using System;
+using System.Drawing;
+using System.IO;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using static BecquerelMonitor.WaterfallText;
+
+namespace BecquerelMonitor
+{
+    internal sealed partial class DocWaterfall
+    {
+        sealed class Canvas : Control
+        {
+            public Canvas()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+                TabStop = true;
+            }
+        }
+
+        // A single, immutable request crosses the UI/worker boundary. No controls on the worker.
+        sealed class View
+        {
+            internal long Top, End;
+            internal Rectangle Map;
+
+            internal bool SameData(View other) =>
+                Top == other.Top && End == other.End && Left == other.Left && Right == other.Right &&
+                Width == other.Width && Height == other.Height && Mean == other.Mean &&
+                BandLow == other.BandLow && BandHigh == other.BandHigh;
+            internal int Left, Right, Width, Height, BandLow, BandHigh, Palette, Radius;
+            internal bool Mean;
+            internal string Scale;
+            internal double Gain, Gamma, Clip;
+        }
+
+        sealed class Frame
+        {
+            internal View View;
+            internal Bitmap Bitmap;
+            internal WaterfallOverview Data;
+            internal double Limit;
+            internal int Height => Data.Rate.Length;
+            internal long Row(int line) => Data.Bounds[line];
+        }
+
+        static readonly SemaphoreSlim completeScan = new SemaphoreSlim(1);
+        static readonly Color[][] palettes =
+        {
+            new[] { Color.FromArgb(8,26,52), Color.FromArgb(5,79,123), Color.FromArgb(0,177,200),
+                Color.FromArgb(113,216,169), Color.FromArgb(252,226,124), Color.FromArgb(243,107,80) },
+            new[] { Color.FromArgb(20,14,53), Color.DarkSlateBlue, Color.MediumVioletRed, Color.OrangeRed, Color.Gold, Color.White },
+            new[] { Color.Black, Color.White }
+        };
+
+        static Color Ramp(int palette, double level)
+        {
+            Color[] stops = palettes[palette];
+            double t = Math.Min(1, Math.Max(0, level)) * (stops.Length - 1);
+            int i = Math.Min(stops.Length - 2, (int)t);
+            Color a = stops[i], b = stops[i + 1];
+            t -= i;
+            return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+        }
+
+        static double Transfer(double value, string mode)
+        {
+            if (mode == "LOG") return Math.Log10(1 + 999 * value) / 3;
+            return mode == "POW" ? Math.Sqrt(value) : value;
+        }
+
+        static Frame Raster(View view, WaterfallOverview data, CancellationToken token)
+        {
+            int w = view.Width, h = data.Rate.Length;
+            float[] values = data.Values;
+            double limit = view.Clip;
+            if (limit == 0)
+                foreach (float v in values) if (v > limit && !float.IsInfinity(v)) limit = v;
+            limit = (limit > 0 ? limit : 1) / view.Gain;
+            // Some RadiaCode recordings combine fractions of a count per second
+            // with peaks in the thousands. A linear 12-bit lookup would quantize
+            // those weak signals to zero before the log transform.
+            bool wideLog = view.Scale == "LOG" && limit > 10;
+            double range = limit * 100;
+            int[] colors = new int[4096];
+            for (int i = 0; i < colors.Length; i++)
+            {
+                double x = i / 4095.0;
+                double mapped = wideLog ? Math.Log(1 + range * x * x) / Math.Log(1 + range) : Transfer(x, view.Scale);
+                colors[i] = Ramp(view.Palette, Math.Pow(mapped, 1 / view.Gamma)).ToArgb();
+            }
+            int[] pixels = new int[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                token.ThrowIfCancellationRequested();
+                int start = y, end = y;
+                while (start > 0 && y - start < view.Radius && data.Events[start] == null) start--;
+                while (end + 1 < h && end - y < view.Radius && data.Events[end + 1] == null) end++;
+                for (int x = 0; x < w; x++)
+                {
+                    int i = y * w + x;
+                    if (float.IsNaN(values[i]))
+                    {
+                        pixels[i] = ((x + y) % 8 < 4 ? Color.SlateGray : Color.DarkSlateGray).ToArgb();
+                        continue;
+                    }
+                    double total = 0;
+                    int n = 0;
+                    for (int j = start; j <= end; j++)
+                    {
+                        float v = values[j * w + x];
+                        if (!float.IsNaN(v)) { total += v; n++; }
+                    }
+                    double level = Math.Min(1, total / n / limit);
+                    pixels[i] = colors[(int)((wideLog ? Math.Sqrt(level) : level) * 4095)];
+                }
+            }
+            var bitmap = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            try
+            {
+                var bits = bitmap.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, bitmap.PixelFormat);
+                try { Marshal.Copy(pixels, 0, bits.Scan0, pixels.Length); }
+                finally { bitmap.UnlockBits(bits); }
+                return new Frame { View = view, Bitmap = bitmap, Data = data, Limit = limit };
+            }
+            catch { bitmap.Dispose(); throw; }
+        }
+
+        void SetFrame(Frame next)
+        {
+            var previous = frame?.View;
+            bool scaleChanged = frame?.Limit != next?.Limit || previous?.Palette != next?.View.Palette ||
+                previous?.Mean != next?.View.Mean;
+            frame?.Bitmap.Dispose();
+            frame = next;
+            if (closed) return;
+            if (scaleChanged) UpdatePaletteScale();
+            UpdatePointer(pointer, MapBounds());
+            UpdateEvents();
+            // The summed spectrum uses the selection, independent of the visible time window.
+            var view = next?.View;
+            if (previous != null && view != null && HasPlot && previous.Map == view.Map &&
+                previous.Left == view.Left && previous.Right == view.Right && previous.Scale == view.Scale &&
+                previous.BandLow == view.BandLow && previous.BandHigh == view.BandHigh)
+                canvas.Invalidate(new Rectangle(0, 0, canvas.Width, view.Map.Bottom + LineHeight + 2));
+            else canvas.Invalidate();
+        }
+
+        bool colorsPending;
+
+        // Finish a running render and take the latest slider values once.
+        // Continuous dragging must not keep cancelling the underlying file read.
+        void RequestColors()
+        {
+            if (render != null && !render.IsCancellationRequested) colorsPending = true;
+            else RequestFrame();
+        }
+
+        bool previewing, navigationPending;
+
+        // Finish one bounded preview while the thumb or wheel moves. The viewport
+        // fields hold only the newest destination, never a queue of intermediate steps.
+        void Navigate()
+        {
+            if (previewing && render != null && !render.IsCancellationRequested)
+                navigationPending = true;
+            else RenderFrame(true);
+        }
+
+        void RequestFrame() => RenderFrame(false);
+
+        async void RenderFrame(bool navigating)
+        {
+            if (closed || !Visible || !started || count == 0 || stamp == null) return;
+            colorsPending = navigationPending = false;
+            previewing = navigating;
+            render?.Cancel();
+            var job = render = new CancellationTokenSource();
+            var token = job.Token;
+            int end = Math.Min(ChannelLimit, right);
+            if (end <= left) left = Math.Max(0, end - 1);
+            // Scroll bar visibility determines the remaining map area.
+            UpdateBarState();
+            var map = MapBounds();
+            var snapshot = stamp;
+            var view = new View
+            {
+                Top = top, End = bottom + 1, Left = left, Right = end, Map = map,
+                Width = Math.Min(1920, Math.Min(end - left, map.Width)),
+                Height = (int)Math.Min(1080, Math.Min(bottom - top + 1, map.Height)),
+                BandLow = bandLow, BandHigh = bandHigh, Mean = aggregate.SelectedIndex == 1,
+                Radius = smoothing.Value, Palette = palette.SelectedIndex, Gain = (double)gain.Value,
+                Gamma = (double)gamma.Value, Clip = (double)clip.Value, Scale = scale.Text
+            };
+            // Keep the entire displayed frame (including its coordinate system) until
+            // the next one is ready. Equal pixel dimensions alone do not imply equal data.
+            var reusable = frame != null && !frame.Data.Sampled && view.SameData(frame.View) ? frame.Data : null;
+            try
+            {
+                if (reusable == null && !navigating)
+                {
+                    await Task.Delay(70, token);
+                    // Resize requests run inside Dock layout. Updating the label there resets its width.
+                    status.Text = Get("Reading");
+                }
+                bool quick = true;
+                while (true)
+                {
+                    Frame next = await Task.Run(() =>
+                    {
+                        if (reusable != null) return Raster(view, reusable, token);
+                        if (!quick) completeScan.Wait(token);
+                        try
+                        {
+                            using (var file = snapshot.Open())
+                            {
+                                if (file.Count < view.End)
+                                    throw new IOException(Get("Replaced"));
+                                var data = WaterfallOverview.Build(file, view.Top, view.End - 1,
+                                    view.Left, view.Right, view.Width, view.Height, view.BandLow, view.BandHigh,
+                                    view.Mean, quick, token, navigating && quick);
+                                token.ThrowIfCancellationRequested();
+                                return Raster(view, data, token);
+                            }
+                        }
+                        finally { if (!quick) completeScan.Release(); }
+                    }, token);
+                    if (token.IsCancellationRequested) { next.Bitmap.Dispose(); return; }
+                    SetFrame(next);
+                    if (navigationPending) break;
+                    previewing = false;
+                    readyStatus = next.Data.Sampled ? Get("Sampled") : Format("Ready", count, view.Top + 1, view.End, formatName);
+                    status.Text = readyStatus;
+                    UpdateCursorInfo(MapBounds());
+                    if (!next.Data.Sampled) break;
+                    // Defer the full scan, never the first visual response.
+                    if (navigating) await Task.Delay(90, token);
+                    quick = false;
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { if (!token.IsCancellationRequested) ShowError(ex); }
+            finally
+            {
+                bool current = render == job && !token.IsCancellationRequested;
+                bool move = current && navigationPending;
+                bool repeat = current && colorsPending && frame != null && !frame.Data.Sampled;
+                if (render == job)
+                {
+                    render = null;
+                    previewing = false;
+                    if (!move && !repeat) UpdateBarState();
+                }
+                job.Dispose();
+                if (move) Navigate();
+                else if (repeat) RequestFrame();
+            }
+        }
+    }
+}

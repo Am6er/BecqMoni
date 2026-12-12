@@ -1,0 +1,90 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="ShortHeader" xml:space="preserve"><value>Файл короче заголовка ASWF</value></data>
+  <data name="BadSignature" xml:space="preserve"><value>Неверная сигнатура ASWF</value></data>
+  <data name="BadLength" xml:space="preserve"><value>Недопустимая длина JSON-заголовка</value></data>
+  <data name="BadObject" xml:space="preserve"><value>JSON-заголовок не является объектом</value></data>
+  <data name="MissingKind" xml:space="preserve"><value>В ASWF v6 отсутствует kind</value></data>
+  <data name="UnknownKind" xml:space="preserve"><value>Неизвестный тип ASWF v6: </value></data>
+  <data name="BaselineFormat" xml:space="preserve"><value>Неподдерживаемое описание baseline</value></data>
+  <data name="ShortBaseline" xml:space="preserve"><value>Файл обрывается внутри baseline</value></data>
+  <data name="BaselineCRC" xml:space="preserve"><value>CRC baseline не совпадает с заголовком</value></data>
+  <data name="MissingBaseline" xml:space="preserve"><value>В segment отсутствует baseline</value></data>
+  <data name="BadOffset" xml:space="preserve"><value>Данные начинаются за концом файла</value></data>
+  <data name="Tail" xml:space="preserve"><value>В конце файла есть неполная строка или хвост длиной </value></data>
+  <data name="Bytes" xml:space="preserve"><value> байт</value></data>
+  <data name="StitchedTail" xml:space="preserve"><value>Неполная строка в конце склейки</value></data>
+  <data name="TooLong" xml:space="preserve"><value>В segment больше 64 строк, проверьте тип файла и границы склейки</value></data>
+  <data name="Trailer" xml:space="preserve"><value>Трейлер отсутствует или не подтверждён; проверяйте строки по CRC</value></data>
+  <data name="NoJournal" xml:space="preserve"><value>История сегментов неполна: .segments.jsonl не найден</value></data>
+  <data name="Buffer" xml:space="preserve"><value>Нужно 8192 элемента ushort</value></data>
+  <data name="Session" xml:space="preserve"><value>Сессия строки не совпадает с заголовком</value></data>
+  <data name="EarlyTime" xml:space="preserve"><value>Метка времени ниже порога синхронизации часов</value></data>
+  <data name="Clock" xml:space="preserve"><value>Время неизвестно, но CLOCK_UNSYNCED не установлен</value></data>
+  <data name="Duration" xml:space="preserve"><value>Нулевая длительность без DEV_TIME_BACK</value></data>
+  <data name="Saturation" xml:space="preserve"><value>Строка насыщена, значения являются нижней оценкой</value></data>
+  <data name="Reset" xml:space="preserve"><value>Прибор сбросил накопление перед этой строкой</value></data>
+  <data name="Loss" xml:space="preserve"><value>Перед строкой были потеря данных или сброс опоры</value></data>
+  <data name="Sequence" xml:space="preserve"><value>Нарушена последовательность row_seq в segment</value></data>
+  <data name="Row" xml:space="preserve"><value>Строка </value></data>
+  <data name="CRC" xml:space="preserve"><value> имеет неверный CRC; </value></data>
+  <data name="SessionMismatch" xml:space="preserve"><value>Ключ строки с неверной сессией в выбранном диапазоне</value></data>
+  <data name="BrokenSequence" xml:space="preserve"><value>Нарушен row_seq в сегменте</value></data>
+  <data name="Conflict" xml:space="preserve"><value>Конфликт строк с одинаковым ключом: </value></data>
+  <data name="Duplicate" xml:space="preserve"><value>Повтор строки </value></data>
+  <data name="Once" xml:space="preserve"><value> учтён один раз; </value></data>
+  <data name="Gap" xml:space="preserve"><value>Разрыв row_seq перед строкой </value></data>
+  <data name="Junction" xml:space="preserve"><value>Признаки стыка внутри segment</value></data>
+  <data name="Excluded" xml:space="preserve"><value> исключена из среза из-за нулевого живого времени; </value></data>
+  <data name="Resync" xml:space="preserve"><value>Есть сброс/потеря опоры; сумма может быть неполной; </value></data>
+  <data name="LostTail" xml:space="preserve"><value>Потерян хвост перед сбросом; </value></data>
+  <data name="ResetWarning" xml:space="preserve"><value>Накопление сброшено; </value></data>
+  <data name="NoRows" xml:space="preserve"><value>В выделенном диапазоне нет строк с верным CRC</value></data>
+  <data name="NoTime" xml:space="preserve"><value>В выделенном диапазоне нет строк с положительным живым временем</value></data>
+  <data name="Version" xml:space="preserve"><value>Поддерживается формат ASWF v6</value></data>
+  <data name="Layout" xml:space="preserve"><value>Параметры строки не соответствуют ASWF v6</value></data>
+  <data name="Fields" xml:space="preserve"><value>row_fields должен содержать 13 описаний</value></data>
+  <data name="Field" xml:space="preserve"><value>row_fields имеет несовместимое имя, тип или смещение</value></data>
+  <data name="ChannelCRC" xml:space="preserve"><value>Неверная размерность спектра или описание CRC строки</value></data>
+  <data name="MissingCRC" xml:space="preserve"><value>Поле hdr_crc32 отсутствует после маркера</value></data>
+  <data name="FinalCRC" xml:space="preserve"><value>Неверное завершающее поле hdr_crc32</value></data>
+  <data name="HeaderCRC" xml:space="preserve"><value>CRC заголовка ASWF не совпадает</value></data>
+  <data name="Marker" xml:space="preserve"><value>В v6 отсутствует ожидаемый маркер hdr_crc32</value></data>
+  <data name="JournalLine" xml:space="preserve"><value>Слишком длинная строка журнала сегментов</value></data>
+  <data name="JournalRecord" xml:space="preserve"><value>Некорректная запись журнала сегментов</value></data>
+  <data name="Bounds" xml:space="preserve"><value>Границы сегментов не соответствуют stitched-файлу</value></data>
+  <data name="SourceHeader" xml:space="preserve"><value>В журнале отсутствует заголовок исходного сегмента; </value></data>
+  <data name="Mixed" xml:space="preserve"><value>Выбранный диапазон содержит разные калибровки или приборы</value></data>
+  <data name="Unconfirmed" xml:space="preserve"><value>Подтверждение записи сегмента отозвано или не получено; </value></data>
+  <data name="Unchecked" xml:space="preserve"><value>Заголовок одного из исходных сегментов не подтверждён CRC; </value></data>
+  <data name="Incomplete" xml:space="preserve"><value>История сегментов не покрывает все строки stitched-файла; </value></data>
+  <data name="Empty" xml:space="preserve"><value>Журнал сегментов пуст; </value></data>
+  <data name="Damaged" xml:space="preserve"><value>История сегментов неполна или повреждена: </value></data>
+  <data name="Changed" xml:space="preserve"><value>Файл изменился или оборвался во время чтения</value></data>
+  <data name="Json" xml:space="preserve"><value>В шапке не найден JSON-объект</value></data>
+  <data name="Depth" xml:space="preserve"><value>Превышена глубина JSON</value></data>
+  <data name="Truncated" xml:space="preserve"><value>JSON-заголовок обрезан</value></data>
+  <data name="Polynomial" xml:space="preserve"><value>Недопустимый полином calibration</value></data>
+  <data name="Coefficient" xml:space="preserve"><value>Некорректный коэффициент calibration</value></data>
+  <data name="Number" xml:space="preserve"><value>Недопустимое числовое поле </value></data>
+  <data name="LegacyVersion" xml:space="preserve"><value>Поддерживаются версии ASWF 1, 2, 3, 5 и 6</value></data>
+  <data name="LegacyLayout" xml:space="preserve"><value>Неподдерживаемая раскладка строк старого ASWF</value></data>
+  <data name="LegacyInterval" xml:space="preserve"><value>Для старого ASWF нужен положительный interval_sec</value></data>
+  <data name="LegacyStart" xml:space="preserve"><value>Недопустимое время начала старого ASWF</value></data>
+  <data name="LegacyNoRows" xml:space="preserve"><value>В старом ASWF нет полных строк</value></data>
+  <data name="LegacyNoCRC" xml:space="preserve"><value>В ASWF версий 1–3 нет контрольных сумм строк. Проверить строки на повреждение нельзя. </value></data>
+  <data name="LegacyNominal" xml:space="preserve"><value>Длительность неизвестна. Использован номинальный интервал из заголовка.</value></data>
+  <data name="LegacyUnknownTime" xml:space="preserve"><value>В старой строке нет синхронизированной метки времени. </value></data>
+</root>

@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Спектрограмма — BecqMoni гид</title>
+<script src="assets/theme.js?v=7b7024a7"></script>
+<link rel="stylesheet" href="assets/guide.css?v=7307f135">
+<link rel="stylesheet" href="assets/waterfall-games.css?v=d453c381">
+<link rel="stylesheet" href="assets/waterfall-lab.css?v=7a71b3c5">
+<link rel="stylesheet" href="assets/waterfall-examples.css?v=d27ea8b8">
+<style>
+#demo{height:305px}
+#start{flex:1;min-width:110px}
+.card p{color:var(--soft);margin:8px 0}
+.card b{color:var(--ink)}
+.card p:first-child{margin-top:0}
+.card a{color:var(--goldink)}
+</style>
+</head>
+<body data-chapter="spectrogram">
+<section class="hero" id="top"><div class="wrap">
+  <div class="kicker" data-t="h.k"></div>
+  <h1 data-t="h.title"></h1>
+  <p class="lead" data-t="h.lead"></p>
+  <div class="card full">
+    <canvas class="cv" id="demo" role="img" aria-describedby="explain"></canvas>
+    <div class="row">
+      <label for="start" data-t="d.first"></label>
+      <input type="range" id="start" min="1" max="37" value="25">
+      <output class="val" id="range" for="start"></output>
+      <button class="btn" id="reset" data-t="d.reset"></button>
+    </div>
+    <p id="explain" data-t="d.try"></p>
+  </div>
+</div></section>
+
+<section class="sec" id="record" data-nav="n.record"><div class="wrap">
+  <h2 data-t="r.title"></h2>
+  <p class="lead" data-t="r.intro"></p>
+  <div id="wf-record-demo"></div>
+  <div class="card full wf-lab" id="wf-shot-record">
+    <h3 data-t="photo.record"></h3>
+    <p class="note" data-t="photo.tip"></p>
+    <div class="wf-photo" id="wf-photo-record">
+      <figure class="shot" data-shot="waterfall-record" data-legend="wf-lg-record"
+        data-hot='[[0.0227,0.0156,0.8992,0.0779],[0.0227,0.0935,0.4736,0.0717],[0.0227,0.1651,0.9647,0.081],[0.0252,0.2617,0.9572,0.2087],[0.0252,0.4829,0.9572,0.4486]]'><figcaption><button type="button" class="btn wf-enlarge" data-t="photo.zoom"></button></figcaption></figure>
+      <ol class="shot-legend" id="wf-lg-record">
+        <li tabindex="0" data-t="photo.record0"></li>
+        <li tabindex="0" data-t="photo.record1"></li>
+        <li tabindex="0" data-t="photo.record2"></li>
+        <li tabindex="0" data-t="photo.record3"></li>
+        <li tabindex="0" data-t="photo.record4"></li>
+      </ol>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h3 data-t="r.before"></h3><p data-t="r.file"></p><p data-t="r.interval"></p></div>
+    <div class="card"><h3 data-t="r.during"></h3><p data-t="r.watch"></p><p data-t="r.stop"></p></div>
+  </div>
+  <div class="facts two">
+    <div class="fact" style="--c:var(--blue)" data-t="r.bins"></div>
+    <div class="fact" data-t="r.limits"></div>
+  </div>
+</div></section>
+
+<section class="sec" id="open" data-nav="n.open"><div class="wrap">
+  <div class="kicker">AtomSpectra ASWF / TXT · RadiaCode RCSPG</div>
+  <h2 data-t="h.open"></h2>
+  <p class="lead" data-t="wf.open"></p>
+  <p id="atom-txt" data-t="wf.atom"></p>
+  <p data-t="wf.recover"></p>
+  <div class="card full wf-lab" id="wf-shot-main">
+    <h3 data-t="photo.main"></h3>
+    <p class="note" data-t="photo.tip"></p>
+    <div class="wf-photo wf-wide" id="wf-photo-main">
+      <figure class="shot" data-shot="waterfall-main" data-legend="wf-lg-main"
+        data-hot='[[0.0527,0.0788,0.52,0.0356],[0.0516,0.1144,0.5303,0.5288],[0.583,0.0798,0.1883,0.5769],[0.0505,0.6558,0.5309,0.2587],[0.578,0.742,0.187,0.157],[0.008,0.9192,0.7686,0.0269],[0.7803,0.0587,0.2117,0.1702],[0.7803,0.2356,0.2117,0.2471]]'><figcaption><button type="button" class="btn wf-enlarge" data-t="photo.zoom"></button></figcaption></figure>
+      <ol class="shot-legend" id="wf-lg-main">
+        <li tabindex="0" data-t="photo.gestures"></li>
+        <li tabindex="0" data-t="photo.main0"></li>
+        <li tabindex="0" data-t="photo.main1"></li>
+        <li tabindex="0" data-t="photo.main2"></li>
+        <li tabindex="0" data-t="photo.cursor"></li>
+        <li tabindex="0" data-t="photo.main3"></li>
+        <li tabindex="0" data-t="photo.main4"></li>
+        <li tabindex="0" data-t="photo.main5"></li>
+      </ol>
+    </div>
+  </div>
+  <div class="facts two">
+    <div class="fact" data-t="panel"></div>
+    <div class="fact" style="--c:var(--ok)" data-t="wf.live"></div>
+  </div>
+</div></section>
+
+<section class="sec" id="selection" data-nav="n.select"><div class="wrap">
+  <h2 data-t="h.select"></h2>
+  <p class="lead" data-t="work.tip"></p>
+  <div class="card full wf-lab" id="wf-work"></div>
+  <div class="grid2">
+    <div class="card"><h3 data-t="time"></h3><p data-t="wf.time"></p><p data-t="wf.example"></p></div>
+    <div class="card"><h3 data-t="band"></h3><p data-t="wf.band"></p></div>
+  </div>
+  <div class="fact" style="margin-top:16px" data-t="scope"></div>
+</div></section>
+
+<section class="sec" id="map" data-nav="n.map"><div class="wrap">
+  <h2 data-t="wf.view"></h2>
+  <div class="grid2">
+    <div class="card"><h3 data-t="mouse"></h3><p data-t="wf.mouse"></p><p data-t="wheel"></p></div>
+    <div class="card"><h3 data-t="zoom"></h3><p data-t="wf.keys"></p><p data-t="scroll"></p></div>
+  </div>
+</div></section>
+
+<section class="sec" id="settings" data-nav="n.settings"><div class="wrap">
+  <h2 data-t="h.settings"></h2>
+  <p class="lead" data-t="display.tip"></p>
+  <div class="card full wf-lab" id="wf-display"></div>
+  <div class="card full wf-lab" id="wf-panels">
+    <h3 data-t="photo.panels"></h3>
+    <p class="note" data-t="photo.tip"></p>
+    <div class="wf-controls"><button type="button" class="btn" aria-controls="wf-photo-selection" aria-pressed="false" data-t="set.selection.title"></button>
+      <button type="button" class="btn" aria-controls="wf-photo-graphs" aria-pressed="false" data-t="set.graphs.title"></button>
+      <button type="button" class="btn" aria-controls="wf-photo-display" aria-pressed="true" data-t="set.display.title"></button>
+      <button type="button" class="btn" aria-controls="wf-photo-events" aria-pressed="false" data-t="set.events.title"></button></div>
+    <div class="wf-photo" id="wf-photo-selection" hidden>
+      <figure class="shot" data-shot="waterfall-selection" data-legend="wf-lg-selection"
+        data-hot='[[0.025,0.1815,0.9525,0.1741],[0.025,0.3667,0.9525,0.0926],[0.025,0.4815,0.9525,0.2852],[0.025,0.8333,0.9525,0.1148]]'><figcaption><button type="button" class="btn wf-enlarge" data-t="photo.zoom"></button></figcaption></figure>
+      <ol class="shot-legend" id="wf-lg-selection">
+        <li tabindex="0" data-t="photo.selection0"></li>
+        <li tabindex="0" data-t="photo.selection1"></li>
+        <li tabindex="0" data-t="photo.selection2"></li>
+        <li tabindex="0" data-t="photo.selection3"></li>
+      </ol>
+    </div>
+    <div class="wf-photo" id="wf-photo-graphs" hidden>
+      <figure class="shot" data-shot="waterfall-graphs" data-legend="wf-lg-graphs"
+        data-hot='[[0.022,0.123,0.954,0.12],[0.022,0.243,0.954,0.12],[0.022,0.363,0.954,0.06],[0.022,0.423,0.954,0.06],[0.022,0.494,0.954,0.191],[0.022,0.69,0.954,0.283]]'><figcaption><button type="button" class="btn wf-enlarge" data-t="photo.zoom"></button></figcaption></figure>
+      <ol class="shot-legend" id="wf-lg-graphs">
+        <li tabindex="0" data-t="photo.graphs0"></li>
+        <li tabindex="0" data-t="photo.graphs1"></li>
+        <li tabindex="0" data-t="photo.graphs2"></li>
+        <li tabindex="0" data-t="photo.graphsZero"></li>
+        <li tabindex="0" data-t="photo.graphs3"></li>
+        <li tabindex="0" data-t="photo.graphs4"></li>
+      </ol>
+    </div>
+    <div class="wf-photo" id="wf-photo-display">
+      <figure class="shot" data-shot="waterfall-display" data-legend="wf-lg-display"
+        data-hot='[[0.0218,0.1096,0.9516,0.1849],[0.0218,0.2968,0.9516,0.1279],[0.0218,0.4269,0.9516,0.121],[0.0218,0.5525,0.9516,0.0548],[0.0218,0.6142,0.9516,0.1119],[0.0218,0.7352,0.9516,0.0525],[0.0218,0.7877,0.9516,0.0525],[0.0218,0.847,0.9516,0.0571]]'><figcaption><button type="button" class="btn wf-enlarge" data-t="photo.zoom"></button></figcaption></figure>
+      <ol class="shot-legend" id="wf-lg-display">
+        <li tabindex="0" data-t="photo.display0"></li>
+        <li tabindex="0" data-t="photo.display1"></li>
+        <li tabindex="0" data-t="photo.display2"></li>
+        <li tabindex="0" data-t="photo.display3"></li>
+        <li tabindex="0" data-t="photo.display4"></li>
+        <li tabindex="0" data-t="photo.display5"></li>
+        <li tabindex="0" data-t="photo.display6"></li>
+        <li tabindex="0" data-t="photo.display7"></li>
+      </ol>
+    </div>
+    <div class="wf-photo" id="wf-photo-events" hidden>
+      <figure class="shot" data-shot="waterfall-events" data-legend="wf-lg-events"
+        data-hot='[[0.025,0.1395,0.95,0.0698],[0.025,0.2093,0.95,0.564],[0.025,0.8837,0.95,0.0785]]'><figcaption><button type="button" class="btn wf-enlarge" data-t="photo.zoom"></button></figcaption></figure>
+      <ol class="shot-legend" id="wf-lg-events">
+        <li tabindex="0" data-t="photo.events0"></li>
+        <li tabindex="0" data-t="photo.events1"></li>
+        <li tabindex="0" data-t="photo.events2"></li>
+      </ol>
+    </div>
+  </div>
+  <details class="hood wf-manual"><summary data-t="settings.ref"></summary>
+  <div class="grid2">
+    <div class="card"><h3 data-t="set.selection.title"></h3><p data-t="set.selection"></p></div>
+    <div class="card"><h3 data-t="set.graphs.title"></h3><p data-t="set.graphs"></p></div>
+    <div class="card"><h3 data-t="set.display.title"></h3><p data-t="set.display"></p><p data-t="wf.reset"></p></div>
+    <div class="card"><h3 data-t="set.events.title"></h3><p data-t="set.events"></p></div>
+  </div>
+  <div class="card full"><h3 data-t="set.toolbar.title"></h3><p data-t="set.toolbar"></p><p data-t="tools"></p></div>
+  </details>
+</div></section>
+
+<section class="sec" id="spectrum" data-nav="n.save"><div class="wrap">
+  <h2 data-t="wf.steps"></h2>
+  <div id="wf-background-demo"></div>
+  <div class="grid2">
+    <div class="card"><h3 data-t="bg"></h3><p data-t="wf.bg"></p></div>
+    <div class="card"><h3 data-t="save"></h3><p data-t="wf.save"></p></div>
+  </div>
+  <div class="facts two">
+    <div class="fact" style="--c:var(--ok)" data-t="analysis"></div>
+    <div class="fact" style="--c:var(--blue)" data-t="wf.csv"></div>
+  </div>
+</div></section>
+
+<section class="sec" id="rcspg" data-nav="n.rcspg"><div class="wrap">
+  <h2 data-t="rc.title"></h2>
+  <p class="lead" data-t="rc.export"></p>
+  <div class="card full wf-lab" id="wf-export"></div>
+  <div class="grid2">
+    <div class="card"><h3>iOS · JSON</h3><p data-t="rc.json"></p></div>
+    <div class="card"><h3>Android · TSV</h3><p data-t="rc.tsv"></p></div>
+  </div>
+  <div class="fact" style="margin-top:16px" data-t="rc.note"></div>
+</div></section>
+
+<section class="sec" id="games" data-nav="n.games"><div class="wrap">
+  <h2 data-t="h.games"></h2>
+  <p class="lead" data-t="games.intro"></p>
+  <div id="waterfall-games"></div>
+</div></section>
+
+<section class="sec" id="formats" data-nav="n.formats"><div class="wrap">
+  <h2 data-t="h.formats"></h2>
+  <p class="lead" data-t="wf.warnings"></p>
+  <div class="card full wf-lab" id="wf-events"></div>
+  <div class="grid2">
+    <div class="card"><h3>AtomSpectra ASWF</h3><p data-t="wf.formats"></p></div>
+    <div class="card"><h3>RadiaCode RCSPG</h3><p data-t="rc"></p></div>
+  </div>
+  <div id="pager"></div>
+</div></section>
+<footer><div class="wrap" data-t="foot"></div></footer>
+
+<script src="assets/guide.js?v=b5a6bace"></script>
+<script>
+'use strict';
+const { $, t, setup } = GUIDE;
+GUIDE.texts({ru:{
+'work.tip':'Протяните по карте сверху вниз, затем по нижнему спектру слева направо. Попробуйте кнопки 320 и 662 кэВ. Следите за жёлтой кривой и суммой по всем каналам. Все данные примера учебные.',
+'display.tip':'Сравните два изображения одной учебной записи. На второй карте уже включено сглаживание ±2. Уберите его и посмотрите, как изменится короткий всплеск у 850 кэВ.',
+'settings.ref':'Все настройки по вкладкам и кнопки нижней панели',
+'h.k':'Глава 12 · ASWF, TXT и RCSPG',
+'h.title':'Спектрограмма',
+'h.lead':'На спектрограмме, или водопаде, каждая строка представляет спектр за один интервал. Время идёт сверху вниз, энергия или номер канала растёт слева направо. Цвет показывает скорость счёта. Выберите несколько строк, чтобы увидеть их суммарный спектр.',
+'d.first':'Первая строка','d.range':'Строки {0}–{1} · 7200 с','d.reset':'К строкам 25–36',
+'d.try':'<b>Учебный пример.</b> Перемещайте ползунок и следите за пиком около 662 кэВ. Оранжевая рамка охватывает 12 строк по 600 с. Сравните строки 1–12 и 25–36 при одинаковом живом времени.',
+'d.map':'Строки ↓','d.sum':'Суммарный спектр · имп.','d.unit':'кэВ',
+'n.record':'Запись','r.title':'Запись во время измерения',
+'r.intro':'Выберите <b>Файл → Новая спектрограмма</b>. В пустой вкладке откройте <b>Вид → Управление измерением</b>. Для просмотра готового файла сразу перейдите к <a href="#open">открытию спектрограммы</a>.',
+'r.before':'Перед стартом','r.during':'Во время набора',
+'r.file':'В <a href="acquire.html">панели управления измерением</a> выберите прибор. В строке <b>Сохранить в</b> укажите новый файл <b>.aswf</b>. Если пропустить этот шаг, программа предложит выбрать файл при старте. Существующие файлы защищены от перезаписи.',
+'r.interval':'Задайте интервал от 1 до 65535 секунд живого времени. Начальное значение — 60 с. Интервал определяет длительность одной строки. Лимит измерения в поле рядом с таймером определяет, когда остановится весь набор. Программа запоминает выбранный интервал для новых записей. Уже начатые записи сохраняют свой интервал. Нажмите <b>Старт</b>. Если прибор передаёт данные реже, одна строка охватит фактический интервал между доступными снимками.',
+'r.watch':'Первая строка появится в той же вкладке после завершения интервала. Можно переключаться между документами, запись продолжится. При подключении к работающему прибору первый снимок задаёт начальный уровень. Ранее накопленные импульсы в запись не входят.',
+'r.stop':'<b>Стоп</b> и остановка по времени сохраняют последний неполный интервал. В ASWF длительность записана в целых секундах. После остановки <b>Файл → Сохранить</b> (Ctrl+S) проверяет завершение записи и показывает путь. <b>Сохранить как</b> создаёт под новым именем копию всей записи независимо от выделения и переключает вкладку на неё. Исходный файл сохраняется. Чтобы дописать этот же файл, нажмите <b>Продолжить</b>. Это можно сделать и после повторного открытия завершённой записи BecqMoni. Выберите тот же прибор с прежней калибровкой и числом каналов. Интервал берётся из файла. Пауза между запусками не входит в живое время. После остановки по лимиту увеличьте его в панели управления.',
+'r.bins':'<b>Каналы.</b> В ASWF v6 каждая строка содержит 8192 канала. Для меньшего спектра BecqMoni дополняет строку нулями справа и сохраняет исходную размерность. При открытии в BecqMoni вы получите исходные каналы без перераспределения.',
+'r.limits':'В один канал за интервал помещается до 65535 импульсов. При предупреждении о потерях сократите интервал следующей записи. Изменение калибровки, откат счётчика или ошибка диска завершают запись с предупреждением.',
+'n.open':'Запуск','n.select':'Выделение','n.map':'Карта','n.settings':'Настройки','n.save':'Спектр и CSV','n.games':'Игры','n.formats':'Проверка',
+'h.open':'Как запустить и открыть спектрограмму',
+'panel':'Если вы закрыли боковую панель, активируйте вкладку спектрограммы и выберите <b>Вид → Спектрограмма</b>. На панели четыре вкладки для выделения, графиков, отображения и событий. Сводка выделения открывается через <b>Вид → Управление измерением</b>.',
+'h.select':'Как выбрать время и полосу энергии',
+'time':'Интервал времени','band':'Полоса энергии',
+'scope':'<b>Какие данные попадут в спектр?</b> Время определяет, какие строки будут сложены. В сумму входят все каналы этих строк, даже если на карте выделена узкая полоса энергии.',
+'mouse':'Выделение мышью','zoom':'Масштаб и прокрутка','display':'Отображение и сброс настроек',
+'bg':'Фон из записи или XML','save':'Спектр в новой вкладке',
+'analysis':'Для создания спектра нужна шкала энергии. В новой вкладке доступны <a href="calibration.html">калибровка</a>, <a href="peaks.html">поиск пиков</a> и <a href="fsa.html">FSA</a>. Проверьте настройки прибора и FWHM перед анализом.',
+'h.formats':'Как проверить время и полноту данных','h.settings':'Настройки боковой панели','h.games':'Потренируйтесь на карте','games.intro':'Два коротких упражнения помогут освоить выбор временного интервала и полосы энергии на условной спектрограмме.',
+'wf.recover':'<b>Если запись прервалась.</b> При открытии ASWF v6, записанного в BecqMoni, программа предложит восстановить отсутствующий или повреждённый завершающий блок. Нажмите <b>Да</b> и выберите новое имя. По умолчанию к имени добавляется <b>_recovered</b>. После проверки полных строк в той же вкладке откроется копия. Нажмите <b>Продолжить</b>, чтобы дописать её. Неполная строка в конце останется только в исходнике. Если полная строка не прошла проверку, копия не создаётся. При отказе или отмене выбора имени исходник открывается для просмотра. Пока в файл идёт запись, вопрос не появляется.',
+'wf.atom':'<b>Файл → Импорт → Спектрограмма AtomSpectra (TXT)…</b> открывает записи вида <b>Spectrogram-*.txt</b> с заголовком FORMAT: 3. Можно выбрать несколько файлов. Каждый откроется в своей вкладке. В сумму входят только приращения за выбранные интервалы. Начальный спектр, накопленный до записи, исключён. Программа сохраняет исходные каналы, калибровку и дробные длительности строк. До закрытия вкладки временные данные хранятся на диске. Режим «Следить» для TXT недоступен. Для TXT без интервалов выберите <b>Формат Atom Spectra v3</b>.',
+'wf.open':'Выберите файл ASWF или RCSPG через <b>Файл → Открыть</b> или перетащите его в окно. Поддерживаются файлы AtomSpectra <b>.aswf</b> версий 1, 2, 3, 5 и 6 и оба варианта RadiaCode <b>.rcspg</b> (текст Android и JSON iOS). Открытие не меняет файл. Записи других программ доступны для просмотра. Если у ASWF v6 есть журнал <b>.segments.jsonl</b>, оставьте его рядом с тем же основным именем.',
+'wf.steps':'От карты до XML',
+'n.rcspg':'RCSPG','rc.title':'Экспорт всей спектрограммы в RCSPG',
+'rc.export':'В меню <b>Файл → Экспорт</b> выберите <b>Спектрограмма в RCSPG (iOS)…</b> или <b>Спектрограмма в RCSPG (Android)…</b>. Программа предложит имя с окончанием <b>-iOS.rcspg</b> или <b>-Android.rcspg</b>. В файл попадут все полные строки на момент начала экспорта, включая строки за пределами экрана и выделения. При числе каналов больше 1024 программа объединяет соседние каналы до 1024 и пересчитывает калибровку по центрам новых каналов. Например, для 8192 каналов каждая восьмёрка даёт один канал. При 1024 каналах и меньше число каналов сохраняется.',
+'rc.json':'Сохраняет коэффициенты калибровки до четвёртой степени. Выбирайте этот вариант для нелинейной шкалы высокой степени, а также для данных без калибровки или без отметок времени.',
+'rc.tsv':'Табличный файл требует дат и калибровки. В заголовке помещается квадратичная шкала. Для полинома более высокой степени программа покажет максимальное отклонение в центрах каналов и запросит подтверждение. Если погрешность велика, отмените экспорт и выберите RCSPG (iOS).',
+'rc.note':'Экспорт в RCSPG требует целых секунд в каждой строке. Если у TXT дробные интервалы, программа предупредит об этом и отменит экспорт без округления. RCSPG хранит приращения импульсов, время и длительность строк. Сохраните исходный ASWF для продолжения записи, проверки CRC, просмотра температуры, дозы и служебных меток. Повреждённая строка с ошибкой CRC останавливает экспорт. <b>Отмена</b> на нижней панели прерывает операцию.',
+'wf.time':'Протяните мышь по вертикали на карте или графике. Уточните первую и последнюю строки на вкладке <b>Выделение</b>. Обе границы входят в сумму. В панели <b>Управление измерением</b> блок <b>Выделенный интервал</b> показывает начало и конец, живое время, число импульсов по всем каналам до вычитания фона, число учтённых строк и каналов. При записи таймер над блоком относится ко всему измерению. Внизу карты виден суммарный спектр.',
+'wf.band':'На нижнем спектре протяните мышь по горизонтали или протяните мышь по карте с зажатой клавишей <b>Shift</b>. На вкладке <b>Графики</b> можно ввести границы полосы или выбрать линию. В режиме <b>Готовые пресеты нуклидов</b> укажите набор из поиска пиков, затем линию. Режим <b>Библиотека нуклидов</b> показывает все видимые линии в диапазоне калибровки. Полоса центрируется на энергии линии. Её начальная ширина 40 кэВ, значение можно менять. Нижняя граница включена, верхняя исключена. В кэВ учитываются центры каналов. Полоса меняет график скорости счёта и статистику.',
+'wf.bg':'Для фона сначала выделите фоновый участок, нажмите <b>Из выделения</b>, затем выделите пробу без пересечения с фоном. Подойдёт и XML с одним спектром той же калибровки и размерности. При вычитании фон приводится к живому времени пробы. Отрицательные значения видны на линейной шкале.',
+'wf.save':'Нажмите <b>Создать спектр</b>. Один интервал открывается в новой вкладке со всеми каналами исходного файла. Фон хранится отдельно. Сохраните XML сочетанием Ctrl+S.',
+'wf.example':'<b>Пример.</b> Для 12 полных строк по 600 с выберите строки 25–36. Ожидаемое живое время равно 7200 с. Чтобы проверить линию около 662 кэВ, задайте полосу от 640 до 680 кэВ. Этот выбор сам по себе не подтверждает наличие нуклида.',
+'set.selection.title':'Выделение',
+'set.selection':'В полях <b>Первая строка</b> и <b>Последняя строка</b> укажите интервал. Нумерация начинается с 1, обе границы входят в сумму. Проверьте предупреждения под кнопками и сводку в <b>Управлении измерением</b>. <b>Создать спектр</b> открывает сумму всех каналов в новой вкладке.<br><br>Для фона возьмите выделение или один спектр из XML. Выберите <b>Наложить</b>, чтобы сравнить кривые, <b>Вычесть</b>, чтобы увидеть разность, или <b>Скрыть</b>, чтобы временно убрать кривую фона. <b>Очистить фон</b> удаляет привязку.',
+'set.graphs.title':'Графики',
+'set.graphs':'По умолчанию видны полоса, все каналы и доступная температура. Мощность дозы и общая шкала выключены.<br><br>Флажки <b>Полоса</b> и <b>Все каналы</b> включают скорость счёта в выбранной полосе и во всём спектре. <b>Температура</b> и <b>Мощность дозы</b> доступны, только если файл содержит соответствующие данные. <b>Общая шкала имп/с</b> задаёт один масштаб скорости счёта для графиков полосы и полного счёта. Флажок <b>Все графики от нуля</b> включает ноль в шкалу каждого бокового графика, включая температуру и мощность дозы. Отрицательные температуры остаются видны. По умолчанию флажок снят, шкалы подстраиваются под видимые значения. Поле <b>Полоса [от, до)</b> использует единицы горизонтальной оси. Нижняя граница включается, верхняя исключается. <b>Применить</b> сохраняет диапазон, <b>Все каналы</b> расширяет его до всего спектра. <br><br>Источником линий служат <b>Готовые пресеты нуклидов</b> или <b>Библиотека нуклидов</b>. Выберите линию и укажите полную ширину полосы от 0.01 до 100000 кэВ. Этот выбор доступен при корректной калибровке энергии.',
+'set.display.title':'Отображение',
+'set.display':'<b>Палитра</b> меняет цвета карты. Доступны сине-зелёная, тепловая и оттенки серого. Если в пиксель попадает несколько значений, <b>Максимум</b> помогает заметить короткий всплеск, а <b>Среднее</b> учитывает длительность интервалов и ширину группы каналов.<br><br><b>Усиление</b> от 0.1 до 100 меняет яркость карты. Ползунок имеет логарифмическую шкалу. <b>Гамма</b> от 0.1 до 5 меняет полутона. Значения выше 1 делают слабые сигналы заметнее. Оба числа можно ввести вручную. <b>Предел</b> от 0 до 10000000 имп/с задаёт верхнюю границу шкалы при единичном усилении. Ноль включает автоматический выбор.',
+'set.events.title':'События',
+'set.events':'Список показывает события видимой части файла, в том числе разрыв, смену сессии, сброс, неизвестную отметку времени, нулевую длительность и ошибку CRC. Щелчок по строке выделяет соответствующий диапазон. Приблизьте время, чтобы разобрать соседние события. Счётчик показывает число строк файла и меток на экране. Кнопка <b>Приблизить выделение</b> разворачивает выбранный участок на всю высоту карты.',
+'set.toolbar.title':'Нижняя панель и общие настройки',
+'set.toolbar':'<b>Импульсы / имп/с</b> меняет единицы суммарного спектра. Цвет карты всегда передаёт скорость счёта. <b>LIN</b> даёт линейную шкалу, <b>LOG</b> выделяет слабые сигналы, <b>POW</b> использует квадратный корень. Переключатель <b>Кан. / кэВ</b> задаёт горизонтальную ось. <b>Σ Спектр</b> и <b>Графики</b> скрывают или показывают соответствующие области. <b>Отмена</b> останавливает расчёт или экспорт RCSPG. Для остановки измерения используйте <b>Стоп</b> в панели управления.',
+'wf.view':'Как читать карту',
+'wf.reset':'<b>Сглаживание ±</b> усредняет до 5 соседних строк карты с каждой стороны в пределах непрерывного участка. При 0 сглаживание выключено. Можно скрыть последний канал на карте и отсчитывать секунды от первой видимой строки. Исходные данные и сумма сохраняются.<br><br><b>Сбросить настройки</b> возвращает для всех вкладок сине-зелёную палитру, максимум, усиление и гамму 1, автоматический предел и сглаживание 0. Последний канал снова виден, время местное. Набор графиков и интервал записи сохраняются.',
+'wf.mouse':'Перекрестие на карте показывает время по горизонтальной линии и энергию или канал по вертикальной. Над картой показаны подсказки. Цветом отмечена нужная кнопка мыши или колесо, стрелками показано направление. Удерживайте <b>Ctrl</b> или <b>Shift</b>, чтобы подсветить соответствующее действие. В узком окне оно получит приоритет. При наведении на границу появляются утолщённые маркеры. Потяните верхний или нижний край, чтобы изменить интервал времени. Левый и правый края полосы можно перетаскивать без Shift на карте и на нижнем спектре. Противоположный край остаётся на месте. Двойной щелчок по карте приближает выделенный интервал. Правая кнопка открывает меню. В нём можно изменить масштаб по каждой оси, показать всё время или все каналы, приблизить полосу, задать или очистить фон и создать спектр.',
+'wf.csv':'Команда <b>Файл → Экспорт → Видимые графики в CSV…</b> сохраняет данные текущего вида. В каждой записи указаны диапазон исходных строк, скорости счёта, температура, мощность дозы, границы каналов и признак выборочного обзора.',
+'wf.live':'BecqMoni автоматически проверяет, появились ли новые строки в файле самого приложения или wf-recorder. Режим <b>Следить</b> перемещает видимое окно вслед за новыми полными строками. При ручном выделении режим «Следить» отключается. Разрывы между сессиями не увеличивают живое время. Подписи часов даны в местном времени.',
+'wf.formats':'В ASWF v1, v2 и ранних v3 без меток строк время восстановлено по началу записи и сумме длительностей. В v1, а также для строк с нулевой длительностью в v2, v3 и v5 берётся интервал из заголовка. В старых сегментах время записи строки на накопитель служит оценкой конца интервала. В v1–v3 нет контрольных сумм строк. В ASWF v5 и v6 каждая строка проверяется по CRC.',
+'wf.warnings':'Пока показан выборочный обзор, короткие всплески могут быть пропущены. Максимум помогает их найти, среднее учитывает длительность. Цвет и сглаживание не меняют сумму. Вкладка <b>События</b> показывает метки видимого участка. Строки с ошибкой CRC или нулевым живым временем после учёта правил формата исключаются. Проверьте предупреждения перед созданием спектра. Без достоверной шкалы энергии доступен просмотр в каналах.',
+'wheel':'Колесо над картой меняет масштаб времени, Ctrl с колесом — масштаб по горизонтали. Средняя кнопка перемещает карту.',
+'scroll':'После приближения прокручивайте время ползунком у правого края карты, между картой и графиками. Полоса прокрутки энергии или каналов находится сразу под картой, над суммарным спектром. Когда по оси виден весь диапазон, соответствующая полоса прокрутки скрывается. Размер ползунка показывает видимую долю строк или каналов. Карта и графики обновляются во время перетаскивания ползунка. На длинных интервалах сначала появляется выборочный обзор, после остановки он уточняется по всем строкам. Прокрутка сохраняет выделение и полосу. Прокрутка по времени отключает режим «Следить».<br><br>Во вкладке <b>Цвет</b> системных настроек «Оси» задают цвет дорожки, «Граница выбр. обл.» — цвет ползунка, «Линия пика» — цвет при наведении, «Выбор чистой обл.» — при перетаскивании. Нажмите <b>Применить</b>, чтобы обновить обе полосы. Если цвета сливаются, программа усиливает контраст на экране, сохраняя вашу палитру.',
+'tools':'BecqMoni запоминает для всех спектрограмм единицы счёта, шкалу LIN/LOG/POW, каналы или кэВ, режим «Следить», видимость суммарного спектра и графиков. При выходе сохраняются настройки нижней панели и выбор графиков. Масштаб, выделение, полоса и фон индивидуальны для каждой вкладки. Автоматическая пауза слежения при работе с выделением или прокрутке относится только к текущей вкладке. Для файла без калибровки используются каналы. Кнопки снимка PNG и перечитывания фона действуют в текущей вкладке.',
+'rc':'Для готовых файлов RadiaCode программа создаёт временный индекс на диске до закрытия вкладки. Живое время берётся из строк, без пауз между ними. Предварительно накопленный спектр Android в сумму не входит. Недоступные в файле графики температуры или мощности дозы отключены.',
+'wf.keys':'На нижней панели кнопки <b>−</b> и <b>+</b> в группе <b>Энергия</b> или <b>Каналы</b> меняют масштаб по горизонтали, в группе <b>Время</b> — по вертикали. Плюс приближает, минус отдаляет. <b>Полоса</b> показывает выбранный диапазон по ширине карты, <b>Выделение</b> — выбранный интервал по высоте. В узком окне у этих кнопок остаются значки с подсказками.',
+},en:{
+'work.tip':'Drag vertically on the map, then horizontally over the spectrum below. Try the 320 and 662 keV buttons. Watch the yellow curve and the total counts. All data in this example are simulated.',
+'display.tip':'Compare two views of the same simulated recording. The second view starts with smoothing set to ±2. Turn it off and watch the short burst near 850 keV.',
+'settings.ref':'All settings by tab and bottom toolbar controls',
+'h.k':'Chapter 12 · ASWF, TXT and RCSPG',
+'h.title':'Spectrogram',
+'h.lead':'Each row of a spectrogram, also called a waterfall, represents one spectrum recorded over a time interval. Time runs down the map. Energy or channel number increases to the right. Colour shows count rate. Select rows to see their summed spectrum.',
+'d.first':'First row','d.range':'Rows {0}–{1} · 7200 s','d.reset':'Back to rows 25–36',
+'d.try':'<b>Simulated example.</b> Move the slider and watch the peak near 662 keV. The orange frame spans 12 rows of 600 seconds each. Compare rows 1–12 and 25–36 at the same live time.',
+'d.map':'Rows ↓','d.sum':'Summed spectrum · counts','d.unit':'keV',
+'n.record':'Record','r.title':'Recording during acquisition',
+'r.intro':'Choose <b>File → New Spectrogram</b>. In the empty tab, open <b>View → Measurement Control</b>. If you have a recording, go straight to <a href="#open">opening a spectrogram</a>.',
+'r.before':'Before starting','r.during':'During acquisition',
+'r.file':'Select a device in <a href="acquire.html">Measurement Control</a>. Use <b>Save to</b> to choose a new <b>.aswf</b> file. If you skip this step, you will be prompted at startup of the measurement. Existing files are protected from overwriting.',
+'r.interval':'Set the interval from 1 to 65535 seconds of live time. The initial value is 60 s. This sets the length of one row. The acquisition limit beside the timer controls when the entire run stops. BecqMoni remembers the interval for future recordings. Recordings in progress keep their own interval. Click <b>Start</b>. If updates arrive less often, each row covers the actual interval between available snapshots.',
+'r.watch':'The first row appears in the same tab after the first interval. Recording continues while you work in other tabs. When joining an acquisition, the first available snapshot provides a baseline. Earlier counts are excluded.',
+'r.stop':'<b>Stop</b> and the preset time limit both save the last partial interval. ASWF stores durations in whole seconds. After stopping, <b>File → Save</b> (Ctrl+S) checks that the recording was finalized and shows its path. <b>Save As</b> copies the entire recording regardless of the selection and switches the tab to the new file. The original is preserved. Click <b>Resume</b> to append to the same file, including after reopening a completed BecqMoni recording. Select the same device with the original calibration and channel count. The interval comes from the file. Live time excludes the pause. If the time limit was reached, increase it in Measurement Control.',
+'r.bins':'<b>Channels.</b> Each ASWF v6 row has 8192 channels. BecqMoni adds trailing zeros to shorter spectra and stores the original channel count. Reopening the file in BecqMoni restores the original bins without redistributing counts.',
+'r.limits':'Each channel holds up to 65535 counts per interval. If you see a loss warning, choose a shorter interval next time. A calibration change, a counter rollback or a disk error ends the recording with a warning.',
+'n.open':'Start','n.select':'Selection','n.map':'Map','n.settings':'Settings','n.save':'Spectrum and CSV','n.games':'Games','n.formats':'Checks',
+'h.open':'Starting and opening a spectrogram',
+'panel':'To reopen the side panel, activate the spectrogram tab and choose <b>View → Spectrogram</b>. The panel has four tabs for selection, graphs, display and events. Choose <b>View → Measurement Control</b> to reopen the selection summary.',
+'h.select':'Choosing a time interval and an energy band',
+'time':'Time interval','band':'Energy band',
+'scope':'<b>What goes into the spectrum?</b> The time interval determines which rows are added. The sum includes all channels in those rows, even when you select a narrow energy band.',
+'mouse':'Mouse controls','zoom':'Zoom and scroll','display':'Display settings and reset',
+'bg':'Background from the recording or XML','save':'Spectrum in a new tab',
+'analysis':'Creating a spectrum requires an energy scale. Use <a href="calibration.html">calibration</a>, <a href="peaks.html">peak search</a> and <a href="fsa.html">FSA</a> in the new tab. Check detector and FWHM settings before analysis.',
+'h.formats':'Checking timing and data quality','h.settings':'Side panel settings','h.games':'Try the spectrogram games','games.intro':'Two short exercises let you practise selecting a time interval and an energy band on a simulated spectrogram.',
+'wf.recover':'<b>After an interrupted recording.</b> When you open a BecqMoni ASWF v6 file with a missing or damaged end marker, the program offers to recover it. Click <b>Yes</b> and choose a new name. The suggested name ends in <b>_recovered</b>. Once all complete rows pass verification, the copy opens in the same tab. Click <b>Resume</b> to append to it. An incomplete final row stays in the original only. If a complete row fails verification, no copy is created. If you decline or cancel the file dialog, the original opens for viewing. No prompt appears while a recorder is writing to the file.',
+'wf.atom':'<b>File → Import → AtomSpectra spectrogram (TXT)…</b> opens <b>Spectrogram-*.txt</b> recordings with a FORMAT: 3 header. Select one or more files to open each in a separate tab. The sum includes only increments from the selected intervals. It excludes the spectrum accumulated before recording. Original channels, calibration and fractional durations are preserved. Temporary data stays on disk until you close the tab. Follow is unavailable for TXT. For a TXT file without intervals, use <b>Atom Spectra v3 format</b>.',
+'wf.open':'Use <b>File → Open</b> or drop an ASWF or RCSPG file onto the window. BecqMoni reads AtomSpectra <b>.aswf</b> versions 1, 2, 3, 5 and 6 and RadiaCode <b>.rcspg</b> (Android text and iOS JSON). Opening a file leaves it unchanged. Recordings from other applications open for viewing only. Keep the matching <b>.segments.jsonl</b> log beside an ASWF v6 file if available.',
+'wf.steps':'From map to XML',
+'n.rcspg':'RCSPG','rc.title':'Export the full spectrogram to RCSPG',
+'rc.export':'Under <b>File → Export</b>, choose <b>Spectrogram to RCSPG (iOS)…</b> or <b>Spectrogram to RCSPG (Android)…</b>. The suggested filename ends in <b>-iOS.rcspg</b> or <b>-Android.rcspg</b>. Export includes all complete rows available at the start, even outside the viewport and selection. Above 1024 channels, BecqMoni combines adjacent channels down to 1024 and recalculates calibration at the new channel centres. For example, each group of eight becomes one channel for an 8192-channel detector. At or below 1024 the channel count stays unchanged.',
+'rc.json':'JSON preserves calibration coefficients through degree four. Use it for higher-order energy scales or recordings with missing calibration or timestamps.',
+'rc.tsv':'This tabular format requires timestamps and calibration. The header stores a quadratic scale. For a higher-order polynomial, BecqMoni displays the maximum deviation at channel centres and asks for confirmation. If the error is too large, cancel and choose RCSPG (iOS).',
+'rc.note':'RCSPG export requires whole seconds in each row. If a TXT interval contains a fraction of a second, the application explains the issue and cancels the export without rounding. RCSPG stores count increments, timestamps and interval durations. Keep the ASWF original to resume recording, verify CRCs or view temperature, dose and event flags. A row CRC failure stops export. Use <b>Cancel</b> on the bottom toolbar to interrupt the operation.',
+'wf.time':'Drag vertically on the map or a graph. Adjust the first and last rows on the <b>Selection</b> tab. Both endpoints are included. In <b>Measurement Control</b>, <b>Selected interval</b> shows the start and end times, live time, counts across all channels before background subtraction, rows included and number of channels. During recording, the timer above this section covers the whole measurement. The summed spectrum appears below the map.',
+'wf.band':'Drag horizontally on the spectrum or Shift-drag on the map. On the <b>Graphs</b> tab, enter band limits or select a line. In <b>Nuclide presets</b>, choose a peak search set and then a line. <b>Nuclide library</b> lists all visible lines within the calibrated range. The band is centred on the line. Its initial width is 40 keV and can be adjusted. The lower limit is inclusive and the upper limit is exclusive. Energy limits apply to channel centres. The band controls the rate graph and statistics.',
+'wf.bg':'Select a background interval and click <b>Use selection</b>. Select a separate sample interval. Alternatively, open an XML file containing one spectrum with matching calibration and channel count. Subtraction scales the background to sample live time and preserves negative values on a linear scale.',
+'wf.save':'Click <b>Create spectrum</b>. Each interval opens as a new document with the original channel count. The background stays separate. Save as XML with Ctrl+S.',
+'wf.example':'<b>Example.</b> For 12 complete rows of 600 seconds each, select rows 25–36. Expect 7200 seconds of live time. Set the band to 640–680 keV to examine the region around 662 keV. A band selection alone does not identify a nuclide.',
+'wf.view':'Reading the map',
+'set.selection.title':'Selection',
+'set.selection':'Set <b>First row</b> and <b>Last row</b>. Rows start at 1 and both endpoints count. Review the warnings below the buttons and the summary in <b>Measurement Control</b>. <b>Create spectrum</b> opens the sum of all channels in a new tab.<br><br>Use the selection or one XML spectrum as background. Choose <b>Overlay</b> to compare the curves, <b>Subtract</b> to see their difference or <b>Hide</b> to temporarily hide the background. <b>Clear background</b> removes the reference.',
+'set.graphs.title':'Graphs',
+'set.graphs':'The default graphs show the band, all channels and temperature when available. Dose rate and shared scale start off.<br><br>The <b>Band</b> and <b>All channels</b> checkboxes show count rate within the selected band and across the full spectrum. <b>Temperature</b> and <b>Dose rate</b> are available only when the file contains those measurements. <b>Shared count rate scale</b> applies the same count rate scale to the band and all-channel plots. <b>Start all graphs at zero</b> includes zero on every side graph, including temperature and dose rate. Negative temperatures remain visible. By default this option is off and the scales fit the visible values. <b>Band [from, to)</b> uses the horizontal-axis units. The lower limit is included and the upper limit excluded. Click <b>Apply</b> to use the range, or <b>All channels</b> to extend it to the full spectrum. <br><br>Choose one line source, <b>Nuclide presets</b> or <b>Nuclide library</b>, then select a line and set the full band width from 0.01 to 100000 keV. Line selection requires a valid energy calibration.',
+'set.display.title':'Display',
+'set.display':'<b>Palette</b> switches between blue-green, heat and grayscale. When several values share a pixel, <b>Maximum</b> highlights brief peaks. <b>Mean</b> accounts for live time and the number of channels in each group.<br><br><b>Gain</b> ranges from 0.1 to 100 on a logarithmic slider. <b>Gamma</b> from 0.1 to 5 adjusts midtones. Values above 1 brighten weak signals. Both controls accept typed values. <b>Limit</b> from 0 to 10000000 cps sets the top of the scale at unit gain. Zero selects the limit automatically.',
+'set.events.title':'Events',
+'set.events':'This list shows events in the visible part of the file, including gaps, session changes, resets, unknown timestamps, zero duration and CRC failures. Select a row to select its corresponding time interval. Zoom in to separate nearby events. The counter shows total file rows and visible markers. Fit the selection to see it at full height.',
+'set.toolbar.title':'Bottom toolbar and shared preferences',
+'set.toolbar':'<b>Counts / cps</b> changes the summed spectrum units. The map always shows count rate. <b>LIN</b> uses a linear scale, <b>LOG</b> highlights weak signals and <b>POW</b> uses a square root. <b>Ch / keV</b> sets horizontal units. <b>Σ Spectrum</b> and <b>Graphs</b> toggle the corresponding areas. <b>Cancel</b> stops calculations or RCSPG export. Use <b>Stop</b> in Measurement Control to stop acquisition.',
+'wf.reset':'<b>Smoothing ±</b> averages up to 5 neighbouring display rows on each side within a continuous section. Zero disables smoothing. You can hide the last channel on the map and show seconds since the first visible row. The original counts and sum stay intact.<br><br><b>Reset settings</b> restores blue-green colours, maximum aggregation, unit gain and gamma, automatic limit and zero smoothing for all tabs. The last channel becomes visible and the clock returns to local time. Graph choices and recording interval stay unchanged.',
+'wf.mouse':'On the map, the horizontal crosshair line marks time and the vertical line marks energy or channel. The hints above the map show which mouse button or wheel to use and the direction of movement. Hold <b>Ctrl</b> or <b>Shift</b> to highlight the corresponding gesture. In a narrow window that gesture takes priority. Hover over an edge to show the resize handles. Drag the top or bottom edge to adjust the time interval. Drag the left or right edge on the map or the spectrum below to adjust the energy band without Shift. The opposite edge stays fixed. Double-click the map to zoom to the selection. Right-click to zoom on either axis, show all time or all channels, fit the band, set or clear the background, or create a spectrum.',
+'wf.csv':'<b>File → Export → Visible graphs as CSV…</b> saves the current view. Each row includes the source row range, count rates, temperature, dose rate, channel limits and a sampling flag.',
+'wf.live':'BecqMoni checks for new rows from its own recorder or wf-recorder automatically. <b>Follow</b> moves the viewport as complete rows arrive. Manual selection turns off Follow. Gaps between sessions add no live time. Clock labels use local time.',
+'wf.formats':'For ASWF v1, v2 and early v3 files without row timestamps, times are reconstructed from the recording start and cumulative durations. ASWF v1 and zero-duration rows in v2, v3 and v5 use the nominal interval. In older segments the write time approximates the interval end. Versions 1 to 3 have no row checksums. ASWF v5 and v6 rows are checked by CRC.',
+'wf.warnings':'A sampled preview may miss short events. Maximum helps locate them. Mean accounts for duration. Colour and smoothing do not affect the spectrum. <b>Events</b> lists markers in the visible range. Rows with invalid CRC or zero live time after format-specific corrections are excluded. Review warnings before creating a document. Without a valid energy scale only the channel view is available.',
+'wheel':'Scroll over the map to zoom in time. Hold Ctrl and scroll to zoom horizontally. Pan with the middle button.',
+'scroll':'After zooming in, scroll through time along the right edge of the map, between the map and the graphs. Scroll through energy or channels directly below the map, above the summed spectrum. Each scroll bar disappears when its full range is visible. Thumb size shows the visible fraction of rows or channels. The map and graphs update as you drag the thumb. For long intervals, a sampled preview appears first. Once you stop, the view updates using all rows. Scrolling preserves the selection and band. Scrolling in time turns off Follow.<br><br>On the <b>Color</b> tab in system settings, <b>Axis</b> sets the track colour, <b>Selection Border</b> the thumb, <b>Peak Line</b> the hover colour and <b>Selection Net Region</b> the drag colour. Click <b>Apply</b> to update both scroll bars. When colours are too similar, the display increases contrast while preserving the saved palette.',
+'tools':'BecqMoni remembers counts or cps, LIN/LOG/POW, channels or keV, Follow, and the visibility of the summed spectrum and graphs across spectrograms. Toolbar preferences and graph choices are saved on exit. Zoom, selection, band and background are specific to each tab. Selecting or scrolling pauses Follow only in the current tab. Files without calibration use channels. The PNG and background reload buttons act on the current tab.',
+'rc':'Completed RadiaCode exports use a temporary disk index until the tab closes. Live time comes from each row and excludes gaps. The Android baseline spectrum is excluded from the sum. Temperature and dose rate controls are disabled when the format lacks those fields.',
+'wf.keys':'Use <b>−</b> and <b>+</b> under <b>Energy</b> or <b>Channels</b> to zoom horizontally, and under <b>Time</b> to zoom vertically. Plus zooms in and minus zooms out. <b>Band</b> fits the selected range to the map width. <b>Selection</b> fits the selected interval to the map height. In narrow windows these buttons show icons with tooltips.',
+}});
+
+// Fixed synthetic counts keep the two intervals comparable. One column spans 5 keV.
+let seed = 662;
+function noise() {
+  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+  return seed / 4294967296;
+}
+const rows = Array.from({length:48}, (_, r) => Array.from({length:200}, (_, i) => {
+  const peak = (centre, width) => Math.exp(-0.5 * ((5 * i + 2.5 - centre) / width) ** 2);
+  const burst = r >= 24 && r < 36 ? 65 * peak(662, 18) : 0;
+  const mean = 3 + 32 * Math.exp(-i / 54) + 15 * peak(320, 13) + burst;
+  return Math.max(0, Math.round(mean + (noise() + noise() - 1) * Math.sqrt(6 * mean)));
+}));
+const demo = $('#demo'), first = $('#start');
+BQTHEME.raw(demo);
+function draw() {
+  const { ctx, w, h } = setup(demo);
+  const start = +first.value - 1, left = 42, width = w - left - 22;
+  const top = 27, dy = 3, base = h - 26, dx = width / rows[0].length;
+  const range = t('d.range', start + 1, start + 12);
+  $('#range').value = range;
+  demo.setAttribute('aria-label', range + '. ' + t('d.sum'));
+  ctx.fillStyle = '#17263d';
+  ctx.fillRect(0, 0, w, h);
+  ctx.font = '12px system-ui';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#d9e8ff';
+  ctx.fillText(t('d.map'), 8, 17);
+  ctx.fillText(t('d.sum'), left, base - 82);
+  ctx.textAlign = 'right';
+  const sum = rows[0].map(() => 0);
+  rows.forEach((row, r) => {
+    if (r % 12 === 0 || r === 47) {
+      ctx.fillStyle = '#d9e8ff';
+      ctx.fillText(r + 1, left - 8, top + r * dy + 5);
+    }
+    row.forEach((value, i) => {
+      if (r >= start && r < start + 12) sum[i] += value;
+      const v = Math.min(1, Math.sqrt(value / 75));
+      ctx.fillStyle = 'hsl(' + (216 - 173 * v * v) + ' 81% ' + (11 + 55 * v) + '%)';
+      ctx.fillRect(left + i * dx, top + r * dy, Math.ceil(dx), dy);
+    });
+  });
+  ctx.strokeStyle = '#ffae29';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(left, top + start * dy, width, 12 * dy);
+  ctx.lineWidth = 1;
+  ctx.textAlign = 'center';
+  for (const energy of [0, 320, 662, 1000]) {
+    const x = left + width * energy / 1000;
+    ctx.fillStyle = '#405573';
+    ctx.fillRect(x, base - 75, 1, 75);
+    ctx.fillStyle = '#d9e8ff';
+    ctx.fillText(energy, x, base + 17);
+  }
+  ctx.fillText(t('d.unit'), 19, base + 17);
+  ctx.beginPath();
+  ctx.moveTo(left, base);
+  sum.forEach((v, i) => ctx.lineTo(left + (i + 0.5) * dx, base - 75 * v / 1000));
+  ctx.lineTo(left + width, base);
+  ctx.fillStyle = '#278f47';
+  ctx.fill();
+  ctx.strokeStyle = '#95ed8b';
+  ctx.stroke();
+}
+first.oninput = draw;
+$('#reset').onclick = () => { first.value = 25; draw(); };
+GUIDE.onRedraw(draw);
+</script>
+<script src="assets/waterfall-lab.js?v=015d474d"></script>
+<script>
+GUIDE.texts({
+ru: {
+  "photo.record": "Как устроена панель записи",
+  "photo.main": "Окно спектрограммы",
+  "photo.panels": "Где найти настройку",
+  "photo.zoom": "Увеличить снимок",
+  "photo.tip": "Наведите на номер или выберите пояснение, чтобы подсветить область окна.",
+  "photo.record0": "<b>Сохранить в.</b> Выберите имя и папку для новой записи ASWF до старта.",
+  "photo.record1": "<b>Интервал.</b> При 60 с каждая строка собирает примерно минуту измерения. Уменьшите интервал в примере выше, чтобы увидеть больше строк.",
+  "photo.record2": "<b>Устройство.</b> Выберите подключённый детектор и проверьте его параметры.",
+  "photo.record3": "<b>Старт и стоп.</b> Таймер показывает ход всего измерения. При остановке сохраняется и неполная строка.",
+  "photo.record4": "<b>Выделенный интервал.</b> После выбора строк здесь появятся границы времени, сумма импульсов и число учтённых строк.",
+  "photo.gestures": "<b>Подсказки.</b> Подсвеченная кнопка мыши и стрелки показывают, как выделять строки, выбирать полосу и менять масштаб. Попробуйте удержать Ctrl или Shift в BecqMoni.",
+  "photo.main0": "<b>Карта.</b> Время идёт сверху вниз, энергия растёт вправо. На снимке учебная запись из 360 строк. В полосе 640–680 кэВ видны два всплеска.",
+  "photo.main1": "<b>Графики.</b> Смотрите на одну и ту же высоту на карте и на кривых, чтобы сопоставить события по времени.",
+  "photo.main2": "<b>Суммарный спектр.</b> Оранжевая рамка на карте задаёт строки, которые складываются в этом окне.",
+  "photo.cursor": "<b>Под курсором.</b> Под сводкой выделения показаны строки, время, канал, энергия и скорости счёта в точке перекрестия. Если справа нет места, показания переходят в строку состояния.",
+  "photo.main3": "<b>Нижняя панель.</b> Меняйте единицы, шкалу и масштаб. Здесь же можно скрыть спектр или графики.",
+  "photo.main4": "<b>Управление измерением.</b> Сверьте живое время выделения и число импульсов перед созданием спектра.",
+  "photo.main5": "<b>Спектрограмма.</b> Четыре вкладки отвечают за выделение, графики, отображение и события.",
+  "photo.selection0": "<b>Первая и последняя строки</b> входят в выделение. Для одной строки укажите одинаковые номера.",
+  "photo.selection1": "<b>Создать спектр</b> открывает обычный спектр во вкладке. В него попадают все каналы выделенных строк.",
+  "photo.selection2": "<b>Фон.</b> Закрепите спокойный участок записи или загрузите отдельный файл. После этого выделите интересующий участок.",
+  "photo.selection3": "<b>Проверка строк.</b> Прочитайте сообщение о качестве данных, особенно если в выделении есть повреждённые строки.",
+  "photo.graphs0": "<b>Полоса и все каналы.</b> Жёлтая кривая реагирует на границы полосы. Зелёная показывает полный счёт.",
+  "photo.graphs1": "<b>Температура и мощность дозы.</b> Если прибор не записал величину, соответствующий флажок недоступен.",
+  "photo.graphs2": "<b>Общая шкала</b> позволяет сравнить скорости счёта в полосе и во всех каналах по горизонтальному положению кривых.",
+  "photo.graphsZero": "<b>Все графики от нуля.</b> Включите, чтобы видеть полный размах значений от нуля. Снимите флажок, чтобы рассмотреть небольшие колебания.",
+  "photo.graphs3": "<b>Границы полосы.</b> Введите диапазон в единицах оси и нажмите «Применить». Кнопка «Все каналы» расширяет полосу.",
+  "photo.graphs4": "<b>Линия нуклида.</b> Выберите пресет или библиотеку, затем линию. Полная ширина в кэВ задаёт полосу вокруг неё.",
+  "photo.display0": "<b>Палитра и объединение.</b> Под палитрой показана шкала от нуля до текущего предела в имп/с. Максимум сохраняет яркость короткого всплеска, среднее смягчает контраст.",
+  "photo.display1": "<b>Усиление</b> меняет яркость всей карты. При слишком большом значении яркие области сливаются.",
+  "photo.display2": "<b>Гамма</b> меняет полутона. Значение выше единицы помогает различить слабые линии.",
+  "photo.display3": "<b>Предел.</b> При нуле масштаб подбирается автоматически. Задайте число, чтобы сравнить несколько участков при одном пределе.",
+  "photo.display4": "<b>Сглаживание ±2</b> учитывает до двух соседних интервалов с каждой стороны. У разрыва усреднение останавливается.",
+  "photo.display5": "<b>Скрыть канал 8191.</b> Если крайний канал слишком яркий, уберите его с карты. В учебной модели из 200 каналов это канал 199.",
+  "photo.display6": "<b>Время от первой видимой строки.</b> Вместо местного времени шкала показывает, сколько секунд прошло с начала видимого участка.",
+  "photo.display7": "<b>Сбросить настройки</b> возвращает исходный вид карты. Накопленные импульсы сохраняются.",
+  "photo.events0": "<b>Сводка</b> показывает число строк записи и сколько отметок видно сейчас.",
+  "photo.events1": "<b>Список событий.</b> Щёлкните по событию, чтобы выделить соответствующие строки на карте.",
+  "photo.events2": "<b>Приблизить выделение.</b> Разверните выбранное время на всю высоту карты, чтобы различить соседние события."
+},
+en: {
+  "photo.record": "Recording controls",
+  "photo.main": "The spectrogram window",
+  "photo.panels": "Find a control",
+  "photo.zoom": "Enlarge screenshot",
+  "photo.tip": "Point to a number or select an explanation to highlight the control.",
+  "photo.record0": "<b>Save to.</b> Choose a name and folder for the new ASWF recording before starting.",
+  "photo.record1": "<b>Interval.</b> At 60 s, each row covers about a minute. Shorten the interval in the example above to get more rows.",
+  "photo.record2": "<b>Device configuration.</b> Choose the connected detector and check its settings.",
+  "photo.record3": "<b>Start and Stop.</b> The timer covers the entire measurement. Stopping also saves the partial row.",
+  "photo.record4": "<b>Selected interval.</b> Select rows to see their start and end times, total counts and number of included rows.",
+  "photo.gestures": "<b>Mouse controls.</b> The highlighted button and arrows show how to select rows, choose a band and zoom. Try holding Ctrl or Shift in BecqMoni.",
+  "photo.main0": "<b>Map.</b> Time runs down the screen, energy increases to the right. This 360-row demo recording shows two bursts in the 640–680 keV band.",
+  "photo.main1": "<b>Graphs.</b> Compare the map and the curves at the same height to match events in time.",
+  "photo.main2": "<b>Summed spectrum.</b> The orange outline on the map sets the rows that contribute to this spectrum.",
+  "photo.cursor": "<b>Under cursor.</b> Below the selection summary, read the rows, time, channel, energy and count rates at the crosshair. When there is no room on the right, the values appear in the status bar.",
+  "photo.main3": "<b>Toolbar.</b> Change units, scale and zoom. You can also hide the spectrum or graphs.",
+  "photo.main4": "<b>Measurement Control.</b> Check the live time and counts of your selection before creating a spectrum.",
+  "photo.main5": "<b>Spectrogram.</b> The four tabs control selection, graphs, display and events.",
+  "photo.selection0": "<b>First and last row</b> are inclusive. Set them to the same number to select a single row.",
+  "photo.selection1": "<b>Create spectrum</b> opens a standard spectrum in a new tab, with all channels from the selected rows.",
+  "photo.selection2": "<b>Background.</b> Pin a quiet interval or load a separate file. Then select the interval you want to examine.",
+  "photo.selection3": "<b>Row check.</b> Review the status message, especially if your selection contains damaged rows.",
+  "photo.graphs0": "<b>Band and All channels.</b> The yellow curve responds to the band limits. The green one shows the full count rate.",
+  "photo.graphs1": "<b>Temperature and dose rate.</b> A check box is unavailable if the device did not record that quantity.",
+  "photo.graphs2": "<b>Shared scale</b> lets you compare the band and total count rates by their horizontal positions.",
+  "photo.graphsZero": "<b>Start all graphs at zero.</b> Select this to see magnitudes relative to zero. Clear it to see small changes in more detail.",
+  "photo.graphs3": "<b>Band limits.</b> Enter the limits in the axis units and click Apply. All channels expands the band.",
+  "photo.graphs4": "<b>Nuclide line.</b> Choose a preset or the library, then a line. The full width in keV sets a band around that line.",
+  "photo.display0": "<b>Palette and aggregation.</b> The colour scale below the palette runs from zero to the current limit in cps. Maximum preserves the brightness of a short burst while Mean reduces the contrast.",
+  "photo.display1": "<b>Gain</b> changes the brightness of the map. Too much gain makes strong signals blend together.",
+  "photo.display2": "<b>Gamma</b> changes midtones. Values above one reveal weaker lines.",
+  "photo.display3": "<b>Limit.</b> Zero enables automatic scaling. Set a value to compare intervals using the same limit.",
+  "photo.display4": "<b>Smoothing ±2</b> includes up to two intervals on either side. Averaging stops at a gap.",
+  "photo.display5": "<b>Hide channel 8191.</b> Hide a bright last channel on the map. In the 200-channel demo above, this is channel 199.",
+  "photo.display6": "<b>Time since first visible row.</b> The axis shows seconds elapsed from the start of the visible interval in place of local time.",
+  "photo.display7": "<b>Reset settings</b> restores the default display. Recorded counts stay unchanged.",
+  "photo.events0": "<b>Summary.</b> Check the number of rows in the recording and the number of markers currently visible.",
+  "photo.events1": "<b>Events list.</b> Click an event to select the corresponding rows on the map.",
+  "photo.events2": "<b>Zoom to selection.</b> Fill the height of the map with the selected interval to separate nearby events."
+}
+});
+GUIDE.init();
+</script>
+<script src="assets/waterfall-examples.js?v=389e3928"></script>
+<script src="assets/waterfall-games.js?v=cfc0fde0"></script>
+</body>
+</html>

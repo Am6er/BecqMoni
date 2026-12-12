@@ -234,4 +234,22 @@
   <data name="spectrumSaveBtn.ToolTip" xml:space="preserve">
     <value>Выбрать файл</value>
   </data>
+  <data name="WaterfallRecordInterval" xml:space="preserve">
+    <value>Интервал, с</value>
+  </data>
+  <data name="WaterfallRecordIntervalTip" xml:space="preserve">
+    <value>Выберите длительность строки от 1 до 65535 секунд. BecqMoni запомнит этот интервал для следующих записей.</value>
+  </data>
+  <data name="WaterfallRecordPathTip" xml:space="preserve">
+    <value>Создать новый файл ASWF v6. Существующие файлы не перезаписываются.</value>
+  </data>
+  <data name="WaterfallRecordExists" xml:space="preserve">
+    <value>Этот файл уже существует. Выберите новый файл, чтобы сохранить его содержимое.</value>
+  </data>
+  <data name="WaterfallRecordTitle" xml:space="preserve">
+    <value>Новая запись спектрограммы</value>
+  </data>
+  <data name="WaterfallRecordFilter" xml:space="preserve">
+    <value>ASWF v6 (*.aswf)|*.aswf</value>
+  </data>
 </root>

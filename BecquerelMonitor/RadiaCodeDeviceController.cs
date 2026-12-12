@@ -360,6 +360,7 @@ namespace BecquerelMonitor
                         resultData.ResultDataStatus.ElapsedTime.TotalSeconds, resultData.DeviceConfig, false);
                     // П305: первый пакет набора ставит его начало.
                     PacketTaken(e.Received, e.ElapsedTime);
+                    resultData.MeasurementController?.Waterfall.FirstPacket(resultData.EnergySpectrum);
                 }
             }
         }

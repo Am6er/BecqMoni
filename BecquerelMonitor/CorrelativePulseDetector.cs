@@ -124,7 +124,7 @@ namespace BecquerelMonitor
             bool flag = this.Discriminate(this.peakPulseShape, this.pulseShapeSize);
             if (flag)
             {
-                this.pulses.Add(new Pulse(this.timeInSamples, this.peakHeight, this.width));
+                this.pulses?.Add(new Pulse(this.timeInSamples, this.peakHeight, this.width));
                 this.energySpectrum.Increment(this.peakHeight);
             }
             this.energySpectrum.TotalPulseCount++;

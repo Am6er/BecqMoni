@@ -36,6 +36,19 @@ namespace BecquerelMonitor
         const int KeepAliveMs = 1000;
 
         private IAtomSpectraSession session;
+
+        internal WaterfallReference RecordingReference
+        {
+            get
+            {
+                if (session?.ReplacedDocument == true && session.ReplacedSnapshot != null)
+                    return WaterfallReference.BoardSnapshot;
+                if (session == null || session.JoinedRunning || session.ElapsedAtBeginSeconds > 0 ||
+                    (session is AtomSpectraRestSession rest && rest.ObserveOnly))
+                    return WaterfallReference.FirstPacket;
+                return WaterfallReference.Reset;
+            }
+        }
         // A reset (user's Clear) that the last closed TCP session had not sent yet: handed to the next TCP session
         // and the host:port it was owed for (null: none); a session of another board does not get it.
         // With it, what the board held at that Clear: the next Start resets only a board that still holds it (O3)
@@ -735,6 +748,7 @@ namespace BecquerelMonitor
 
             // AFTER the length checks above - a snapshot that is refused must not have rewritten the calibration and the configuration file
             CopySnapshot(resultData, spectrum, e, true);
+            resultData.MeasurementController?.Waterfall.FirstPacket(spectrum);
         }
 
         // One snapshot into the document, its length checked already: the channels, the counts, the time and the live time (calibration:
@@ -882,6 +896,12 @@ namespace BecquerelMonitor
         private static void OfferBoardAcquisition(string text, string logText, ResultData data, long boardSeconds, long boardCounts, bool recording)
         {
             if (RecordingSeen != null) RecordingSeen(recording);
+            // A finalized ASWF cannot take a replacement XML spectrum.
+            if (data?.MeasurementController?.Waterfall.Standalone == true)
+            {
+                ShowOrLog(text + " " + WaterfallText.Get("RestartRecording"), logText);
+                return;
+            }
             MainForm main = Application.OpenForms.OfType<MainForm>().FirstOrDefault();
             if (!AppUi.HasWindows || MainForm.ApplicationClosing || data == null || main == null || !OfferAfterReset(recording, boardSeconds, boardCounts))
             {

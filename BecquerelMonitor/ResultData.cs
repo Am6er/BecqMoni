@@ -736,6 +736,10 @@ namespace BecquerelMonitor
             }
         }
 
+        // Preserve the absence of a device-specific FWHM curve across ASWF slice round trips.
+        public bool FromWaterfall { get; set; }
+        public bool ShouldSerializeFromWaterfall() => FromWaterfall;
+
         public ResultData()
         {
         }
@@ -815,7 +819,8 @@ namespace BecquerelMonitor
                 // `A260`: копия спектра, у которого прибор снят сбросом, тоже без
                 //   прибора — иначе `CheckDocument` достроил бы ЕЙ кривую по
                 //   встроенным умолчаниям, и снятие обходилось бы дублированием.
-                DeviceConfigWiped = this.DeviceConfigWiped
+                DeviceConfigWiped = this.DeviceConfigWiped,
+                FromWaterfall = this.FromWaterfall
             };
 
             // (`AMBER201`, мелочь 2.16, 05.10.2026) Настройки поиска пиков и разбора

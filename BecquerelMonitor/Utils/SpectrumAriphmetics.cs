@@ -1734,7 +1734,15 @@ namespace BecquerelMonitor.Utils
             {
                 return result;
             }
-            double[] cumulative = new double[oldChanNumber + 1];
+            ConcatInto(spectrum, result, new double[oldChanNumber + 1]);
+            return result;
+        }
+
+        // Reuse the same buffers for every row of a spectrogram.
+        internal static void ConcatInto(int[] spectrum, int[] result, double[] cumulative)
+        {
+            int oldChanNumber = spectrum.Length, newChanNumber = result.Length;
+            cumulative[0] = 0;
             for (int i = 0; i < oldChanNumber; i++)
             {
                 cumulative[i + 1] = cumulative[i] + spectrum[i];
@@ -1757,7 +1765,6 @@ namespace BecquerelMonitor.Utils
                 result[j - 1] = (int)(rounded - previousRounded);
                 previousRounded = rounded;
             }
-            return result;
         }
 
         /// <summary>
@@ -1878,7 +1885,7 @@ namespace BecquerelMonitor.Utils
         /// ⛔ Приведение к <see cref="PolynomialEnergyCalibration"/> оставлено
         /// жёстким, как было: <c>NonlinearEnergyCalibration</c> здесь не трогается.
         /// </remarks>
-        static PolynomialEnergyCalibration RescaleCalibration(EnergySpectrum energySpectrum, int newChan)
+        internal static PolynomialEnergyCalibration RescaleCalibration(EnergySpectrum energySpectrum, int newChan)
         {
             PolynomialEnergyCalibration source = (PolynomialEnergyCalibration)energySpectrum.EnergyCalibration;
             PolynomialEnergyCalibration calibration = new PolynomialEnergyCalibration(source);

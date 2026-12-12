@@ -1,0 +1,285 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="OpenFilter" xml:space="preserve"><value>Spectra and spectrograms (*.xml, *.aswf, *.rcspg, *.rcpg)|*.xml;*.aswf;*.rcspg;*.rcpg|AtomSpectra (*.aswf)|*.aswf|RadiaCode (*.rcspg, *.rcpg)|*.rcspg;*.rcpg|BecqMoni (*.xml)|*.xml|All files (*.*)|*.*</value></data>
+  <data name="Title" xml:space="preserve"><value>Spectrogram</value></data>
+  <data name="Reading" xml:space="preserve"><value>Reading spectrogram…</value></data>
+  <data name="Replaced" xml:space="preserve"><value>Source replaced or truncated. Review the selection.</value></data>
+  <data name="Empty" xml:space="preserve"><value>Waiting for the first complete row…</value></data>
+  <data name="Overflow" xml:space="preserve"><value>Channel {0} exceeds Int32. Select a shorter interval.</value></data>
+  <data name="Note" xml:space="preserve"><value>{5} · {0} · rows {1}–{2}. Included {3} rows. Live time {4} s. Real time estimated from live time.</value></data>
+  <data name="NoScale" xml:space="preserve"><value>No valid energy scale. Channel view only. Creating a spectrum requires a valid calibration.</value></data>
+  <data name="Overlap" xml:space="preserve"><value>The sample overlaps the background. Select a separate interval.</value></data>
+  <data name="Retry" xml:space="preserve"><value>File changed. Verify the selection and try again.</value></data>
+  <data name="Proceed" xml:space="preserve"><value>Create a spectrum with these limitations?</value></data>
+  <data name="Rows" xml:space="preserve"><value>Rows {0}–{1}</value></data>
+  <data name="Incompatible" xml:space="preserve"><value>Select one background with {0} channels, matching calibration and positive live time.</value></data>
+  <data name="Create" xml:space="preserve"><value>Create spectrum</value></data>
+  <data name="Pin" xml:space="preserve"><value>Use selection</value></data>
+  <data name="Overlay" xml:space="preserve"><value>Overlay</value></data>
+  <data name="Subtract" xml:space="preserve"><value>Subtract</value></data>
+  <data name="NoPreview" xml:space="preserve"><value>Hide</value></data>
+  <data name="Maximum" xml:space="preserve"><value>Maximum</value></data>
+  <data name="Mean" xml:space="preserve"><value>Mean</value></data>
+  <data name="Ocean" xml:space="preserve"><value>Blue-green</value></data>
+  <data name="Heat" xml:space="preserve"><value>Heat</value></data>
+  <data name="Gray" xml:space="preserve"><value>Grayscale</value></data>
+  <data name="Band" xml:space="preserve"><value>Band</value></data>
+  <data name="Total" xml:space="preserve"><value>All channels</value></data>
+  <data name="Temp" xml:space="preserve"><value>Temp.</value></data>
+  <data name="Dose" xml:space="preserve"><value>Dose rate</value></data>
+  <data name="Common" xml:space="preserve"><value>Shared count rate scale</value></data>
+  <data name="Relative" xml:space="preserve"><value>Time since first visible row</value></data>
+  <data name="HideLast" xml:space="preserve"><value>Hide channel {0} on map</value></data>
+  <data name="Follow" xml:space="preserve"><value>Follow</value></data>
+  <data name="keV" xml:space="preserve"><value>keV</value></data>
+  <data name="Ch" xml:space="preserve"><value>Ch</value></data>
+  <data name="Spectrum" xml:space="preserve"><value>Σ Spectrum</value></data>
+  <data name="Graphs" xml:space="preserve"><value>Graphs</value></data>
+  <data name="Refresh" xml:space="preserve"><value>Reload background</value></data>
+  <data name="Cps" xml:space="preserve"><value>cps</value></data>
+  <data name="Counts" xml:space="preserve"><value>Counts</value></data>
+  <data name="Select" xml:space="preserve"><value>Selection</value></data>
+  <data name="First" xml:space="preserve"><value>First row</value></data>
+  <data name="Last" xml:space="preserve"><value>Last row</value></data>
+  <data name="Background" xml:space="preserve"><value>Background</value></data>
+  <data name="Clear" xml:space="preserve"><value>Clear background</value></data>
+  <data name="External" xml:space="preserve"><value>From file…</value></data>
+  <data name="BandRange" xml:space="preserve"><value>Band [from, to), in X-axis units</value></data>
+  <data name="Apply" xml:space="preserve"><value>Apply</value></data>
+  <data name="FullBand" xml:space="preserve"><value>All channels</value></data>
+  <data name="Presets" xml:space="preserve"><value>Nuclide presets</value></data>
+  <data name="Library" xml:space="preserve"><value>Nuclide library</value></data>
+  <data name="LineSet" xml:space="preserve"><value>Preset</value></data>
+  <data name="PickLine" xml:space="preserve"><value>Select a nuclide line…</value></data>
+  <data name="NoLines" xml:space="preserve"><value>No lines in range</value></data>
+  <data name="EmptyBand" xml:space="preserve"><value>The band contains no channel centres. Increase the width and select the line again.</value></data>
+  <data name="LineWidth" xml:space="preserve"><value>Band width, keV</value></data>
+  <data name="CSV" xml:space="preserve"><value>Visible graphs as CSV…</value></data>
+  <data name="Display" xml:space="preserve"><value>Display</value></data>
+  <data name="Palette" xml:space="preserve"><value>Palette</value></data>
+  <data name="Aggregate" xml:space="preserve"><value>Aggregation</value></data>
+  <data name="Gain" xml:space="preserve"><value>Gain</value></data>
+  <data name="Gamma" xml:space="preserve"><value>Gamma</value></data>
+  <data name="Clip" xml:space="preserve"><value>Limit, cps (0 auto)</value></data>
+  <data name="Smooth" xml:space="preserve"><value>Smoothing ±</value></data>
+  <data name="ResetDisplay" xml:space="preserve"><value>Reset settings</value></data>
+  <data name="ResetDisplayTip" xml:space="preserve"><value>Reset Display settings for all spectrograms. Keep graph choices, recording interval, zoom, selected rows, band and background.</value></data>
+  <data name="DisplayNote" xml:space="preserve"><value>Display settings do not affect the spectrum. Smoothing uses adjacent time bins within a continuous section.</value></data>
+  <data name="Events" xml:space="preserve"><value>Events</value></data>
+  <data name="EventHint" xml:space="preserve"><value>Select an event to highlight its rows. Zoom in to separate nearby events.</value></data>
+  <data name="FitRows" xml:space="preserve"><value>Zoom to selection</value></data>
+  <data name="EnergyAxis" xml:space="preserve"><value>Energy</value></data>
+  <data name="ChannelAxis" xml:space="preserve"><value>Channels</value></data>
+  <data name="TimeAxis" xml:space="preserve"><value>Time</value></data>
+  <data name="ZoomXInTip" xml:space="preserve"><value>{0} · Zoom in horizontally (Ctrl + mouse wheel)</value></data>
+  <data name="ZoomXOutTip" xml:space="preserve"><value>{0} · Zoom out horizontally (Ctrl + mouse wheel)</value></data>
+  <data name="ZoomTimeInTip" xml:space="preserve"><value>Zoom in on time (mouse wheel over the map)</value></data>
+  <data name="ZoomTimeOutTip" xml:space="preserve"><value>Zoom out in time (mouse wheel over the map)</value></data>
+  <data name="CpsTip" xml:space="preserve"><value>Switch the summed spectrum between counts and counts per second</value></data>
+  <data name="ScaleTip" xml:space="preserve"><value>Choose linear, logarithmic or square root scaling for the map and spectrum</value></data>
+  <data name="UnitsTip" xml:space="preserve"><value>Switch the horizontal axis between energy and channels</value></data>
+  <data name="BandZoomTip" xml:space="preserve"><value>Fit the selected band to the width of the map (Shift + drag to select)</value></data>
+  <data name="FitXTip" xml:space="preserve"><value>Show the full horizontal range without changing the time window</value></data>
+  <data name="FitRowsTip" xml:space="preserve"><value>Fit the selected time interval to the map height (double-click the map)</value></data>
+  <data name="AllTip" xml:space="preserve"><value>Show the entire recording without changing horizontal zoom</value></data>
+  <data name="FollowTip" xml:space="preserve"><value>Follow the latest rows as the file grows. Selecting a time interval stops scrolling.</value></data>
+  <data name="SpectrumTip" xml:space="preserve"><value>Show or hide the summed spectrum below the map</value></data>
+  <data name="GraphsTip" xml:space="preserve"><value>Show or hide the time graphs to the right of the map</value></data>
+  <data name="ScreenshotTip" xml:space="preserve"><value>Save the current view as a PNG image</value></data>
+  <data name="RefreshTip" xml:space="preserve"><value>Reload the background spectrum from its XML file</value></data>
+  <data name="ToolsTip" xml:space="preserve"><value>Open the spectrogram settings panel</value></data>
+  <data name="StopTip" xml:space="preserve"><value>Cancel rendering, summing or RCSPG export</value></data>
+  <data name="FitX" xml:space="preserve"><value>All channels</value></data>
+  <data name="AllShort" xml:space="preserve"><value>All</value></data>
+  <data name="All" xml:space="preserve"><value>All time</value></data>
+  <data name="Screenshot" xml:space="preserve"><value>Save as PNG</value></data>
+  <data name="StopShort" xml:space="preserve"><value>Stop</value></data>
+  <data name="Stop" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Cancelled" xml:space="preserve"><value>Cancelled</value></data>
+  <data name="Calculating" xml:space="preserve"><value>Summing rows…</value></data>
+  <data name="Summary" xml:space="preserve"><value>Selected interval</value></data>
+  <data name="SelectionStart" xml:space="preserve"><value>Start</value></data>
+  <data name="SelectionEnd" xml:space="preserve"><value>End</value></data>
+  <data name="SelectionLive" xml:space="preserve"><value>Live time, s</value></data>
+  <data name="SelectionCounts" xml:space="preserve"><value>Total counts</value></data>
+  <data name="SelectionRows" xml:space="preserve"><value>Rows included</value></data>
+  <data name="SelectionChannels" xml:space="preserve"><value>Channels</value></data>
+  <data name="SelectionStartTip" xml:space="preserve"><value>Local start time of the first included row. A dash means the timestamp is unavailable.</value></data>
+  <data name="SelectionEndTip" xml:space="preserve"><value>Local end time of the last included row. A dash means the timestamp is unavailable.</value></data>
+  <data name="SelectionLiveTip" xml:space="preserve"><value>Sum of live times for the included rows, in seconds. Gaps are excluded.</value></data>
+  <data name="SelectionCountsTip" xml:space="preserve"><value>Counts in all channels of the included rows before background subtraction. The energy band does not limit this total.</value></data>
+  <data name="SelectionRowsTip" xml:space="preserve"><value>Number of rows included in the sum. Rejected rows are excluded.</value></data>
+  <data name="SelectionChannelsTip" xml:space="preserve"><value>Number of channels in the summed spectrum, including any hidden last channel.</value></data>
+  <data name="Signed" xml:space="preserve"><value>Signed difference on a linear scale. Background kept separately.</value></data>
+  <data name="Normalized" xml:space="preserve"><value>Background normalized by live time and stored separately.</value></data>
+  <data name="Good" xml:space="preserve"><value>Selected rows passed verification</value></data>
+  <data name="BadBand" xml:space="preserve"><value>Invalid band. Use a decimal point and increasing limits.</value></data>
+  <data name="Start" xml:space="preserve"><value>View start</value></data>
+  <data name="EventInfo" xml:space="preserve"><value>{0} rows · {1} visible markers</value></data>
+  <data name="Sampled" xml:space="preserve"><value>Sampled overview · checking…</value></data>
+  <data name="Ready" xml:space="preserve"><value>{3} · {0} rows · {1}–{2}</value></data>
+  <data name="Time" xml:space="preserve"><value>Local</value></data>
+  <data name="DoseUnit" xml:space="preserve"><value>µSv/h</value></data>
+  <data name="Net" xml:space="preserve"><value>Sample − background · LIN · mean per channel</value></data>
+  <data name="Sum" xml:space="preserve"><value>Summed spectrum</value></data>
+  <data name="BandCounts" xml:space="preserve"><value>In band    {0} counts</value></data>
+  <data name="Rate" xml:space="preserve"><value>Band    {0:G5} cps</value></data>
+  <data name="TotalRate" xml:space="preserve"><value>Total    {0:G5} cps</value></data>
+  <data name="BgRate" xml:space="preserve"><value>Background    {0:G5} cps</value></data>
+  <data name="NetRate" xml:space="preserve"><value>Net    {0:G5} cps</value></data>
+  <data name="Cursor" xml:space="preserve"><value>Rows {0}–{1}   {2}   Ch {3}   {4:0.##} {5}   Map {6:G4} cps   Total {7:G5} cps   Band {8:G5} cps</value></data>
+  <data name="WaterfallEventCrcError" xml:space="preserve"><value>CRC failure</value></data>
+  <data name="WaterfallEventGap" xml:space="preserve"><value>Gap</value></data>
+  <data name="WaterfallEventReset" xml:space="preserve"><value>Reset</value></data>
+  <data name="WaterfallEventClock" xml:space="preserve"><value>Unknown time</value></data>
+  <data name="WaterfallEventZeroDuration" xml:space="preserve"><value>Zero duration</value></data>
+  <data name="WaterfallEventWarning" xml:space="preserve"><value>Warning</value></data>
+  <data name="WaterfallEventSession" xml:space="preserve"><value>New session</value></data>
+  <data name="BadRcspg" xml:space="preserve"><value>Invalid RadiaCode spectrogram.</value></data>
+  <data name="RcReadError" xml:space="preserve"><value>Invalid RadiaCode spectrogram. Complete rows read before the error: {0}.</value></data>
+  <data name="ZeroRcTime" xml:space="preserve"><value>Rows with zero live time were excluded.</value></data>
+  <data name="AswfName" xml:space="preserve"><value>ASWF v{0}</value></data>
+  <data name="GestureInterval" xml:space="preserve"><value>Rows</value></data>
+  <data name="GestureRows" xml:space="preserve"><value>Select rows</value></data>
+  <data name="GestureBand" xml:space="preserve"><value>Select band</value></data>
+  <data name="GestureTime" xml:space="preserve"><value>Zoom time</value></data>
+  <data name="GestureEnergy" xml:space="preserve"><value>Zoom energy</value></data>
+  <data name="GestureChannels" xml:space="preserve"><value>Zoom channels</value></data>
+  <data name="GesturePan" xml:space="preserve"><value>Pan map</value></data>
+  <data name="GestureMenu" xml:space="preserve"><value>Menu</value></data>
+  <data name="MapTip" xml:space="preserve"><value>Drag up or down to select rows. Drag an edge to resize. Shift + drag selects a band. Scroll to zoom in time, Ctrl + scroll to zoom horizontally. Middle-drag to pan. Right-click for commands.</value></data>
+  <data name="PlotTip" xml:space="preserve"><value>Drag horizontally to select a band. Scroll to zoom in energy or channels. Middle-drag to pan.</value></data>
+  <data name="TrackTip" xml:space="preserve"><value>Drag vertically to select rows on all graphs. Scroll to zoom in time. Right-click for commands.</value></data>
+  <data name="BandEdgeTip" xml:space="preserve"><value>Drag this edge to resize the energy band. The opposite edge stays fixed. Shift-drag on the map to select a new band.</value></data>
+  <data name="EdgeTip" xml:space="preserve"><value>Drag this edge to adjust the interval while keeping the other edge fixed.</value></data>
+  <data name="CursorTitle" xml:space="preserve"><value>Under cursor</value></data>
+  <data name="CursorRows" xml:space="preserve"><value>Rows</value></data>
+  <data name="CursorChannel" xml:space="preserve"><value>Channel</value></data>
+  <data name="CursorMap" xml:space="preserve"><value>Map</value></data>
+  <data name="CursorTotal" xml:space="preserve"><value>Total</value></data>
+  <data name="CursorTip" xml:space="preserve"><value>Values at the crosshair. The figures above summarize the selected interval.</value></data>
+  <data name="StatusTip" xml:space="preserve"><value>File information and operation status. When the side block is hidden, cursor values appear here.</value></data>
+  <data name="SelectPageTip" xml:space="preserve"><value>Select a time interval, set the background and create a spectrum.</value></data>
+  <data name="GraphsPageTip" xml:space="preserve"><value>Choose time graphs and set the energy band.</value></data>
+  <data name="DisplayPageTip" xml:space="preserve"><value>Adjust map colours, intensity and time labels.</value></data>
+  <data name="EventsPageTip" xml:space="preserve"><value>Locate gaps, recording issues and session changes in the current view.</value></data>
+  <data name="FirstTip" xml:space="preserve"><value>First row included in the sum. Row numbers start at 1.</value></data>
+  <data name="LastTip" xml:space="preserve"><value>Last row included in the sum. Use the same row number in both fields to inspect one row.</value></data>
+  <data name="SummaryTip" xml:space="preserve"><value>Time, counts and channels of the selected rows across the full spectrum.</value></data>
+  <data name="CreateTip" xml:space="preserve"><value>Open the sum of all channels in a new spectrum tab. Requires a valid energy calibration and a non-overlapping background.</value></data>
+  <data name="PinTip" xml:space="preserve"><value>Use the selected rows as background, then select a separate sample interval.</value></data>
+  <data name="ClearTip" xml:space="preserve"><value>Remove the background while keeping the current selection.</value></data>
+  <data name="ExternalTip" xml:space="preserve"><value>Load one XML spectrum with the same channel count and calibration.</value></data>
+  <data name="PreviewTip" xml:space="preserve"><value>Show the background over the spectrum, subtract it or hide it in the preview.</value></data>
+  <data name="BackgroundTip" xml:space="preserve"><value>The background is normalized to the live time of the selection.</value></data>
+  <data name="QualityTip" xml:space="preserve"><value>Check warnings about the file and selected rows before creating a spectrum.</value></data>
+  <data name="BandTip" xml:space="preserve"><value>Show count rate in the selected energy or channel range over time.</value></data>
+  <data name="TotalTip" xml:space="preserve"><value>Show count rate in all channels over time, regardless of the band.</value></data>
+  <data name="TempTip" xml:space="preserve"><value>Show temperature over time when temperature is recorded in the file.</value></data>
+  <data name="DoseTip" xml:space="preserve"><value>Show dose rate over time when the file contains these readings.</value></data>
+  <data name="GraphsFromZero" xml:space="preserve"><value>Start all graphs at zero</value></data>
+  <data name="GraphsFromZeroTip" xml:space="preserve"><value>Include zero on every side graph. Negative temperatures remain visible. Clear to fit the visible values.</value></data>
+  <data name="CommonTip" xml:space="preserve"><value>Use the same vertical value range for the band and all-channel count rates.</value></data>
+  <data name="BandRangeTip" xml:space="preserve"><value>Use the current X-axis units. Include the lower bound and exclude the upper bound.</value></data>
+  <data name="BandStartTip" xml:space="preserve"><value>Lower bound, included. Use a decimal point for fractional energy.</value></data>
+  <data name="BandEndTip" xml:space="preserve"><value>Upper bound, excluded. Use a decimal point for fractional energy.</value></data>
+  <data name="ApplyTip" xml:space="preserve"><value>Apply both limits to the band graph and statistics.</value></data>
+  <data name="FullBandTip" xml:space="preserve"><value>Extend the counting band to all channels without changing zoom.</value></data>
+  <data name="LineSourceTip" xml:space="preserve"><value>Choose nuclide lines from a preset or the library. Requires energy calibration.</value></data>
+  <data name="LineSetTip" xml:space="preserve"><value>Limit the list of lines to an existing nuclide preset.</value></data>
+  <data name="NuclideTip" xml:space="preserve"><value>Centre the band on a line within the energy calibration range.</value></data>
+  <data name="LineWidthTip" xml:space="preserve"><value>Set the full width in keV around the selected line.</value></data>
+  <data name="PaletteTip" xml:space="preserve"><value>Choose the colours used to show count rate on the map.</value></data>
+  <data name="PaletteScaleTip" xml:space="preserve"><value>Map colour scale from zero to the displayed count rate limit. The label also shows how values are combined.</value></data>
+  <data name="AggregateTip" xml:space="preserve"><value>Maximum preserves short peaks. Mean weights each interval by its duration.</value></data>
+  <data name="GainTip" xml:space="preserve"><value>Logarithmic scale from 0.1 to 100. Increase gain for weak signals. Type a value for precise adjustment.</value></data>
+  <data name="GammaTip" xml:space="preserve"><value>Linear scale from 0.1 to 5.0 in steps of 0.1. Adjusts the brightness of midtones on the map.</value></data>
+  <data name="ClipTip" xml:space="preserve"><value>Set the count rate at the top of the colour scale. Use 0 for automatic scaling.</value></data>
+  <data name="SmoothTip" xml:space="preserve"><value>Average up to 5 neighbouring display rows on each side, stopping at event boundaries. Set to 0 for no smoothing.</value></data>
+  <data name="HideLastTip" xml:space="preserve"><value>Hide the last channel on the map. It remains in the spectrum and count totals.</value></data>
+  <data name="RelativeTip" xml:space="preserve"><value>Switch between local time and seconds from the first visible row.</value></data>
+  <data name="EventInfoTip" xml:space="preserve"><value>The marker count refers to the current view. Zoom in to separate nearby events.</value></data>
+  <data name="LINTip" xml:space="preserve"><value>Linear scale. Brightness grows in proportion to count rate.</value></data>
+  <data name="LOGTip" xml:space="preserve"><value>Logarithmic scale for weak signals near intense peaks.</value></data>
+  <data name="POWTip" xml:space="preserve"><value>Square root scale for intermediate contrast between LIN and LOG.</value></data>
+  <data name="HorizontalTip" xml:space="preserve"><value>Ctrl + wheel zooms the energy or channel axis at the pointer.</value></data>
+  <data name="TimeAxisTip" xml:space="preserve"><value>Scroll over the map to zoom the time axis at the pointer.</value></data>
+  <data name="CsvTip" xml:space="preserve"><value>Save the visible time graphs and row ranges to a CSV file.</value></data>
+  <data name="MenuPin" xml:space="preserve"><value>Use selection as background</value></data>
+  <data name="MenuFitBand" xml:space="preserve"><value>Zoom to band</value></data>
+  <data name="MenuTimeIn" xml:space="preserve"><value>Zoom in on time</value></data>
+  <data name="MenuTimeOut" xml:space="preserve"><value>Zoom out on time</value></data>
+  <data name="MenuXIn" xml:space="preserve"><value>Zoom in horizontally</value></data>
+  <data name="MenuXOut" xml:space="preserve"><value>Zoom out horizontally</value></data>
+  <data name="DoubleClick" xml:space="preserve"><value>Double-click</value></data>
+  <data name="WheelUp" xml:space="preserve"><value>Wheel ↑</value></data>
+  <data name="WheelDown" xml:space="preserve"><value>Wheel ↓</value></data>
+  <data name="CtrlWheelUp" xml:space="preserve"><value>Ctrl + wheel ↑</value></data>
+  <data name="CtrlWheelDown" xml:space="preserve"><value>Ctrl + wheel ↓</value></data>
+  <data name="ChannelScroll" xml:space="preserve"><value>Scroll energy or channels</value></data>
+  <data name="TimeScroll" xml:space="preserve"><value>Scroll time</value></data>
+  <data name="ChannelScrollTip" xml:space="preserve"><value>Move the view horizontally without changing the counting band. The thumb shows the visible fraction of the channel range.</value></data>
+  <data name="TimeScrollTip" xml:space="preserve"><value>Move through the recording without changing the selection. The thumb shows the visible fraction of rows. Scrolling stops Follow.</value></data>
+  <data name="ScrollRows" xml:space="preserve"><value>Rows {0}–{1} of {2}</value></data>
+  <data name="ScrollChannels" xml:space="preserve"><value>Channels {0}–{1} · {2} channels in total</value></data>
+  <data name="RecordInterval" xml:space="preserve"><value>Choose an interval from 1 to 65535 seconds.</value></data>
+  <data name="RecordChannels" xml:space="preserve"><value>Recording requires a spectrum with 2 to 8192 channels and non-negative counts. The channel count must stay constant.</value></data>
+  <data name="RecordPath" xml:space="preserve"><value>Choose a new file with the .aswf extension.</value></data>
+  <data name="RecordExists" xml:space="preserve"><value>This file already exists. Choose a new name.</value></data>
+  <data name="RecordStartError" xml:space="preserve"><value>Cannot start spectrogram recording. {0}</value></data>
+  <data name="RecordClock" xml:space="preserve"><value>Live time decreased or counts arrived without live time. The last interval was not saved.</value></data>
+  <data name="RecordDecreased" xml:space="preserve"><value>A channel count decreased. Check for a device reset or counter overflow. The last interval was not saved.</value></data>
+  <data name="RecordTooLong" xml:space="preserve"><value>The interval exceeded 65535 live seconds and cannot be saved in ASWF v6.</value></data>
+  <data name="RecordScaleChanged" xml:space="preserve"><value>The energy calibration changed. Start a new file for the new calibration.</value></data>
+  <data name="RecordQueue" xml:space="preserve"><value>The disk is too slow. The last interval could not be queued.</value></data>
+  <data name="RecordStopped" xml:space="preserve"><value>Spectrogram recording stopped. {1}&#10;{0}</value></data>
+  <data name="RecordSaturated" xml:space="preserve"><value>Some channels exceeded 65535 counts per row. Counts lost in the spectrogram: {1}. Use a shorter interval.&#10;{0}</value></data>
+  <data name="RecordNoRows" xml:space="preserve"><value>No live interval was received. The spectrogram is empty.&#10;{0}</value></data>
+  <data name="RecordClear" xml:space="preserve"><value>The accumulated spectrum is being cleared. Start a new recording for the next measurement.</value></data>
+  <data name="NewSpectrogram" xml:space="preserve"><value>New Spectrogram</value></data>
+  <data name="StartHint" xml:space="preserve"><value>Choose a device and row interval in Measurement Control, then click Start.</value></data>
+  <data name="NoRecordedRows" xml:space="preserve"><value>Recording ended without any complete rows.</value></data>
+  <data name="RestartRecording" xml:space="preserve"><value>For the next recording, choose File → New Spectrogram.</value></data>
+  <data name="RecordSaveAs" xml:space="preserve"><value>Save spectrogram as</value></data>
+  <data name="RecoverTitle" xml:space="preserve"><value>Recover spectrogram</value></data>
+  <data name="RecoverQuestion" xml:space="preserve"><value>The recording “{0}” has no valid end marker.&#xA;Complete rows to check: {1}.{2}&#xA;&#xA;Recover the spectrogram in a new file?&#xA;Yes — choose a name and open the verified copy to resume recording.&#xA;No — open the original for viewing only.&#xA;&#xA;The original file will remain unchanged.</value></data>
+  <data name="RecoverTail" xml:space="preserve"><value>The last {0} bytes after the complete rows will remain in the original only.</value></data>
+  <data name="Recovering" xml:space="preserve"><value>Checking rows and recovering the spectrogram…</value></data>
+  <data name="RecoverBadRow" xml:space="preserve"><value>Row {0} failed the integrity check.</value></data>
+  <data name="RecoverError" xml:space="preserve"><value>Could not recover the spectrogram. {0} The original is open for viewing.</value></data>
+  <data name="RecordIncomplete" xml:space="preserve"><value>The recording is incomplete or has been replaced.</value></data>
+  <data name="RecordSaving" xml:space="preserve"><value>Saving the spectrogram…</value></data>
+  <data name="RecordSaved" xml:space="preserve"><value>Spectrogram saved to {0}</value></data>
+  <data name="RecordSaveError" xml:space="preserve"><value>Could not save the spectrogram. {0}</value></data>
+  <data name="RecordPartialSaved" xml:space="preserve"><value>The recording ended early. Recorded intervals saved to {0}</value></data>
+  <data name="Resume" xml:space="preserve"><value>Resume</value></data>
+  <data name="ResumeTip" xml:space="preserve"><value>Append new intervals to this ASWF recording using the original interval and calibration.</value></data>
+  <data name="ResumeChannels" xml:space="preserve"><value>The file has {0} channels and the device has {1}. Choose a compatible device or start a new spectrogram.</value></data>
+  <data name="ResumeScale" xml:space="preserve"><value>The energy calibration differs from the recording. Select the original device configuration or start a new spectrogram.</value></data>
+  <data name="ResumeSerial" xml:space="preserve"><value>The device serial number differs from the recording.</value></data>
+  <data name="ResumeLimit" xml:space="preserve"><value>The acquisition time limit has been reached. To resume, set a limit above {0} seconds.</value></data>
+  <data name="ExportRc" xml:space="preserve"><value>Spectrogram to RCSPG ({0})…</value></data>
+  <data name="ExportRcTip" xml:space="preserve"><value>Export all complete rows. Spectra above 1024 channels are combined to 1024 channels.</value></data>
+  <data name="RcFilter" xml:space="preserve"><value>RadiaCode · {0} ({1}) (*.rcspg)|*.rcspg</value></data>
+  <data name="RcNeedScale" xml:space="preserve"><value>The Android format requires a valid energy calibration. Choose RCSPG (iOS) to export the original channel data.</value></data>
+  <data name="RcDegree" xml:space="preserve"><value>RCSPG export supports energy calibrations up to degree four.</value></data>
+  <data name="RcNeedTime" xml:space="preserve"><value>The row has no supported timestamp. Choose RCSPG (iOS) for rows without a date.</value></data>
+  <data name="RcBadRow" xml:space="preserve"><value>CRC error in row {0}. Export stopped.</value></data>
+  <data name="RcOverflow" xml:space="preserve"><value>After combining channels, a count in row {0} exceeds the RCSPG limit.</value></data>
+  <data name="RcDestination" xml:space="preserve"><value>Choose a different file with the .rcspg extension.</value></data>
+  <data name="RcProgress" xml:space="preserve"><value>Exporting RCSPG · row {0} of {1}</value></data>
+  <data name="RcApproximation" xml:space="preserve"><value>Android stores a quadratic energy calibration. The largest deviation at channel centres is {0:G4} keV. RCSPG (iOS) keeps the full polynomial. Continue with Android?</value></data>
+  <data name="RcDone" xml:space="preserve"><value>Exported {0} rows to {1}</value></data>
+  <data name="RcFailed" xml:space="preserve"><value>RCSPG export failed. {0}</value></data>
+  <data name="ImportAtom" xml:space="preserve"><value>AtomSpectra spectrogram (TXT)…</value></data>
+  <data name="ImportAtomTip" xml:space="preserve"><value>Open each AtomSpectra TXT recording in its own spectrogram tab. The initial spectrum is excluded from the time series.</value></data>
+  <data name="AtomFilter" xml:space="preserve"><value>AtomSpectra spectrogram (*.txt)|*.txt</value></data>
+  <data name="AtomFilterError" xml:space="preserve"><value>Select an AtomSpectra .txt file.</value></data>
+  <data name="AtomInvalid" xml:space="preserve"><value>Invalid AtomSpectra TXT spectrogram at file line {0}. Check the FORMAT: 3 header and the time intervals.</value></data>
+  <data name="AtomNoRows" xml:space="preserve"><value>No time intervals follow the initial spectrum. For a single spectrum, use File → Import → Atom Spectra v3 format.</value></data>
+  <data name="RcFractionalTime" xml:space="preserve"><value>Row {0} has a fractional duration. RCSPG export requires whole seconds.</value></data>
+</root>

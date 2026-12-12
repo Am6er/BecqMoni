@@ -1,0 +1,695 @@
+using System;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+using BecquerelMonitor.Properties;
+using static BecquerelMonitor.WaterfallText;
+
+namespace BecquerelMonitor
+{
+    internal sealed partial class DocWaterfall
+    {
+        readonly NumericUpDown from = Number(), to = Number();
+        readonly ComboBox lineSource = Options("Presets", "Library");
+        readonly ComboBox lineSet = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, DisplayMember = "Name" };
+        readonly ComboBox nuclideLine = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FormattingEnabled = true };
+        readonly NumericUpDown lineWidth = Adjust(40, 0.01m, 100000, 2);
+        readonly Label setCaption = LabelFor("LineSet");
+        bool updatingLines;
+        readonly TextBox bandStart = new TextBox(), bandEnd = new TextBox();
+        readonly Label bgStatus = Caption(), qualityText = Caption(), eventInfo = Caption();
+        readonly Button create = ButtonFor("Create"), pin = ButtonFor("Pin");
+        readonly Button resetDisplay = ButtonFor("ResetDisplay");
+        readonly ComboBox preview = Options("Overlay", "Subtract", "NoPreview");
+        readonly ComboBox aggregate = Options("Maximum", "Mean"), palette = Options("Ocean", "Heat", "Gray");
+        readonly Canvas paletteScale = new Canvas { TabStop = false, Margin = new Padding(3, 0, 3, 2) };
+        readonly CheckBox[] tracks = { Check("Band", true), Check("Total", true), Check("Temp", true), Check("Dose") };
+        readonly CheckBox common = Check("Common"), graphsFromZero = Check("GraphsFromZero");
+        readonly CheckBox relative = Check("Relative"), hideLast = Check("HideLast");
+        readonly NumericUpDown gain = Adjust(1, 0.1m, 100), gamma = Adjust(1, 0.1m, 5);
+        readonly NumericUpDown clip = Adjust(0, 0, 10000000, 3);
+        readonly TrackBar gainSlider = Slider("Gain", 0, 300, 100, 10);
+        readonly TrackBar gammaSlider = Slider("Gamma", 1, 50, 0, 5);
+        readonly TrackBar smoothing = Slider("Smooth", 0, 5, 1, 1);
+        readonly Label smoothingValue = Caption();
+        readonly ListBox events = new ListBox { Height = 190, IntegralHeight = false, HorizontalScrollbar = true };
+        readonly ToolStripButton follow = Toggle("Follow", true), kev = Toggle("keV", false);
+        readonly ToolStripButton spectrum = Toggle("Spectrum", true), graphs = Toggle("Graphs", true);
+        readonly ToolStripButton refresh = new ToolStripButton(Get("Refresh"), Resources.RefreshBG);
+        readonly ToolStripDropDownButton scale = new ToolStripDropDownButton("LOG");
+        readonly ToolStripButton cps = Toggle("Cps", true);
+        readonly ToolStripLabel horizontalAxis = new ToolStripLabel();
+        readonly ToolStripButton zoomXIn = new ToolStripButton("+"), zoomXOut = new ToolStripButton("−");
+        readonly ToolStripButton zoomTimeIn = new ToolStripButton("+"), zoomTimeOut = new ToolStripButton("−");
+        readonly ToolStripButton fitBand = new ToolStripButton(Get("Band"), Resources.ZoominSelection);
+        readonly ToolStripButton fitChannels = new ToolStripButton(Get("FitX"), Resources.fit2);
+        readonly ToolStripButton fitSelection = new ToolStripButton(Get("Select"), Resources.fit1);
+        readonly ToolStripButton allTime = new ToolStripButton(Get("All")), stop = new ToolStripButton(Get("Stop"));
+
+        static Label Caption() => new Label { AutoSize = true, Margin = new Padding(3, 6, 3, 4) };
+        static Button ButtonFor(string key) => new Button { AutoSize = true, Text = Get(key), UseVisualStyleBackColor = true };
+        static CheckBox Check(string key, bool value = false) => new CheckBox { AutoSize = true, Checked = value, Text = Get(key) };
+        static NumericUpDown Number() => new InvariantNumericUpDown { Minimum = 1, Maximum = long.MaxValue, ThousandsSeparator = false };
+        static NumericUpDown Adjust(decimal value, decimal min, decimal max, int decimals = 1) =>
+            new InvariantNumericUpDown { DecimalPlaces = decimals, Minimum = min, Maximum = max, Value = value,
+                Increment = decimals == 0 ? 1m : decimals == 1 ? 0.1m : 0.001m };
+        static TrackBar Slider(string key, int min, int max, int tick, int page) =>
+            new TrackBar
+            {
+                Minimum = min, Maximum = max, LargeChange = page, AccessibleName = Get(key),
+                AutoSize = false, Height = tick == 0 ? 23 : 30, Margin = new Padding(0, 0, 0, 3),
+                TickStyle = tick == 0 ? TickStyle.None : TickStyle.BottomRight, TickFrequency = Math.Max(1, tick)
+            };
+
+        // The numeric field remains authoritative. Never round a typed value
+        // through the nearest logarithmic slider position.
+        static void LinkSlider(TrackBar slider, NumericUpDown field, Func<int, decimal> decode,
+            Func<decimal, int> encode)
+        {
+            bool updating = false;
+            slider.Value = encode(field.Value);
+            slider.ValueChanged += (s, e) =>
+            {
+                if (updating) return;
+                updating = true;
+                try { field.Value = decode(slider.Value); }
+                finally { updating = false; }
+            };
+            field.ValueChanged += (s, e) =>
+            {
+                if (updating) return;
+                updating = true;
+                try { slider.Value = encode(field.Value); }
+                finally { updating = false; }
+            };
+        }
+
+        static ToolStripButton Toggle(string key, bool value) =>
+            new ToolStripButton(Get(key)) { CheckOnClick = true, Checked = value };
+        static ComboBox Options(params string[] labels)
+        {
+            var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+            box.Items.AddRange(labels.Select(Get).ToArray());
+            box.SelectedIndex = 0;
+            return box;
+        }
+
+        TableLayoutPanel Page(string name)
+        {
+            var page = new TabPage(Get(name)) { ToolTipText = Get(name + "PageTip"), AutoScroll = true, BackColor = SystemColors.Control, Padding = new Padding(4) };
+            var table = new TableLayoutPanel { ColumnCount = 2, Dock = DockStyle.Top, AutoSize = true };
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            page.Controls.Add(table);
+            Tools.TabPages.Add(page);
+            return table;
+        }
+
+        static void Line(TableLayoutPanel page, Control a, Control b = null)
+        {
+            int row = page.RowCount++;
+            page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            a.Dock = DockStyle.Fill;
+            page.Controls.Add(a, 0, row);
+            if (b == null) page.SetColumnSpan(a, 2);
+            else { b.Dock = DockStyle.Fill; page.Controls.Add(b, 1, row); }
+        }
+
+        static Label LabelFor(string key)
+        {
+            var label = Caption();
+            label.Text = Get(key);
+            label.Tag = key == "EventHint" || key == "DisplayNote" ? key : key + "Tip";
+            return label;
+        }
+
+        bool restoring, hasTemperature, hasDose;
+
+        void SetSensorAvailability(bool temperature, bool dose)
+        {
+            // A file can lack these columns. Its disabled checkboxes must
+            // never overwrite the requested visibility for other files.
+            hasTemperature = tracks[2].Enabled = temperature;
+            hasDose = tracks[3].Enabled = dose;
+            var settings = SpectrogramSettings.Current;
+            tracks[2].Checked = temperature && settings.Temperature;
+            tracks[3].Checked = dose && settings.DoseRate;
+        }
+
+        void ApplyDisplay(SpectrogramSettings settings)
+        {
+            palette.SelectedIndex = settings.Palette >= 0 && settings.Palette < palette.Items.Count ? settings.Palette : 0;
+            aggregate.SelectedIndex = settings.Aggregation >= 0 && settings.Aggregation < aggregate.Items.Count ? settings.Aggregation : 0;
+            gain.Value = Math.Max(gain.Minimum, Math.Min(gain.Maximum, settings.Gain));
+            gamma.Value = Math.Max(gamma.Minimum, Math.Min(gamma.Maximum, settings.Gamma));
+            clip.Value = Math.Max(clip.Minimum, Math.Min(clip.Maximum, settings.LimitCps));
+            smoothing.Value = Math.Max(smoothing.Minimum, Math.Min(smoothing.Maximum, settings.Smoothing));
+            hideLast.Checked = settings.HideLastChannel;
+            relative.Checked = settings.RelativeTime;
+        }
+
+        void ApplyPreferences()
+        {
+            restoring = true;
+            try
+            {
+                var settings = SpectrogramSettings.Current;
+                tracks[0].Checked = settings.Band;
+                tracks[1].Checked = settings.AllChannels;
+                SetSensorAvailability(hasTemperature, hasDose);
+                common.Checked = settings.SharedScale;
+                graphsFromZero.Checked = settings.GraphsFromZero;
+                ApplyDisplay(settings);
+            }
+            finally { restoring = false; }
+        }
+
+        void RememberPreferences()
+        {
+            var settings = SpectrogramSettings.Current;
+            settings.Band = tracks[0].Checked;
+            settings.AllChannels = tracks[1].Checked;
+            if (hasTemperature) settings.Temperature = tracks[2].Checked;
+            if (hasDose) settings.DoseRate = tracks[3].Checked;
+            settings.SharedScale = common.Checked;
+            settings.GraphsFromZero = graphsFromZero.Checked;
+            settings.Palette = palette.SelectedIndex;
+            settings.Aggregation = aggregate.SelectedIndex;
+            settings.Gain = gain.Value;
+            settings.Gamma = gamma.Value;
+            settings.LimitCps = clip.Value;
+            settings.Smoothing = smoothing.Value;
+            settings.HideLastChannel = hideLast.Checked;
+            settings.RelativeTime = relative.Checked;
+
+            // Update existing tabs without retaining them in the global config.
+            // Hidden tabs render on activation, visible split views refresh now.
+            if (DockPanel == null) return;
+            foreach (var other in DockPanel.Documents.OfType<DocWaterfall>())
+            {
+                if (other == this || other.closed) continue;
+                bool timeChanged = other.relative.Checked != settings.RelativeTime;
+                other.ApplyPreferences();
+                if (!other.Visible) continue;
+                if (timeChanged) other.UpdateEvents();
+                other.RequestColors();
+            }
+        }
+
+        void BuildTools()
+        {
+            ApplyPreferences();
+            Tools.ShowToolTips = Tools.Multiline = true;
+            var page = Page("Select");
+            Line(page, LabelFor("First"), LabelFor("Last"));
+            Line(page, from, to);
+            Line(page, create);
+            Line(page, LabelFor("Background"));
+            var clear = ButtonFor("Clear");
+            var external = ButtonFor("External");
+            Line(page, pin, clear);
+            Line(page, external, preview);
+            Line(page, bgStatus);
+            Line(page, qualityText);
+            from.ValueChanged += (s, e) => { if (!syncing) SelectRows((long)from.Value - 1, Math.Max(Last, (long)from.Value - 1)); };
+            to.ValueChanged += (s, e) => { if (!syncing) SelectRows(Math.Min(First, (long)to.Value - 1), (long)to.Value - 1); };
+            create.Click += (s, e) => ExportSelection();
+            pin.Click += (s, e) => PinBackground();
+            clear.Click += (s, e) => ClearBackground();
+            external.Click += (s, e) => ReadBackground(false);
+            preview.SelectedIndexChanged += (s, e) => { RefreshTools(); canvas.Invalidate(); };
+
+            page = Page("Graphs");
+            EventHandler displayChanged = (s, e) =>
+            {
+                if (restoring) return;
+                RememberPreferences();
+                RequestFrame();
+            };
+            foreach (var check in tracks)
+            {
+                Line(page, check);
+                check.CheckedChanged += displayChanged;
+            }
+            Line(page, common);
+            Line(page, graphsFromZero);
+            EventHandler scaleChanged = (s, e) =>
+            {
+                if (restoring) return;
+                RememberPreferences();
+                canvas.Invalidate();
+            };
+            common.CheckedChanged += scaleChanged;
+            graphsFromZero.CheckedChanged += scaleChanged;
+            Line(page, LabelFor("BandRange"));
+            Line(page, bandStart, bandEnd);
+            var apply = ButtonFor("Apply");
+            var all = ButtonFor("FullBand");
+            Line(page, apply, all);
+            apply.Click += (s, e) => ApplyBand();
+            all.Click += (s, e) => SetBand(0, channels);
+            Line(page, lineSource);
+            Line(page, setCaption, lineSet);
+            Line(page, nuclideLine);
+            Line(page, LabelFor("LineWidth"), lineWidth);
+            lineSource.Enabled = lineSet.Enabled = nuclideLine.Enabled = lineWidth.Enabled = false;
+            lineWidth.Increment = 1;
+            nuclideLine.Format += (s, e) =>
+            {
+                if (e.ListItem is NuclideDefinition line)
+                    e.Value = line.Name + "    " + line.Energy.ToString("0.######", Inv) + " " + Get("keV");
+            };
+            lineSource.SelectedIndexChanged += (s, e) => RefreshLines(false);
+            lineSet.SelectedIndexChanged += (s, e) => { if (!updatingLines) RefreshLines(false); };
+            // The library editor is modeless. Re-read the shared lists when the user returns.
+            lineSource.DropDown += (s, e) => RefreshLines(true);
+            lineSet.DropDown += (s, e) => RefreshLines(true);
+            nuclideLine.DropDown += (s, e) => RefreshLines(true);
+            nuclideLine.SelectedIndexChanged += (s, e) => CenterOnLine();
+            lineWidth.ValueChanged += (s, e) => CenterOnLine();
+
+            page = Page("Display");
+            Line(page, LabelFor("Palette"), palette);
+            paletteScale.Height = 2 * paletteScale.Font.Height;
+            paletteScale.FontChanged += (s, e) => paletteScale.Height = 2 * paletteScale.Font.Height;
+            paletteScale.Paint += PaintPaletteScale;
+            Line(page, paletteScale);
+            UpdatePaletteScale();
+            Line(page, LabelFor("Aggregate"), aggregate);
+            Line(page, LabelFor("Gain"), gain);
+            Line(page, gainSlider);
+            Line(page, LabelFor("Gamma"), gamma);
+            Line(page, gammaSlider);
+            Line(page, LabelFor("Clip"), clip);
+            smoothingValue.Text = smoothing.Value.ToString(Inv);
+            Line(page, LabelFor("Smooth"), smoothingValue);
+            Line(page, smoothing);
+            LinkSlider(gainSlider, gain,
+                p => Math.Round((decimal)Math.Pow(10, (p - 100) / 100.0), 1),
+                x => 100 + (int)Math.Round(100 * Math.Log10((double)x)));
+            LinkSlider(gammaSlider, gamma, p => p / 10m, x => (int)Math.Round(x * 10));
+            Line(page, hideLast);
+            Line(page, relative);
+            Line(page, resetDisplay);
+            Line(page, LabelFor("DisplayNote"));
+
+            // Restore the tab as a single operation, without intermediate map requests.
+            EventHandler colorsChanged = (s, e) =>
+            {
+                if (restoring) return;
+                RememberPreferences();
+                RequestColors();
+            };
+            palette.SelectedIndexChanged += colorsChanged;
+            palette.SelectedIndexChanged += (s, e) => { if (frame == null) UpdatePaletteScale(); };
+            aggregate.SelectedIndexChanged += displayChanged;
+            foreach (var control in new[] { gain, gamma, clip })
+                control.ValueChanged += colorsChanged;
+            smoothing.ValueChanged += (s, e) =>
+            {
+                smoothingValue.Text = smoothing.Value.ToString(Inv);
+                colorsChanged(s, e);
+            };
+            hideLast.CheckedChanged += displayChanged;
+            relative.CheckedChanged += (s, e) =>
+            {
+                if (restoring) return;
+                RememberPreferences();
+                UpdateEvents();
+                UpdateCursorInfo(MapBounds());
+                canvas.Invalidate();
+            };
+            resetDisplay.Click += (s, e) =>
+            {
+                restoring = true;
+                try
+                {
+                    ApplyDisplay(new SpectrogramSettings());
+                    // Several slider positions round to 1.0 at the low end.
+                    gainSlider.Value = 100;
+                }
+                finally { restoring = false; }
+                RememberPreferences();
+                UpdateEvents();
+                RequestFrame();
+            };
+
+            page = Page("Events");
+            Line(page, eventInfo);
+            Line(page, events);
+            Line(page, LabelFor("EventHint"));
+            events.SelectedIndexChanged += (s, e) =>
+            {
+                var item = events.SelectedItem as EventItem;
+                if (item != null) SelectRows(item.Start, item.End);
+            };
+            var zoom = ButtonFor("FitRows");
+            zoom.Click += (s, e) => FitRows();
+            Line(page, zoom);
+            SetupTips(clear, external, apply, all, zoom);
+            RefreshTools();
+        }
+
+        void UpdateOtherToolbars(Action<DocWaterfall> apply)
+        {
+            if (DockPanel == null) return;
+            foreach (var other in DockPanel.Documents.OfType<DocWaterfall>())
+                if (other != this && !other.closed) apply(other);
+        }
+
+        // Only explicit clicks change preferences. Scrolling pauses Follow locally,
+        // and choosing a nuclide line can temporarily switch a single tab to keV.
+        void ShareToggle(Func<DocWaterfall, ToolStripButton> button, Action<SpectrogramSettings, bool> save)
+        {
+            var item = button(this);
+            item.Click += (s, e) =>
+            {
+                bool value = item.Checked;
+                save(SpectrogramSettings.Current, value);
+                UpdateOtherToolbars(other =>
+                {
+                    if (item == kev && other.calibration == null) return;
+                    if (item == follow && IsImported(other.SourcePath)) return;
+                    button(other).Checked = value;
+                });
+            };
+        }
+
+        void SetIntensityScale(string mode)
+        {
+            if (scale.Text == mode) return;
+            scale.Text = mode;
+            RequestColors();
+        }
+
+        void BuildBar()
+        {
+            var settings = SpectrogramSettings.Current;
+            bar.ShowItemToolTips = true;
+            AddTool(cps, "Cps");
+            cps.CheckedChanged += (s, e) => { cps.Text = Get(cps.Checked ? "Cps" : "Counts"); canvas.Invalidate(); };
+            cps.Checked = settings.ShowCountRate;
+            scale.Text = settings.IntensityScale;
+            foreach (string mode in new[] { "LIN", "LOG", "POW" })
+                SetItemTip(scale.DropDownItems.Add(mode, null, (s, e) =>
+                {
+                    SpectrogramSettings.Current.IntensityScale = mode;
+                    SetIntensityScale(mode);
+                    UpdateOtherToolbars(other => other.SetIntensityScale(mode));
+                }), mode + "Tip");
+            scale.DropDown.ShowItemToolTips = true;
+            AddTool(scale, "Scale");
+            AddTool(kev, "Units");
+            kev.Enabled = false;
+            kev.CheckedChanged += (s, e) => { UpdateAxisCaption(); UpdateBandFields(); UpdateCursorInfo(MapBounds()); canvas.Invalidate(); };
+
+            bar.Items.Add(new ToolStripSeparator());
+            AddTool(horizontalAxis, "Horizontal");
+            AddTool(zoomXOut, "ZoomXOut", () => ZoomX(2, 0.5));
+            AddTool(zoomXIn, "ZoomXIn", () => ZoomX(0.5, 0.5));
+            AddTool(fitBand, "BandZoom", FitBand);
+            AddTool(fitChannels, "FitX", FitChannels);
+            UpdateAxisCaption();
+
+            bar.Items.Add(new ToolStripSeparator());
+            AddTool(new ToolStripLabel(Get("TimeAxis")), "TimeAxis");
+            AddTool(zoomTimeOut, "ZoomTimeOut", () => ZoomTime(2, 0.5));
+            AddTool(zoomTimeIn, "ZoomTimeIn", () => ZoomTime(0.5, 0.5));
+            AddTool(fitSelection, "FitRows", FitRows);
+            AddTool(allTime, "All", FitTime);
+            AddTool(follow, "Follow");
+            follow.Enabled = !IsImported(SourcePath);
+            follow.Checked = follow.Enabled && settings.Follow;
+            follow.CheckedChanged += (s, e) =>
+            {
+                if (!follow.Checked || count == 0) return;
+                top = Math.Max(0, count - 1 - (bottom - top)); bottom = count - 1; RequestFrame();
+            };
+
+            bar.Items.Add(new ToolStripSeparator());
+            AddTool(spectrum, "Spectrum");
+            AddTool(graphs, "Graphs");
+            spectrum.Checked = settings.ShowSpectrum;
+            graphs.Checked = settings.ShowGraphs;
+            ShareToggle(d => d.cps, (p, value) => p.ShowCountRate = value);
+            ShareToggle(d => d.kev, (p, value) => p.UseEnergy = value);
+            ShareToggle(d => d.follow, (p, value) => p.Follow = value);
+            ShareToggle(d => d.spectrum, (p, value) => p.ShowSpectrum = value);
+            ShareToggle(d => d.graphs, (p, value) => p.ShowGraphs = value);
+            spectrum.CheckedChanged += (s, e) => RequestFrame();
+            graphs.CheckedChanged += (s, e) => RequestFrame();
+            bar.Items.Add(new ToolStripSeparator());
+            AddTool(new ToolStripButton(Get("Screenshot"), Resources.screenshot)
+                { DisplayStyle = ToolStripItemDisplayStyle.Image }, "Screenshot", () => SaveView(false));
+            refresh.DisplayStyle = ToolStripItemDisplayStyle.Image;
+            AddTool(refresh, "Refresh", () => ReadBackground(true));
+            AddTool(stop, "Stop", () =>
+            {
+                exporting?.Cancel();
+                indexing?.Cancel();
+                render?.Cancel();
+                sum?.Cancel();
+                status.Text = Get("Cancelled");
+                if (Selection == null) SelectionChanged?.Invoke();
+            });
+            bar.SizeChanged += (s, e) => FitBarCaptions();
+            FitBarCaptions();
+            UpdateBarState();
+        }
+
+        void AddTool(ToolStripItem item, string name, Action click = null)
+        {
+            item.Name = name;
+            SetItemTip(item, name + "Tip");
+            if (click != null) item.Click += (s, e) => click();
+            bar.Items.Add(item);
+        }
+
+        void UpdateAxisCaption()
+        {
+            horizontalAxis.Text = Get(kev.Checked ? "EnergyAxis" : "ChannelAxis");
+            zoomXIn.AccessibleName = zoomXIn.ToolTipText = Format("ZoomXInTip", horizontalAxis.Text);
+            zoomXOut.AccessibleName = zoomXOut.ToolTipText = Format("ZoomXOutTip", horizontalAxis.Text);
+        }
+
+        void FitBarCaptions()
+        {
+            // Keep the axis names and both zoom pairs visible before dropping secondary actions into overflow.
+            bool compact = bar.Width < 64 * bar.Font.Height;
+            var style = compact ? ToolStripItemDisplayStyle.Image : ToolStripItemDisplayStyle.ImageAndText;
+            fitBand.DisplayStyle = fitChannels.DisplayStyle = fitSelection.DisplayStyle = style;
+            stop.Text = Get(compact ? "StopShort" : "Stop");
+            allTime.Text = Get(compact ? "AllShort" : "All");
+        }
+
+        void UpdateBarState()
+        {
+            if (closed) return;
+            bool ready = count > 0;
+            int end = Math.Min(ChannelLimit, right);
+            SyncScroll(channelScroll, ready ? ChannelLimit : 0, left, end - left);
+            SyncScroll(timeScroll, count, top, bottom - top + 1);
+            PositionScrollBars();
+            UpdateCursorInfo(MapBounds());
+            zoomXIn.Enabled = ready && end - left > 1;
+            zoomXOut.Enabled = fitChannels.Enabled = ready && (left != 0 || end < ChannelLimit);
+            fitBand.Enabled = ready && (left != bandLow || right != bandHigh);
+            zoomTimeIn.Enabled = ready && top < bottom;
+            zoomTimeOut.Enabled = allTime.Enabled = ready && (top != 0 || bottom < count - 1);
+            fitSelection.Enabled = ready && (top != First || bottom != Last);
+            stop.Enabled = exporting != null || indexing != null || render != null || sum != null;
+        }
+
+        void RefreshTools()
+        {
+            if (closed) return;
+            UpdateBarState();
+            syncing = true;
+            try
+            {
+                from.Maximum = to.Maximum = Math.Max(1, count);
+                from.Value = Math.Min(from.Maximum, First + 1);
+                to.Value = Math.Min(to.Maximum, Last + 1);
+                from.Enabled = to.Enabled = count > 0;
+            }
+            finally { syncing = false; }
+            var data = Selection;
+            SelectionChanged?.Invoke();
+            pin.Enabled = data != null;
+            create.Enabled = data != null && !Overlap && calibration != null;
+            refresh.Enabled = BackgroundPath != null;
+            preview.Enabled = Background != null;
+            bgStatus.Text = Background == null ? "" : BackgroundName + Environment.NewLine +
+                (Overlap ? Get("Overlap") : Get(preview.SelectedIndex == 1 ? "Signed" : "Normalized"));
+            bgStatus.ForeColor = Overlap ? Color.Firebrick : Color.SaddleBrown;
+            string warnings = Warnings();
+            qualityText.Text = error ?? (count == 0 ? "" : warnings.Length == 0 ? Get("Good") : warnings);
+            qualityText.ForeColor = error != null || warnings.Length > 0 ? Color.Firebrick : Color.DarkGreen;
+        }
+
+        void RefreshLines(bool keepLine)
+        {
+            if (updatingLines) return;
+            updatingLines = true;
+            try
+            {
+                var manager = NuclideDefinitionManager.GetInstance();
+                var selectedSet = lineSet.SelectedItem as NuclideSet;
+                var selectedLine = keepLine ? nuclideLine.SelectedItem as NuclideDefinition : null;
+                bool presets = lineSource.SelectedIndex == 0;
+                lineSet.Visible = setCaption.Visible = presets;
+                lineSet.Items.Clear();
+                foreach (var set in manager.NuclideSets)
+                {
+                    if (set == null) continue;
+                    int index = lineSet.Items.Add(set);
+                    if (set.Id == selectedSet?.Id) lineSet.SelectedIndex = index;
+                }
+                if (lineSet.SelectedIndex < 0 && lineSet.Items.Count > 0) lineSet.SelectedIndex = 0;
+                var current = lineSet.SelectedItem as NuclideSet;
+                nuclideLine.Items.Clear();
+                if (calibration != null)
+                {
+                    double low = calibration.ChannelToEnergy(0), high = calibration.ChannelToEnergy(channels - 1);
+                    var lines = manager.NuclideDefinitions.Where(n => n != null && n.Visible && n.Energy > 0 &&
+                        n.Energy >= low && n.Energy <= high &&
+                        (!presets || (current != null && n.Sets != null && n.Sets.Contains(current.Id))));
+                    foreach (var line in lines.OrderBy(n => n.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(n => n.Energy))
+                        nuclideLine.Items.Add(line);
+                }
+                bool available = nuclideLine.Items.Count > 0;
+                nuclideLine.Items.Insert(0, Get(available ? "PickLine" : "NoLines"));
+                nuclideLine.SelectedIndex = selectedLine == null ? 0 : Math.Max(0, nuclideLine.Items.IndexOf(selectedLine));
+                lineSource.Enabled = calibration != null;
+                lineSet.Enabled = lineSource.Enabled && lineSet.Items.Count > 0;
+                nuclideLine.Enabled = lineWidth.Enabled = available;
+            }
+            finally { updatingLines = false; }
+        }
+
+        void CenterOnLine()
+        {
+            if (updatingLines || calibration == null || !(nuclideLine.SelectedItem is NuclideDefinition line)) return;
+            double half = (double)lineWidth.Value / 2;
+            kev.Checked = true;
+            if (!TrySetBand(line.Energy - half, line.Energy + half, true))
+            {
+                nuclideLine.SelectedIndex = 0;
+                status.Text = Get("EmptyBand");
+            }
+        }
+
+        void ApplyBand()
+        {
+            double a, b;
+            if (double.TryParse(bandStart.Text, NumberStyles.Float, Inv, out a) &&
+                double.TryParse(bandEnd.Text, NumberStyles.Float, Inv, out b) && TrySetBand(a, b, false)) return;
+            status.Text = Get("BadBand");
+        }
+
+        bool TrySetBand(double a, double b, bool fromLine)
+        {
+            if (!(a < b) || double.IsInfinity(a) || double.IsInfinity(b)) return false;
+            int lo = LowerBound(a), hi = LowerBound(b);
+            if (lo >= hi) return false;
+            SetBand(lo, hi, fromLine: fromLine);
+            bandStart.Text = a.ToString("G15", Inv);
+            bandEnd.Text = b.ToString("G15", Inv);
+            return true;
+        }
+
+        double Axis(int channel) => kev.Checked && calibration != null ? calibration.ChannelToEnergy(channel) : channel;
+
+        int LowerBound(double value)
+        {
+            int a = 0, b = channels;
+            while (a < b)
+            {
+                int mid = (a + b) / 2;
+                if (Axis(mid) < value) a = mid + 1;
+                else b = mid;
+            }
+            return a;
+        }
+
+        void UpdateBandFields()
+        {
+            // Downward rounding preserves the same lower_bound on a subsequent Apply.
+            bandStart.Text = (Math.Floor(Axis(bandLow) * 1000000) / 1000000).ToString("0.######", Inv);
+            bandEnd.Text = (Math.Floor(Axis(bandHigh) * 1000000) / 1000000).ToString("0.######", Inv);
+            kev.Text = Get(kev.Checked ? "keV" : "Ch");
+        }
+
+        void SetBand(int a, int b, bool reload = true, bool fromLine = false)
+        {
+            if (!fromLine && nuclideLine.SelectedIndex > 0) nuclideLine.SelectedIndex = 0;
+            bandLow = a; bandHigh = b;
+            UpdateBandFields();
+            if (reload) RequestFrame();
+        }
+
+        sealed class EventItem
+        {
+            internal string Label;
+            internal long Start, End;
+            public override string ToString() => Label;
+        }
+
+        void UpdateEvents()
+        {
+            events.BeginUpdate();
+            try
+            {
+                events.Items.Clear();
+                if (frame == null) { eventInfo.Text = ""; return; }
+                for (int i = 0; i < frame.Height; i++)
+                {
+                    string code = frame.Data.Events[i];
+                    if (code == null && i != 0) continue;
+                    long a = frame.Row(i), b = frame.Row(i + 1) - 1;
+                    if (i > 0 && code == "WaterfallEventGap") a = frame.Row(i - 1);
+                    events.Items.Add(new EventItem { Start = a, End = b,
+                        Label = (a + 1).ToString(Inv) + "   " + TimeLabel(i) + "   " + Get(code ?? "Start") });
+                }
+                eventInfo.Text = Format("EventInfo", count, events.Items.Count);
+            }
+            finally { events.EndUpdate(); }
+        }
+
+        internal bool CanExportGraphs => !closed && frame != null;
+        internal void ExportGraphs() => SaveView(true);
+
+        void SaveView(bool csv)
+        {
+            if (frame == null) return;
+            using (var dialog = new SaveFileDialog { Filter = csv ? "CSV|*.csv" : "PNG|*.png",
+                FileName = Path.GetFileNameWithoutExtension(SourcePath), RestoreDirectory = true })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK || frame == null) return;
+                try
+                {
+                    if (csv)
+                    {
+                        using (var writer = new StreamWriter(dialog.FileName))
+                        {
+                            writer.WriteLine("first_row,last_row,end_unix,band_cps,total_cps,temperature_C,dose_uSv_h,band_first_channel,band_end_exclusive,sampled");
+                            var data = frame.Data;
+                            for (int i = 0; i < frame.Height; i++)
+                                writer.WriteLine(string.Format(Inv, "{0},{1},{2},{3:R},{4:R},{5:R},{6:R},{7},{8},{9}",
+                                    frame.Row(i) + 1, frame.Row(i + 1), data.Times[i], data.Band[i], data.Rate[i],
+                                    data.Temperature[i], data.Dose[i], frame.View.BandLow, frame.View.BandHigh, data.Sampled));
+                        }
+                    }
+                    else using (var image = new Bitmap(canvas.Width, canvas.Height))
+                    {
+                        canvas.DrawToBitmap(image, canvas.ClientRectangle);
+                        image.Save(dialog.FileName, System.Drawing.Imaging.ImageFormat.Png);
+                    }
+                }
+                catch (Exception ex) { ShowError(ex); }
+            }
+        }
+    }
+}

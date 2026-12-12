@@ -32,6 +32,7 @@ namespace BecquerelMonitor
         {
             this.InitializeComponent();
             this.InitializeAppLogMenuItem();
+            this.InitializeWaterfallMenu();
             this.InitializeDockPanelTheme();
         }
 
@@ -186,6 +187,7 @@ namespace BecquerelMonitor
             this.countsRateManager = new CountsRateManager();
             this.InitializeComponent();
             this.InitializeAppLogMenuItem();
+            this.InitializeWaterfallMenu();
             this.InitializeDockPanelTheme();
             base.Icon = BecquerelMonitor.Properties.Resources.becqmoni;
             this.toolStripMenuItem7.Visible = false;
@@ -247,6 +249,7 @@ namespace BecquerelMonitor
             this.pendingLayoutLoadReport = this.LoadLayoutXml(this.LayoutConfigFile(), false);
             this.dockPanel1.ResumeLayout(true, true);
             this.initialized = true;
+            if (dockPanel1.ActiveDocument is DocWaterfall) BindWaterfall();
             this.timer = new System.Windows.Forms.Timer();
             this.timer.Interval = 100;
             this.timer.Tick += this.OnTimer;
@@ -391,9 +394,14 @@ namespace BecquerelMonitor
         // Token: 0x06000A4A RID: 2634 RVA: 0x0003CB48 File Offset: 0x0003AD48
         void MainForm_FormClosing(object sender, FormClosingEventArgs e)
         {
+            if (!e.Cancel && dockPanel1.Documents.OfType<DocWaterfall>().Any(d => d.Saving))
+            {
+                e.Cancel = true;
+                AppUi.Report(WaterfallText.Get("RecordSaving"), WaterfallText.Get("Title"), MessageBoxIcon.Information);
+            }
             if (this.initialized && !e.Cancel)
             {
-                foreach (ResultData result in this.documentManager.DocumentList.ToList().SelectMany(d => d.ResultDataFile.ResultDataList))
+                foreach (ResultData result in this.MeasurementDocuments.ToList().SelectMany(d => d.ResultDataFile.ResultDataList))
                 {
                     ResultDataStatus status = result.ResultDataStatus;
                     if ((status.AudioStartCleanupPending || (status.Recording
@@ -427,7 +435,7 @@ namespace BecquerelMonitor
             }
             this.mainFormClosing = true;
             MainForm.ApplicationClosing = true;
-            foreach (DocEnergySpectrum docEnergySpectrum in this.documentManager.DocumentList.ToList())
+            foreach (DocEnergySpectrum docEnergySpectrum in this.MeasurementDocuments.ToList())
             {
                 // Stop and shut down controllers of ALL ResultData, not just the active
                 // one - otherwise non-active recordings kept their worker threads alive
@@ -452,7 +460,7 @@ namespace BecquerelMonitor
                     }
                 }
 
-                if (!docEnergySpectrum.IsNamed && !docEnergySpectrum.Dirty)
+                if (!docEnergySpectrum.IsNamed && !docEnergySpectrum.Dirty && documentManager.DocumentList.Contains(docEnergySpectrum))
                 {
                     this.UnsubscribeDocumentEvent(docEnergySpectrum);
                     docEnergySpectrum.Close();
@@ -460,6 +468,7 @@ namespace BecquerelMonitor
             }
             // ⛔ Окно здесь НЕ поднимается — довод в SaveLayoutXml. Отказ
             // уходит запиской, читатель записки — следующий запуск.
+            RestoreSpectrumTools();
             this.SaveLayoutXml(this.LayoutConfigFile(), false);
             if (this.deviceConfigForm != null && !this.deviceConfigForm.IsDisposed)
             {
@@ -576,6 +585,13 @@ namespace BecquerelMonitor
             {
                 return this.dcEnergyCalibrationView;
             }
+            if (a == typeof(WaterfallPanel).ToString())
+                return WaterfallTools;
+            if (a == typeof(DocWaterfall).ToString())
+            {
+                string path = DocumentPathOfPersistString(persistString);
+                return File.Exists(path) ? NewWaterfall(path) : null;
+            }
             if (!(a == typeof(DocEnergySpectrum).ToString()))
             {
                 return null;
@@ -651,7 +667,7 @@ namespace BecquerelMonitor
             bool reportAudioFailure = false;
             try
             {
-                List<DocEnergySpectrum> documents = this.documentManager.DocumentList.ToList();
+                List<DocEnergySpectrum> documents = this.MeasurementDocuments.ToList();
                 DocEnergySpectrum activeDocument = this.activeDocument;
                 foreach (DocEnergySpectrum docEnergySpectrum in documents)
                 {
@@ -840,6 +856,8 @@ namespace BecquerelMonitor
                         this.dcControlPanel.ShowRecordingStatus();
                     }
                 }
+                if (ActiveWaterfall?.Acquisition?.ActiveResultData.ResultDataStatus.Recording == true)
+                    this.dcControlPanel.ShowRecordingStatus();
                 if (this.doUpdatePulseView && activeDocument != null)
                 {
                     ResultData activeResultData = activeDocument.ActiveResultData;
@@ -848,6 +866,18 @@ namespace BecquerelMonitor
                         this.dcPulseView.PulseView.Invalidate();
                         this.dcPulseView.NGPulseView.Invalidate();
                     }
+                }
+                // A standalone ASWF tab has no second output. If its writer
+                // failed, release the device even when the tab is inactive.
+                foreach (var doc in documents)
+                {
+                    if (doc.IsDisposed) continue;
+                    var data = doc.ActiveResultData;
+                    var recorder = data?.MeasurementController?.Waterfall;
+                    if (recorder?.Standalone == true && recorder.LastError != null && !recorder.Running &&
+                        data.ResultDataStatus.Recording && !data.ResultDataStatus.AudioStopRequestedAt.HasValue &&
+                        !data.MeasurementController.DeferredStopPending)
+                        dcControlPanel.StopMeasurement(doc, data, manual: false);
                 }
                 // Stopping can show a dialog or save the document. Finish enumerating results first.
                 if (audioFailures != null)
@@ -871,7 +901,7 @@ namespace BecquerelMonitor
         private bool StopFailedAudioInput(DocEnergySpectrum document, ResultData resultData, global::WinMM.WaveIn input)
         {
             ResultDataStatus status = resultData.ResultDataStatus;
-            if (ApplicationClosing || !this.documentManager.DocumentList.Contains(document)
+            if (ApplicationClosing || !this.MeasurementDocuments.Contains(document)
                 || !document.ResultDataFile.ResultDataList.Contains(resultData)
                 || !status.Recording || status.AudioStopRequestedAt.HasValue
                 || !ReferenceEquals(status.WaveIn, input) || !input.TakeBufferWorkerFailure())
@@ -1145,10 +1175,8 @@ namespace BecquerelMonitor
                 this.dcControlPanel = new DCControlPanel(this);
             }
             this.dcControlPanel.Show(this.dockPanel1);
-            if (this.activeDocument != null)
-            {
-                this.dcControlPanel.ShowDocumentStatus();
-            }
+            this.dcControlPanel.Enabled = this.activeDocument != null || ActiveWaterfall != null;
+            this.dcControlPanel.ShowDocumentStatus();
         }
 
         // Token: 0x06000A55 RID: 2645 RVA: 0x0003D530 File Offset: 0x0003B730
@@ -1349,7 +1377,7 @@ namespace BecquerelMonitor
         {
             OpenFileDialog openFileDialog = new OpenFileDialog();
             openFileDialog.Title = Resources.OpenFileDialogTitle;
-            openFileDialog.Filter = Resources.SpectrumFileFilter;
+            openFileDialog.Filter = WaterfallText.Get("OpenFilter");
             openFileDialog.Multiselect = true;
             openFileDialog.FilterIndex = 1;
             openFileDialog.RestoreDirectory = true;
@@ -1359,6 +1387,7 @@ namespace BecquerelMonitor
             }
             foreach (string fileName in openFileDialog.FileNames)
             {
+                if (OpenWaterfall(fileName)) continue;
                 DocEnergySpectrum docEnergySpectrum = this.documentManager.OpenDocument(fileName);
                 if (docEnergySpectrum != null)
                 {
@@ -1375,6 +1404,7 @@ namespace BecquerelMonitor
         // Token: 0x06000A67 RID: 2663 RVA: 0x0003DA18 File Offset: 0x0003BC18
         void OpenExistingDocument(string filename)
         {
+            if (OpenWaterfall(filename)) return;
             DocEnergySpectrum docEnergySpectrum = this.documentManager.OpenDocument(filename);
             if (docEnergySpectrum != null)
             {
@@ -1401,7 +1431,7 @@ namespace BecquerelMonitor
                 previousDocument.ActiveEnergyCalibration = false;
                 previousDocument.Invalidate(true);
             }
-            this.activeDocument = (DocEnergySpectrum)this.dockPanel1.ActiveDocument;
+            this.activeDocument = this.dockPanel1.ActiveDocument as DocEnergySpectrum;
             this.dcPulseView.PulseView.PulseShape = null;
             this.dcPulseView.NGPulseView.PulseShape = null;
             this.dcPulseView.PulseView.Invalidate();
@@ -1456,6 +1486,7 @@ namespace BecquerelMonitor
             else
             {
                 this.dcControlPanel.Enabled = false;
+                if (ActiveWaterfall == null) this.dcControlPanel.ShowDocumentStatus();
                 this.dcSampleInfoView.Enabled = false;
                 this.dcCountRateView.Enabled = false;
                 foreach (DCResultView dcresultView2 in this.dcResultViewList)
@@ -1467,6 +1498,8 @@ namespace BecquerelMonitor
                 this.dcEnergyCalibrationView.Enabled = false;
                 this.dcFsaReportView.SetDocument(null);
             }
+            BindWaterfall();
+            UpdateSaveCommands();
             this.UpdateApplicationTitle();
         }
 
@@ -1512,7 +1545,8 @@ namespace BecquerelMonitor
                 this.Text = Resources.ApplicationTitle + " " + version + " - " + Path.GetFileName(this.activeDocument.Filename);
                 return;
             }
-            this.Text = Resources.ApplicationTitle + " " + version;
+            var waterfall = this.dockPanel1?.ActiveDocument as DocWaterfall;
+            this.Text = Resources.ApplicationTitle + " " + version + (waterfall == null ? "" : " - " + waterfall.Text);
         }
 
         // Token: 0x06000A6B RID: 2667 RVA: 0x0003DF58 File Offset: 0x0003C158
@@ -1684,7 +1718,7 @@ namespace BecquerelMonitor
 
         void CloseAllToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            int docCount = this.documentManager.DocumentList.Count;
+            int docCount = this.dockPanel1.DocumentsCount;
             for (int i = 1; i <= docCount; i++)
             {
                 // (`AMBER201`, мелочь 2.17, 05.10.2026) «Отмена» на вопросе о
@@ -1858,6 +1892,12 @@ namespace BecquerelMonitor
         /// <returns>false — документа нет или закрытие отменено (`AMBER201`, 2.17).</returns>
         bool CloseActiveDocument()
         {
+            var waterfall = this.dockPanel1.ActiveDocument as DocWaterfall;
+            if (waterfall != null)
+            {
+                waterfall.Close();
+                return waterfall.IsDisposed || waterfall.DockPanel == null;
+            }
             if (this.activeDocument != null)
             {
                 if (this.ConfirmSaveDocument(this.activeDocument))
@@ -2020,9 +2060,10 @@ namespace BecquerelMonitor
         }
 
         // Token: 0x06000A79 RID: 2681 RVA: 0x0003E5A8 File Offset: 0x0003C7A8
-        void saveDataSToolStripMenuItem_Click(object sender, EventArgs e)
+        async void saveDataSToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            this.SaveActiveDocument();
+            if (ActiveWaterfall != null) await SaveWaterfallAsync(ActiveWaterfall, null);
+            else this.SaveActiveDocument();
         }
 
         void AutoSaveStripMenuItem_Click(object sender, EventArgs e)
@@ -2069,9 +2110,15 @@ namespace BecquerelMonitor
         }
 
         // Token: 0x06000A7C RID: 2684 RVA: 0x0003E660 File Offset: 0x0003C860
-        void saveDataAsRToolStripMenuItem_Click(object sender, EventArgs e)
+        async void saveDataAsRToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            this.SaveDocumentWithName();
+            var doc = ActiveWaterfall;
+            if (doc == null) this.SaveDocumentWithName();
+            else if (doc.CanSave)
+            {
+                string path = dcControlPanel.ChooseWaterfallRecordFile(doc.SourcePath, true);
+                if (path != null && doc == ActiveWaterfall) await SaveWaterfallAsync(doc, path);
+            }
         }
 
         // Token: 0x06000A7D RID: 2685 RVA: 0x0003E668 File Offset: 0x0003C868
@@ -2085,14 +2132,26 @@ namespace BecquerelMonitor
             this.UpdateApplicationTitle();
         }
 
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            // A spectrum may become dirty after the last menu or tab change.
+            if (keyData == (Keys.Control | Keys.S)) UpdateSaveCommands();
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        internal void UpdateSaveCommands()
+        {
+            bool recorded = ActiveWaterfall?.CanSave == true;
+            saveDataSToolStripMenuItem.Enabled = recorded || activeDocument?.Dirty == true;
+            saveDataAsRToolStripMenuItem.Enabled = recorded || activeDocument != null;
+        }
+
         // Token: 0x06000A7E RID: 2686 RVA: 0x0003E698 File Offset: 0x0003C898
         void fileFToolStripMenuItem_DropDownOpening(object sender, EventArgs e)
         {
-            bool enabled = this.activeDocument != null && this.activeDocument.Dirty;
-            this.saveDataSToolStripMenuItem.Enabled = enabled;
-            this.saveDataAsRToolStripMenuItem.Enabled = (this.activeDocument != null);
-            this.closeDataCToolStripMenuItem.Enabled = (this.activeDocument != null);
-            this.CloseAllToolStripMenuItem.Enabled = (this.activeDocument != null);
+            UpdateSaveCommands();
+            this.closeDataCToolStripMenuItem.Enabled = this.dockPanel1.ActiveDocument != null;
+            this.CloseAllToolStripMenuItem.Enabled = this.dockPanel1.DocumentsCount > 0;
             this.CombineSpectrasToolStripMenuItem.Enabled = (this.activeDocument != null);
             this.exportReportMenuItem.Enabled = this.activeDocument?.ActiveResultData?.EnergySpectrum != null;
         }
@@ -2105,8 +2164,9 @@ namespace BecquerelMonitor
                 this.newSpectrumNToolStripMenuItem1.Enabled = false;
                 this.deleteDToolStripMenuItem.Enabled = false;
                 this.addFromExistingFileFToolStripMenuItem.Enabled = false;
-                this.startMeasurementSToolStripMenuItem.Enabled = false;
-                this.stopMeasurementTToolStripMenuItem.Enabled = false;
+                var acquisition = ActiveWaterfall?.Acquisition?.ActiveResultData;
+                this.startMeasurementSToolStripMenuItem.Enabled = ActiveWaterfall?.CanStartRecording == true;
+                this.stopMeasurementTToolStripMenuItem.Enabled = acquisition?.ResultDataStatus.NeedsDeviceStop == true;
                 this.clearDataCToolStripMenuItem.Enabled = false;
                 this.ConcatSpectrumsStripMenuItem.Enabled = false;
                 this.CutoffStripMenuItem.Enabled = false;
@@ -2490,7 +2550,7 @@ namespace BecquerelMonitor
             {
                 return;
             }
-            foreach (DocEnergySpectrum doc in this.documentManager.DocumentList)
+            foreach (DocEnergySpectrum doc in this.MeasurementDocuments)
             {
                 foreach (ResultData other in doc.ResultDataFile.ResultDataList)
                 {
@@ -2559,7 +2619,7 @@ namespace BecquerelMonitor
                 }
                 string guid = closingResultData.DeviceConfig.Guid;
                 int usersInOtherDocuments = 0;
-                foreach (DocEnergySpectrum doc in this.documentManager.DocumentList)
+                foreach (DocEnergySpectrum doc in this.MeasurementDocuments)
                 {
                     if (doc == docEnergySpectrum)
                     {
@@ -3680,6 +3740,8 @@ namespace BecquerelMonitor
         // Token: 0x06000A99 RID: 2713 RVA: 0x0003F5B8 File Offset: 0x0003D7B8
         public void RefreshAllView()
         {
+            foreach (var doc in dockPanel1.Documents.OfType<DocWaterfall>())
+                doc.RefreshScrollColors();
             this.dcSampleInfoView.LoadFormContents();
             this.ShowCountsRate();
             this.ShowDetectorFeature();
@@ -3707,7 +3769,8 @@ namespace BecquerelMonitor
                 string[] array = (string[])e.Data.GetData(DataFormats.FileDrop);
                 foreach (string path in array)
                 {
-                    if (Path.GetExtension(path) != ".xml")
+                    if (!string.Equals(Path.GetExtension(path), ".xml", StringComparison.OrdinalIgnoreCase) &&
+                        !DocWaterfall.Supports(path))
                     {
                         return;
                     }

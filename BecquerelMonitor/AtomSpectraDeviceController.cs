@@ -12,6 +12,7 @@ namespace BecquerelMonitor
         private PulseDetector pulseDetector = new PulseDetector();
         private ResultDataStatus resultDataStatus = null;
         private bool new_document_created = false;
+        internal bool ResetAtStart { get; private set; }
         private string deviceGuid;
         private ResultData resultData;
         private AtomSpectraVCPIn subscribedInput;
@@ -220,6 +221,7 @@ namespace BecquerelMonitor
                 //   остаётся снятой — обрыв порта набор НЕ останавливает; признак
                 //   `AtomSpectraVCPIn.IsPortLost` читает строка состояния окна.
                 bool commands_accepted = true;
+                ResetAtStart = new_document_created;
                 if (new_document_created)
                 {
                     AtomSpectraVCPIn.getInstance(resultData.DeviceConfig.Guid).sendCommand("-sto");
@@ -441,6 +443,7 @@ namespace BecquerelMonitor
                 resultData.ResultDataStatus.ElapsedTime = elapsed;
                 // П267: отсчёты и время относятся к одному снимку.
                 MeasurementController.SetSpectrumTimes(spectrum, elapsed.TotalSeconds, resultData.DeviceConfig, false);
+                resultData.MeasurementController?.Waterfall.FirstPacket(spectrum);
             }
         }
 

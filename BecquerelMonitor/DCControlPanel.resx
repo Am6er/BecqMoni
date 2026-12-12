@@ -5525,4 +5525,22 @@
   <data name="&gt;&gt;$this.Type" xml:space="preserve">
     <value>BecquerelMonitor.ToolWindow, BecquerelMonitor, Version=2026.6.15.1, Culture=neutral, PublicKeyToken=null</value>
   </data>
+  <data name="WaterfallRecordInterval" xml:space="preserve">
+    <value>Interval, s</value>
+  </data>
+  <data name="WaterfallRecordIntervalTip" xml:space="preserve">
+    <value>Choose the duration of each row from 1 to 65535 seconds. BecqMoni remembers this interval for future recordings.</value>
+  </data>
+  <data name="WaterfallRecordPathTip" xml:space="preserve">
+    <value>Create a new ASWF v6 file. Existing files are not overwritten.</value>
+  </data>
+  <data name="WaterfallRecordExists" xml:space="preserve">
+    <value>This file already exists. Choose a new file to preserve its contents.</value>
+  </data>
+  <data name="WaterfallRecordTitle" xml:space="preserve">
+    <value>New spectrogram recording</value>
+  </data>
+  <data name="WaterfallRecordFilter" xml:space="preserve">
+    <value>ASWF v6 (*.aswf)|*.aswf</value>
+  </data>
 </root>

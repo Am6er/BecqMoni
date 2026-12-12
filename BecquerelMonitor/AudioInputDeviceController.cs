@@ -131,7 +131,10 @@ namespace BecquerelMonitor
                 waveIn.Dispose();
                 return false;
             }
-            this.pulseDetector.Pulses = resultData.PulseCollection;
+            // An ASWF tab needs only channel counts. Retaining individual
+            // pulses would grow a second, unbounded history for the entire run.
+            this.pulseDetector.Pulses = resultData.MeasurementController?.Waterfall.Standalone == true
+                ? null : resultData.PulseCollection;
             this.pulseDetector.Initialize(audioInputDeviceConfig, waveFormat, resultDataStatus.TimeInSamples);
             this.pulseDetector.EnergySpectrum = resultData.EnergySpectrum;
             double deadTime = audioInputDeviceConfig.DeadTime();

@@ -1,0 +1,285 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="OpenFilter" xml:space="preserve"><value>Спектры и спектрограммы (*.xml, *.aswf, *.rcspg, *.rcpg)|*.xml;*.aswf;*.rcspg;*.rcpg|AtomSpectra (*.aswf)|*.aswf|RadiaCode (*.rcspg, *.rcpg)|*.rcspg;*.rcpg|BecqMoni (*.xml)|*.xml|Все файлы (*.*)|*.*</value></data>
+  <data name="Title" xml:space="preserve"><value>Спектрограмма</value></data>
+  <data name="Reading" xml:space="preserve"><value>Чтение спектрограммы…</value></data>
+  <data name="Replaced" xml:space="preserve"><value>Источник заменён или укорочен. Проверьте выделение.</value></data>
+  <data name="Empty" xml:space="preserve"><value>Ожидание первой полной строки…</value></data>
+  <data name="Overflow" xml:space="preserve"><value>Переполнение Int32 в канале {0}. Сократите интервал.</value></data>
+  <data name="Note" xml:space="preserve"><value>{5} · {0} · строки {1}–{2}. Учтено строк {3}. Живое время {4} с. Полное время принято равным живому.</value></data>
+  <data name="NoScale" xml:space="preserve"><value>Нет достоверной калибровки. Доступен просмотр в каналах. Для создания спектра нужна шкала энергии.</value></data>
+  <data name="Overlap" xml:space="preserve"><value>Проба пересекается с фоном. Выберите отдельный интервал.</value></data>
+  <data name="Retry" xml:space="preserve"><value>Файл изменился. Проверьте выделение и повторите попытку.</value></data>
+  <data name="Proceed" xml:space="preserve"><value>Создать спектр с этими ограничениями?</value></data>
+  <data name="Rows" xml:space="preserve"><value>Строки {0}–{1}</value></data>
+  <data name="Incompatible" xml:space="preserve"><value>Нужен один фон на {0} каналов с той же калибровкой и положительным живым временем.</value></data>
+  <data name="Create" xml:space="preserve"><value>Создать спектр</value></data>
+  <data name="Pin" xml:space="preserve"><value>Из выделения</value></data>
+  <data name="Overlay" xml:space="preserve"><value>Наложить</value></data>
+  <data name="Subtract" xml:space="preserve"><value>Вычесть</value></data>
+  <data name="NoPreview" xml:space="preserve"><value>Скрыть</value></data>
+  <data name="Maximum" xml:space="preserve"><value>Максимум</value></data>
+  <data name="Mean" xml:space="preserve"><value>Среднее</value></data>
+  <data name="Ocean" xml:space="preserve"><value>Сине-зелёная</value></data>
+  <data name="Heat" xml:space="preserve"><value>Тепловая</value></data>
+  <data name="Gray" xml:space="preserve"><value>Оттенки серого</value></data>
+  <data name="Band" xml:space="preserve"><value>Полоса</value></data>
+  <data name="Total" xml:space="preserve"><value>Все каналы</value></data>
+  <data name="Temp" xml:space="preserve"><value>Темп.</value></data>
+  <data name="Dose" xml:space="preserve"><value>Мощн. дозы</value></data>
+  <data name="Common" xml:space="preserve"><value>Общая шкала имп/с</value></data>
+  <data name="Relative" xml:space="preserve"><value>Время от первой видимой строки</value></data>
+  <data name="HideLast" xml:space="preserve"><value>Скрыть канал {0} на карте</value></data>
+  <data name="Follow" xml:space="preserve"><value>Следить</value></data>
+  <data name="keV" xml:space="preserve"><value>кэВ</value></data>
+  <data name="Ch" xml:space="preserve"><value>Кан.</value></data>
+  <data name="Spectrum" xml:space="preserve"><value>Σ Спектр</value></data>
+  <data name="Graphs" xml:space="preserve"><value>Графики</value></data>
+  <data name="Refresh" xml:space="preserve"><value>Перечитать фон</value></data>
+  <data name="Cps" xml:space="preserve"><value>имп/с</value></data>
+  <data name="Counts" xml:space="preserve"><value>Импульсы</value></data>
+  <data name="Select" xml:space="preserve"><value>Выделение</value></data>
+  <data name="First" xml:space="preserve"><value>Первая строка</value></data>
+  <data name="Last" xml:space="preserve"><value>Последняя строка</value></data>
+  <data name="Background" xml:space="preserve"><value>Фон</value></data>
+  <data name="Clear" xml:space="preserve"><value>Очистить фон</value></data>
+  <data name="External" xml:space="preserve"><value>Из файла…</value></data>
+  <data name="BandRange" xml:space="preserve"><value>Полоса [от, до) в единицах оси X</value></data>
+  <data name="Apply" xml:space="preserve"><value>Применить</value></data>
+  <data name="FullBand" xml:space="preserve"><value>Все каналы</value></data>
+  <data name="Presets" xml:space="preserve"><value>Готовые пресеты нуклидов</value></data>
+  <data name="Library" xml:space="preserve"><value>Библиотека нуклидов</value></data>
+  <data name="LineSet" xml:space="preserve"><value>Пресет</value></data>
+  <data name="PickLine" xml:space="preserve"><value>Выберите линию нуклида…</value></data>
+  <data name="NoLines" xml:space="preserve"><value>Нет линий в диапазоне</value></data>
+  <data name="EmptyBand" xml:space="preserve"><value>В полосу не попал ни один центр канала. Увеличьте ширину и снова выберите линию.</value></data>
+  <data name="LineWidth" xml:space="preserve"><value>Ширина полосы, кэВ</value></data>
+  <data name="CSV" xml:space="preserve"><value>Видимые графики в CSV…</value></data>
+  <data name="Display" xml:space="preserve"><value>Отображение</value></data>
+  <data name="Palette" xml:space="preserve"><value>Палитра</value></data>
+  <data name="Aggregate" xml:space="preserve"><value>Объединение</value></data>
+  <data name="Gain" xml:space="preserve"><value>Усиление</value></data>
+  <data name="Gamma" xml:space="preserve"><value>Гамма</value></data>
+  <data name="Clip" xml:space="preserve"><value>Предел (0 авто)</value></data>
+  <data name="Smooth" xml:space="preserve"><value>Сглаживание ±</value></data>
+  <data name="ResetDisplay" xml:space="preserve"><value>Сбросить настройки</value></data>
+  <data name="ResetDisplayTip" xml:space="preserve"><value>Сбросить настройки вкладки «Отображение» для всех спектрограмм. Выбор графиков, интервал записи, масштаб, выделение, полоса и фон сохранятся.</value></data>
+  <data name="DisplayNote" xml:space="preserve"><value>Настройки карты не меняют спектр. Сглаживание учитывает соседние интервалы до границы события.</value></data>
+  <data name="Events" xml:space="preserve"><value>События</value></data>
+  <data name="EventHint" xml:space="preserve"><value>Выберите событие, чтобы выделить строки. Приблизьте участок для разделения близких событий.</value></data>
+  <data name="FitRows" xml:space="preserve"><value>Приблизить выделение</value></data>
+  <data name="EnergyAxis" xml:space="preserve"><value>Энергия</value></data>
+  <data name="ChannelAxis" xml:space="preserve"><value>Каналы</value></data>
+  <data name="TimeAxis" xml:space="preserve"><value>Время</value></data>
+  <data name="ZoomXInTip" xml:space="preserve"><value>{0} · Приблизить по горизонтали (Ctrl + колесо)</value></data>
+  <data name="ZoomXOutTip" xml:space="preserve"><value>{0} · Отдалить по горизонтали (Ctrl + колесо)</value></data>
+  <data name="ZoomTimeInTip" xml:space="preserve"><value>Приблизить по времени (колесо над картой)</value></data>
+  <data name="ZoomTimeOutTip" xml:space="preserve"><value>Отдалить по времени (колесо над картой)</value></data>
+  <data name="CpsTip" xml:space="preserve"><value>Переключить суммарный спектр между импульсами и импульсами в секунду</value></data>
+  <data name="ScaleTip" xml:space="preserve"><value>Выбрать шкалу карты и спектра (линейная, логарифмическая, квадратный корень)</value></data>
+  <data name="UnitsTip" xml:space="preserve"><value>Переключить горизонтальную ось между энергией и каналами</value></data>
+  <data name="BandZoomTip" xml:space="preserve"><value>Растянуть выбранную полосу на ширину карты (Shift + мышь для выбора)</value></data>
+  <data name="FitXTip" xml:space="preserve"><value>Показать всю шкалу по горизонтали, сохранив интервал времени</value></data>
+  <data name="FitRowsTip" xml:space="preserve"><value>Растянуть выделенный интервал на высоту карты (двойной щелчок по карте)</value></data>
+  <data name="AllTip" xml:space="preserve"><value>Показать всё время записи, сохранив масштаб по горизонтали</value></data>
+  <data name="FollowTip" xml:space="preserve"><value>Прокручивать карту вслед за новыми строками. Выделение интервала отключает прокрутку.</value></data>
+  <data name="SpectrumTip" xml:space="preserve"><value>Показать или скрыть суммарный спектр под картой</value></data>
+  <data name="GraphsTip" xml:space="preserve"><value>Показать или скрыть графики справа от карты</value></data>
+  <data name="ScreenshotTip" xml:space="preserve"><value>Сохранить текущий вид в PNG</value></data>
+  <data name="RefreshTip" xml:space="preserve"><value>Перечитать фоновый спектр из файла XML</value></data>
+  <data name="ToolsTip" xml:space="preserve"><value>Открыть панель настроек спектрограммы</value></data>
+  <data name="StopTip" xml:space="preserve"><value>Отменить построение карты, суммирование строк или экспорт в RCSPG</value></data>
+  <data name="FitX" xml:space="preserve"><value>Все каналы</value></data>
+  <data name="AllShort" xml:space="preserve"><value>Всё</value></data>
+  <data name="All" xml:space="preserve"><value>Всё время</value></data>
+  <data name="Screenshot" xml:space="preserve"><value>Сохранить снимок в PNG</value></data>
+  <data name="StopShort" xml:space="preserve"><value>Стоп</value></data>
+  <data name="Stop" xml:space="preserve"><value>Отмена</value></data>
+  <data name="Cancelled" xml:space="preserve"><value>Отменено</value></data>
+  <data name="Calculating" xml:space="preserve"><value>Суммирование строк…</value></data>
+  <data name="Summary" xml:space="preserve"><value>Выделенный интервал</value></data>
+  <data name="SelectionStart" xml:space="preserve"><value>Начало</value></data>
+  <data name="SelectionEnd" xml:space="preserve"><value>Конец</value></data>
+  <data name="SelectionLive" xml:space="preserve"><value>Живое время, с</value></data>
+  <data name="SelectionCounts" xml:space="preserve"><value>Всего импульсов</value></data>
+  <data name="SelectionRows" xml:space="preserve"><value>Учтено строк</value></data>
+  <data name="SelectionChannels" xml:space="preserve"><value>Каналов</value></data>
+  <data name="SelectionStartTip" xml:space="preserve"><value>Местное время начала первой учтённой строки. Прочерк означает, что время неизвестно.</value></data>
+  <data name="SelectionEndTip" xml:space="preserve"><value>Местное время конца последней учтённой строки. Прочерк означает, что время неизвестно.</value></data>
+  <data name="SelectionLiveTip" xml:space="preserve"><value>Сумма живого времени учтённых строк в секундах. Перерывы не учитываются.</value></data>
+  <data name="SelectionCountsTip" xml:space="preserve"><value>Сумма импульсов по всем каналам учтённых строк до вычитания фона. Выбор полосы энергии не меняет эту сумму.</value></data>
+  <data name="SelectionRowsTip" xml:space="preserve"><value>Число строк, вошедших в сумму. Пропущенные при проверке строки не учитываются.</value></data>
+  <data name="SelectionChannelsTip" xml:space="preserve"><value>Число каналов в суммарном спектре, включая последний канал, даже если он скрыт на карте.</value></data>
+  <data name="Signed" xml:space="preserve"><value>Разность со знаком на линейной шкале. Фон сохраняется отдельно.</value></data>
+  <data name="Normalized" xml:space="preserve"><value>Фон нормирован по живому времени и сохраняется отдельно.</value></data>
+  <data name="Good" xml:space="preserve"><value>Выбранные строки проверены</value></data>
+  <data name="BadBand" xml:space="preserve"><value>Проверьте границы полосы. Используйте десятичную точку и укажите границы по возрастанию.</value></data>
+  <data name="Start" xml:space="preserve"><value>Начало обзора</value></data>
+  <data name="EventInfo" xml:space="preserve"><value>Строк {0} · меток в обзоре {1}</value></data>
+  <data name="Sampled" xml:space="preserve"><value>Выборочный обзор · проверка…</value></data>
+  <data name="Ready" xml:space="preserve"><value>{3} · строк {0} · {1}–{2}</value></data>
+  <data name="Time" xml:space="preserve"><value>Местное</value></data>
+  <data name="DoseUnit" xml:space="preserve"><value>мкЗв/ч</value></data>
+  <data name="Net" xml:space="preserve"><value>Проба − фон · LIN · среднее на канал</value></data>
+  <data name="Sum" xml:space="preserve"><value>Суммарный спектр</value></data>
+  <data name="BandCounts" xml:space="preserve"><value>В полосе    {0} имп.</value></data>
+  <data name="Rate" xml:space="preserve"><value>Полоса    {0:G5} имп/с</value></data>
+  <data name="TotalRate" xml:space="preserve"><value>Всего    {0:G5} имп/с</value></data>
+  <data name="BgRate" xml:space="preserve"><value>Фон    {0:G5} имп/с</value></data>
+  <data name="NetRate" xml:space="preserve"><value>За вычетом фона    {0:G5} имп/с</value></data>
+  <data name="Cursor" xml:space="preserve"><value>Строки {0}–{1}   {2}   Канал {3}   {4:0.##} {5}   Карта {6:G4} имп/с   Всего {7:G5} имп/с   Полоса {8:G5} имп/с</value></data>
+  <data name="WaterfallEventCrcError" xml:space="preserve"><value>Ошибка CRC</value></data>
+  <data name="WaterfallEventGap" xml:space="preserve"><value>Разрыв</value></data>
+  <data name="WaterfallEventReset" xml:space="preserve"><value>Сброс</value></data>
+  <data name="WaterfallEventClock" xml:space="preserve"><value>Время неизвестно</value></data>
+  <data name="WaterfallEventZeroDuration" xml:space="preserve"><value>Нулевая длительность</value></data>
+  <data name="WaterfallEventWarning" xml:space="preserve"><value>Предупреждение</value></data>
+  <data name="WaterfallEventSession" xml:space="preserve"><value>Новая сессия</value></data>
+  <data name="BadRcspg" xml:space="preserve"><value>Неверный формат спектрограммы RadiaCode.</value></data>
+  <data name="RcReadError" xml:space="preserve"><value>Ошибка формата RadiaCode. До ошибки прочитано строк: {0}.</value></data>
+  <data name="ZeroRcTime" xml:space="preserve"><value>Строки с нулевым живым временем исключены.</value></data>
+  <data name="AswfName" xml:space="preserve"><value>ASWF версии {0}</value></data>
+  <data name="GestureInterval" xml:space="preserve"><value>Интервал</value></data>
+  <data name="GestureRows" xml:space="preserve"><value>Выделить время</value></data>
+  <data name="GestureBand" xml:space="preserve"><value>Выделить полосу</value></data>
+  <data name="GestureTime" xml:space="preserve"><value>Масштаб времени</value></data>
+  <data name="GestureEnergy" xml:space="preserve"><value>Масштаб энергии</value></data>
+  <data name="GestureChannels" xml:space="preserve"><value>Масштаб каналов</value></data>
+  <data name="GesturePan" xml:space="preserve"><value>Сдвиг карты</value></data>
+  <data name="GestureMenu" xml:space="preserve"><value>Меню</value></data>
+  <data name="MapTip" xml:space="preserve"><value>Тяните по вертикали для выделения строк, за край для изменения границы. Shift + мышь выбирает полосу. Колесо меняет масштаб времени, Ctrl + колесо — горизонтальный масштаб. Средняя кнопка перемещает карту. Правая кнопка открывает меню.</value></data>
+  <data name="PlotTip" xml:space="preserve"><value>Протяните мышь по горизонтали для выбора полосы. Колесо меняет масштаб энергии или каналов. Средняя кнопка перемещает карту.</value></data>
+  <data name="TrackTip" xml:space="preserve"><value>Тяните по вертикали для выделения строк на всех графиках. Колесо меняет масштаб времени. Правая кнопка открывает меню.</value></data>
+  <data name="BandEdgeTip" xml:space="preserve"><value>Потяните за границу полосы энергии. Вторая граница останется на месте. Чтобы выбрать новую полосу, протяните мышь по карте с зажатой клавишей Shift.</value></data>
+  <data name="EdgeTip" xml:space="preserve"><value>Потяните за эту границу интервала. Вторая граница останется на месте.</value></data>
+  <data name="CursorTitle" xml:space="preserve"><value>Под курсором</value></data>
+  <data name="CursorRows" xml:space="preserve"><value>Строки</value></data>
+  <data name="CursorChannel" xml:space="preserve"><value>Канал</value></data>
+  <data name="CursorMap" xml:space="preserve"><value>Карта</value></data>
+  <data name="CursorTotal" xml:space="preserve"><value>Всего</value></data>
+  <data name="CursorTip" xml:space="preserve"><value>Показания в точке пересечения линий. Выше приведена сводка за выделенный интервал.</value></data>
+  <data name="StatusTip" xml:space="preserve"><value>Сведения о файле и ходе операций. Когда боковой блок скрыт, здесь отображаются показания под курсором.</value></data>
+  <data name="SelectPageTip" xml:space="preserve"><value>Выбор интервала времени, фона и создание спектра.</value></data>
+  <data name="GraphsPageTip" xml:space="preserve"><value>Выбор графиков и границ энергетической полосы.</value></data>
+  <data name="DisplayPageTip" xml:space="preserve"><value>Настройка цветов карты, яркости и подписей времени.</value></data>
+  <data name="EventsPageTip" xml:space="preserve"><value>Поиск разрывов, ошибок записи и смены сессий на видимом участке.</value></data>
+  <data name="FirstTip" xml:space="preserve"><value>Первая строка, которая войдёт в сумму. Нумерация начинается с 1.</value></data>
+  <data name="LastTip" xml:space="preserve"><value>Последняя строка включается в сумму. Для одной строки укажите одинаковые номера в обоих полях.</value></data>
+  <data name="SummaryTip" xml:space="preserve"><value>Время, число импульсов и каналов для выделенных строк по всему спектру.</value></data>
+  <data name="CreateTip" xml:space="preserve"><value>Открыть сумму всех каналов в новой вкладке спектра. Нужна калибровка энергии. Интервалы фона и пробы не должны пересекаться.</value></data>
+  <data name="PinTip" xml:space="preserve"><value>Взять выделенные строки за фон. Затем выделите отдельный интервал пробы.</value></data>
+  <data name="ClearTip" xml:space="preserve"><value>Убрать фон и сохранить текущее выделение.</value></data>
+  <data name="ExternalTip" xml:space="preserve"><value>Загрузить один спектр из XML с таким же числом каналов и калибровкой.</value></data>
+  <data name="PreviewTip" xml:space="preserve"><value>Наложить фон, вычесть его или скрыть в предпросмотре.</value></data>
+  <data name="BackgroundTip" xml:space="preserve"><value>Фон приводится к живому времени выделенного интервала.</value></data>
+  <data name="QualityTip" xml:space="preserve"><value>Перед созданием спектра проверьте предупреждения о файле и выделенных строках.</value></data>
+  <data name="BandTip" xml:space="preserve"><value>Показать изменение скорости счёта в выбранной полосе энергии или каналов.</value></data>
+  <data name="TotalTip" xml:space="preserve"><value>Показать изменение скорости счёта по всем каналам независимо от полосы.</value></data>
+  <data name="TempTip" xml:space="preserve"><value>Показать график температуры, если она записана в файле.</value></data>
+  <data name="DoseTip" xml:space="preserve"><value>Показать график мощности дозы, если данные записаны в файле.</value></data>
+  <data name="GraphsFromZero" xml:space="preserve"><value>Все графики от нуля</value></data>
+  <data name="GraphsFromZeroTip" xml:space="preserve"><value>Включить ноль в шкалу каждого бокового графика. Отрицательные температуры останутся видны. Снимите флажок для автомасштаба по видимым значениям.</value></data>
+  <data name="CommonTip" xml:space="preserve"><value>Применить одинаковый диапазон значений к графикам скорости счёта в полосе и по всем каналам.</value></data>
+  <data name="BandRangeTip" xml:space="preserve"><value>Укажите границы в единицах горизонтальной оси. Нижняя граница включается, верхняя исключается.</value></data>
+  <data name="BandStartTip" xml:space="preserve"><value>Нижняя граница включается. Дробную часть энергии отделяйте точкой.</value></data>
+  <data name="BandEndTip" xml:space="preserve"><value>Верхняя граница исключается. Дробную часть энергии отделяйте точкой.</value></data>
+  <data name="ApplyTip" xml:space="preserve"><value>Применить обе границы для графика и статистики полосы.</value></data>
+  <data name="FullBandTip" xml:space="preserve"><value>Расширить полосу подсчёта до всех каналов без изменения масштаба.</value></data>
+  <data name="LineSourceTip" xml:space="preserve"><value>Выбрать линии из пресета или библиотеки нуклидов. Нужна калибровка энергии.</value></data>
+  <data name="LineSetTip" xml:space="preserve"><value>Ограничить список линий нуклидами из выбранного пресета.</value></data>
+  <data name="NuclideTip" xml:space="preserve"><value>Поместить центр полосы на выбранную линию в пределах калибровки.</value></data>
+  <data name="LineWidthTip" xml:space="preserve"><value>Задать полную ширину полосы в кэВ вокруг выбранной линии.</value></data>
+  <data name="PaletteTip" xml:space="preserve"><value>Выбрать цвета для отображения скорости счёта на карте.</value></data>
+  <data name="PaletteScaleTip" xml:space="preserve"><value>Цветовая шкала карты от нуля до текущего предела скорости счёта. Справа указан способ объединения значений.</value></data>
+  <data name="AggregateTip" xml:space="preserve"><value>Максимум выделяет короткие всплески. Среднее учитывает длительность интервалов.</value></data>
+  <data name="GainTip" xml:space="preserve"><value>Логарифмическая шкала от 0.1 до 100. Увеличьте усиление для слабых сигналов. Для точной настройки введите число.</value></data>
+  <data name="GammaTip" xml:space="preserve"><value>Линейная шкала от 0.1 до 5.0 с шагом 0.1. Изменяет яркость полутонов на карте.</value></data>
+  <data name="ClipTip" xml:space="preserve"><value>Задать верхнюю границу цветовой шкалы в имп/с. Для автоматического выбора укажите 0.</value></data>
+  <data name="SmoothTip" xml:space="preserve"><value>От 0 до 5 соседних строк карты с каждой стороны до границы события. При 0 сглаживание выключено.</value></data>
+  <data name="HideLastTip" xml:space="preserve"><value>Скрыть последний канал на карте. Он останется в спектре и сумме импульсов.</value></data>
+  <data name="RelativeTip" xml:space="preserve"><value>Переключить местное время и секунды от первой видимой строки.</value></data>
+  <data name="EventInfoTip" xml:space="preserve"><value>Число меток относится к текущему виду. Приблизьте участок, чтобы разделить близкие события.</value></data>
+  <data name="LINTip" xml:space="preserve"><value>Линейная шкала. Яркость растёт пропорционально скорости счёта.</value></data>
+  <data name="LOGTip" xml:space="preserve"><value>Логарифмическая шкала для слабых сигналов рядом с сильными пиками.</value></data>
+  <data name="POWTip" xml:space="preserve"><value>Шкала квадратного корня даёт промежуточный контраст между LIN и LOG.</value></data>
+  <data name="HorizontalTip" xml:space="preserve"><value>Ctrl + колесо меняет масштаб энергии или каналов у курсора.</value></data>
+  <data name="TimeAxisTip" xml:space="preserve"><value>Колесо над картой меняет масштаб времени у курсора.</value></data>
+  <data name="CsvTip" xml:space="preserve"><value>Сохранить видимые графики и диапазоны строк в файл CSV.</value></data>
+  <data name="MenuPin" xml:space="preserve"><value>Взять выделение за фон</value></data>
+  <data name="MenuFitBand" xml:space="preserve"><value>Приблизить полосу</value></data>
+  <data name="MenuTimeIn" xml:space="preserve"><value>Приблизить по времени</value></data>
+  <data name="MenuTimeOut" xml:space="preserve"><value>Отдалить по времени</value></data>
+  <data name="MenuXIn" xml:space="preserve"><value>Приблизить по горизонтали</value></data>
+  <data name="MenuXOut" xml:space="preserve"><value>Отдалить по горизонтали</value></data>
+  <data name="DoubleClick" xml:space="preserve"><value>Двойной щелчок</value></data>
+  <data name="WheelUp" xml:space="preserve"><value>Колесо ↑</value></data>
+  <data name="WheelDown" xml:space="preserve"><value>Колесо ↓</value></data>
+  <data name="CtrlWheelUp" xml:space="preserve"><value>Ctrl + колесо ↑</value></data>
+  <data name="CtrlWheelDown" xml:space="preserve"><value>Ctrl + колесо ↓</value></data>
+  <data name="ChannelScroll" xml:space="preserve"><value>Прокрутка по энергии или каналам</value></data>
+  <data name="TimeScroll" xml:space="preserve"><value>Прокрутка по времени</value></data>
+  <data name="ChannelScrollTip" xml:space="preserve"><value>Сдвинуть вид по горизонтали без изменения полосы. Размер ползунка показывает видимую долю каналов.</value></data>
+  <data name="TimeScrollTip" xml:space="preserve"><value>Сдвинуть вид по времени без изменения выделения. Размер ползунка показывает видимую долю строк. Прокрутка отключает режим «Следить».</value></data>
+  <data name="ScrollRows" xml:space="preserve"><value>Строки {0}–{1} из {2}</value></data>
+  <data name="ScrollChannels" xml:space="preserve"><value>Каналы {0}–{1} · всего каналов {2}</value></data>
+  <data name="RecordInterval" xml:space="preserve"><value>Укажите интервал от 1 до 65535 секунд.</value></data>
+  <data name="RecordChannels" xml:space="preserve"><value>Для записи нужен спектр от 2 до 8192 каналов с неотрицательными отсчётами. Число каналов не должно меняться.</value></data>
+  <data name="RecordPath" xml:space="preserve"><value>Выберите новый файл с расширением .aswf.</value></data>
+  <data name="RecordExists" xml:space="preserve"><value>Этот файл уже существует. Выберите новое имя.</value></data>
+  <data name="RecordStartError" xml:space="preserve"><value>Не удалось начать запись спектрограммы. {0}</value></data>
+  <data name="RecordClock" xml:space="preserve"><value>Живое время уменьшилось или пришли импульсы без живого времени. Последний интервал не записан.</value></data>
+  <data name="RecordDecreased" xml:space="preserve"><value>Счёт в канале уменьшился. Проверьте сброс прибора или переполнение счётчика. Последний интервал не записан.</value></data>
+  <data name="RecordTooLong" xml:space="preserve"><value>Интервал превысил 65535 секунд живого времени. Его нельзя записать в ASWF v6.</value></data>
+  <data name="RecordScaleChanged" xml:space="preserve"><value>Изменилась калибровка энергии. Для новой калибровки начните новый файл.</value></data>
+  <data name="RecordQueue" xml:space="preserve"><value>Диск не успевает сохранять данные. Последний интервал не попал в очередь записи.</value></data>
+  <data name="RecordStopped" xml:space="preserve"><value>Запись спектрограммы остановлена. {1}&#10;{0}</value></data>
+  <data name="RecordSaturated" xml:space="preserve"><value>В отдельных каналах больше 65535 импульсов за строку. В спектрограмме потеряно импульсов — {1}. Уменьшите интервал.&#10;{0}</value></data>
+  <data name="RecordNoRows" xml:space="preserve"><value>Не получено ни одного интервала с живым временем. Спектрограмма пуста.&#10;{0}</value></data>
+  <data name="RecordClear" xml:space="preserve"><value>Выбрана очистка накопленного спектра. Для следующего измерения начните новую запись.</value></data>
+  <data name="NewSpectrogram" xml:space="preserve"><value>Новая спектрограмма</value></data>
+  <data name="StartHint" xml:space="preserve"><value>Выберите прибор и интервал в панели управления измерением и нажмите «Старт».</value></data>
+  <data name="NoRecordedRows" xml:space="preserve"><value>Запись завершена без полных строк.</value></data>
+  <data name="RestartRecording" xml:space="preserve"><value>Для следующей записи выберите «Файл → Новая спектрограмма».</value></data>
+  <data name="RecordSaveAs" xml:space="preserve"><value>Сохранить спектрограмму как</value></data>
+  <data name="RecoverTitle" xml:space="preserve"><value>Восстановление спектрограммы</value></data>
+  <data name="RecoverQuestion" xml:space="preserve"><value>В записи «{0}» отсутствует или повреждён завершающий блок.&#xA;Полных строк для проверки — {1}.{2}&#xA;&#xA;Восстановить спектрограмму в новом файле?&#xA;Да — выбрать имя и открыть проверенную копию для продолжения записи.&#xA;Нет — открыть исходный файл для просмотра.&#xA;&#xA;Исходный файл останется без изменений.</value></data>
+  <data name="RecoverTail" xml:space="preserve"><value>В конце файла после полных строк осталось {0} байт. Они сохранятся только в исходном файле.</value></data>
+  <data name="Recovering" xml:space="preserve"><value>Проверка строк и восстановление спектрограммы…</value></data>
+  <data name="RecoverBadRow" xml:space="preserve"><value>Строка {0} не прошла проверку целостности.</value></data>
+  <data name="RecoverError" xml:space="preserve"><value>Не удалось восстановить спектрограмму. {0} Исходный файл открыт для просмотра.</value></data>
+  <data name="RecordIncomplete" xml:space="preserve"><value>Запись не завершена или файл был заменён.</value></data>
+  <data name="RecordSaving" xml:space="preserve"><value>Сохранение спектрограммы…</value></data>
+  <data name="RecordSaved" xml:space="preserve"><value>Спектрограмма сохранена в {0}</value></data>
+  <data name="RecordSaveError" xml:space="preserve"><value>Не удалось сохранить спектрограмму. {0}</value></data>
+  <data name="RecordPartialSaved" xml:space="preserve"><value>Запись прервалась. Полученные интервалы сохранены в {0}</value></data>
+  <data name="Resume" xml:space="preserve"><value>Продолжить</value></data>
+  <data name="ResumeTip" xml:space="preserve"><value>Дописывать новые строки в этот ASWF с исходным интервалом и калибровкой.</value></data>
+  <data name="ResumeChannels" xml:space="preserve"><value>В файле {0} каналов, у прибора {1}. Выберите совместимый прибор или создайте новую спектрограмму.</value></data>
+  <data name="ResumeScale" xml:space="preserve"><value>Калибровка отличается от записанной в файле. Выберите исходную конфигурацию прибора или создайте новую спектрограмму.</value></data>
+  <data name="ResumeSerial" xml:space="preserve"><value>Серийный номер прибора отличается от записанного в файле.</value></data>
+  <data name="ResumeLimit" xml:space="preserve"><value>Достигнут лимит времени измерения. Для продолжения задайте лимит больше {0} с.</value></data>
+  <data name="ExportRc" xml:space="preserve"><value>Спектрограмма в RCSPG ({0})…</value></data>
+  <data name="ExportRcTip" xml:space="preserve"><value>Сохранить все полные строки. Если каналов больше 1024, объединить их до 1024.</value></data>
+  <data name="RcFilter" xml:space="preserve"><value>RadiaCode · {0} ({1}) (*.rcspg)|*.rcspg</value></data>
+  <data name="RcNeedScale" xml:space="preserve"><value>Для формата Android нужна корректная энергетическая калибровка. Выберите RCSPG (iOS) для экспорта в каналах.</value></data>
+  <data name="RcDegree" xml:space="preserve"><value>Для экспорта в RCSPG поддерживаются калибровки до четвёртой степени.</value></data>
+  <data name="RcNeedTime" xml:space="preserve"><value>Для строки нет подходящей метки времени. Для строк без даты выберите RCSPG (iOS).</value></data>
+  <data name="RcBadRow" xml:space="preserve"><value>Ошибка CRC в строке {0}. Экспорт остановлен.</value></data>
+  <data name="RcOverflow" xml:space="preserve"><value>После объединения каналов число импульсов в строке {0} превышает предел RCSPG.</value></data>
+  <data name="RcDestination" xml:space="preserve"><value>Выберите другой файл с расширением .rcspg.</value></data>
+  <data name="RcProgress" xml:space="preserve"><value>Экспорт RCSPG · строка {0} из {1}</value></data>
+  <data name="RcApproximation" xml:space="preserve"><value>В формате Android калибровка квадратичная. Наибольшее отклонение в центрах каналов составит {0:G4} кэВ. RCSPG (iOS) сохраняет полную степень полинома. Продолжить экспорт для Android?</value></data>
+  <data name="RcDone" xml:space="preserve"><value>Экспортировано строк в RCSPG — {0}. Файл {1}</value></data>
+  <data name="RcFailed" xml:space="preserve"><value>Не удалось экспортировать RCSPG. {0}</value></data>
+  <data name="ImportAtom" xml:space="preserve"><value>Спектрограмма AtomSpectra (TXT)…</value></data>
+  <data name="ImportAtomTip" xml:space="preserve"><value>Открыть каждую запись AtomSpectra TXT в отдельной вкладке спектрограммы. Начальный спектр в сумму строк не входит.</value></data>
+  <data name="AtomFilter" xml:space="preserve"><value>Спектрограмма AtomSpectra (*.txt)|*.txt</value></data>
+  <data name="AtomFilterError" xml:space="preserve"><value>Выберите файл AtomSpectra с расширением .txt.</value></data>
+  <data name="AtomInvalid" xml:space="preserve"><value>Ошибка в строке {0} файла спектрограммы AtomSpectra TXT. Проверьте заголовок FORMAT: 3 и данные интервалов.</value></data>
+  <data name="AtomNoRows" xml:space="preserve"><value>После начального спектра нет интервалов. Для отдельного спектра выберите «Файл → Импорт → Формат Atom Spectra v3».</value></data>
+  <data name="RcFractionalTime" xml:space="preserve"><value>В строке {0} дробная длительность. Для экспорта в RCSPG нужны целые секунды.</value></data>
+</root>

@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Файлы и вопросы — BecqMoni гид</title>
+<script>
+// Preserve bookmarks to the former section, including the selected language.
+if (location.hash === '#waterfall') location.replace('spectrogram.html' + location.search);
+</script>
 <script src="assets/theme.js?v=7b7024a7"></script>
 <link rel="stylesheet" href="assets/guide.css?v=7307f135">
 <style>
@@ -105,15 +109,13 @@ details.faq .a q{color:#ffd8b0;quotes:"«" "»"}
   <h2 data-t="i.h"></h2>
   <p class="lead" data-t="i.lead"></p>
   <div class="grid2 wl">
-    <figure class="shot" data-shot="menu-file-import" data-legend="lgImp"
-      data-hot-ru='[[0.0133,0.1376,0.4489,0.0673],[0.0133,0.2049,0.4489,0.1346],[0.0133,0.4067,0.4489,0.0673],[0.0133,0.5596,0.4489,0.0673],[0.4622,0.5657,0.5178,0.1346],[0.4622,0.7003,0.5178,0.2018],[0.4622,0.9021,0.5178,0.0673],[0.0133,0.6269,0.4489,0.0673]]'
-      data-hot-en='[[0.0153,0.1376,0.4209,0.0673],[0.0153,0.2049,0.4209,0.1346],[0.0153,0.4067,0.4209,0.0673],[0.0153,0.5596,0.4209,0.0673],[0.4362,0.5657,0.5408,0.1346],[0.4362,0.7003,0.5408,0.2018],[0.4362,0.9021,0.5408,0.0673],[0.0153,0.6269,0.4209,0.0673]]'>
+    <figure class="shot" data-shot="menu-file-import" data-legend="lgImp" data-hot-ru='[[0.0102,0.0622,0.4146,0.1189],[0.0102,0.1811,0.4146,0.0595],[0.0102,0.2405,0.4146,0.1189],[0.0102,0.4189,0.4146,0.0595],[0.0102,0.5541,0.4146,0.0595],[0.4248,0.5595,0.5589,0.0595],[0.4248,0.6189,0.5589,0.0595],[0.4248,0.6784,0.5589,0.0595],[0.4248,0.7378,0.5589,0.1784],[0.4248,0.9162,0.5589,0.0595],[0.0102,0.6135,0.4146,0.0595]]' data-hot-en='[[0.0108,0.0622,0.4221,0.1189],[0.0108,0.1811,0.4221,0.0595],[0.0108,0.2405,0.4221,0.1189],[0.0108,0.4189,0.4221,0.0595],[0.0108,0.5541,0.4221,0.0595],[0.4329,0.5595,0.5498,0.0595],[0.4329,0.6189,0.5498,0.0595],[0.4329,0.6784,0.5498,0.0595],[0.4329,0.7378,0.5498,0.1784],[0.4329,0.9162,0.5498,0.0595],[0.0108,0.6135,0.4221,0.0595]]'>
       <figcaption data-t="i.cap"></figcaption>
     </figure>
     <div>
       <ol class="shot-legend" id="lgImp">
-        <li data-t="i.l1"></li><li data-t="i.l2"></li><li data-t="i.l3"></li><li data-t="i.l4"></li>
-        <li data-t="i.l5"></li><li data-t="i.l6"></li><li data-t="i.l7"></li><li data-t="i.l8"></li>
+        <li data-t="i.new"></li><li data-t="i.l1"></li><li data-t="i.l2"></li><li data-t="i.l3"></li><li data-t="i.l4"></li>
+        <li data-t="i.l5"></li><li data-t="i.atom"></li><li data-t="i.n42"></li><li data-t="i.l6"></li><li data-t="i.l7"></li><li data-t="i.l8"></li>
       </ol>
     </div>
   </div>
@@ -203,14 +205,14 @@ details.faq .a q{color:#ffd8b0;quotes:"«" "»"}
 
 <footer><div class="wrap" data-t="foot"></div></footer>
 
-<script src="assets/guide.js?v=2455c457"></script>
+<script src="assets/guide.js?v=b5a6bace"></script>
 <script src="assets/quanta.js?v=b92ab866"></script>
 <script>
 'use strict';
 const { $, $$, clamp, lerp, fx, sig, setup, scale, axes, rgba, io, t, poisson } = GUIDE;
 GUIDE.texts({ru:{
 'n.xml':'Свой файл','n.imp':'Импорт','n.exp':'Экспорт','n.sp':'Спектр и фон','n.faq':'Вопросы',
-'h.k':'Глава 12 · Файлы и вопросы',
+'h.k':'Глава 13 · Файлы и вопросы',
 'h.h':'Что лежит <em>в файле спектра</em>',
 'h.lead':'Файл спектра BecqMoni — как папка с делом: сам спектр, калибровки, кривая с геометрией, фон и карточка пробы. Кое-чего в папке нет нарочно — например, настроек поиска пиков: их программа берёт у вашего прибора. Отсюда и почти все «почему у друга не так».',
 'x.k':'Свой формат','x.h':'Файл .xml изнутри',
@@ -227,14 +229,14 @@ GUIDE.texts({ru:{
 'i.k':'Импорт','i.h':'Чужие форматы: Файл → Импорт',
 'i.lead':'Импорт — как перевод с иностранного: каждый пункт меню читает свой формат и открывает спектр <b>новым документом</b>. Что не нашлось в файле (калибровка, дата, прибор), программа скажет словами — читайте эти сообщения.',
 'i.cap':'Меню «Файл» с раскрытым «Импорт»',
-'i.l1':'<b>Открыть...</b> — свой XML; несколько файлов разом или перетаскиванием',
-'i.l2':'<b>Сохранить / Сохранить как...</b> — записать документ в XML',
+'i.l1':'<b>Открыть...</b> — XML и <a href="spectrogram.html#open">спектрограммы ASWF и RadiaCode</a>. Можно выбрать несколько файлов или перетащить их в окно.','i.new':'<b>Новый спектр</b> (Ctrl+N) создаёт документ спектра. <b>Новая спектрограмма</b> открывает вкладку для записи.',
+'i.l2':'<b>Сохранить / Сохранить как...</b> сохраняют спектр в XML. Для завершённой записи ASWF доступны проверка файла и сохранение копии.',
 'i.l3':'<b>Объединение спектров</b> — прибавить к активному спектру спектр из файла; каналов должно быть столько же',
 'i.l4':'<b>Импорт</b> — подменю чужих форматов, каждый пункт — новый документ',
-'i.l5':'<b>Формат Atom Spectra v3 · Файл формата N42</b> — родные форматы Atom Spectra и международный N42',
+'i.l5':'<b>Формат Atom Spectra v3</b> открывает одиночный спектр TXT.','i.atom':'<a href="spectrogram.html#atom-txt">Спектрограмма AtomSpectra (TXT)…</a> открывает запись из нескольких интервалов.','i.n42':'<b>Файл формата N42</b> открывает спектр в международном формате ANSI N42.42.',
 'i.l6':'<b>Файл CSV (канал, отсчёты) · (энергия, отсчёты) · SpectraLine GBS</b> — простые таблицы и файлы *.spe',
 'i.l7':'<b>Импорт через SpecUtils...</b> — спектры GADRAS, FAST ComTec, ЛСРМ и других форматов',
-'i.l8':'<b>Экспорт</b> — спектр в N42, Atom Spectra v3, CSV или расширенном CSV, а также <a href="#spectrum-report">отчёт по выбранному спектру</a>',
+'i.l8':'<b>Экспорт</b> сохраняет спектр в N42, Atom Spectra v3 или CSV и формирует <a href="#spectrum-report">отчёт</a>. Для спектрограммы выберите <a href="spectrogram.html#rcspg">RCSPG для iOS или Android</a> либо <a href="spectrogram.html#spectrum">видимые графики в CSV</a>.',
 'i.su':'Импорт через SpecUtils читает 23 формата',
 'i.steps':'Пошагово: открыть чужой N42',
 'i.s1':'<span class="ui m">Файл → Импорт → Файл формата N42</span> (или <span class="ui">Импорт через SpecUtils...</span> для экзотики).',
@@ -297,7 +299,7 @@ GUIDE.texts({ru:{
 'hoodtxt':'<li><b>Файл</b> — сериализованный <code>ResultDataFile</code>: список <code>ResultData</code> (до 16), в каждом карточка образца, ссылка на прибор (имя + GUID), кривая с геометрией, по настройке матрица отклика (байты <code>.rmx</code>, GZip + base64, ≈ 0.3 МБ), время начала и конца, предел времени, спектр, фон, модель FWHM, кривизна тракта κ.</li><li><b>Спектр</b> в файле — по строке на канал, ≈ 37 байт: 8192 канала дают ≈ 0.3 МБ; фон — столько же.</li><li><b>Матрица из файла</b> живёт только в памяти: на склад получателя (<code>device\\response</code>) она не кладётся.</li><li><b>Вычет фона</b>: k = t<sub>живое спектра</sub>/t<sub>живое фона</sub> (нет живого — берётся реальное); каждый канал n<sub>с</sub> − k·n<sub>ф</sub>, ниже нуля — 0. Тот же вычтенный спектр идёт на график, в поиск пиков, в «Расширенный CSV файл» и в «Жёсткий вычет в файл».</li><li><b>CSV</b> пишется с шапкой <code>Channel,Counts (TotalTime=3600.0s)</code>, время — до 8 знаков после точки; свой импорт CSV читает это время обратно.</li>',
 },en:{
 'n.xml':'Own file','n.imp':'Import','n.exp':'Export','n.sp':'Spectrum and background','n.faq':'FAQ',
-'h.k':'Chapter 12 · Files and FAQ',
+'h.k':'Chapter 13 · Files and FAQ',
 'h.h':'What lies <em>in a spectrum file</em>',
 'h.lead':'A BecqMoni spectrum file is like a case folder: the spectrum, its calibrations, the curve with its geometry, the background and the sample card. Some things are left out on purpose — the peak search settings, for one: the program takes them from your device. That is where almost every “why is it different at my friend’s” comes from.',
 'x.k':'Own format','x.h':'The .xml file from the inside',
@@ -314,14 +316,14 @@ GUIDE.texts({ru:{
 'i.k':'Import','i.h':'Other formats: File → Import',
 'i.lead':'Import is translation from a foreign language: each menu item reads its own format and opens the spectrum as a <b>new document</b>. Whatever the file lacks (calibration, date, device) the program tells you in words — read those messages.',
 'i.cap':'The “File” menu with “Import” open',
-'i.l1':'<b>Open...</b> — your own XML; several files at once or by dragging',
-'i.l2':'<b>Save / Save As...</b> — write the document to XML',
+'i.l1':'<b>Open...</b> — XML and <a href="spectrogram.html#open">ASWF and RadiaCode spectrograms</a>. Select multiple files or drag them into the window.','i.new':'<b>New Spectrum</b> (Ctrl+N) creates a spectrum document. <b>New Spectrogram</b> opens a recording tab.',
+'i.l2':'<b>Save / Save As...</b> save spectra as XML. For a finished ASWF recording, check the file or save a copy.',
 'i.l3':'<b>Combine Spectra</b> — add a spectrum from a file to the active one; the channel count must match',
 'i.l4':'<b>Import</b> — the submenu of other formats, each item opens a new document',
-'i.l5':'<b>Atom Spectra v3 format · N42 file format</b> — Atom Spectra’s native format and the international N42',
+'i.l5':'<b>Atom Spectra v3 format</b> imports a single TXT spectrum.','i.atom':'<a href="spectrogram.html#atom-txt">AtomSpectra spectrogram (TXT)…</a> opens a time series.','i.n42':'<b>N42 file format</b> imports a spectrum in ANSI N42.42 format.',
 'i.l6':'<b>CSV (Channel,Counts) · CSV (Energy,Counts) · SpectraLine GBS</b> — plain tables and *.spe files',
 'i.l7':'<b>Import using SpecUtils...</b> — GADRAS, FAST ComTec, LSRM and other spectrum formats',
-'i.l8':'<b>Export</b> saves the spectrum as N42, Atom Spectra v3, CSV or Extended CSV. You can also export a <a href="#spectrum-report">report for the selected spectrum</a>.',
+'i.l8':'<b>Export</b> saves spectra as N42, Atom Spectra v3 or CSV, or creates a <a href="#spectrum-report">report</a>. For a spectrogram, choose <a href="spectrogram.html#rcspg">RCSPG for iOS or Android</a> or <a href="spectrogram.html#spectrum">visible graphs as CSV</a>.',
 'i.su':'Import using SpecUtils reads 23 formats',
 'i.steps':'Step by step: open someone else’s N42',
 'i.s1':'<span class="ui m">File → Import → N42 file format</span> (or <span class="ui">Import using SpecUtils...</span> for anything exotic).',

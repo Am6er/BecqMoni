@@ -18,7 +18,7 @@ using System.Xml.Serialization;
 namespace BecquerelMonitor
 {
     // Token: 0x0200002E RID: 46
-    public class DocumentManager
+    public partial class DocumentManager
     {
         // Token: 0x1700011D RID: 285
         // (get) Token: 0x06000264 RID: 612 RVA: 0x00009488 File Offset: 0x00007688
@@ -3630,6 +3630,7 @@ namespace BecquerelMonitor
                 DeviceMatch how;
                 List<DeviceConfigInfo> candidates;
                 DeviceConfigInfo deviceConfigInfo = AttachDeviceConfig(resultData, deviceConfigManager.DeviceConfigList, out how, out candidates);
+                if (deviceConfigInfo == null && resultData.FromWaterfall) resultData.DeviceConfigWiped = true;
                 if (deviceConfigInfo == null && how == DeviceMatch.Ambiguous)
                 {
                     ambiguous.Add(DescribeDeviceAmbiguity(resultData, k, candidates));

@@ -1,0 +1,72 @@
+.wf-lab .wf-head,.wf-lab .wf-controls,.wf-lab .wf-choice{display:flex;align-items:center;gap:9px 16px;flex-wrap:wrap}
+.wf-lab .wf-head{justify-content:space-between}
+.wf-lab h3{margin:0;font-size:18px}
+.wf-lab .wf-controls{margin:12px 0}
+.wf-lab .wf-choice{font-size:14px;color:var(--soft);gap:7px}
+.wf-lab .wf-choice select{max-width:100%}
+.wf-lab .wf-tools{padding-bottom:12px;border-bottom:1px solid var(--line)}
+.wf-lab .btn{font-size:13px;padding:6px 11px}
+.wf-lab .btn[aria-pressed=true]{background:var(--gold);color:#171206;border-color:var(--gold)}
+.wf-lab .wf-sliders,.wf-lab .wf-readout,.wf-lab .wf-pair{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 20px;margin-top:12px}
+.wf-lab .wf-slide{display:grid;grid-template-columns:1fr auto;gap:4px;align-items:center;font-size:14px;color:var(--soft)}
+.wf-lab output{font-weight:750;color:var(--goldink);font-variant-numeric:tabular-nums}
+.wf-lab input[type=range]{width:100%;margin:4px 0;grid-column:1/-1;min-width:0}
+.wf-lab .wf-readout{gap:8px;margin:14px 0}
+.wf-lab .wf-readout>div{background:var(--panel2);padding:10px 12px;border-radius:10px}
+.wf-lab .wf-readout span{display:block;color:var(--muted);font-size:13px}
+.wf-lab .wf-readout strong{font-size:clamp(16px,1.8vw,22px);font-variant-numeric:tabular-nums}
+.wf-lab .wf-readout>div:nth-child(n+3) strong{color:var(--goldink)}
+.wf-lab .wf-presets{margin-top:8px}
+.wf-lab .wf-pair{grid-template-columns:1fr 1fr;gap:14px}
+.wf-lab .wf-pair>div{min-width:0}
+.wf-lab .wf-pair b{display:block;font-size:14px;margin:0 0 7px}
+.wf-lab .wf-pair canvas{height:265px}
+#wf-map{height:420px;touch-action:none;cursor:crosshair}
+.wf-lab .note{font-size:14px;min-height:1.55em}
+.wf-lab .sw input{margin:0}
+.wf-lab .sw:has(input:checked){color:var(--ink)}
+.wf-lab .wf-pair>div+div b{color:var(--goldink)}
+.wf-lab .wf-pair>div+div canvas{box-shadow:0 0 0 1px var(--goldink)}
+.wf-manual{margin:20px 0 0}
+.wf-manual summary{font-weight:700;cursor:pointer;color:var(--soft)}
+.wf-manual[open] summary{margin-bottom:12px}
+@media(max-width:850px){.wf-lab .wf-sliders,.wf-lab .wf-readout{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:710px){.wf-lab .wf-pair{grid-template-columns:1fr}.wf-lab .wf-pair canvas{height:208px}.wf-lab .wf-controls{gap:10px 12px}.wf-lab .wf-slide{font-size:13px}.wf-lab .wf-readout>div{padding:9px}.wf-lab .wf-sliders{gap:10px 16px}}
+@media(max-width:420px){.wf-lab .wf-slide{grid-template-columns:1fr}.wf-lab .wf-presets .btn{padding:6px 8px;font-size:12px}.wf-lab .wf-readout strong{font-size:15px}}
+
+#wf-timeline{height:194px}
+#wf-rebin{height:262px;margin:12px 0}
+
+.wf-surface{position:relative}
+#wf-cross{pointer-events:none;position:absolute;overflow:hidden}
+#wf-cross:before,#wf-cross:after{content:"";position:absolute;filter:drop-shadow(0 1px 1px #132038)}
+#wf-cross:before{left:var(--x);height:100%;border-left:1px dashed white}
+#wf-cross:after{top:var(--y);width:100%;border-top:1px dashed white}
+#wf-work+.grid2,.wf-photo+.grid2,#wf-record-demo+.grid2{margin-top:16px}
+
+.wf-photo{display:grid;grid-template-columns:minmax(0,426px) minmax(0,1fr);align-items:start;gap:14px 22px;margin-top:16px}
+.wf-photo[hidden]{display:none}
+.wf-photo .shot-legend{margin:0}
+.wf-photo .shot-legend li{cursor:pointer}
+.wf-photo .shot-legend li:focus-visible{outline:2px solid var(--goldink)}
+.wf-photo .hot{cursor:pointer}
+.wf-photo .hot b{top:-3px;left:-4px}
+.wf-photo.wf-wide{grid-template-columns:minmax(0,1fr)}
+.wf-wide .shot-legend{grid-template-columns:repeat(2,minmax(0,1fr))}
+.wf-photo .shot-frame{box-shadow:0 6px 20px #0002}
+.wf-photo .shot-legend li.on{background:var(--panel2)}
+.wf-photo .hot.on{box-shadow:0 0 0 1px #17263d}
+.wf-photo .hot.on b{background:#15213a;color:#fff;box-shadow:0 0 0 2px var(--gold)}
+.wf-photo .shot-frame img{object-fit:contain}
+@media(max-width:780px){
+  .wf-photo,.wf-wide .shot-legend{grid-template-columns:1fr}
+  .wf-photo:not(.wf-wide) figure{width:min(100%,400px);justify-self:center}
+  .wf-wide .hot b{font-size:10px;width:16px;height:16px}
+}
+
+.wf-photo:not(.wf-wide) figure.shot{padding-left:24px}
+.wf-photo:not(.wf-wide) .shot-frame{overflow:visible}
+.wf-photo:not(.wf-wide) .shot-frame img{border-radius:8px}
+.wf-photo:not(.wf-wide) .hot b{top:50%;transform:translateY(-50%);left:-29px;width:20px;height:20px}
+.wf-photo figure.shot figcaption{text-align:center;margin:10px 0 0}
+.wf-photo .wf-enlarge{font-weight:500;font-size:13px;padding:4px 10px}

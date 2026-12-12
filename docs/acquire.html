@@ -59,6 +59,7 @@ figure.shot[data-shot=panel-sample] .shot-frame{max-width:440px;margin:0 auto}
   <div class="kicker" data-t="s.k"></div>
   <h2 data-t="s.h"></h2>
   <p class="lead" data-t="s.lead"></p>
+  <div class="row"><a class="btn" href="spectrogram.html#record" data-t="s.record"></a></div>
   <div class="card full">
     <h3 data-t="s.card"></h3>
     <p class="note" style="margin-top:0" data-t="s.hint"></p>
@@ -190,7 +191,7 @@ figure.shot[data-shot=panel-sample] .shot-frame{max-width:440px;margin:0 auto}
 
 <footer><div class="wrap" data-t="foot"></div></footer>
 
-<script src="assets/guide.js?v=2455c457"></script>
+<script src="assets/guide.js?v=b5a6bace"></script>
 <script src="assets/quanta.js?v=b92ab866"></script>
 <script>
 'use strict';
@@ -200,6 +201,7 @@ GUIDE.texts({ru:{
 'n.sim':'Симулятор','n.panel':'Панель набора','n.bg':'Фон','n.sample':'Образец','n.docs':'Документы',
 'h.k':'Глава 4 · Набор спектра',
 'h.h':'Старт, стоп и <em>честное время</em>',
+'s.record':'Как начать запись спектрограммы',
 'h.lead':'Набор спектра — как фото с длинной выдержкой: чем дольше прибор смотрит, тем чётче проступают пики. Здесь — как запустить и остановить набор, не потерять набранное и что значат цифры на панели.',
 's.k':'Попробуйте сами','s.h':'Каждый импульс — капля в ведро своего канала',
 's.lead':'Спектр — это ряд вёдер-каналов, по одному на каждую энергию. Импульс падает в ведро своей энергии; сначала видна только «морось», потом из неё проступают пики. Запустите набор и посмотрите, как растёт спектр и как расходятся два времени.',
@@ -230,7 +232,7 @@ GUIDE.texts({ru:{
 'c.l7':'<b>Счётчики</b> — всего, корректных и некорректных импульсов, скорость счёта',
 'c.l8':'<b>Мерт. Время % и Время без МВ</b> — доля «слепого» времени и живое время, с',
 'c.steps':'Пошагово: часовой набор',
-'c.s1':UM('Файл → Новый')+' (Ctrl+N) — новый документ возьмёт верхнюю конфигурацию прибора (глава 3).',
+'c.s1':UM('Файл → Новый спектр')+' (Ctrl+N) — новый документ возьмёт верхнюю конфигурацию прибора (глава 3).',
 'c.s2':UM('Вид → Управление измерением')+' → проверьте '+UI('Устройство')+'; в '+UI('Геометрия')+' выберите геометрию — её кривая нужна для активности и дозы.',
 'c.s3':'Впишите лимит в поле справа от '+UI('Тек. время')+' — <b>3600</b> — и нажмите Enter.',
 'c.s4':'Нужен файл в конце — '+UI('Сохранить в')+' → '+UI('Выбр.')+' и галка '+UI('Автоматическое сохранение в конце измерения')+'.',
@@ -287,6 +289,7 @@ GUIDE.texts({ru:{
 'n.sim':'Simulator','n.panel':'Acquisition panel','n.bg':'Background','n.sample':'Sample','n.docs':'Documents',
 'h.k':'Chapter 4 · Acquiring a spectrum',
 'h.h':'Start, stop and <em>honest time</em>',
+'s.record':'Start a spectrogram recording',
 'h.lead':'Acquiring a spectrum is like a long-exposure photo: the longer the detector looks, the sharper the peaks come out. Here: how to start and stop, how not to lose what you collected, and what the panel numbers mean.',
 's.k':'Try it','s.h':'Each pulse is a drop in its channel’s bucket',
 's.lead':'A spectrum is a row of channel buckets, one per energy. A pulse drops into the bucket of its energy; at first you see only “drizzle”, then peaks emerge from it. Start acquisition and watch the spectrum grow and the two times drift apart.',
@@ -317,7 +320,7 @@ GUIDE.texts({ru:{
 'c.l7':'<b>Counters</b> — total, valid and invalid pulses, count rate',
 'c.l8':'<b>Dead Time % and Live Time</b> — the “blind” share of time and the live time, s',
 'c.steps':'Step by step: a one-hour acquisition',
-'c.s1':UM('File → New')+' (Ctrl+N) — the new document takes the top device configuration (chapter 3).',
+'c.s1':UM('File → New Spectrum')+' (Ctrl+N) — the new document takes the top device configuration (chapter 3).',
 'c.s2':UM('View → Measurement Control')+' → check '+UI('Device Config.')+'; pick a geometry in '+UI('Geometry')+' — its curve is needed for activity and dose.',
 'c.s3':'Type the limit into the field right of '+UI('Real Time')+' — <b>3600</b> — and press Enter.',
 'c.s4':'Want a file at the end — '+UI('Save to')+' → '+UI('Select')+' and tick '+UI('Save Automatically When Finished')+'.',

@@ -11,6 +11,8 @@ namespace BecquerelMonitor
     // Token: 0x02000083 RID: 131
     public class MeasurementController
     {
+        internal WaterfallRecording Waterfall { get; } = new WaterfallRecording();
+
         // Exclusive device ownership: one physical device (device config GUID) can be
         // recorded by at most one MeasurementController at a time. Without this two
         // ResultData could subscribe to the same singleton input; Stop from one sent a
@@ -59,6 +61,7 @@ namespace BecquerelMonitor
 
         void ReleaseDeviceLease()
         {
+            Waterfall.Stop(this.resultData?.EnergySpectrum);
             if (this.resultData?.ResultDataStatus.AudioStartCleanupPending == true)
             {
                 return;
@@ -591,6 +594,7 @@ namespace BecquerelMonitor
                 return false;
             }
 
+            if (Waterfall.Busy) return false;
             if (!this.AcquireDeviceLease())
             {
                 string busy = string.Format(Resources.ERRDeviceBusy, this.resultData.DeviceConfig.Name);
@@ -604,7 +608,7 @@ namespace BecquerelMonitor
                 AppUi.Report(busy, "", MessageBoxIcon.None);
                 return false;
             }
-            if (!this.CreateDeviceController())
+            if (!this.CreateDeviceController() || !Waterfall.Prepare(this.resultData.EnergySpectrum))
             {
                 this.ReleaseDeviceLease();
                 return false;
@@ -655,6 +659,15 @@ namespace BecquerelMonitor
                 }
             }
 
+            if (Waterfall.Busy)
+            {
+                var reference = WaterfallReference.Document;
+                if (deviceController is IDeviceStartsOnFirstPacket) reference = WaterfallReference.FirstPacket;
+                else if (deviceController is AtomSpectraTcpDeviceController tcp) reference = tcp.RecordingReference;
+                else if (deviceController is AtomSpectraDeviceController vcp && vcp.ResetAtStart)
+                    reference = WaterfallReference.Reset;
+                Waterfall.Begin(resultData.EnergySpectrum, reference);
+            }
             return true;
         }
 
@@ -667,6 +680,7 @@ namespace BecquerelMonitor
             {
                 return false;
             }
+            if (Waterfall.Busy) return false;
             if (!this.AcquireDeviceLease())
             {
                 string busy = string.Format(Resources.ERRDeviceBusy, this.resultData.DeviceConfig.Name);
@@ -679,7 +693,7 @@ namespace BecquerelMonitor
                 AppUi.Report(busy, "", MessageBoxIcon.None);
                 return false;
             }
-            if (!this.CreateDeviceController())
+            if (!this.CreateDeviceController() || !Waterfall.Prepare(this.resultData.EnergySpectrum))
             {
                 this.ReleaseDeviceLease();
                 return false;
@@ -702,6 +716,7 @@ namespace BecquerelMonitor
             {
                 this.ReleaseDeviceLease();
             }
+            else Waterfall.Begin(this.resultData.EnergySpectrum, WaterfallReference.FirstPacket);
             return attached;
         }
 
@@ -995,7 +1010,10 @@ namespace BecquerelMonitor
             bool cleared = false;
             try
             {
+                var beforeClear = Waterfall.SnapshotBeforeClear(this.resultData.EnergySpectrum);
                 cleared = this.deviceController.TryClearMeasurementResult(this.resultData);
+                if (cleared && beforeClear != null && Waterfall.Running)
+                    Waterfall.Stop(beforeClear, WaterfallText.Get("RecordClear"));
                 return cleared;
             } catch (Exception ex)
             {
@@ -1072,6 +1090,7 @@ namespace BecquerelMonitor
                     SetSpectrumTimes(this.resultData.EnergySpectrum, resultDataStatus.ElapsedTime.TotalSeconds,
                                      this.resultData.DeviceConfig, controller is IDeviceLiveTimeSource);
                 }
+                Waterfall.Tick(this.resultData.EnergySpectrum);
             }
             else
             {

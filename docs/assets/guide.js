@@ -20,6 +20,7 @@
     { id: 'fsa', file: 'fsa.html', ru: ['FSA на практике', 'включить разбор и прочитать отчёт'], en: ['FSA in practice', 'run the decomposition and read the report'] },
     { id: 'result', file: 'result.html', ru: ['Активность и результат', 'Бк, Бк/кг, дата отбора, предел обнаружения'], en: ['Activity and results', 'Bq, Bq/kg, sampling date, detection limit'] },
     { id: 'how', file: 'how-it-works.html', ru: ['Как это работает', 'для продвинутых: всё руками — геометрия, матрица, FSA, активность'], en: ['How it works', 'advanced: hands-on geometry, matrix, FSA, activity'] },
+    { id: 'spectrogram', file: 'spectrogram.html', ru: ['Спектрограмма', 'водопад, полоса энергии и спектр за выбранное время'], en: ['Spectrogram', 'waterfall, energy band and spectrum for a time interval'] },
     { id: 'files', file: 'files.html', ru: ['Файлы и вопросы', 'форматы, перенос, частые вопросы'], en: ['Files and FAQ', 'formats, moving data, common questions'] },
   ];
   G.CHAPTERS = CHAPTERS;
@@ -135,7 +136,7 @@
 
   /* ── снимки окон: img/<язык>/<id>.png, точки из data-hot (доли ширины/высоты) ── */
   // версия снимков: её ставит tools/docs_stamp.py перед заливкой — новый снимок под старым именем не берётся из кэша (`AMBER248`)
-  const IMGV = 'ff2f106b';
+  const IMGV = 'c04aa3b5';
   function buildShots() {
     $$('figure.shot[data-shot]').forEach(fig => {
       const id = fig.dataset.shot;

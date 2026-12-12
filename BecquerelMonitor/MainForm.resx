@@ -126,7 +126,7 @@
     <value>180, 22</value>
   </data>
   <data name="newSpectrumNToolStripMenuItem.Text" xml:space="preserve">
-    <value>&amp;New</value>
+    <value>&amp;New Spectrum</value>
   </data>
   <data name="openDataToolStripMenuItem.Size" type="System.Drawing.Size, System.Drawing">
     <value>180, 22</value>

@@ -37,6 +37,7 @@ namespace BecquerelMonitor
         public DCControlPanel(MainForm mainForm)
         {
             this.InitializeComponent();
+            this.InitializeWaterfallRecordPanel();
             // (`AMBER319`, 08.11.2026) Список «Геометрия» рисуется своими руками: перед
             // геометрией со старой кривой или старой матрицей — та же метка «!» на красной
             // подложке, что во вкладке «Эффективность» конфигурации прибора, и тем же
@@ -70,7 +71,7 @@ namespace BecquerelMonitor
         // Token: 0x0600028B RID: 651 RVA: 0x0000B468 File Offset: 0x00009668
         void manager_DeviceConfigChanged(object sender, DeviceConfigChangedEventArgs e)
         {
-            if (this.mainForm.ActiveDocument == null)
+            if (this.mainForm.MeasurementDocument == null)
             {
                 return;
             }
@@ -82,7 +83,6 @@ namespace BecquerelMonitor
         void UpdateDeviceConfigList()
         {
             this.devConfigComboBox.Items.Clear();
-            DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
             for (int i = 0; i < this.deviceConfigManager.DeviceConfigList.Count; i++)
             {
                 DeviceConfigInfo deviceConfigInfo = this.deviceConfigManager.DeviceConfigList[i];
@@ -115,7 +115,7 @@ namespace BecquerelMonitor
         // replacing (AtomSpectra "Replace document spectrum"): the document's time goes away with its spectrum, it is not held against the preset
         public void StartMeasurement(bool replacing = false)
         {
-            DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
+            DocEnergySpectrum activeDocument = this.mainForm.MeasurementDocument;
             if (activeDocument == null)
             {
                 return;
@@ -132,6 +132,7 @@ namespace BecquerelMonitor
                 return;
             }
             resultDataStatus.PresetTime = this.PresetTime;
+            if (!replacing && WaterfallLimitReached(resultDataStatus)) return;
             if (!replacing && (int)resultDataStatus.ElapsedTime.TotalSeconds >= this.PresetTime)
             {
                 // (`AMBER241`(10), 20.10.2026) Отказ — словами. Прежде «Старт» здесь молча
@@ -140,6 +141,11 @@ namespace BecquerelMonitor
                 // кнопка «Старт» и пункт меню — оба руками человека.
                 MessageBox.Show(String.Format(CultureInfo.InvariantCulture, Resources.MSGPresetTimeReached, this.PresetTime),
                                 Resources.NotificationDialogTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (this.mainForm.ActiveWaterfall != null)
+            {
+                StartWaterfall(this.mainForm.ActiveWaterfall, false);
                 return;
             }
             activeDocument.Dirty = true;
@@ -160,7 +166,7 @@ namespace BecquerelMonitor
 
         public bool AttachToDevice()
         {
-            DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
+            DocEnergySpectrum activeDocument = this.mainForm.MeasurementDocument;
             if (activeDocument == null)
             {
                 return false;
@@ -173,10 +179,13 @@ namespace BecquerelMonitor
                 return false;
             }
             resultDataStatus.PresetTime = this.PresetTime;
+            if (WaterfallLimitReached(resultDataStatus)) return false;
             if ((int)resultDataStatus.ElapsedTime.TotalSeconds >= this.PresetTime)
             {
                 return false;
             }
+            if (this.mainForm.ActiveWaterfall != null)
+                return StartWaterfall(this.mainForm.ActiveWaterfall, true);
             activeDocument.Dirty = true;
             activeDocument.UpdateSpectrum = true;
             activeResultData.Dirty = true;
@@ -203,7 +212,7 @@ namespace BecquerelMonitor
         // Token: 0x06000292 RID: 658 RVA: 0x0000B6C4 File Offset: 0x000098C4
         public void StopMeasurement(bool manual = true)
         {
-            DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
+            DocEnergySpectrum activeDocument = this.mainForm.MeasurementDocument;
             if (activeDocument == null)
             {
                 return;
@@ -252,7 +261,7 @@ namespace BecquerelMonitor
                     document.PulseDetector.DoUpdatePulseView = false;
                 }
             }
-            if (!this.IsDisposed && ReferenceEquals(this.mainForm.ActiveDocument, document))
+            if (!this.IsDisposed && ReferenceEquals(this.mainForm.MeasurementDocument, document))
             {
                 this.ShowDocumentStatus();
             }
@@ -263,7 +272,7 @@ namespace BecquerelMonitor
 
         public void DetachFromDevice()
         {
-            DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
+            DocEnergySpectrum activeDocument = this.mainForm.MeasurementDocument;
             if (activeDocument == null)
             {
                 return;
@@ -321,9 +330,10 @@ namespace BecquerelMonitor
         public void ShowDocumentStatus()
         {
             UpdateDeviceConfigList();
-            DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
+            DocEnergySpectrum activeDocument = this.mainForm.MeasurementDocument;
             if (activeDocument == null)
             {
+                this.UpdateWaterfallRecordPanel();
                 return;
             }
             ResultData activeResultData = activeDocument.ActiveResultData;
@@ -366,20 +376,21 @@ namespace BecquerelMonitor
                 this.attachBtn.Text = Resources.Attach_BTN;
             }
             this.ShowRecordingStatus();
-            if (this.mainForm.ActiveDocument.ActiveResultData.DeviceConfig.DeviceType == "AtomSpectraVCP")
+            if (this.mainForm.MeasurementDocument.ActiveResultData.DeviceConfig.DeviceType == "AtomSpectraVCP")
             {
                 this.attachBtn.Visible = true;
             } else
             {
                 this.attachBtn.Visible = false;
             }
+            this.UpdateWaterfallRecordPanel();
             this.formUpdating = false;
         }
 
         // Token: 0x06000296 RID: 662 RVA: 0x0000B9E4 File Offset: 0x00009BE4
         public void ShowRecordingStatus()
         {
-            DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
+            DocEnergySpectrum activeDocument = this.mainForm.MeasurementDocument;
             if (activeDocument == null)
             {
                 return;
@@ -387,6 +398,9 @@ namespace BecquerelMonitor
             ResultData activeResultData = activeDocument.ActiveResultData;
             ResultDataStatus resultDataStatus = activeResultData.ResultDataStatus;
             this.ShowMeasurementProgressBar();
+            // The six values on a spectrogram belong to the selected rows.
+            // The acquisition timer only updates the progress indicator.
+            if (this.mainForm.ActiveWaterfall != null) return;
             double totalSeconds = resultDataStatus.ElapsedTime.TotalSeconds;
             this.totalCntTextBox.Text = activeResultData.EnergySpectrum.TotalPulseCount.ToString(CultureInfo.InvariantCulture);
             this.validCntTextBox.Text = activeResultData.EnergySpectrum.ValidPulseCount.ToString(CultureInfo.InvariantCulture);
@@ -433,7 +447,7 @@ namespace BecquerelMonitor
         // Token: 0x06000297 RID: 663 RVA: 0x0000BAD8 File Offset: 0x00009CD8
         void ShowMeasurementProgressBar()
         {
-            DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
+            DocEnergySpectrum activeDocument = this.mainForm.MeasurementDocument;
             ResultData activeResultData = activeDocument.ActiveResultData;
             ResultDataStatus resultDataStatus = activeResultData.ResultDataStatus;
             double totalSeconds = resultDataStatus.ElapsedTime.TotalSeconds;
@@ -482,7 +496,7 @@ namespace BecquerelMonitor
         // Token: 0x06000299 RID: 665 RVA: 0x0000BB94 File Offset: 0x00009D94
         void button10_Click(object sender, EventArgs e)
         {
-            DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
+            DocEnergySpectrum activeDocument = this.mainForm.MeasurementDocument;
             ResultData activeResultData = activeDocument.ActiveResultData;
             DeviceConfigInfo config = null;
             if (activeDocument != null)
@@ -499,7 +513,7 @@ namespace BecquerelMonitor
             {
                 return;
             }
-            DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
+            DocEnergySpectrum activeDocument = this.mainForm.MeasurementDocument;
             if (activeDocument == null || this.devConfigComboBox.SelectedIndex == -1)
             {
                 return;
@@ -906,7 +920,7 @@ namespace BecquerelMonitor
         // Token: 0x060002A1 RID: 673 RVA: 0x0000BFA4 File Offset: 0x0000A1A4
         bool ApplyDeviceConfigChange(bool takeDeviceCalibration)
         {
-            DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
+            DocEnergySpectrum activeDocument = this.mainForm.MeasurementDocument;
             if (activeDocument == null)
             {
                 return true;
@@ -975,7 +989,7 @@ namespace BecquerelMonitor
             }
             // иначе шкала и своя κ спектра остаются; спектр без своей κ берёт κ
             // нового прибора сам (`ResultData.TractCurvature` — «прибор — умолчание»)
-            this.mainForm.UpdateEnergyCalibrationView();
+            if (this.mainForm.ActiveDocument != null) this.mainForm.UpdateEnergyCalibrationView();
             FWHMPeakDetectionMethodConfig FWHMPeakDetectionMethodConfig = (FWHMPeakDetectionMethodConfig)activeResultData.DeviceConfig.PeakDetectionMethodConfig;
             activeResultData.PeakDetectionMethodConfig = (FWHMPeakDetectionMethodConfig)FWHMPeakDetectionMethodConfig.Clone();
             FwhmCalibration fwhmCalibration = FWHMPeakDetectionMethodConfig.FwhmCalibration;
@@ -999,7 +1013,7 @@ namespace BecquerelMonitor
             {
                 activeResultData.FwhmCalibration = fwhmCalibration.Clone();
             }
-            this.mainForm.UpdateFwhmCalibrationView();
+            if (this.mainForm.ActiveDocument != null) this.mainForm.UpdateFwhmCalibrationView();
             // ⛔ (`AMBER269`, 01.11.2026) ФОН: СВОЙ ФОН СПЕКТРА ВЫБОРОМ ПРИБОРА НЕ
             // ЗАТИРАЕТСЯ. Прежде оба движения панели ставили фон прибора: спектр,
             // открытый со встроенным в файл фоном, после выбора прибора в списке
@@ -1219,7 +1233,7 @@ namespace BecquerelMonitor
         // Token: 0x060002A5 RID: 677 RVA: 0x0000C2DC File Offset: 0x0000A4DC
         void PresetTimeChanged()
         {
-            DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
+            DocEnergySpectrum activeDocument = this.mainForm.MeasurementDocument;
             if (activeDocument == null)
             {
                 return;
@@ -1248,6 +1262,11 @@ namespace BecquerelMonitor
         // Token: 0x060002A6 RID: 678 RVA: 0x0000C354 File Offset: 0x0000A554
         void button6_Click(object sender, EventArgs e)
         {
+            if (this.mainForm.ActiveWaterfall != null)
+            {
+                SelectWaterfallPath(this.mainForm.ActiveWaterfall);
+                return;
+            }
             if (this.mainForm.ActiveDocument == null)
             {
                 return;
