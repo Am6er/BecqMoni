@@ -947,6 +947,9 @@
   <data name="VCPDeviceStatusBusy" xml:space="preserve">
     <value>Занято</value>
   </data>
+  <data name="VCPRecordingCommands" xml:space="preserve">
+    <value>Во время набора доступны только -inf и -cal. Для других команд остановите измерение.</value>
+  </data>
   <data name="VCPCommandPortBusy" xml:space="preserve">
     <value>Прибор занят.</value>
   </data>

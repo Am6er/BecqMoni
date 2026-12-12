@@ -65,18 +65,23 @@ namespace BecquerelMonitor
                 try
                 {
                     var device = AtomSpectraVCPIn.getInstance(deviceGuid);
-                    if (!MeasurementController.TryAcquireVcpCommandLease(deviceGuid, device.COMPort,
-                        this.resultData?.MeasurementController, out string leaseKey)) return "--";
+                    if (!Monitor.TryEnter(device.CommandSync)) return "--";
                     try
                     {
-                        device.sendCommand("-inf");
-                        string response = device.getCommandOutput(4000);
-                        return response.Split(new string[] { "T1 " }, StringSplitOptions.None)[1].Split(' ')[0];
+                        if (!MeasurementController.TryAcquireVcpCommandLease(deviceGuid, device.COMPort,
+                            this.resultData?.MeasurementController, out string leaseKey)) return "--";
+                        try
+                        {
+                            device.sendCommand("-inf");
+                            string response = device.ReadQueryReply("-inf", 4000);
+                            return response.Split(new string[] { "T1 " }, StringSplitOptions.None)[1].Split(' ')[0];
+                        }
+                        finally
+                        {
+                            if (leaseKey != null) MeasurementController.ReleaseTroubleshootLease(leaseKey);
+                        }
                     }
-                    finally
-                    {
-                        if (leaseKey != null) MeasurementController.ReleaseTroubleshootLease(leaseKey);
-                    }
+                    finally { Monitor.Exit(device.CommandSync); }
                 } catch (Exception)
                 {
                     return "--";
@@ -113,9 +118,13 @@ namespace BecquerelMonitor
                     return;
                 }
                 AtomSpectraVCPIn device = AtomSpectraVCPIn.getInstance(resultData.DeviceConfig.Guid);
-                device.sendCommand("-inf");
-                string why;
-                double tau = AtomSpectraDeviceConfig.DeadTimeFromInfo(device.getCommandOutput(2000), out why);
+                string reply;
+                lock (device.CommandSync)
+                {
+                    device.sendCommand("-inf");
+                    reply = device.ReadQueryReply("-inf", 2000);
+                }
+                double tau = AtomSpectraDeviceConfig.DeadTimeFromInfo(reply, out string why);
                 if (double.IsNaN(tau))
                 {
                     System.Diagnostics.Trace.WriteLine("AtomSpectra: dead time not read at connect, kept "
@@ -153,18 +162,24 @@ namespace BecquerelMonitor
                     return;
                 }
                 AtomSpectraVCPIn device = AtomSpectraVCPIn.tryGetInstance(deviceGuid);
-                if (device != null && MeasurementController.TryAcquireVcpCommandLease(deviceGuid, device.COMPort,
-                    resultData.MeasurementController, out string leaseKey))
+                if (device != null)
                 {
-                    try
+                    lock (device.CommandSync)
                     {
-                        Interlocked.Exchange(ref latestSnapshot, null);
-                        device.sendCommand("-rst");
-                        device.waitForAnswer("-ok", 1000);
-                    }
-                    finally
-                    {
-                        if (leaseKey != null) MeasurementController.ReleaseTroubleshootLease(leaseKey);
+                        if (MeasurementController.TryAcquireVcpCommandLease(deviceGuid, device.COMPort,
+                            resultData.MeasurementController, out string leaseKey))
+                        {
+                            try
+                            {
+                                Interlocked.Exchange(ref latestSnapshot, null);
+                                device.sendCommand("-rst");
+                                device.waitForAnswer("-ok", 1000);
+                            }
+                            finally
+                            {
+                                if (leaseKey != null) MeasurementController.ReleaseTroubleshootLease(leaseKey);
+                            }
+                        }
                     }
                 }
                 resultData.StartTime = DateTime.Now;
@@ -453,9 +468,12 @@ namespace BecquerelMonitor
                 // Allow a last snapshot on an attached AtomSpectra Pro.
                 Thread.Sleep(3100);
             }
-            device.sendCommand("-sto");
-            stopSentAt = DateTime.Now;
-            return device.waitForAnswer("-ok", 1000);
+            lock (device.CommandSync)
+            {
+                device.sendCommand("-sto");
+                stopSentAt = DateTime.Now;
+                return device.waitForAnswer("-ok", 1000);
+            }
         }
 
         public override void StopMeasurement(ResultData resultData)

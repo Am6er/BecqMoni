@@ -3879,6 +3879,12 @@ namespace BecquerelMonitor.Properties {
             }
         }
 
+        public static string VCPRecordingCommands {
+            get {
+                return ResourceManager.GetString("VCPRecordingCommands", resourceCulture);
+            }
+        }
+
         public static string VCPCommandPortBusy {
             get {
                 return ResourceManager.GetString("VCPCommandPortBusy", resourceCulture);

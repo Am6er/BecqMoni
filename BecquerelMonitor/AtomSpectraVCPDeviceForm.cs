@@ -83,8 +83,8 @@ namespace BecquerelMonitor
             try
             {
                 int baudRate = this.GetEffectiveBaudRate();
-                var guids = GetPortProfileGuids(comPort);
-                string result = await Task.Run(() => ReadCommand(comPort, baudRate, "-inf", guids, version));
+                var guids = GetPortProfileGuids(comPort, out string profile);
+                string result = await Task.Run(() => ReadCommand(comPort, baudRate, "-inf", guids, profile, version));
                 if (!CanShowCommandResult(version)) return;
                 double tau = AtomSpectraDeviceConfig.DeadTimeFromInfo(result, out why);
                 if (!double.IsNaN(tau))
@@ -277,8 +277,8 @@ namespace BecquerelMonitor
                 this.CommandLineIn.AutoCompleteCustomSource.Add(command);
                 string comPort = comPortsBox.SelectedItem as string;
                 int baudRate = this.GetEffectiveBaudRate();
-                var guids = GetPortProfileGuids(comPort);
-                result = await Task.Run(() => ReadCommand(comPort, baudRate, command, guids, version));
+                var guids = GetPortProfileGuids(comPort, out string profile);
+                result = await Task.Run(() => ReadCommand(comPort, baudRate, command, guids, profile, version));
             }
             catch (Exception ex)
             {
@@ -295,10 +295,10 @@ namespace BecquerelMonitor
             }
         }
 
-        private HashSet<string> GetPortProfileGuids(string comPort)
+        private HashSet<string> GetPortProfileGuids(string comPort, out string active)
         {
             var guids = new HashSet<string>(StringComparer.Ordinal);
-            string active = this.deviceConfigForm?.ActiveDeviceConfig?.Guid;
+            active = this.deviceConfigForm?.ActiveDeviceConfig?.Guid;
             if (!string.IsNullOrEmpty(active)) guids.Add(active);
             if (string.IsNullOrWhiteSpace(comPort)) return guids;
 
@@ -321,23 +321,45 @@ namespace BecquerelMonitor
             return guids;
         }
 
-        private string ReadCommand(string comPort, int baudRate, string command, HashSet<string> guids, int version)
+        private string ReadCommand(string comPort, int baudRate, string command, HashSet<string> guids, string profile, int version)
         {
             lock (commandLock)
             {
                 if (closing || version != connectionVersion) return string.Empty;
-                return ReadCommand(comPort, baudRate, command, AtomSpectraVCPIn.findByPort(comPort), guids, version);
+                return ReadCommand(comPort, baudRate, command, AtomSpectraVCPIn.findByPort(comPort), guids, profile, version);
             }
         }
 
         private string ReadCommand(string comPort, int baudRate, string command,
-            AtomSpectraVCPIn device, HashSet<string> guids, int version)
+            AtomSpectraVCPIn device, HashSet<string> guids, string profile, int version)
         {
             if (string.IsNullOrWhiteSpace(comPort)) throw new InvalidOperationException(Resources.ERREmptyPortName);
             if (device != null) guids.Add(device.GUID);
             if (!MeasurementController.TryAcquireTroubleshootLeases(guids))
             {
-                throw new InvalidOperationException(Resources.VCPCommandPortBusy);
+                if (device == null)
+                    throw new InvalidOperationException(Resources.VCPCommandPortBusy);
+                lock (device.CommandSync)
+                {
+                    if (!MeasurementController.TryAcquireRecordingVcpPort(device, profile, comPort, baudRate,
+                        guids, out string portKey))
+                        throw new InvalidOperationException(Resources.VCPCommandPortBusy);
+                    try
+                    {
+                        if (command != "-inf" && command != "-cal")
+                            throw new InvalidOperationException(Resources.VCPRecordingCommands);
+                        lock (pageLock)
+                        {
+                            if (closing || version != connectionVersion) return string.Empty;
+                            device.sendCommand(command);
+                        }
+                        return device.ReadQueryReply(command, 2000);
+                    }
+                    finally
+                    {
+                        MeasurementController.ReleaseTroubleshootLease(portKey);
+                    }
+                }
             }
             AtomSpectraVCPIn temporary = null;
             try
@@ -379,7 +401,7 @@ namespace BecquerelMonitor
         /// слова о том, ПОЧЕМУ не вышло: «порт занят другой программой» и
         /// «прибор не отвечает» выглядели одинаково.
         /// </summary>
-        (int, string, string) TestSerialNumber(string comPort, int baudRate, HashSet<string> guids, int version)
+        (int, string, string) TestSerialNumber(string comPort, int baudRate, HashSet<string> guids, string profile, int version)
         {
             string returnvalue = null;
             string failure = null;
@@ -395,7 +417,7 @@ namespace BecquerelMonitor
                     {
                         return (1, device.BaudRate.ToString(CultureInfo.InvariantCulture), null);
                     }
-                    result = ReadCommand(comPort, baudRate, "-cal", device, guids, version);
+                    result = ReadCommand(comPort, baudRate, "-cal", device, guids, profile, version);
                 }
                 string[] separator = new string[] { "\r\n" };
                 string[] result_arr = result.Split(separator, StringSplitOptions.None);
@@ -446,7 +468,7 @@ namespace BecquerelMonitor
         {
             int version;
             lock (pageLock) version = ++connectionVersion;
-            var guids = GetPortProfileGuids(comPort);
+            var guids = GetPortProfileGuids(comPort, out string profile);
             this.button1.Enabled = false;
             this.comPortsBox.Enabled = false;
             this.baudratesBox.Enabled = false;
@@ -461,7 +483,7 @@ namespace BecquerelMonitor
             BackgroundWorker worker = new BackgroundWorker();
             worker.DoWork += new DoWorkEventHandler(delegate (object o, DoWorkEventArgs args)
             {
-                (status, serialNumber, failure) = TestSerialNumber(comPort, baudRate, guids, version);
+                (status, serialNumber, failure) = TestSerialNumber(comPort, baudRate, guids, profile, version);
             });
 
             worker.RunWorkerCompleted += new RunWorkerCompletedEventHandler(delegate (object o, RunWorkerCompletedEventArgs args)

@@ -42251,6 +42251,9 @@ Device channels: {0}, spectrum files channels: {1}</value>
   <data name="VCPDeviceStatusBusy" xml:space="preserve">
     <value>Busy</value>
   </data>
+  <data name="VCPRecordingCommands" xml:space="preserve">
+    <value>Only -inf and -cal are available while recording. Stop the measurement to send other commands.</value>
+  </data>
   <data name="VCPCommandPortBusy" xml:space="preserve">
     <value>Device is busy.</value>
   </data>

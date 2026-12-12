@@ -4648,30 +4648,80 @@ namespace BecquerelMonitor
                 ? this.backgroundEnergySpectrum.Spectrum
                 : null;
 
-            int table_width_origin = EnergySpectrumView.CursorPanelWidth;
+            // These panels are drawn directly onto the chart, so WinForms does
+            // not autoscale their rectangles when the control moves to another
+            // monitor. Keep the 96-DPI layout unchanged and scale its geometry
+            // with the chart font on higher-DPI displays.
+            double scale = Math.Max(this.DeviceDpi / 96.0, this.Font.Height / 14.0);
+            int Px(int units) => (int)Math.Round(units * scale, MidpointRounding.AwayFromZero);
+            int PairWidth(string label, string value) =>
+                (int)Math.Ceiling(g.MeasureString(label, this.Font).Width + g.MeasureString(value, this.Font).Width) + Px(20);
+
+            bool inRange = this.energySpectrum.NumberOfChannels > Math.Max(this.selectionStart, this.selectionEnd);
+            bool isRegionSelected = inRange && this.selectionStart != -1 && this.selectionEnd != -1;
+            bool showChannel = inRange && this.validCursor && this.cursorChannel >= 0
+                && this.cursorChannel < this.energySpectrum.NumberOfChannels;
+            int channel_table_width = Px(EnergySpectrumView.CursorPanelWidth);
+            int region_table_width = channel_table_width;
+            if (isRegionSelected)
+            {
+                this.EnsureSelectionAnalytics();
+            }
+            string selectedFwhmText = null;
+            string selectedCentroidText = null;
+            if (isRegionSelected && this.selectionFWHM > 0.0)
+            {
+                selectedFwhmText = (this.selectionFWHM * 100.0).ToString(floatFormat, CultureInfo.InvariantCulture) + Resources.PercentCharacter +
+                    " (" + this.selectionFWHMinkev.ToString(floatFormat, CultureInfo.InvariantCulture) + " " + Resources.kev + ", " + this.selectionFullWidth.ToString(floatFormat, CultureInfo.InvariantCulture) + " " + Resources.ChartChannelShort + ")";
+                selectedCentroidText = this.selectionCentroidkeV.ToString(floatFormat, CultureInfo.InvariantCulture) + " " + Resources.kev +
+                    " (" + this.selectionCentroidCh.ToString(floatFormat, CultureInfo.InvariantCulture) + " " + Resources.ChartChannelShort + ")";
+                region_table_width = Math.Max(region_table_width,
+                    PairWidth(Resources.ChartHeaderFWHM, selectedFwhmText));
+                region_table_width = Math.Max(region_table_width,
+                    PairWidth(Resources.Centroid, selectedCentroidText));
+            }
+            double spanFrom = 0.0, spanTo = 0.0;
+            int spanFirst = -1, spanLast = -1;
+            bool cursorSpan = showChannel && this.TryCursorSpan(out spanFrom, out spanTo, out spanFirst, out spanLast);
+            string cursorEnergyText = null;
+            if (showChannel)
+            {
+                double cursorEnergy = this.energyCalibration.ChannelToEnergy(this.cursorChannel);
+                cursorEnergyText = cursorSpan
+                    ? this.energyCalibration.ChannelToEnergy(spanFirst).ToString(floatFormat, CultureInfo.InvariantCulture) + " - "
+                      + this.energyCalibration.ChannelToEnergy(spanLast).ToString(floatFormat, CultureInfo.InvariantCulture)
+                    : cursorEnergy.ToString(floatFormat, CultureInfo.InvariantCulture);
+                channel_table_width = Math.Max(channel_table_width,
+                    PairWidth(Resources.ChartHeaderEnergy, cursorEnergyText));
+            }
             int channel_table_x_pos;
             int region_table_x_pos;
-            bool isRegionSelected = this.selectionStart != -1 && this.selectionEnd != -1;
-            if (this.cursorX < base.Width - (table_width_origin * 2 + 40))
+            int panelGap = Px(10);
+            int bothPanelsWidth = channel_table_width + region_table_width + Px(40);
+            bool stackPanels = isRegionSelected && this.width < bothPanelsWidth;
+            if (stackPanels)
             {
-                region_table_x_pos = this.left + this.width - table_width_origin - 10;
+                region_table_x_pos = this.left + panelGap;
+                channel_table_x_pos = region_table_x_pos;
+            }
+            else if (this.cursorX < base.Width - bothPanelsWidth)
+            {
+                region_table_x_pos = this.left + this.width - region_table_width - panelGap;
                 channel_table_x_pos = isRegionSelected 
-                    ? region_table_x_pos - table_width_origin - 10
+                    ? region_table_x_pos - channel_table_width - panelGap
                     : region_table_x_pos;
             }
             else
             {
-                region_table_x_pos = this.left + 10;
+                region_table_x_pos = this.left + Px(10);
                 channel_table_x_pos = isRegionSelected
-                    ? region_table_x_pos + table_width_origin + 10
+                    ? region_table_x_pos + region_table_width + panelGap
                     : region_table_x_pos;
             }
-            int table_y_pos = 10;
-            this.ResetCursorPanelBounds(channel_table_x_pos - 3, table_y_pos - 3);
+            int table_y_pos = Px(10);
+            this.ResetCursorPanelBounds(channel_table_x_pos - Px(3), table_y_pos - Px(3));
             ColorConfig colorConfig = this.globalConfigManager.GlobalConfig.ColorConfig;
-            if (this.validCursor && this.cursorChannel >= 0 &&
-                this.cursorChannel < this.energySpectrum.NumberOfChannels &&
-                this.energySpectrum.NumberOfChannels > Math.Max(this.selectionStart, this.selectionEnd))
+            if (showChannel)
             {
                 // single channel tooltip
                 using (Pen pen = new Pen(colorConfig.CursorColor.Color))
@@ -4702,9 +4752,6 @@ namespace BecquerelMonitor
                 // (прототип 26.10.2026, решение Amber «Диапазон и сумма группы»)
                 // столбец под курсором сжат — панель показывает его каналы и их
                 // сумму с теми же долями, что у столбца; иначе один канал, как прежде
-                double spanFrom, spanTo;
-                int spanFirst, spanLast;
-                bool cursorSpan = this.TryCursorSpan(out spanFrom, out spanTo, out spanFirst, out spanLast);
                 double adjBgChannelCounts = 0.0;
                 if (bg_spectrum != null && bg_time > 0)
                 {
@@ -4734,31 +4781,26 @@ namespace BecquerelMonitor
                 // фон, %», 16 — (`AMBER245`) слова к проценту. Высота от значения в канале заставляла
                 // прыгать на 32 px строку статуса FSA под панелью, пока ведут курсор по графику; при
                 // нулевом фоне в канале строка стоит с прочерком, поэтому и пустой полосы нет.
-                int table_heigth = 62;
+                int table_heigth = Px(62);
                 if (bg_spectrum != null)
                 {
-                    table_heigth += 48;
+                    table_heigth += Px(48);
                 }
-                g.FillRectangle(Brushes.DarkGray, channel_table_x_pos, table_y_pos, table_width_origin, table_heigth);
-                g.FillRectangle(Brushes.White, channel_table_x_pos - 3, table_y_pos - 3, table_width_origin, table_heigth);
-                g.DrawRectangle(Pens.Black, channel_table_x_pos - 3, table_y_pos - 3, table_width_origin, table_heigth);
-                this.RegisterCursorPanel(channel_table_x_pos - 3, table_y_pos - 3, table_heigth);
-                Rectangle r = new Rectangle(channel_table_x_pos + 5, table_y_pos + 4, table_width_origin - 12, 32);
+                g.FillRectangle(Brushes.DarkGray, channel_table_x_pos, table_y_pos, channel_table_width, table_heigth);
+                g.FillRectangle(Brushes.White, channel_table_x_pos - Px(3), table_y_pos - Px(3), channel_table_width, table_heigth);
+                g.DrawRectangle(Pens.Black, channel_table_x_pos - Px(3), table_y_pos - Px(3), channel_table_width, table_heigth);
+                this.RegisterCursorPanel(channel_table_x_pos - Px(3), table_y_pos - Px(3), table_heigth);
+                Rectangle r = new Rectangle(channel_table_x_pos + Px(5), table_y_pos + Px(4), channel_table_width - Px(12), Px(32));
                 g.DrawString(Resources.ChartHeaderChannel, this.Font, Brushes.Black, r);
                 string channelText = cursorSpan
                     ? spanFirst.ToString(intFormat, CultureInfo.InvariantCulture) + " - " + spanLast.ToString(intFormat, CultureInfo.InvariantCulture)
                     : this.cursorChannel.ToString(intFormat, CultureInfo.InvariantCulture);
                 g.DrawString(channelText, this.Font, Brushes.Black, r, this.farFormat);
-                r.Y += 16;
-                double channelEnergy = this.energyCalibration.ChannelToEnergy((double)this.cursorChannel);
+                r.Y += Px(16);
                 g.DrawString(Resources.ChartHeaderEnergy, this.Font, Brushes.Black, r);
-                string energyText = cursorSpan
-                    ? this.energyCalibration.ChannelToEnergy((double)spanFirst).ToString(floatFormat, CultureInfo.InvariantCulture) + " - "
-                      + this.energyCalibration.ChannelToEnergy((double)spanLast).ToString(floatFormat, CultureInfo.InvariantCulture)
-                    : channelEnergy.ToString(floatFormat, CultureInfo.InvariantCulture);
-                g.DrawString(energyText, this.Font, Brushes.Black, r, this.farFormat);
-                r.Y += 22;
-                g.DrawLine(Pens.LightGray, r.Left, r.Top - 6, r.Right, r.Top - 6);
+                g.DrawString(cursorEnergyText, this.Font, Brushes.Black, r, this.farFormat);
+                r.Y += Px(22);
+                g.DrawLine(Pens.LightGray, r.Left, r.Top - Px(6), r.Right, r.Top - Px(6));
                 double channelGrossCounts = cursorSpan
                     ? OverlapSum(fg_spectrum, spanFrom, spanTo)
                     : fg_spectrum[this.cursorChannel];
@@ -4766,10 +4808,10 @@ namespace BecquerelMonitor
                 g.DrawString(channelGrossCounts.ToString(floatFormat, CultureInfo.InvariantCulture), this.Font, Brushes.Black, r, this.farFormat);
                 if (bg_spectrum != null)
                 {
-                    r.Y += 16;
+                    r.Y += Px(16);
                     g.DrawString(Resources.ChartHeaderBGCounts, this.Font, Brushes.Black, r);
                     g.DrawString(adjBgChannelCounts.ToString(floatFormat, CultureInfo.InvariantCulture), this.Font, Brushes.Black, r, this.farFormat);
-                    r.Y += 16;
+                    r.Y += Px(16);
                     // Фона в канале нет — отношения нет: прочерк без знака процента.
                     string channelRatio = adjBgChannelCounts != 0.0
                         ? ((double)channelGrossCounts / adjBgChannelCounts * 100.0).ToString(floatFormat, CultureInfo.InvariantCulture) + Resources.PercentCharacter
@@ -4778,13 +4820,13 @@ namespace BecquerelMonitor
                     g.DrawString(channelRatio, this.Font, Brushes.Black, r, this.farFormat);
                     // (`AMBER245`) «99059.45 %» без слов читается как ошибка —
                     // слова стоят строкой под числом (место зарезервировано выше).
-                    r.Y += 16;
+                    r.Y += Px(16);
                     g.DrawString(Resources.ChartHeaderCountBGRatioHint, this.Font, Brushes.DarkSlateGray, r, this.centerFormat);
                 }
+                if (stackPanels) table_y_pos += table_heigth + panelGap;
             }
-            if (this.selectionStart != -1 && this.energySpectrum.NumberOfChannels > Math.Max(this.selectionStart, this.selectionEnd))
+            if (isRegionSelected)
             {
-                this.EnsureSelectionAnalytics();
                 SelectionAnalytics selection = this.selectionAnalytics;
                 if (selection == null || !selection.HasSelection)
                 {
@@ -4900,37 +4942,37 @@ namespace BecquerelMonitor
                 // сторожа `tools/check_selection_panel_height.py` — договор
                 // клейм судит НАБОРЫ ИМЁН, и оставленное здесь имя без пары
                 // сделало бы сторожа красным.
-                g.FillRectangle(Brushes.DarkGray, region_table_x_pos, table_y_pos, table_width_origin, infopanel_height);
-                g.FillRectangle(Brushes.White, region_table_x_pos - 3, table_y_pos - 3, table_width_origin, infopanel_height);
-                g.DrawRectangle(Pens.Black, region_table_x_pos - 3, table_y_pos - 3, table_width_origin, infopanel_height);
-                this.RegisterCursorPanel(region_table_x_pos - 3, table_y_pos - 3, infopanel_height);
-                Rectangle r2 = new Rectangle(region_table_x_pos + 5, table_y_pos + 4, table_width_origin - 12, 32);
+                g.FillRectangle(Brushes.DarkGray, region_table_x_pos, table_y_pos, region_table_width, Px(infopanel_height));
+                g.FillRectangle(Brushes.White, region_table_x_pos - Px(3), table_y_pos - Px(3), region_table_width, Px(infopanel_height));
+                g.DrawRectangle(Pens.Black, region_table_x_pos - Px(3), table_y_pos - Px(3), region_table_width, Px(infopanel_height));
+                this.RegisterCursorPanel(region_table_x_pos - Px(3), table_y_pos - Px(3), Px(infopanel_height));
+                Rectangle r2 = new Rectangle(region_table_x_pos + Px(5), table_y_pos + Px(4), region_table_width - Px(12), Px(32));
                 g.DrawString(Resources.ChartHeaderSelection, this.Font, Brushes.Black, r2);
-                r2.Y += 22;
-                g.DrawLine(Pens.LightGray, r2.Left, r2.Top - 6, r2.Right, r2.Top - 6);
+                r2.Y += Px(22);
+                g.DrawLine(Pens.LightGray, r2.Left, r2.Top - Px(6), r2.Right, r2.Top - Px(6));
                 g.DrawString(Resources.ChartHeaderChannel, this.Font, Brushes.Black, r2);
                 g.DrawString(start_channel.ToString(intFormat, CultureInfo.InvariantCulture) + " - " + end_channel.ToString(intFormat, CultureInfo.InvariantCulture), this.Font, Brushes.Black, r2, this.farFormat);
-                r2.Y += 16;
+                r2.Y += Px(16);
                 g.DrawString(Resources.ChartHeaderEnergy, this.Font, Brushes.Black, r2);
                 g.DrawString(start_energy.ToString(floatFormat, CultureInfo.InvariantCulture) + " - " + end_energy.ToString(floatFormat, CultureInfo.InvariantCulture), this.Font, Brushes.Black, r2, this.farFormat);
-                r2.Y += 22;
-                g.DrawLine(Pens.LightGray, r2.Left, r2.Top - 6, r2.Right, r2.Top - 6);
+                r2.Y += Px(22);
+                g.DrawLine(Pens.LightGray, r2.Left, r2.Top - Px(6), r2.Right, r2.Top - Px(6));
                 g.DrawString(Resources.ChartHeaderGrossCounts, this.Font, Brushes.Black, r2);
                 g.DrawString(gross_counts.ToString(floatFormat, CultureInfo.InvariantCulture), this.Font, Brushes.Black, r2, this.farFormat);
                 if (adj_bg_counts != 0.0)
                 {
-                    r2.Y += 16;
+                    r2.Y += Px(16);
                     g.DrawString(Resources.ChartHeaderBGCounts, this.Font, Brushes.Black, r2);
                     g.DrawString(adj_bg_counts.ToString(floatFormat, CultureInfo.InvariantCulture), this.Font, Brushes.Black, r2, this.farFormat);
-                    r2.Y += 16;
+                    r2.Y += Px(16);
                     g.DrawString(Resources.ChartHeaderCountBGRatio, this.Font, Brushes.Black, r2);
                     double bg_ratio = gross_counts / adj_bg_counts * 100.0;
                     g.DrawString(bg_ratio.ToString(floatFormat, CultureInfo.InvariantCulture) + Resources.PercentCharacter, this.Font, Brushes.Black, r2, this.farFormat);
                     // (`AMBER245`) Слова к «Проба / фон, %» — строкой под числом,
                     // место зарезервировано в `adj_bg_counts > 0`.
-                    r2.Y += 16;
+                    r2.Y += Px(16);
                     g.DrawString(Resources.ChartHeaderCountBGRatioHint, this.Font, Brushes.DarkSlateGray, r2, this.centerFormat);
-                    r2.Y += 16;
+                    r2.Y += Px(16);
                     g.DrawString(Resources.ChartHeaderNetCps, this.Font, Brushes.Black, r2);
                     if (net_cps_err != 0.0)
                     {
@@ -4940,7 +4982,7 @@ namespace BecquerelMonitor
                     {
                         g.DrawString(net_cps.ToString(preciseFloatFormat, CultureInfo.InvariantCulture), this.Font, Brushes.Black, r2, this.farFormat);
                     }
-                    r2.Y += 16;
+                    r2.Y += Px(16);
                     g.DrawString(Resources.ChartHeaderNetCounts, this.Font, Brushes.Black, r2);
                     if (net_counts_err != 0.0)
                     {
@@ -4953,14 +4995,14 @@ namespace BecquerelMonitor
                 } 
                 else
                 {
-                    r2.Y += 16;
+                    r2.Y += Px(16);
                     g.DrawString(Resources.ChartHeaderCPS, this.Font, Brushes.Black, r2);
                     g.DrawString(net_cps.ToString(preciseFloatFormat, CultureInfo.InvariantCulture), this.Font, Brushes.Black, r2, this.farFormat);
                 }
-                r2.Y += 22;
+                r2.Y += Px(22);
                 if (Lc > 0)
                 {
-                    g.DrawLine(Pens.LightGray, r2.Left, r2.Top - 6, r2.Right, r2.Top - 6);
+                    g.DrawLine(Pens.LightGray, r2.Left, r2.Top - Px(6), r2.Right, r2.Top - Px(6));
                     // `AMBER241`(14): по Карри «обнаружено» — только СТРОГО выше Lc; равенство — нет.
                     if (net_counts <= Lc)
                     {
@@ -4972,20 +5014,20 @@ namespace BecquerelMonitor
                     {
                         g.DrawString(Resources.Detected, this.Font, Brushes.DarkGreen, r2, this.centerFormat);
                     }
-                    r2.Y += 16;
+                    r2.Y += Px(16);
                     g.DrawString(Resources.Lc_counts, this.Font, Brushes.Black, r2);
                     g.DrawString(Lc.ToString(floatFormat, CultureInfo.InvariantCulture), this.Font, Brushes.Black, r2, this.farFormat);
-                    r2.Y += 16;
+                    r2.Y += Px(16);
                     if (net_counts < Lc)
                     {
                         g.DrawString(Resources.Lu_counts, this.Font, Brushes.Black, r2);
                         g.DrawString(Lu.ToString(floatFormat, CultureInfo.InvariantCulture), this.Font, Brushes.Black, r2, this.farFormat);
-                        r2.Y += 16;
+                        r2.Y += Px(16);
                     }
                     string confidencelevel_str = ConfidenceLevel.GetSingleSideLevel(this.globalConfigManager.GlobalConfig.ChartViewConfig.ConfidenceLevel);
                     g.DrawString(Resources.Ld_counts + " (" + confidencelevel_str + ")", this.Font, Brushes.Black, r2);
                     g.DrawString(Ld.ToString(floatFormat, CultureInfo.InvariantCulture), this.Font, Brushes.Black, r2, this.farFormat);
-                    r2.Y += 16;
+                    r2.Y += Px(16);
                     // (`AMBER198`, решение Amber 05.10.2026 «Убрать Lq с панели»)
                     // Строки «Lq counts» здесь больше нет.
                 }
@@ -5019,7 +5061,7 @@ namespace BecquerelMonitor
                                  selection.ActivityIntensity.ToString("g4", CultureInfo.InvariantCulture) +
                                  Resources.PercentCharacter,
                                  this.Font, Brushes.Black, r2, this.centerFormat);
-                    r2.Y += 16;
+                    r2.Y += Px(16);
 
                     // (`AMBER207`, решение Amber 06.10.2026 вопросником: «Обе
                     // строки, поправка в числе остаётся») Строки суммирования
@@ -5036,7 +5078,7 @@ namespace BecquerelMonitor
                                                    selection.ActivityRivals,
                                                    selection.ActivityRivalFactor),
                                      this.Font, Brushes.DarkOrange, r2, this.centerFormat);
-                        r2.Y += 16;
+                        r2.Y += Px(16);
                     }
 
                     // (`AMBER148`) Момент, к которому отнесены беккерели ниже:
@@ -5044,7 +5086,7 @@ namespace BecquerelMonitor
                     if (!string.IsNullOrEmpty(selection.ActivityMoment))
                     {
                         g.DrawString(selection.ActivityMoment, this.Font, Brushes.DarkSlateGray, r2, this.centerFormat);
-                        r2.Y += 16;
+                        r2.Y += Px(16);
                     }
                 }
 
@@ -5056,17 +5098,17 @@ namespace BecquerelMonitor
                         g.DrawString(Resources.Activity + " " + Resources.Bq + ":", this.Font, brush, r2);
                         g.DrawString("< " + activityUpperLimit.ToString(floatFormat, CultureInfo.InvariantCulture),
                             this.Font, brush, r2, this.farFormat);
-                        r2.Y += 16;
+                        r2.Y += Px(16);
 
                         g.DrawString(Resources.Activity + " " + Resources.Bqkg + ":", this.Font, brush, r2);
                         g.DrawString("< " + activityByMassUpperLimit.ToString(floatFormat, CultureInfo.InvariantCulture),
                         this.Font, brush, r2, this.farFormat);
-                        r2.Y += 16;
+                        r2.Y += Px(16);
 
                         g.DrawString(Resources.Activity + " " + Resources.Bql + ":", this.Font, brush, r2);
                         g.DrawString("< " + activityByVolumeUpperLimit.ToString(floatFormat, CultureInfo.InvariantCulture),
                             this.Font, brush, r2, this.farFormat);
-                        r2.Y += 16;
+                        r2.Y += Px(16);
                     } 
                     else
                     {
@@ -5074,17 +5116,17 @@ namespace BecquerelMonitor
                         g.DrawString(Resources.Activity + " " + Resources.Bq + ":", this.Font, brush, r2);
                         g.DrawString(activity.ToString(floatFormat, CultureInfo.InvariantCulture) + " " + Resources.PlusMinus + activityError.ToString(floatFormat, CultureInfo.InvariantCulture),
                             this.Font, brush, r2, this.farFormat);
-                        r2.Y += 16;
+                        r2.Y += Px(16);
 
                         g.DrawString(Resources.Activity + " " + Resources.Bqkg + ":", this.Font, brush, r2);
                         g.DrawString(activityByMass.ToString(floatFormat, CultureInfo.InvariantCulture) + " " + Resources.PlusMinus + activityByMassError.ToString(floatFormat, CultureInfo.InvariantCulture),
                         this.Font, brush, r2, this.farFormat);
-                        r2.Y += 16;
+                        r2.Y += Px(16);
 
                         g.DrawString(Resources.Activity + " " + Resources.Bql + ":", this.Font, brush, r2);
                         g.DrawString(activityByVolume.ToString(floatFormat, CultureInfo.InvariantCulture) + " " + Resources.PlusMinus + activityByVolumeError.ToString(floatFormat, CultureInfo.InvariantCulture),
                             this.Font, brush, r2, this.farFormat);
-                        r2.Y += 16;
+                        r2.Y += Px(16);
                     }
                 }
 
@@ -5102,34 +5144,30 @@ namespace BecquerelMonitor
                 // закрывало подпись при Lc = 0; такой подписи больше не бывает.
                 if (Lc > 0)
                 {
-                    r2.Y += 6;
+                    r2.Y += Px(6);
                 }
                 if (this.selectionFWHM > 0.0)
                 {
-                    g.DrawLine(Pens.LightGray, r2.Left, r2.Top - 6, r2.Right, r2.Top - 6);
+                    g.DrawLine(Pens.LightGray, r2.Left, r2.Top - Px(6), r2.Right, r2.Top - Px(6));
                     g.DrawString(Resources.ChartHeaderPeakCounts, this.Font, Brushes.Black, r2);
                     g.DrawString(peak_counts.ToString(floatFormat, CultureInfo.InvariantCulture), this.Font, Brushes.Black, r2, this.farFormat);
-                    r2.Y += 16;
+                    r2.Y += Px(16);
                     g.DrawString(Resources.ChartHeaderFWHM, this.Font, Brushes.Black, r2);
-                    g.DrawString((this.selectionFWHM * 100.0).ToString(floatFormat, CultureInfo.InvariantCulture) + Resources.PercentCharacter +
-                        " (" + (this.selectionFWHMinkev).ToString(floatFormat, CultureInfo.InvariantCulture) + " " + Resources.kev + ", " + this.selectionFullWidth.ToString(floatFormat, CultureInfo.InvariantCulture) + " " + Resources.ChartChannelShort + ")",
-                        this.Font, Brushes.Black, r2, this.farFormat);
-                    r2.Y += 16;
+                    g.DrawString(selectedFwhmText, this.Font, Brushes.Black, r2, this.farFormat);
+                    r2.Y += Px(16);
                     //g.DrawString(Resources._2Sigma, this.Font, Brushes.Black, r2);
                     //g.DrawString((this.selectionFullWidth).ToString() + " " + Resources.ChartChannelShort,
                     //    this.Font, Brushes.Black, r2, this.farFormat);
-                    //r2.Y += 16;
+                    //r2.Y += Px(16);
                     g.DrawString(Resources.Centroid, this.Font, Brushes.Black, r2);
-                    g.DrawString((this.selectionCentroidkeV).ToString(floatFormat, CultureInfo.InvariantCulture) + " " + Resources.kev +
-                        " (" + this.selectionCentroidCh.ToString(floatFormat, CultureInfo.InvariantCulture) + " " + Resources.ChartChannelShort + ")",
-                        this.Font, Brushes.Black, r2, this.farFormat);
+                    g.DrawString(selectedCentroidText, this.Font, Brushes.Black, r2, this.farFormat);
 
                 }
             }
 
             // Состав разложения — одной таблицей под левой панелью курсора.
-            this.ShowFsaTable(g, table_width_origin);
-            this.ShowBackgroundRefusal(g, table_width_origin);
+            this.ShowFsaTable(g, Math.Max(channel_table_width, region_table_width));
+            this.ShowBackgroundRefusal(g, Math.Max(channel_table_width, region_table_width));
         }
 
         double Log10(double x)

@@ -406,6 +406,10 @@ namespace BecquerelMonitor
             }
         }
 
+        // One response queue per connection. Keep a live query and its reply
+        // together even when the controller clears or stops the measurement.
+        internal readonly object CommandSync = new object();
+
         public void sendCommand(string command)
         {
             Trace.WriteLine("Command sent: " + command);
@@ -420,18 +424,51 @@ namespace BecquerelMonitor
 
         public bool waitForAnswer(string answer, int timeout_ms)
         {
-            long ms = timeNowMs() + timeout_ms;
-            string str = null;
-            // Sleep(1) instead of a bare spin: this runs on the UI thread and used to burn
-            // a full core for up to timeout_ms.
-            while (!received_lines.TryDequeue(out str) && (timeNowMs() < ms)) Thread.Sleep(1);
-            if (str == null) return false;
-            int index = str.IndexOf('\r');
-            if (index != -1)
+            string reply = ReadMatchingLine(timeout_ms, line => !IsInfoReply(line) && !IsCalibrationReply(line));
+            return reply != null && answer.Equals(reply.Split('\r')[0]);
+        }
+
+        // A timed-out query can reply after the next command was sent.
+        // Skip known data packets, but return a negative acknowledgement immediately.
+        private static bool IsInfoReply(string line)
+        {
+            return line.Contains("RISE ") || line.Contains("T1 ") || line.Contains("VERSION ");
+        }
+
+        private static bool IsCalibrationReply(string line)
+        {
+            int cr = line.IndexOf("\r\n", StringComparison.Ordinal);
+            return cr == 8 && uint.TryParse(line.Substring(0, cr),
+                System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out _)
+                && line.Split(new[] { "\r\n" }, StringSplitOptions.None).Length >= 11;
+        }
+
+        // Preserve malformed calibration data for the existing parser and its
+        // diagnostics. Only discard a recognisable late information response.
+        internal string ReadCalibrationForValidation(int timeoutMs)
+        {
+            return ReadMatchingLine(timeoutMs, line => !IsInfoReply(line)) ?? string.Empty;
+        }
+
+        internal string ReadQueryReply(string command, int timeoutMs)
+        {
+            if (command == "-inf") return ReadMatchingLine(timeoutMs, IsInfoReply) ?? string.Empty;
+            if (command == "-cal") return ReadMatchingLine(timeoutMs, IsCalibrationReply) ?? string.Empty;
+            throw new ArgumentException(nameof(command));
+        }
+
+        private string ReadMatchingLine(int timeoutMs, Func<string, bool> matches)
+        {
+            var elapsed = Stopwatch.StartNew();
+            do
             {
-                str = str.Substring(0, index);
-            }
-            return answer.Equals(str);
+                if (received_lines.TryDequeue(out string line))
+                {
+                    if (matches(line)) return line;
+                }
+                else Thread.Sleep(1);
+            } while (elapsed.ElapsedMilliseconds < timeoutMs);
+            return null;
         }
 
         public String getCommandOutput(int timeout_ms)

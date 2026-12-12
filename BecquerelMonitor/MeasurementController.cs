@@ -112,14 +112,6 @@ namespace BecquerelMonitor
             }
         }
 
-        internal static bool IsDeferredStopPendingForDevice(string guid)
-        {
-            lock (deviceLeaseLock)
-            {
-                return deviceLeases.TryGetValue(guid, out MeasurementController owner) && owner?.DeferredStopPending == true;
-            }
-        }
-
         internal static void ReleaseTroubleshootLease(string guid)
         {
             lock (deviceLeaseLock)
@@ -148,6 +140,32 @@ namespace BecquerelMonitor
                     deviceLeases.Add(guid, null);
                 }
                 return true;
+            }
+        }
+
+        internal static bool TryAcquireRecordingVcpPort(AtomSpectraVCPIn device, string profile,
+            string port, int baudRate, HashSet<string> guids, out string leaseKey)
+        {
+            leaseKey = null;
+            if (string.IsNullOrEmpty(profile)
+                || device.GUID != profile || device.BaudRate != baudRate || device.PortLost
+                || !string.Equals(device.COMPort, port, StringComparison.OrdinalIgnoreCase)) return false;
+
+            string key = VcpProbePortKey(port);
+            lock (deviceLeaseLock)
+            {
+                if (key == null || !deviceLeases.TryGetValue(profile, out var owner) || owner == null
+                    || owner.activeVcpPortKey != key || owner.DeferredStopPending
+                    || !owner.resultData.ResultDataStatus.Recording) return false;
+                if (guids != null)
+                {
+                    foreach (string guid in guids)
+                        if (guid != profile && deviceLeases.ContainsKey(guid)) return false;
+                }
+                foreach (var other in deviceLeases.Values)
+                    if (other != owner && other?.activeVcpPortKey == key) return false;
+                // Reserve only the port. The measurement keeps its GUID throughout.
+                return TryAcquireVcpCommandLease(profile, port, owner, out leaseKey);
             }
         }
 

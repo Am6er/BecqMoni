@@ -2332,26 +2332,31 @@ namespace BecquerelMonitor
         // Сняты `setNewCalibration`, `fromStringtoDouble` и обработчики `KeyDown`/`Leave`
         // пяти полей; поля в дизайнере — `ReadOnly`.
 
-        private bool TryReserveAtomSpectraCalibration(DeviceConfigInfo config, out AtomSpectraVCPIn device, out bool reserved)
+        private bool TryReserveAtomSpectraCalibration(DeviceConfigInfo config, out AtomSpectraVCPIn device, out string leaseKey)
         {
             device = null;
-            reserved = false;
+            leaseKey = null;
             string guid = config.Guid;
             if (!string.IsNullOrEmpty(guid)
                 && config.InputDeviceConfig is AtomSpectraDeviceConfig vcp
                 && !MeasurementController.IsVcpPortBeingProbed(vcp.ComPortName))
             {
-                reserved = MeasurementController.TryAcquireTroubleshootLease(guid, out bool diagnosticsActive);
+                bool reserved = MeasurementController.TryAcquireTroubleshootLease(guid, out bool diagnosticsActive);
                 device = AtomSpectraVCPIn.tryGetInstance(guid);
-                if (reserved || (!diagnosticsActive && device != null
-                    && !MeasurementController.IsDeferredStopPendingForDevice(guid))) return true;
+                if (reserved)
+                {
+                    leaseKey = guid;
+                    return true;
+                }
+                if (!diagnosticsActive && device != null && MeasurementController.TryAcquireRecordingVcpPort(
+                    device, guid, vcp.ComPortName, vcp.BaudRate, null, out leaseKey)) return true;
             }
             AppUi.Report(string.Format(CultureInfo.InvariantCulture, Resources.ERRDeviceBusy, config.Name),
                 Resources.ErrorExclamation, MessageBoxIcon.Error);
             return false;
         }
 
-        private static void ReleaseAtomSpectraCalibration(string guid, AtomSpectraVCPIn device, bool created, bool reserved)
+        private static void ReleaseAtomSpectraCalibration(AtomSpectraVCPIn device, bool created, string leaseKey)
         {
             try
             {
@@ -2359,7 +2364,7 @@ namespace BecquerelMonitor
             }
             finally
             {
-                if (reserved) MeasurementController.ReleaseTroubleshootLease(guid);
+                if (leaseKey != null) MeasurementController.ReleaseTroubleshootLease(leaseKey);
             }
         }
 
@@ -2370,7 +2375,7 @@ namespace BecquerelMonitor
             {
                 AtomSpectraDeviceConfig deviceconfig = (AtomSpectraDeviceConfig)this.activeDeviceConfig.InputDeviceConfig;
                 string guid = this.activeDeviceConfig.Guid;
-                if (!TryReserveAtomSpectraCalibration(this.activeDeviceConfig, out AtomSpectraVCPIn device, out bool reserved)) return;
+                if (!TryReserveAtomSpectraCalibration(this.activeDeviceConfig, out AtomSpectraVCPIn device, out string leaseKey)) return;
                 bool createdInstance = false;
                 try
                 {
@@ -2379,8 +2384,13 @@ namespace BecquerelMonitor
                         device = AtomSpectraVCPIn.getInstance(guid, out createdInstance);
                         if (createdInstance) device.setPort(deviceconfig.ComPortName, deviceconfig.BaudRate);
                     }
-                    device.sendCommand("-cal");
-                    AtomSpectraTcpCalibrationResult result = AtomSpectraTcpCalibrationReader.Parse(device.getCommandOutput(2000));
+                    string reply;
+                    lock (device.CommandSync)
+                    {
+                        device.sendCommand("-cal");
+                        reply = device.ReadCalibrationForValidation(2000);
+                    }
+                    AtomSpectraTcpCalibrationResult result = AtomSpectraTcpCalibrationReader.Parse(reply);
                     if (result.Failure != AtomSpectraTcpCalibrationFailure.None)
                     {
                         string message;
@@ -2411,7 +2421,7 @@ namespace BecquerelMonitor
                 }
                 finally
                 {
-                    ReleaseAtomSpectraCalibration(guid, device, createdInstance, reserved);
+                    ReleaseAtomSpectraCalibration(device, createdInstance, leaseKey);
                 }
             } else if (this.activeDeviceConfig.DeviceType == "RadiaCode")
             {
@@ -2706,9 +2716,9 @@ namespace BecquerelMonitor
             }
 
             AtomSpectraVCPIn uploadInput = null;
-            bool uploadReserved = false;
+            string uploadLeaseKey = null;
             if (uploadConfig.DeviceType == "AtomSpectraVCP" && !configNotSaved
-                && !TryReserveAtomSpectraCalibration(uploadConfig, out uploadInput, out uploadReserved))
+                && !TryReserveAtomSpectraCalibration(uploadConfig, out uploadInput, out uploadLeaseKey))
             {
                 this.button14.Enabled = true;
                 return;
@@ -2782,8 +2792,12 @@ namespace BecquerelMonitor
                         {
                             int percent = (int)(100*i)/(result_list.Count - 1);
                             b.ReportProgress(percent);
-                            device.sendCommand("-cal " + i.ToString(CultureInfo.InvariantCulture) + " " + result_list[i]);
-                            bool result = device.waitForAnswer("ok", 2000);
+                            bool result;
+                            lock (device.CommandSync)
+                            {
+                                device.sendCommand("-cal " + i.ToString(CultureInfo.InvariantCulture) + " " + result_list[i]);
+                                result = device.waitForAnswer("ok", 2000);
+                            }
                             commands_accepted &= result;
                             System.Diagnostics.Trace.WriteLine("result = " + result);
                             status_msg = status_msg + "-cal " + i.ToString(CultureInfo.InvariantCulture) + " " + result_list[i] + " -- result: " + result + Environment.NewLine;
@@ -2795,8 +2809,12 @@ namespace BecquerelMonitor
                         else
                         {
                             //Workaround with some command -cal not responded
-                            device.sendCommand("-cal");
-                            String result = device.getCommandOutput(2000);
+                            string result;
+                            lock (device.CommandSync)
+                            {
+                                device.sendCommand("-cal");
+                                result = device.ReadCalibrationForValidation(2000);
+                            }
                             if (string.IsNullOrEmpty(result))
                             {
                                 ShowOwnedMessageBox(Resources.ERRUploadCoefficientsToDevice + Environment.NewLine
@@ -2828,7 +2846,7 @@ namespace BecquerelMonitor
                     }
                     finally
                     {
-                        ReleaseAtomSpectraCalibration(guid, device, createdInstance, uploadReserved);
+                        ReleaseAtomSpectraCalibration(device, createdInstance, uploadLeaseKey);
                     }
                 } else if (uploadConfig.DeviceType == "RadiaCode")
                 {
@@ -2999,7 +3017,7 @@ namespace BecquerelMonitor
             {
                 this.EndCalibrationUploadWait();
                 this.button14.Enabled = true;
-                if (uploadReserved) MeasurementController.ReleaseTroubleshootLease(uploadConfig.Guid);
+                if (uploadLeaseKey != null) MeasurementController.ReleaseTroubleshootLease(uploadLeaseKey);
                 if (calibrationGuid != null)
                 {
                     radiaCodeCalibrationUploads.Remove(calibrationGuid);
