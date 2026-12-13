@@ -16,7 +16,13 @@ import java.util.zip.CRC32;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Writes a closed ASWF 7 file. Creation is exclusive and failed files are removed. */
+/**
+ * Writes a closed ASWF 7 file. Rows go to a sibling {@code <name>.<uuid>.part} file, which is
+ * renamed to the target only after the file is complete and synced; an existing target is never
+ * replaced. A failed write leaves no target. If whole rows were written, the .part is kept (cut
+ * to the last whole row after a row or write failure; still with its index if only the renaming
+ * failed) and its path is available through {@link #partialFile}. With no rows it is deleted.
+ */
 public final class AswfWriter {
     private AswfWriter() {}
 
@@ -90,11 +96,14 @@ public final class AswfWriter {
         File parent = target.getParentFile();
         if (parent == null || !parent.isDirectory())
             throw new IOException("parent directory does not exist");
-        if (!target.createNewFile())
-            throw new IOException("target already exists");
-        boolean complete = false;
+        if (target.exists()) throw new IOException("target already exists");
+        // All data goes to a sibling temporary file; publish() renames it to the target.
+        File part = new File(parent, target.getName() + "." + java.util.UUID.randomUUID() + ".part");
+        if (!part.createNewFile()) throw new IOException("temporary file already exists");
+        long keep = 0;
+        int i = 0;
         try {
-            try (RandomAccessFile out = new RandomAccessFile(target, "rw")) {
+            try (RandomAccessFile out = new RandomAccessFile(part, "rw")) {
                 byte[] prefix = new byte[32];
                 System.arraycopy("ASW7".getBytes(StandardCharsets.US_ASCII), 0, prefix, 0, 4);
                 put16(prefix, 4, 7);
@@ -111,9 +120,9 @@ public final class AswfWriter {
                 out.write(prefix);
                 out.write(json);
                 out.write(base);
+                keep = out.getFilePointer();
                 List<Long> offsets = new ArrayList<>();
                 Set<Long> identities = new HashSet<>();
-                int i = 0;
                 for (Spectrum row : rows) {
                     if (row.grid < 0 || row.grid > 255 || mask == 0 && row.grid != 0)
                         throw new IllegalArgumentException("grid requires extended profile");
@@ -160,6 +169,7 @@ public final class AswfWriter {
                     put32(data, size - 4, crc(data, 0, size - 4));
                     offsets.add(out.getFilePointer());
                     out.write(data);
+                    keep = out.getFilePointer();
                     i++;
                 }
                 long index = out.getFilePointer();
@@ -179,11 +189,76 @@ public final class AswfWriter {
                 put32(footer, 36, crc(footer, 0, 36));
                 out.write(footer);
                 out.getFD().sync();
+                keep = out.getFilePointer();
             }
-            complete = true;
-        } catch (RuntimeException | IOException e) {
-            if (!complete)
-                target.delete();
+            publish(part, target);
+        } catch (RuntimeException | IOException | Error e) {
+            keepPrefix(part, keep, i, e);
+            throw e;
+        }
+    }
+
+    /**
+     * It is not thrown by itself; it is attached with {@code addSuppressed} to the failure that stopped the writer, when a .part file with whole rows remains.
+     */
+    public static final class PartialFileException extends java.io.IOException {
+        private static final long serialVersionUID = 1L;
+        public final String partPath;
+
+        PartialFileException(String partPath) {
+            super("unpublished rows kept in " + partPath);
+            this.partPath = partPath;
+        }
+    }
+
+    /**
+     * Returns the path of the .part file left by a failed write, or null if nothing was kept.
+     */
+    public static String partialFile(Throwable failure) {
+        for (Throwable suppressed : failure.getSuppressed()) {
+            if (suppressed instanceof PartialFileException) {
+                return ((PartialFileException) suppressed).partPath;
+            }
+        }
+        return null;
+    }
+
+    private static void keepPrefix(java.io.File part, long keepBytes, int rows, Throwable failure) {
+        if (rows == 0) {
+            part.delete();
+            return;
+        }
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(part, "rw")) {
+            if (raf.length() > keepBytes) {
+                raf.setLength(keepBytes);
+            }
+        } catch (java.io.IOException e) {
+            failure.addSuppressed(e);
+        }
+        failure.addSuppressed(new PartialFileException(part.getPath()));
+    }
+
+    private static void publish(java.io.File part, java.io.File target) throws java.io.IOException {
+        java.nio.file.Path from = part.toPath();
+        java.nio.file.Path to = target.toPath();
+        if (java.io.File.separatorChar == '\\') {
+            java.nio.file.Files.move(from, to);
+            return;
+        }
+        try {
+            java.nio.file.Files.createLink(to, from);
+            part.delete();
+            return;
+        } catch (java.nio.file.FileAlreadyExistsException e) {
+            throw e;
+        } catch (java.io.IOException | UnsupportedOperationException | SecurityException e) {
+            // no hard links here (vfat, exFAT, Android app storage)
+        }
+        java.nio.file.Files.createFile(to);
+        try {
+            java.nio.file.Files.move(from, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (java.io.IOException e) {
+            to.toFile().delete();
             throw e;
         }
     }
