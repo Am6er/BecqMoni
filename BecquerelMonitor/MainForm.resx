@@ -197,6 +197,18 @@
   <data name="GBSFileToolStripMenuItem.Text" xml:space="preserve">
     <value>SpectraLine GBS</value>
   </data>
+  <data name="LsrmSpeFileToolStripMenuItem.Size" type="System.Drawing.Size, System.Drawing">
+    <value>297, 22</value>
+  </data>
+  <data name="LsrmSpeFileToolStripMenuItem.Text" xml:space="preserve">
+    <value>SpectraLine LSRM (.spe)</value>
+  </data>
+  <data name="LsrmSpeExpStripMenuItem.Size" type="System.Drawing.Size, System.Drawing">
+    <value>200, 22</value>
+  </data>
+  <data name="LsrmSpeExpStripMenuItem.Text" xml:space="preserve">
+    <value>SpectraLine LSRM (.spe)</value>
+  </data>
   <data name="SpecUtilsToolStripMenuItem.Size" type="System.Drawing.Size, System.Drawing">
     <value>297, 22</value>
   </data>
@@ -5037,6 +5049,18 @@
     <value>cSVEnFileToolStripMenuItem</value>
   </data>
   <data name="&gt;&gt;cSVEnFileToolStripMenuItem.Type" xml:space="preserve">
+    <value>System.Windows.Forms.ToolStripMenuItem, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="&gt;&gt;LsrmSpeFileToolStripMenuItem.Name" xml:space="preserve">
+    <value>LsrmSpeFileToolStripMenuItem</value>
+  </data>
+  <data name="&gt;&gt;LsrmSpeFileToolStripMenuItem.Type" xml:space="preserve">
+    <value>System.Windows.Forms.ToolStripMenuItem, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="&gt;&gt;LsrmSpeExpStripMenuItem.Name" xml:space="preserve">
+    <value>LsrmSpeExpStripMenuItem</value>
+  </data>
+  <data name="&gt;&gt;LsrmSpeExpStripMenuItem.Type" xml:space="preserve">
     <value>System.Windows.Forms.ToolStripMenuItem, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </data>
   <data name="&gt;&gt;GBSFileToolStripMenuItem.Name" xml:space="preserve">

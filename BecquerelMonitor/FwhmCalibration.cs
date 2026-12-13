@@ -32,7 +32,11 @@ namespace BecquerelMonitor
             // корпус измерил, что показатель у сцинтилляторов выше половины,
             // но у германия ниже, и одной формой оба класса не описать.
             [XmlEnum(Name = "Power law")]
-            PowerFwhmCalibration
+            PowerFwhmCalibration,
+
+            // Исходная кривая LSRM: полином от sqrt(E) в кэВ, без подгонки (LsrmSqrtPolyFwhmCalibration).
+            [XmlEnum(Name = "LSRM sqrt-energy polynomial")]
+            LsrmSqrtPolyFwhmCalibration
         }
 
         /// <summary>

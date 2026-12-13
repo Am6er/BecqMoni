@@ -643,6 +643,8 @@ namespace BecquerelMonitor
             activeResultData.EnergySpectrum.Initialize();
             activeResultData.PulseCollection.Clear();
             activeResultData.CountRates.Clear();
+            // Номер, геометрия и прочие пометки импорта LSRM относятся к стёртому спектру, а не к новому набору.
+            activeResultData.LsrmMarks = null;
             this.RefreshView();
             resultDataStatus.TotalTime = TimeSpan.FromSeconds(0.0);
         }

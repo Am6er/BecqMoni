@@ -288,6 +288,7 @@ namespace BecquerelMonitor
             // Человек тронул поле — показанное и есть введённое,
             // прятать за ним прежнее число больше нечего (`A1`).
             this.weightOutOfRange = null;
+            if (this.mainForm.ActiveDocument != null) this.mainForm.ActiveDocument.ActiveResultData.SampleInfo.WeightEntered = true;
             DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
             if (activeDocument == null)
             {
@@ -319,6 +320,7 @@ namespace BecquerelMonitor
             // Человек тронул поле — показанное и есть введённое,
             // прятать за ним прежнее число больше нечего (`A1`).
             this.volumeOutOfRange = null;
+            if (this.mainForm.ActiveDocument != null) this.mainForm.ActiveDocument.ActiveResultData.SampleInfo.VolumeEntered = true;
             DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
             if (activeDocument == null)
             {

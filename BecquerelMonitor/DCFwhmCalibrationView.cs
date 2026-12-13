@@ -449,6 +449,8 @@ namespace BecquerelMonitor
                 int targetSelectedIndex =
                     fwhmCalibration is SimpleSqrtFwhmCalibration
                         ? (int)FwhmCalibration.FwhmCalibrationCurve.SimpleSqrtFwhmCalibration
+                    : fwhmCalibration is LsrmSqrtPolyFwhmCalibration
+                        ? (int)FwhmCalibration.FwhmCalibrationCurve.LsrmSqrtPolyFwhmCalibration
                     : fwhmCalibration is PowerFwhmCalibration
                         ? (int)FwhmCalibration.FwhmCalibrationCurve.PowerFwhmCalibration
                         : (int)FwhmCalibration.FwhmCalibrationCurve.SqrtFwhmCalibration;
@@ -467,12 +469,29 @@ namespace BecquerelMonitor
                 }
             }
 
+            // У спектра без кривой список не должен оставаться на пункте ЛСРМ —
+            // такую кривую подгонкой не построить.
+            if (fwhmCalibration == null && selectCurveComboBox.SelectedIndex == (int)FwhmCalibration.FwhmCalibrationCurve.LsrmSqrtPolyFwhmCalibration)
+            {
+                updatingCurveSelection = true;
+                try
+                {
+                    selectCurveComboBox.SelectedIndex = (int)FwhmCalibration.FwhmCalibrationCurve.SimpleSqrtFwhmCalibration;
+                }
+                finally
+                {
+                    updatingCurveSelection = false;
+                }
+            }
             // Без кривой у спектра — формула и требование вида, выбранного в списке:
             // первая подгонка заведёт спектру кривую этого вида.
             FwhmCalibration shown = fwhmCalibration ?? CurveOfSelectedType();
             curveFormulaLabel.Text = shown.GetFormula();
             minPeaksRequirement = shown.MinPeaksRequirement();
-            minPeaksRequirementLabel.Text = String.Format(CultureInfo.InvariantCulture, Resources.MinPeaksRequirement, minPeaksRequirement);
+            // модель ЛСРМ задана коэффициентами файла: опорные пики ей не нужны
+            minPeaksRequirementLabel.Text = shown is LsrmSqrtPolyFwhmCalibration
+                ? ""
+                : String.Format(CultureInfo.InvariantCulture, Resources.MinPeaksRequirement, minPeaksRequirement);
             lastSelectedIndex = selectCurveComboBox.SelectedIndex;
             if (fwhmCalibration != null)
             {
@@ -568,6 +587,26 @@ namespace BecquerelMonitor
 
         void SelectCurveComboBox_SelectedIndexChanged(object sender, EventArgs e)
         {
+            // Кривая ЛСРМ приходит только из файла, вручную её не выбирают;
+            // проверка стоит первой, чтобы и у спектра без кривой выбор не задерживался на этом пункте.
+            if (!updatingCurveSelection
+                && selectCurveComboBox.SelectedIndex == (int)FwhmCalibration.FwhmCalibrationCurve.LsrmSqrtPolyFwhmCalibration
+                && !(fwhmCalibration is LsrmSqrtPolyFwhmCalibration))
+            {
+                updatingCurveSelection = true;
+                try
+                {
+                    selectCurveComboBox.SelectedIndex = lastSelectedIndex >= 0
+                        ? lastSelectedIndex
+                        : (int)FwhmCalibration.FwhmCalibrationCurve.SimpleSqrtFwhmCalibration;
+                }
+                finally
+                {
+                    updatingCurveSelection = false;
+                }
+                return;
+            }
+
             if (updatingCurveSelection || selectCurveComboBox.SelectedIndex == -1 || selectCurveComboBox.SelectedIndex == lastSelectedIndex || lastSelectedIndex == -1)
             {
                 lastSelectedIndex = selectCurveComboBox.SelectedIndex;

@@ -42480,6 +42480,72 @@ Device channels: {0}, spectrum files channels: {1}</value>
   <data name="ERROpenGBSFormat" xml:space="preserve">
     <value>Error. Can not open this file. Expected $SPEC_ID file header, got: {0}</value>
   </data>
+  <data name="ImportLsrmSpeFileDialogTitle" xml:space="preserve">
+    <value>Import SpectraLine LSRM Spectrum File</value>
+  </data>
+  <data name="LsrmSpeExportDialogTitle" xml:space="preserve">
+    <value>Export SpectraLine LSRM Spectrum File</value>
+  </data>
+  <data name="LsrmSpeFileFilter" xml:space="preserve">
+    <value>SpectraLine LSRM Spectra Files (*.spe)|*.spe|All Files (*.*)|*.*</value>
+  </data>
+  <data name="ERRLsrmSpeTextVariant" xml:space="preserve">
+    <value>Error. Cannot import {0}: this is the text variant of the .spe format (the file begins with $). Only the binary LSRM variant is supported here; use the SpectraLine GBS item for GBS files.</value>
+  </data>
+  <data name="ERRLsrmSpeNoMarker" xml:space="preserve">
+    <value>Error. Cannot import {0}: the SPECTR= marker was not found, this is not a binary LSRM .spe file.</value>
+  </data>
+  <data name="ERRLsrmSpeNoData" xml:space="preserve">
+    <value>Error. Cannot import {0}: the file has no channel data after SPECTR=.</value>
+  </data>
+  <data name="ERRLsrmSpeTruncated" xml:space="preserve">
+    <value>Error. Cannot import {0}: the file is truncated, it holds less channel data than it should.</value>
+  </data>
+  <data name="LsrmSpeNoteNoEnergy" xml:space="preserve">
+    <value>The file has no usable energy calibration: the energy scale does not come from the file, check it. The peak width (FWHM) of the file was not imported.</value>
+  </data>
+  <data name="LsrmSpeNoteNoLiveTime" xml:space="preserve">
+    <value>The file has no usable live time (TLIVE): it is set to 0, so count rates and activities are wrong.</value>
+  </data>
+  <data name="LsrmSpeNoteNomer" xml:space="preserve">
+    <value>Sample No.: {0}</value>
+  </data>
+  <data name="LsrmSpeNoteGeometry" xml:space="preserve">
+    <value>Geometry: {0}</value>
+  </data>
+  <data name="LsrmSpeNoteDetector" xml:space="preserve">
+    <value>Detector: {0}</value>
+  </data>
+  <data name="LsrmSpeNoteOperator" xml:space="preserve">
+    <value>Operator: {0}</value>
+  </data>
+  <data name="LsrmSpeNoteEnergyFit" xml:space="preserve">
+    <value>ENERGY of the file has degree {0}; the application supports up to 4, so it was replaced by a fit of degree 4.</value>
+  </data>
+  <data name="LsrmSpeNoteBadMassVolume" xml:space="preserve">
+    <value>Field {0} of the file was not carried over: the value "{1}" is not a positive number.</value>
+  </data>
+  <data name="LsrmSpeFwhmRejected" xml:space="preserve">
+    <value>The FWHM curve of the file cannot be used as a width model: the polynomial gives a positive non-decreasing width only on channels {0}-{1} of {2} (it must start within 10 % of the scale and reach at least half of it).</value>
+  </data>
+  <data name="LsrmSpeNoteFwhmSkipped" xml:space="preserve">
+    <value>FWHM of the file was not carried over: its width is not positive and nondecreasing over the channel scale of this spectrum.</value>
+  </data>
+  <data name="LsrmSpeFwhmNotWritten" xml:space="preserve">
+    <value>FWHM was not written to the file: {0}.</value>
+  </data>
+  <data name="LsrmSpeReasonDefault" xml:space="preserve">
+    <value>the width curve of the document is the application default, not measured data</value>
+  </data>
+  <data name="LsrmSpeReasonFit" xml:space="preserve">
+    <value>the width curve could not be fitted by a polynomial in sqrt(E)</value>
+  </data>
+  <data name="LsrmSpeReasonNegative" xml:space="preserve">
+    <value>the fitted polynomial is not positive at {0} keV</value>
+  </data>
+  <data name="LsrmSpeReasonDeviation" xml:space="preserve">
+    <value>the fitted polynomial deviates from the width curve of the document by {0} % at {1} keV (allowed {2} %)</value>
+  </data>
   <data name="ClickToRefresh" xml:space="preserve">
     <value>Click to refresh status</value>
   </data>
