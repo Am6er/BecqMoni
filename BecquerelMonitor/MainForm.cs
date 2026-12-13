@@ -2132,11 +2132,43 @@ namespace BecquerelMonitor
             this.UpdateApplicationTitle();
         }
 
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern short VkKeyScan(char ch);
+
+        static bool IsRussianMeasurementKey(ref Message msg, Keys keyData)
+        {
+            // On the Russian layout М shares the V key. Keep Ctrl+V for paste in editors.
+            if (keyData != (Keys.Control | Keys.V) || VkKeyScan('м') != (short)Keys.V) return false;
+            var target = Control.FromChildHandle(msg.HWnd);
+            if (target is ComboBox combo) return combo.DropDownStyle == ComboBoxStyle.DropDownList;
+            return target != null && !(target is TextBoxBase || target is UpDownBase || target is DataGridView);
+        }
+
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             // A spectrum may become dirty after the last menu or tab change.
             if (keyData == (Keys.Control | Keys.S)) UpdateSaveCommands();
+
+            bool start = keyData == startMeasurementSToolStripMenuItem.ShortcutKeys ||
+                IsRussianMeasurementKey(ref msg, keyData);
+            if (start || keyData == stopMeasurementTToolStripMenuItem.ShortcutKeys)
+            {
+                UpdateMeasurementCommands();
+                var command = start ? startMeasurementSToolStripMenuItem : stopMeasurementTToolStripMenuItem;
+                if (command.Enabled) command.PerformClick();
+                // Do not pass a disabled Ctrl+M through to the graph's M (zoom).
+                return true;
+            }
             return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        void UpdateMeasurementCommands()
+        {
+            var status = MeasurementDocument?.ActiveResultData?.ResultDataStatus;
+            startMeasurementSToolStripMenuItem.Enabled = activeDocument != null
+                ? status?.Recording == false
+                : ActiveWaterfall?.CanStartRecording == true;
+            stopMeasurementTToolStripMenuItem.Enabled = status?.NeedsDeviceStop == true;
         }
 
         internal void UpdateSaveCommands()
@@ -2159,14 +2191,12 @@ namespace BecquerelMonitor
         // Token: 0x06000A7F RID: 2687 RVA: 0x0003E700 File Offset: 0x0003C900
         void spectrumSToolStripMenuItem_DropDownOpening(object sender, EventArgs e)
         {
+            UpdateMeasurementCommands();
             if (this.activeDocument == null)
             {
                 this.newSpectrumNToolStripMenuItem1.Enabled = false;
                 this.deleteDToolStripMenuItem.Enabled = false;
                 this.addFromExistingFileFToolStripMenuItem.Enabled = false;
-                var acquisition = ActiveWaterfall?.Acquisition?.ActiveResultData;
-                this.startMeasurementSToolStripMenuItem.Enabled = ActiveWaterfall?.CanStartRecording == true;
-                this.stopMeasurementTToolStripMenuItem.Enabled = acquisition?.ResultDataStatus.NeedsDeviceStop == true;
                 this.clearDataCToolStripMenuItem.Enabled = false;
                 this.ConcatSpectrumsStripMenuItem.Enabled = false;
                 this.CutoffStripMenuItem.Enabled = false;
@@ -2193,8 +2223,6 @@ namespace BecquerelMonitor
             this.exportToFileStripMenuItem.Enabled = enabled;
             this.exportBgToolStripMenuItem.Enabled = this.activeDocument.ActiveResultData.BackgroundEnergySpectrum != null;
             this.hardSubtractToolStripMenuItem.Enabled = this.activeDocument.ActiveResultData.BackgroundEnergySpectrum != null;
-            this.startMeasurementSToolStripMenuItem.Enabled = !this.activeDocument.ActiveResultData.ResultDataStatus.Recording;
-            this.stopMeasurementTToolStripMenuItem.Enabled = this.activeDocument.ActiveResultData.ResultDataStatus.NeedsDeviceStop;
         }
 
         // Token: 0x06000A80 RID: 2688 RVA: 0x0003E7E4 File Offset: 0x0003C9E4
