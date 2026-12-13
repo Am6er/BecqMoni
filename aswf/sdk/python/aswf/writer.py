@@ -1,7 +1,6 @@
-"""Streaming ASWF writer. Publish the closed file without replacing an existing path."""
+"""Streaming ASWF writer that stores data and its final index in one file."""
 import os
-import shutil
-import tempfile
+from array import array
 from pathlib import Path
 from struct import pack
 from zlib import crc32
@@ -62,14 +61,22 @@ def _encode_fields(row, minor):
     return bytes(result)
 
 
+def _write_all(stream, data):
+    view = memoryview(data)
+    written = 0
+    while written < len(view):
+        count = stream.write(view[written:])
+        if count is None or count <= 0:
+            raise OSError("short write while writing ASWF file")
+        written += count
+
+
 class AswfWriter:
-    """Write spectra one by one. A successful close publishes a new, indexed file."""
+    """Write spectra into one file and build its index when closed."""
 
     def __init__(self, path, channels, *, calibration=(), grids=None, metadata=None,
                  baseline=None, baseline_type=1, minor=1, mask=None):
         self.path = Path(path).absolute()
-        if self.path.exists():
-            raise FileExistsError(self.path)
         self.minor = minor
         self.mask = int(minor > 0) if mask is None else mask
         raw, self._metadata, self._table = _header(
@@ -88,34 +95,39 @@ class AswfWriter:
         self._h = crc32(prefix[:28] + raw)
         self._units = {}
         self._seen = set()
-        self.count = self._index_crc = 0
-        self._index = tempfile.SpooledTemporaryFile(max_size=1 << 20, dir=self.path.parent)
-        self._out = tempfile.NamedTemporaryFile(dir=self.path.parent, suffix=".part", delete=False)
-        self._part = Path(self._out.name)
+        self.count = 0
+        self._offsets = array("Q")
+        self._start = len(prefix) + len(raw) + len(base)
+        self._out = open(self.path, "xb+", buffering=0)
+        stat = os.fstat(self._out.fileno())
+        self._identity = (stat.st_dev, stat.st_ino)
         self._good = 0
         self._broken = False
         self.closed = False
         try:
-            self._out.write(prefix[:28] + pack("<I", self._h) + raw + base)
-            self._out.flush()  # a failed first row must not take the buffered header with it
+            _write_all(self._out, prefix[:28] + pack("<I", self._h) + raw + base)
+            self._out.flush()
             self._good = self._out.tell()
         except BaseException:
-            self.abort()
+            self._out.close()
             raise
 
     def __enter__(self):
         return self
 
     def __exit__(self, exc_type, exc, tb):
-        if exc_type is None:
-            self.close()
-        else:
-            self.abort()
+        try:
+            if exc_type is None:
+                self.close()
+        finally:
+            if not self.closed:
+                self.abort()
 
     def write(self, spectrum, **kwargs):
         """Pass Spectrum or a channel sequence with Spectrum keywords.
 
-        A rejected row raises and leaves the writer usable."""
+        A rejected row raises and leaves the writer usable.
+        """
         require(not self.closed, "writer closed")
         require(not self._broken, "writer failed after a partial write; close() keeps the rows")
         if isinstance(spectrum, Spectrum):
@@ -149,96 +161,81 @@ class AswfWriter:
                           row.duration_us, row.session, seq, code, row.grid, len(extra))
         body = header + data + extra
         body += pack("<I", crc32(body))
-        start, count, index_crc = self._good, self.count, self._index_crc
-        offset = pack("<Q", start)
+        start, count = self._good, self.count
+        identity_added = False
+        offset_added = False
         try:
-            self._out.write(body)
+            self._out.seek(start)
+            _write_all(self._out, body)
             self._out.flush()
-            self._index.write(offset)
-            self._good = start + len(body)
-            self._index_crc = crc32(offset, index_crc)
             self._seen.add(identity)
+            identity_added = True
+            self._offsets.append(start)
+            offset_added = True
             self._units = units
             self.count = count + 1
-        except BaseException:  # the row is dropped as a whole; close() cuts its tail
-            self._good, self.count, self._index_crc = start, count, index_crc
+            self._good = start + len(body)
+        except BaseException:
+            if offset_added:
+                self._offsets.pop()
+            if identity_added:
+                self._seen.discard(identity)
+            self._good, self.count = start, count
             self._fail()
             raise
 
     def _fail(self):
-        """Keep the rows already on disk after a failed write; then only close() or abort()."""
+        """Keep the original error if the disk also rejects rollback."""
         self._broken = True
-        try:
-            self._out.close()
-        except Exception:
-            pass
+        if not self._out.closed:
+            try:
+                if os.fstat(self._out.fileno()).st_size > self._good:
+                    self._out.truncate(self._good)
+            except OSError:
+                pass
 
     def abort(self):
-        """Discard the unpublished file. Explicit call only; safe to call more than once."""
+        """Stop without a footer. Never unlink the path of a live recording."""
         if not self.closed:
             self.closed = True
-            try:
-                self._index.close()
-            finally:
-                try:
-                    self._out.close()
-                finally:
-                    Path(self._part).unlink(missing_ok=True)
+            self._out.close()
 
     def close(self):
-        """Publish the file. A failure keeps the .part file (path in the exception); close() retries."""
+        """Append a bounded-memory index and END7 to the accepted rows."""
         if self.closed:
             return
         try:
-            if self._broken:
-                self._out.close()  # raises rather than leave two handles on the .part
-                self._out = open(self._part, "r+b")
-                require(os.fstat(self._out.fileno()).st_size >= self._good,
-                        "written data lost, unpublished file kept: %s" % self._part)
-                self._out.truncate(self._good)
-                self._out.seek(self._good)
-            require(self._index.seek(0, 2) >= 8 * self.count, "index disagrees with rows")
-            self._index.seek(8 * self.count)
-            self._index.truncate()  # entry of a row that was not accepted
-            tail = END.pack(b"END7", 0, self.count, self._good, self._index_crc, self._h, 0, 0)
-            self._index.seek(0)
-            shutil.copyfileobj(self._index, self._out)
-            self._out.write(tail[:36] + pack("<I", crc32(tail[:36])))
+            require(not self._out.closed, "recording handle is no longer available")
+            stat = os.fstat(self._out.fileno())
+            require((stat.st_dev, stat.st_ino) == self._identity,
+                    "recording path was replaced; preserving both files")
+            path_stat = self.path.stat()
+            require((path_stat.st_dev, path_stat.st_ino) == self._identity,
+                    "recording path was replaced; preserving both files")
+            require(stat.st_size >= self._good,
+                    "written data lost; recording prefix kept at %s" % self.path)
+            self._out.truncate(self._good)
+            require(len(self._offsets) == self.count,
+                    "index disagrees with accepted rows")
+            self._out.seek(self._good)
+            index_crc = 0
+            page_rows = 8192
+            for first in range(0, self.count, page_rows):
+                values = self._offsets[first:first + page_rows]
+                if values.itemsize != 8:
+                    raise OSError("host u64 array has unexpected item size")
+                if os.sys.byteorder != "little":
+                    values.byteswap()
+                page = values.tobytes()
+                _write_all(self._out, page)
+                index_crc = crc32(page, index_crc)
+            self._out.seek(self._good + self.count * 8)
+            tail = END.pack(b"END7", 0, self.count, self._good, index_crc, self._h, 0, 0)
+            _write_all(self._out, tail[:36] + pack("<I", crc32(tail[:36])))
             self._out.flush()
             os.fsync(self._out.fileno())
             self._out.close()
-            self._publish()
         except BaseException:
-            self._fail()  # the next close() reopens the .part and redoes index and END7
+            self._fail()
             raise
         self.closed = True
-        self._index.close()
-        self._part.unlink(missing_ok=True)
-
-    def _publish(self):
-        # Link and Windows rename both fail if another writer won the race. Where link is
-        # unsupported (vfat, exFAT) claim the target with O_EXCL, then replace our empty claim.
-        # The .part file is never deleted here.
-        try:
-            if os.name == "nt":
-                os.rename(self._part, self.path)
-            else:
-                os.link(self._part, self.path)
-            return
-        except FileExistsError:
-            raise
-        except OSError:
-            pass
-        try:
-            fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError as e:
-            raise FileExistsError(e.errno, e.strerror, str(self.path), None, str(self._part)) from None
-        os.close(fd)
-        try:
-            os.replace(self._part, self.path)
-        except BaseException:
-            try:
-                os.unlink(self.path)
-            except OSError:
-                pass
-            raise

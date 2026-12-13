@@ -16,7 +16,7 @@ $jar = "$work\aar\classes.jar"
 [xml]$manifest = Get-Content -Raw -LiteralPath "$work\aar\AndroidManifest.xml"
 if ($manifest.manifest.'uses-sdk'.minSdkVersion -ne '26') { throw 'Expected Android API 26 minimum' }
 if (jar.exe tf $jar | Select-String '^org/json/') { throw 'AAR must use Android org.json' }
-javac --release 8 -Xlint:-options -encoding UTF-8 -cp "$jar;$android" -d $classes "$root\examples\java\Example.java" "$root\examples\android\AndroidExample.java"
+javac --release 8 -Xlint:-options -encoding UTF-8 -cp "$jar;$android" -d $classes "$root\examples\java\Example.java" "$root\examples\android\AndroidExample.java" "$root\sdk\java\src\test\java\aswf\ResilienceTest.java"
 $files = (Get-ChildItem -LiteralPath $classes -Filter '*.class' -Recurse).FullName
 java -cp $d8 com.android.tools.r8.D8 --min-api 26 --lib $android --output "$work\app.jar" $jar $files
 function Test-AndroidSdkOperation([string]$Command, [string]$Expected) {
@@ -32,6 +32,7 @@ try {
     foreach ($name in $names) {
         & $adb -s $Serial push "$Build\files\$name.aswf" "$remote/"
     }
+    & $adb -s $Serial shell "cd $remote && dalvikvm -Xmx64m -Djava.io.tmpdir=$remote -cp app.jar aswf.ResilienceTest"
     Test-AndroidSdkOperation 'write android.aswf' ''
     foreach ($stem in @('sample','mixed','demo')) {
         Test-AndroidSdkOperation "copy $stem.aswf $stem.copy" ''

@@ -1,22 +1,26 @@
-"""Writer resilience: a rejected row or a failed write must not destroy the recording."""
+"""Resilience tests for the single-file ASWF writer."""
+import errno
+import io
+import os
+import tempfile
+import unittest
 from pathlib import Path
-import errno, os, tempfile, unittest
 from unittest import mock
+
 from aswf import AswfError, AswfReader, AswfWriter
+from aswf.writer import _write_all
 
 
 class FlakyOut:
-    """Wraps the real file object and raises OSError after a partial write."""
-
-    def __init__(self, real):
-        self.real = real
-        self.limit = None
+    def __init__(self, real, limit):
+        self.real, self.limit = real, limit
 
     def write(self, data):
         if self.limit is None:
             return self.real.write(data)
-        part = data[: self.limit]
-        self.real.write(part)
+        n = min(self.limit, len(data))
+        self.real.write(data[:n])
+        self.limit = None
         raise OSError(errno.ENOSPC, "disk full")
 
     def __getattr__(self, name):
@@ -25,272 +29,174 @@ class FlakyOut:
 
 class ResilienceTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.dir = Path(tmp.name)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
         self.path = self.dir / "run.aswf"
 
-    def parts(self):
-        return sorted(self.dir.glob("*.part"))
+    def files(self):
+        return sorted(p.name for p in self.dir.iterdir())
 
-    def counts(self, path):
-        with AswfReader(path) as r:
-            self.assertEqual(r.verify(), len(r))
-            return [list(x.counts) for x in r]
+    def counts(self, path=None):
+        with AswfReader(path or self.path) as reader:
+            self.assertEqual(reader.verify(), len(reader))
+            return [list(row.counts) for row in reader]
 
-    def test_rejected_row_keeps_writer(self):
-        w = AswfWriter(self.path, 1)
-        w.write([1], sequence=0)
-        with self.assertRaises(AswfError):
-            w.write([2], sequence=0)
-        w.write([3], sequence=1)
-        w.close()
+    def test_rejected_row_keeps_writer_and_file(self):
+        writer = AswfWriter(self.path, 1)
         self.assertTrue(self.path.exists())
-        self.assertEqual(self.counts(self.path), [[1], [3]])
-        self.assertEqual(self.parts(), [])
-
-    def test_rejected_unit_change_keeps_writer(self):
-        w = AswfWriter(self.path, 1)
-        w.write([1], telemetry={"org.example.distance.v1": {"unit": "m", "value": 1}})
+        before = self.path.read_bytes()
+        writer.write([1], sequence=0)
+        good = self.path.read_bytes()
         with self.assertRaises(AswfError):
-            w.write([2], telemetry={"org.example.distance.v1": {"unit": "cm", "value": 1}})
-        w.write([3], telemetry={"org.example.distance.v1": {"unit": "m", "value": 2}})
-        w.close()
-        self.assertEqual(self.counts(self.path), [[1], [3]])
-        self.assertEqual(self.parts(), [])
+            writer.write([2], sequence=0)
+        self.assertEqual(self.path.read_bytes(), good)
+        writer.write([3], sequence=1)
+        writer.close()
+        self.assertEqual(self.counts(), [[1], [3]])
+        self.assertEqual(self.files(), ["run.aswf"])
+        self.assertNotEqual(before, good)
 
-    def test_disk_error_keeps_prefix(self):
-        w = AswfWriter(self.path, 1)
-        w.write([1], sequence=0)
-        w.write([2], sequence=1)
-        flaky = FlakyOut(w._out)
-        w._out = flaky
-        flaky.limit = 7
+    def test_rejected_unit_does_not_change_sensor_state(self):
+        writer = AswfWriter(self.path, 1)
+        writer.write([1], telemetry={"org.example.distance.v1": {"unit": "m", "value": 1}})
+        with self.assertRaises(AswfError):
+            writer.write([2], telemetry={"org.example.distance.v1": {"unit": "cm", "value": 1}})
+        writer.write([3], telemetry={"org.example.distance.v1": {"unit": "m", "value": 2}})
+        writer.close()
+        self.assertEqual(self.counts(), [[1], [3]])
+
+    def test_partial_disk_write_keeps_committed_prefix(self):
+        writer = AswfWriter(self.path, 1024)
+        values = [(i * 7919) % 65521 for i in range(1024)]
+        writer.write(values, sequence=0)
+        writer._out = FlakyOut(writer._out, 600)
         with self.assertRaises(OSError):
-            w.write([3], sequence=2)
-        self.assertEqual(len(self.parts()), 1)
+            writer.write(values, sequence=1)
         with self.assertRaises(AswfError):
-            w.write([4], sequence=3)
-        w.close()
-        self.assertEqual(self.counts(self.path), [[1], [2]])
-        self.assertEqual(self.parts(), [])
+            writer.write(values, sequence=2)
+        writer.close()
+        self.assertEqual(self.counts(), [values])
+        self.assertEqual(self.files(), ["run.aswf"])
 
-    def test_abort_still_discards(self):
-        w = AswfWriter(self.path, 1)
-        w.write([1])
-        w.abort()
-        self.assertFalse(self.path.exists())
-        self.assertEqual(self.parts(), [])
+    def test_exception_in_context_keeps_raw_prefix_without_footer(self):
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            with AswfWriter(self.path, 1) as writer:
+                writer.write([7])
+                writer.write([8])
+                raise RuntimeError("interrupted")
+        self.assertTrue(self.path.exists())
+        self.assertEqual(self.files(), ["run.aswf"])
+        self.assertEqual(self.path.stat().st_size, writer._good)
+        self.assertGreaterEqual(self.path.read_bytes().rfind(b"ROW7"), 0)
+        with self.assertRaises(AswfError):
+            AswfReader(self.path)
 
-    def test_link_failure_falls_back(self):
-        w = AswfWriter(self.path, 1)
-        w.write([1], sequence=0)
-        w.write([2], sequence=1)
-        with mock.patch.object(os, "link", side_effect=OSError(errno.EPERM, "no link"), create=True), \
-             mock.patch.object(os, "rename", side_effect=OSError(errno.EPERM, "no rename")):
-            w.close()
-        self.assertEqual(self.counts(self.path), [[1], [2]])
-        self.assertEqual(self.parts(), [])
+    def test_exception_after_partial_row_truncates_to_committed_prefix(self):
+        with self.assertRaises(OSError):
+            with AswfWriter(self.path, 1024) as writer:
+                values = [(i * 7919) % 65521 for i in range(1024)]
+                writer.write(values, sequence=0)
+                writer._out = FlakyOut(writer._out, 600)
+                writer.write(values, sequence=1)
+        self.assertEqual(self.path.stat().st_size, writer._good)
+        self.assertEqual(self.path.read_bytes().rfind(b"ROW7"), writer._start)
+        with self.assertRaises(AswfError):
+            AswfReader(self.path)
 
-    def test_publish_failure_keeps_part(self):
-        w = AswfWriter(self.path, 1)
-        w.write([1])
-        def deny(src, dst):
-            raise OSError(errno.EPERM, "denied", str(src), None, str(dst))
-        with mock.patch.object(os, "link", side_effect=deny, create=True), \
-             mock.patch.object(os, "rename", side_effect=deny), \
-             mock.patch.object(os, "replace", side_effect=deny):
-            with self.assertRaises(OSError) as ctx:
-                w.close()
-        p = self.parts()
-        self.assertEqual(len(p), 1)
-        self.assertFalse(self.path.exists())
-        self.assertIn(p[0].name, str(ctx.exception))
-        w.close()
-        self.assertEqual(self.counts(self.path), [[1]])
-        self.assertEqual(self.parts(), [])
+    def test_explicit_abort_keeps_recording(self):
+        writer = AswfWriter(self.path, 1)
+        writer.write([1])
+        writer.abort()
+        writer.abort()
+        self.assertEqual(self.path.stat().st_size, writer._good)
+        self.assertEqual(self.files(), ["run.aswf"])
 
-    def test_target_taken_keeps_part(self):
-        w = AswfWriter(self.path, 1)
-        w.write([1])
+    def test_abort_does_not_delete_replacement(self):
+        writer = AswfWriter(self.path, 1)
+        writer.write([1])
+        foreign = self.dir / "foreign"
+        foreign.write_bytes(b"other writer")
+        writer._out.close()
+        os.replace(foreign, self.path)
+        writer.abort()
+        self.assertEqual(self.path.read_bytes(), b"other writer")
+
+    def test_failed_context_close_rolls_back_footer_and_releases_handle(self):
+        with mock.patch("aswf.writer.os.fsync", side_effect=OSError(errno.EIO, "fsync")):
+            with self.assertRaises(OSError):
+                with AswfWriter(self.path, 1) as writer:
+                    writer.write([1])
+                    before = self.path.read_bytes()
+        self.assertTrue(writer._out.closed)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.files(), ["run.aswf"])
+
+    def test_lost_data_is_never_zero_filled(self):
+        writer = AswfWriter(self.path, 1)
+        writer.write([1])
+        writer._out.truncate(writer._start)
+        with self.assertRaises(AswfError):
+            writer.close()
+        writer.abort()
+        self.assertEqual(self.path.stat().st_size, writer._start)
+
+    def test_close_retries_after_fsync_failure(self):
+        writer = AswfWriter(self.path, 1)
+        writer.write([1])
+        with mock.patch("aswf.writer.os.fsync", side_effect=OSError(errno.EIO, "fsync")):
+            with self.assertRaises(OSError):
+                writer.close()
+        self.assertTrue(self.path.exists())
+        writer.close()
+        self.assertEqual(self.counts(), [[1]])
+        self.assertEqual(self.files(), ["run.aswf"])
+
+    def test_close_rebuilds_index_in_pages(self):
+        writer = AswfWriter(self.path, 2)
+        for i in range(8195):
+            writer.write([i & 255, (i >> 8) & 255])
+        writer.close()
+        with AswfReader(self.path) as reader:
+            self.assertEqual(reader.verify(), 8195)
+            self.assertEqual(reader[8194].counts, [2, 32])
+        self.assertEqual(self.files(), ["run.aswf"])
+
+    def test_existing_target_is_never_overwritten(self):
         self.path.write_bytes(b"other writer")
         with self.assertRaises(FileExistsError):
-            w.close()
+            AswfWriter(self.path, 1)
         self.assertEqual(self.path.read_bytes(), b"other writer")
-        p = self.parts()
-        self.assertEqual(len(p), 1)
-        self.assertEqual(self.counts(p[0]), [[1]])
+        self.assertEqual(self.files(), ["run.aswf"])
 
+    def test_short_writes_are_completed(self):
+        target = io.BytesIO()
+        class Short:
+            def write(self, data):
+                return target.write(data[:max(1, len(data)//3)])
+        _write_all(Short(), b"abcdefghij")
+        target.seek(0)
+        self.assertEqual(target.read(), b"abcdefghij")
 
-BIG = [(i * 7919) % 65521 for i in range(1024)]
-UNIT = "org.example.distance.v1"
-
-
-class InterruptedOut(FlakyOut):
-    def write(self, data):
-        if self.limit is None:
-            return self.real.write(data)
-        self.real.write(data[: self.limit])
-        raise KeyboardInterrupt
-
-
-class StuckOut(FlakyOut):
-    def __init__(self, real):
-        super().__init__(real)
-        self.stuck = True
-
-    def close(self):
-        if self.stuck:
-            raise OSError(errno.EIO, "stuck")
-        self.real.close()
-
-
-class InterruptingSet(set):
-    def add(self, item):
-        raise KeyboardInterrupt
-
-
-class FailurePointTest(unittest.TestCase):
-    setUp = ResilienceTest.setUp
-    parts = ResilienceTest.parts
-    counts = ResilienceTest.counts
-
-    def reference(self, channels, rows):
-        p = self.dir / "ref.aswf"
-        w = AswfWriter(p, channels)
-        for i, row in enumerate(rows):
-            w.write(row, sequence=i)
-        w.close()
-        data = p.read_bytes()
-        p.unlink()
-        return data
-
-    def test_partial_long_row_is_cut(self):
-        w = AswfWriter(self.path, 1024)
-        w.write(BIG, sequence=0)
-        flaky = FlakyOut(w._out)
-        w._out = flaky
-        flaky.limit = 600
-        with self.assertRaises(OSError):
-            w.write(BIG, sequence=1)
-        w.close()
-        self.assertEqual(self.path.read_bytes(), self.reference(1024, [BIG]))
-
-    def test_header_and_rows_reach_disk(self):
-        w = AswfWriter(self.path, 1)
-        part = self.parts()[0]
-        self.assertEqual(os.path.getsize(part), w._good)
-        w.write([1])
-        self.assertEqual(os.path.getsize(part), w._good)
-        w.write([2])
-        self.assertEqual(os.path.getsize(part), w._good)
-        w.close()
-
-    def test_first_row_failure_keeps_header(self):
-        w = AswfWriter(self.path, 1)
-        fd = os.open(self.parts()[0], os.O_RDONLY)
-        os.dup2(fd, w._out.fileno())
-        os.close(fd)
-        with self.assertRaises(OSError):
-            w.write([1])
-        w.close()
-        self.assertEqual(self.counts(self.path), [])
-
-    def test_lost_data_is_not_published(self):
-        w = AswfWriter(self.path, 1)
-        w.write([1], sequence=0)
-        flaky = FlakyOut(w._out)
-        w._out = flaky
-        flaky.limit = 0
-        with self.assertRaises(OSError):
-            w.write([2], sequence=1)
-        part = self.parts()[0]
-        os.truncate(part, 10)
-        with self.assertRaises(AswfError):
-            w.close()
-        self.assertFalse(self.path.exists())
-        self.assertEqual(self.parts(), [part])
-        self.assertEqual(os.path.getsize(part), 10)
-        w.abort()
-
-    def test_partial_index_entry_is_cut(self):
-        w = AswfWriter(self.path, 1)
-        w.write([1], sequence=0)
-        flaky = FlakyOut(w._index)
-        w._index = flaky
-        flaky.limit = 3
-        with self.assertRaises(OSError):
-            w.write([2], sequence=1)
-        w.close()
-        self.assertEqual(self.path.read_bytes(), self.reference(1, [[1]]))
-
-    def test_interrupt_before_commit_drops_row(self):
-        w = AswfWriter(self.path, 1)
-        w.write([1], sequence=0)
-        w._seen = InterruptingSet(w._seen)
-        with self.assertRaises(KeyboardInterrupt):
-            w.write([2], sequence=1)
-        self.assertEqual(w.count, 1)
-        w.close()
-        self.assertEqual(self.path.read_bytes(), self.reference(1, [[1]]))
-
-    def test_interrupt_mid_row(self):
-        w = AswfWriter(self.path, 1024)
-        w.write(BIG, sequence=0)
-        out = InterruptedOut(w._out)
-        w._out = out
-        out.limit = 600
-        with self.assertRaises(KeyboardInterrupt):
-            w.write(BIG, sequence=1)
-        out.limit = None  # only the first write is interrupted
-        with self.assertRaises(AswfError):
-            w.write(BIG, sequence=2)
-        w.close()
-        self.assertEqual(self.path.read_bytes(), self.reference(1024, [BIG]))
-
-    def test_fallback_keeps_foreign_target(self):
-        w = AswfWriter(self.path, 1)
-        w.write([1])
-        self.path.write_bytes(b"other writer")
-        with mock.patch.object(os, "link", side_effect=OSError(errno.EPERM, "no link"), create=True), \
-             mock.patch.object(os, "rename", side_effect=OSError(errno.EPERM, "no rename")):
-            with self.assertRaises(FileExistsError):
-                w.close()
-        self.assertEqual(self.path.read_bytes(), b"other writer")
-        self.assertEqual(len(self.parts()), 1)
-
-    def test_rejected_row_does_not_fix_unit(self):
-        w = AswfWriter(self.path, 1)
-        with self.assertRaises(AswfError):
-            w.write([1, 2], telemetry={UNIT: {"unit": "cm", "value": 1}})
-        w.write([3], telemetry={UNIT: {"unit": "m", "value": 1}})
-        w.close()
-        self.assertEqual(self.counts(self.path), [[3]])
-
-    def test_failed_close_releases_part(self):
-        w = AswfWriter(self.path, 1)
-        w.write([1], sequence=0)
-        with mock.patch.object(os, "fsync", side_effect=OSError(errno.EIO, "fsync")):
+    def test_index_write_failure_can_be_retried(self):
+        writer = AswfWriter(self.path, 1)
+        writer.write([1])
+        from aswf import writer as module
+        real = module._write_all
+        calls = 0
+        def fail_once(stream, data):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                stream.write(data[:3])
+                raise OSError(errno.ENOSPC, "index full")
+            return real(stream, data)
+        with mock.patch.object(module, "_write_all", side_effect=fail_once):
             with self.assertRaises(OSError):
-                w.close()
-        self.assertTrue(w._out.closed)
-        w.close()
-        self.assertEqual(self.path.read_bytes(), self.reference(1, [[1]]))
-
-    def test_retry_opens_no_second_handle(self):
-        w = AswfWriter(self.path, 1)
-        w.write([1], sequence=0)
-        stuck = StuckOut(w._out)
-        w._out = stuck
-        stuck.limit = 0
-        with self.assertRaises(OSError):
-            w.write([2], sequence=1)
-        with mock.patch("builtins.open", side_effect=AssertionError("second handle")):
-            with self.assertRaises(OSError):
-                w.close()
-        stuck.stuck = False
-        w.close()
-        self.assertEqual(self.path.read_bytes(), self.reference(1, [[1]]))
+                writer.close()
+        writer.close()
+        self.assertEqual(self.counts(), [[1]])
+        self.assertEqual(self.files(), ["run.aswf"])
 
 
 if __name__ == "__main__":

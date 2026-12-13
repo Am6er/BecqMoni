@@ -338,8 +338,15 @@ final class Codec {
         byte[] temp = row.tlvs.get(3);
         if (temp != null)
             text.append(" C=").append(Float.intBitsToFloat((int) u32(temp, 0)));
+        JSONObject fields = h.metadata.optJSONObject("fields");
         if (h.minor != 0 && row.tlvs.containsKey(8)) {
             row.telemetry = parseObject(row.tlvs.get(8));
+            if (fields != null) {
+                java.util.Iterator<String> ids = fields.keys();
+                while (ids.hasNext())
+                    if (row.telemetry.has(fields.getString(ids.next())))
+                        throw new IOException("sensor already declared in fields");
+            }
             java.util.Iterator<String> names = row.telemetry.keys();
             while (names.hasNext()) {
                 String name = names.next();
@@ -351,7 +358,6 @@ final class Codec {
             }
             text.append(" ").append(row.telemetry);
         }
-        JSONObject fields = h.metadata.optJSONObject("fields");
         if (fields != null)
             for (Map.Entry<Integer, byte[]> entry : row.tlvs.entrySet()) {
                 if ("org.example.humidity.v1".equals(fields.optString(entry.getKey().toString()))) {

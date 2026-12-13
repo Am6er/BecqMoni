@@ -3,6 +3,12 @@ package aswf;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.MappedByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.ReadableByteChannel;
+import java.nio.channels.WritableByteChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -25,11 +31,11 @@ public final class ResilienceTest {
     static void expectIo(String name, Action a) {
         try { a.run(); check(name + " (no exception)", false); }
         catch (IOException e) { check(name, true); }
-        catch (Throwable t) { check(name + " (" + t.getClass().getName() + ")", false); }
+        catch (Throwable t) { check(name + " (" + t.getClass().getName() + ": " + t.getMessage() + ")", false); }
     }
     static void expectOk(String name, Action a) {
         try { a.run(); check(name, true); }
-        catch (Throwable t) { check(name + " (" + t.getClass().getName() + ")", false); }
+        catch (Throwable t) { check(name + " (" + t.getClass().getName() + ": " + t.getMessage() + ")", false); }
     }
     static String meta(String extra) { return "{\"kind\":\"export\",\"source\":\"native\"" + extra + "}"; }
     static List<Spectrum> one(long seq) { return Collections.singletonList(Spectrum.of(0L, 1000000L, 1L, seq, 0, new long[]{1,2,3}, null, null)); }
@@ -39,24 +45,59 @@ public final class ResilienceTest {
     static byte[] i64(long v) { byte[] b = new byte[8]; for (int i=0;i<8;i++) b[i]=(byte)((v>>>(i*8))&0xFF); return b; }
     static Map<Integer,byte[]> tlv(int tag, byte[] value) { Map<Integer,byte[]> m = new HashMap<>(); m.put(tag, value); return m; }
     static void putLe(byte[] b, int pos, long v, int n) { for (int i=0;i<n;i++) b[pos+i]=(byte)((v>>>(i*8))&0xFF); }
-
-    static File[] parts(Path target) {
-        File dir = target.getParent().toFile();
-        String base = target.getFileName().toString();
-        File[] files = dir.listFiles(new java.io.FileFilter() {
-            @Override
-            public boolean accept(File file) {
-                String name = file.getName();
-                return file.isFile() && name.startsWith(base + ".") && name.endsWith(".part");
-            }
-        });
-        List<File> result = new ArrayList<>();
-        if (files != null) {
-            for (File f : files) {
-                result.add(f);
-            }
+    static long u32(byte[] b, int p) { return (b[p]&255L)|((b[p+1]&255L)<<8)|((b[p+2]&255L)<<16)|((b[p+3]&255L)<<24); }
+    static int prefixRows(Path p) throws IOException {
+        byte[] b=Files.readAllBytes(p);
+        if(b.length<32 || b[0]!='A'||b[1]!='S'||b[2]!='W'||b[3]!='7') return -1;
+        int n=(b[12]&255)|((b[13]&255)<<8); if(n==0)n=65536;
+        int base=b[14]&255; long at=32+u32(b,8)+(long)n*4*base; int rows=0;
+        while(at<b.length){
+            if(at+48>b.length || b[(int)at]!='R'||b[(int)at+1]!='O'||b[(int)at+2]!='W'||b[(int)at+3]!='7')return -1;
+            long size=u32(b,(int)at+4); if(size<48||at+size>b.length)return -1;
+            CRC32 c=new CRC32(); c.update(b,(int)at,(int)size-4);
+            if(c.getValue()!=u32(b,(int)(at+size-4)))return -1;
+            rows++; at+=size;
         }
-        return result.toArray(new File[0]);
+        return rows;
+    }
+    static boolean onlyAswfFiles(Path dir) throws IOException {
+        try(java.util.stream.Stream<Path> paths=Files.list(dir)) {
+            return paths.allMatch(p -> p.getFileName().toString().endsWith(".aswf"));
+        }
+    }
+    static long entryCount(Path dir) throws IOException {
+        try(java.util.stream.Stream<Path> paths=Files.list(dir)) { return paths.count(); }
+    }
+
+    // Forward only the operations used by WriterSession. Fail after a real
+    // partial write to exercise truncation, including on Android's FileChannel.
+    static final class InterruptedChannel extends FileChannel {
+        final FileChannel real;
+        boolean armed;
+        InterruptedChannel(FileChannel real) { this.real = real; }
+        public int write(ByteBuffer b) throws IOException {
+            if (!armed) return real.write(b);
+            armed = false;
+            b.limit(b.position() + 3);
+            while (b.hasRemaining()) real.write(b);
+            throw new IOException("injected partial write");
+        }
+        public long position() throws IOException { return real.position(); }
+        public FileChannel position(long p) throws IOException { real.position(p); return this; }
+        public long size() throws IOException { return real.size(); }
+        public FileChannel truncate(long p) throws IOException { real.truncate(p); return this; }
+        public void force(boolean meta) throws IOException { real.force(meta); }
+        protected void implCloseChannel() throws IOException { real.close(); }
+        public int read(ByteBuffer b) { throw new UnsupportedOperationException(); }
+        public int read(ByteBuffer b, long p) { throw new UnsupportedOperationException(); }
+        public long read(ByteBuffer[] b, int i, int n) { throw new UnsupportedOperationException(); }
+        public int write(ByteBuffer b, long p) { throw new UnsupportedOperationException(); }
+        public long write(ByteBuffer[] b, int i, int n) { throw new UnsupportedOperationException(); }
+        public long transferTo(long p, long n, WritableByteChannel c) { throw new UnsupportedOperationException(); }
+        public long transferFrom(ReadableByteChannel c, long p, long n) { throw new UnsupportedOperationException(); }
+        public MappedByteBuffer map(MapMode m, long p, long n) { throw new UnsupportedOperationException(); }
+        public FileLock lock(long p, long n, boolean s) { throw new UnsupportedOperationException(); }
+        public FileLock tryLock(long p, long n, boolean s) { throw new UnsupportedOperationException(); }
     }
 
     static Iterable<Spectrum> twoRows(final java.util.concurrent.Callable<Void> between) {
@@ -110,6 +151,18 @@ public final class ResilienceTest {
 
     public static void main(String[] args) throws Exception {
         Path dir = Files.createTempDirectory("aswf-resilience");
+        try {
+        run(dir);
+        } finally {
+            try (java.util.stream.Stream<Path> paths = Files.walk(dir)) {
+                paths.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                    try { Files.deleteIfExists(p); } catch (IOException e) { throw new RuntimeException(e); }
+                });
+            }
+        }
+    }
+
+    static void run(Path dir) throws Exception {
 
         // Group 1
         {
@@ -122,17 +175,10 @@ public final class ResilienceTest {
                 check("1a-args-thrown", false);
             } catch (IllegalArgumentException e) {
                 check("1a-args-thrown", true);
-                check("1a-no-target", !p.toFile().exists());
-                String part = AswfWriter.partialFile(e);
-                check("1a-part-kept", part != null && new File(part).exists() && parts(p).length == 1);
-                if (part != null) {
-                    byte[] d = Files.readAllBytes(new File(part).toPath());
-                    int jl = (d[8] & 0xFF) | (d[9] & 0xFF) << 8 | (d[10] & 0xFF) << 16 | ((d[11] & 0xFF) << 24);
-                    int off = 32 + jl;
-                    check("1a-row7", d[off] == (byte)'R' && d[off + 1] == (byte)'O' && d[off + 2] == (byte)'W' && d[off + 3] == (byte)'7');
-                    int sz = (d[off + 4] & 0xFF) | (d[off + 5] & 0xFF) << 8 | (d[off + 6] & 0xFF) << 16 | ((d[off + 7] & 0xFF) << 24);
-                    check("1a-row-boundary", d.length == off + sz);
-                }
+                check("1a-target-kept", p.toFile().exists());
+                check("1a-single-file", entryCount(dir) == 1);
+                check("1a-prefix-readable", prefixRows(p) == 1);
+                check("1a-single-aswf-files", onlyAswfFiles(dir));
             }
         }
         {
@@ -151,16 +197,16 @@ public final class ResilienceTest {
                 check("1b-unit-throws", false);
             } catch (IOException e) {
                 check("1b-unit-throws", true);
-                check("1b-no-target", !p.toFile().exists());
-                String part = AswfWriter.partialFile(e);
-                check("1b-part-kept", part != null && new File(part).exists());
+                check("1b-target-kept", p.toFile().exists());
+                check("1b-prefix-readable", prefixRows(p) == 1);
+                check("1b-single-aswf-files", onlyAswfFiles(dir));
             }
         }
         {
             Path p = dir.resolve("c" + (counter++) + ".aswf");
             AswfWriter.write(p.toString(), 3, one(1));
             check("1c-target", p.toFile().exists());
-            check("1c-no-part", parts(p).length == 0);
+            check("1c-single-aswf-files", onlyAswfFiles(dir));
             AswfReader r = AswfReader.open(p.toString());
             check("1c-read-one", r.readAll().size() == 1);
             r.close();
@@ -170,43 +216,28 @@ public final class ResilienceTest {
             final long[] good = new long[1];
             try {
                 AswfWriter.write(p.toString(), 3, twoRows(() -> {
-                    File f = parts(p)[0];
-                    good[0] = f.length();
-                    byte[] d = Files.readAllBytes(f.toPath());
-                    int jl = (d[8] & 0xFF) | (d[9] & 0xFF) << 8 | (d[10] & 0xFF) << 16 | ((d[11] & 0xFF) << 24);
-                    int off = 32 + jl;
-                    try (FileOutputStream fos = new FileOutputStream(f, true)) {
-                        fos.write(d, off, 20);
-                    }
-                    check("1d-partial-appended", f.length() == good[0] + 20);
                     throw new IOException("simulated disk full");
                 }));
                 check("1d-thrown", false);
             } catch (RuntimeException e) {
                 check("1d-thrown", true);
-                check("1d-no-target", !p.toFile().exists());
-                String part = AswfWriter.partialFile(e);
-                check("1d-truncated", part != null && new File(part).length() == good[0]);
+                check("1d-target-kept", p.toFile().exists());
+                check("1d-prefix-readable", prefixRows(p) == 1);
+                check("1d-single-aswf-files", onlyAswfFiles(dir));
             }
         }
         {
             Path p = dir.resolve("c" + (counter++) + ".aswf");
+            Files.write(p, new byte[]{'x'});
             try {
                 AswfWriter.write(p.toString(), 3, twoRows(() -> {
-                    Files.write(p, new byte[]{'x'});
                     return null;
                 }));
                 check("1e-no-overwrite-throws", false);
             } catch (IOException e) {
                 check("1e-no-overwrite-throws", true);
                 check("1e-target-untouched", Files.readAllBytes(p).length == 1);
-                String part = AswfWriter.partialFile(e);
-                check("1e-part-kept", part != null && new File(part).exists());
-                if (part != null) {
-                    AswfReader r = AswfReader.open(part);
-                    check("1e-part-complete", r.readAll().size() == 2);
-                    r.close();
-                }
+                check("1e-single-aswf-files", onlyAswfFiles(dir));
             }
         }
         {
@@ -218,7 +249,8 @@ public final class ResilienceTest {
                 check("1f-thrown", false);
             } catch (IllegalArgumentException e) {
                 check("1f-thrown", true);
-                check("1f-nothing-left", !p.toFile().exists() && parts(p).length == 0 && AswfWriter.partialFile(e) == null);
+                check("1f-empty-file-retained", p.toFile().exists());
+                check("1f-empty-prefix", prefixRows(p) == 0);
             }
         }
         {
@@ -229,7 +261,61 @@ public final class ResilienceTest {
                 check("1g-existing-rejected", false);
             } catch (IOException e) {
                 check("1g-existing-rejected", true);
-                check("1g-untouched", Files.readAllBytes(p).length == 1 && parts(p).length == 0);
+                check("1g-untouched", Files.readAllBytes(p).length == 1 && onlyAswfFiles(dir));
+            }
+        }
+        {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            try (AswfWriter.WriterSession writer = AswfWriter.open(p.toString(), 3)) {
+                writer.write(one(1).get(0));
+                try { writer.write(one(1).get(0)); check("1h-duplicate-retry", false); }
+                catch (IllegalArgumentException e) { check("1h-duplicate-retry", true); }
+                writer.write(one(2).get(0));
+                writer.complete();
+            }
+            AswfReader r = AswfReader.open(p.toString());
+            check("1h-retry-preserved-rows", r.readAll().size() == 2);
+            r.close();
+            check("1h-single-aswf-files", onlyAswfFiles(dir));
+        }
+        {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            String broken = meta(",\"title\":\"" + (char)0xd800 + "\"");
+            expectIo("1i-unpaired-surrogate", () -> AswfWriter.writeRawHeader(
+                p.toString(), broken, 3, 1, 1, 0, null, one(1)));
+            check("1i-no-target", !Files.exists(p));
+            String declared = meta(",\"fields\":{\"16384\":\"org.example.t.v1\"}");
+            byte[] data = "{\"org.example.t.v1\":{\"value\":1,\"unit\":\"C\"}}".getBytes(StandardCharsets.UTF_8);
+            try (AswfWriter.WriterSession writer = AswfWriter.openRawHeader(
+                    p.toString(), declared, 3, 1, 1, 0, null)) {
+                Spectrum bad = Spectrum.of(0L, 1000000L, 1L, 1L, 0, three(), null, tlv(8, data));
+                expectIo("1i-declared-sensor", () -> writer.write(bad));
+                writer.write(one(1).get(0));
+                writer.complete();
+            }
+            try (AswfReader r = AswfReader.open(p.toString())) {
+                check("1i-sensor-retry", r.readAll().size() == 1);
+            }
+        }
+        {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            try (AswfWriter.WriterSession writer = AswfWriter.open(p.toString(), 3)) {
+                java.lang.reflect.Field field = writer.getClass().getDeclaredField("out");
+                field.setAccessible(true);
+                InterruptedChannel channel = new InterruptedChannel((FileChannel)field.get(writer));
+                field.set(writer, channel);
+                writer.write(one(1).get(0));
+                channel.armed = true;
+                expectIo("1j-partial-row", () -> writer.write(one(2).get(0)));
+                check("1j-rollback-row", !channel.armed && prefixRows(p) == 1);
+                writer.write(one(2).get(0));
+                channel.armed = true;
+                expectIo("1j-partial-index", writer::complete);
+                check("1j-rollback-index", !channel.armed && prefixRows(p) == 2);
+                writer.complete();
+            }
+            try (AswfReader r = AswfReader.open(p.toString())) {
+                check("1j-complete-retry", r.readAll().size() == 2);
             }
         }
         // Group 2
@@ -245,8 +331,10 @@ public final class ResilienceTest {
         String j2d = meta(",\"\\u0061\":1,\"\\u0061\":2");
         expectIo("2d-writer", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), j2d, 3,1,1,0,null,one(1)));
         expectIo("2d-strict", () -> Codec.checkStrictJson(j2d));
-        StringBuilder sb2e = new StringBuilder(meta(",\"x\":"));
-        for (int i=0;i<16;i++) sb2e.append('['); sb2e.append('1'); for (int i=0;i<16;i++) sb2e.append(']');
+        String baseDepth = meta(",\"x\":");
+        baseDepth = baseDepth.substring(0, baseDepth.length() - 1);
+        StringBuilder sb2e = new StringBuilder(baseDepth);
+        for (int i=0;i<16;i++) sb2e.append('['); sb2e.append('1'); for (int i=0;i<16;i++) sb2e.append(']'); sb2e.append('}');
         String j2e = sb2e.toString();
         expectIo("2e-writer", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), j2e, 3,1,1,0,null,one(1)));
         expectIo("2e-strict", () -> Codec.checkStrictJson(j2e));
@@ -256,13 +344,13 @@ public final class ResilienceTest {
         String j2g = "{\"kind\":\"export\",\"source\":\"native\",}";
         expectIo("2g-writer", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), j2g, 3,1,1,0,null,one(1)));
         expectIo("2g-strict", () -> Codec.checkStrictJson(j2g));
-        StringBuilder sb2h = new StringBuilder(meta(",\"x\":"));
-        for (int i=0;i<100000;i++) sb2h.append('['); for (int i=0;i<100000;i++) sb2h.append(']');
+        StringBuilder sb2h = new StringBuilder(baseDepth);
+        for (int i=0;i<100000;i++) sb2h.append('['); for (int i=0;i<100000;i++) sb2h.append(']'); sb2h.append('}');
         String j2h = sb2h.toString();
         expectIo("2h-writer", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), j2h, 3,1,1,0,null,one(1)));
         expectIo("2h-strict", () -> Codec.checkStrictJson(j2h));
-        StringBuilder sb2p = new StringBuilder(meta(",\"x\":"));
-        for (int i=0;i<15;i++) sb2p.append('['); sb2p.append('1'); for (int i=0;i<15;i++) sb2p.append(']');
+        StringBuilder sb2p = new StringBuilder(baseDepth);
+        for (int i=0;i<15;i++) sb2p.append('['); sb2p.append('1'); for (int i=0;i<15;i++) sb2p.append(']'); sb2p.append('}');
         expectOk("2p-depth-16-ok", () -> Codec.checkStrictJson(sb2p.toString()));
         expectOk("2q-big-numbers-ok", () -> Codec.checkStrictJson(meta(",\"org.example.big\":1e400,\"org.example.n\":9007199254740993")));
         expectOk("2r-escaped-pair-ok", () -> Codec.checkStrictJson(meta(",\"title\":\"\\ud83d\\ude00\"")));
@@ -327,6 +415,6 @@ public final class ResilienceTest {
 
         System.out.println("dir=" + dir);
         System.out.println("checks=" + checks + " failures=" + failures);
-        System.exit(failures == 0 ? 0 : 1);
+        if (failures != 0) throw new AssertionError("resilience tests failed: " + failures);
     }
 }

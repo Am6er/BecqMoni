@@ -70,6 +70,30 @@ def invalid_rows(folder):
     mutate("invalid_payload", DEMO, 0, lambda b, p: pack_into("<H", b, p+42, 0xffff))
     mutate("bad_padding", SAMPLES/"sample.aswf", 0, lambda b, p: pack_into("B", b, p+47, 0xf0))
     mutate("conflict", DEMO, 1, lambda b, p: pack_into("<I", b, p+36, 0))
+    # The first demo row has code 0 and begins with a four-byte temperature TLV.
+    mutate("temperature_nan", DEMO, 0, lambda b, p: pack_into("<f", b, p+48, float("nan")))
+    mutate("negative_dose", DEMO, 0, lambda b, p: pack_into("<HHf", b, p+44, 2, 4, -1.0))
+    # Header edits have the same encoded length so the offsets remain valid.
+    for name, old, new in [
+        ("declared_sensor", b"org.example.humidity.v1", b"org.example.pressure.v1"),
+        ("duplicate_key", b'"title":"SDK"', b'"kind":"x"'),
+        ("grid_key", b'"1":{"channels"', b'"x":{"channels"'),
+        ("float_channels", b'"channels":3,"calibration":[1.0,', b'"channels":3.0,"calibration":[1,'),
+        ("lone_surrogate", b'"title":"SDK"', br'"k":"\ud800"'),
+    ]:
+        source = DEMO if name == "declared_sensor" else SAMPLES/"sdk.aswf"
+        data = bytearray(source.read_bytes())
+        size = unpack_from("<I", data, 8)[0]
+        header = data[32:32+size]
+        check(header.count(old) == 1 and len(new) <= len(old), name)
+        data[32:32+size] = header.replace(old, new.ljust(len(old)))
+        h = crc32(data[:28]+data[32:32+size])
+        pack_into("<I", data, 28, h)
+        pack_into("<I", data, len(data)-12, h)
+        pack_into("<I", data, len(data)-4, crc32(data[-40:-4]))
+        path = folder/(name+".aswf")
+        path.write_bytes(data)
+        results.append(path)
     return results
 
 
