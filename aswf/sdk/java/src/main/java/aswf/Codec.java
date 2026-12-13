@@ -227,6 +227,16 @@ final class Codec {
     }
 
     static void loadMetadata(Header h, int n, byte[] json) throws IOException, JSONException {
+        try {
+            loadMetadataChecked(h, n, json);
+        } catch (JSONException | IOException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new IOException("invalid metadata", e);
+        }
+    }
+
+    private static void loadMetadataChecked(Header h, int n, byte[] json) throws IOException, JSONException {
         h.metadata = parseObject(json);
         h.metadataJson = decodeUtf8(json);
         if (!Arrays.asList("export", "stitched", "segment").contains(h.metadata.optString("kind"))
@@ -323,12 +333,20 @@ final class Codec {
             && (sat != null || wide.length != 10 || row.channels != 65536 || u32(wide, 2) != 65536
                 || "aswf6".equals(h.metadata.optString("source"))))
             throw new IOException("wide sat_ch");
+        checkTlvValues(row.tlvs, "aswf6".equals(h.metadata.optString("source")));
         StringBuilder text = new StringBuilder();
         byte[] temp = row.tlvs.get(3);
         if (temp != null)
             text.append(" C=").append(Float.intBitsToFloat((int) u32(temp, 0)));
+        JSONObject fields = h.metadata.optJSONObject("fields");
         if (h.minor != 0 && row.tlvs.containsKey(8)) {
             row.telemetry = parseObject(row.tlvs.get(8));
+            if (fields != null) {
+                java.util.Iterator<String> ids = fields.keys();
+                while (ids.hasNext())
+                    if (row.telemetry.has(fields.getString(ids.next())))
+                        throw new IOException("sensor already declared in fields");
+            }
             java.util.Iterator<String> names = row.telemetry.keys();
             while (names.hasNext()) {
                 String name = names.next();
@@ -340,7 +358,6 @@ final class Codec {
             }
             text.append(" ").append(row.telemetry);
         }
-        JSONObject fields = h.metadata.optJSONObject("fields");
         if (fields != null)
             for (Map.Entry<Integer, byte[]> entry : row.tlvs.entrySet()) {
                 if ("org.example.humidity.v1".equals(fields.optString(entry.getKey().toString()))) {
@@ -384,8 +401,195 @@ final class Codec {
         return true;
     }
 
+    static void checkStrictJson(String s) throws java.io.IOException {
+        java.util.ArrayList<java.util.HashSet<java.lang.String>> frames = new java.util.ArrayList<>();
+        int i = jsonWs(s, 0);
+        if (i >= s.length() || s.charAt(i) != '{') throw new java.io.IOException("invalid JSON: root must be object");
+        frames.add(new java.util.HashSet<java.lang.String>());
+        i = jsonWs(s, i + 1);
+        if (i >= s.length()) throw new java.io.IOException("invalid JSON: unterminated");
+        int phase;
+        if (s.charAt(i) == '}') { frames.remove(frames.size() - 1); i++; phase = 2; }
+        else { phase = 1; }
+        while (true) {
+            if (phase == 0) {
+                i = jsonWs(s, i);
+                if (i >= s.length()) throw new java.io.IOException("invalid JSON: unexpected end");
+                char c = s.charAt(i);
+                if (c == '{') {
+                    if (frames.size() == 16) throw new java.io.IOException("invalid JSON: depth");
+                    frames.add(new java.util.HashSet<java.lang.String>());
+                    i = jsonWs(s, i + 1);
+                    if (i >= s.length()) throw new java.io.IOException("invalid JSON: unterminated");
+                    if (s.charAt(i) == '}') { frames.remove(frames.size() - 1); i++; phase = 2; }
+                    else { phase = 1; }
+                } else if (c == '[') {
+                    if (frames.size() == 16) throw new java.io.IOException("invalid JSON: depth");
+                    frames.add(null);
+                    i = jsonWs(s, i + 1);
+                    if (i >= s.length()) throw new java.io.IOException("invalid JSON: unterminated");
+                    if (s.charAt(i) == ']') { frames.remove(frames.size() - 1); i++; phase = 2; }
+                    else { phase = 0; }
+                } else if (c == '"') {
+                    i = jsonString(s, i, null);
+                    phase = 2;
+                } else {
+                    i = jsonScalar(s, i);
+                    phase = 2;
+                }
+            } else if (phase == 1) {
+                i = jsonWs(s, i);
+                if (i >= s.length()) throw new java.io.IOException("invalid JSON: unexpected end");
+                if (s.charAt(i) != '"') throw new java.io.IOException("invalid JSON: expected key");
+                java.lang.StringBuilder k = new java.lang.StringBuilder();
+                i = jsonString(s, i, k);
+                if (!frames.get(frames.size() - 1).add(k.toString())) throw new java.io.IOException("invalid JSON: duplicate key");
+                i = jsonWs(s, i);
+                if (i >= s.length() || s.charAt(i) != ':') throw new java.io.IOException("invalid JSON: expected colon");
+                i = jsonWs(s, i + 1);
+                phase = 0;
+            } else {
+                i = jsonWs(s, i);
+                if (frames.isEmpty()) {
+                    if (i != s.length()) throw new java.io.IOException("invalid JSON: trailing content");
+                    return;
+                }
+                java.util.HashSet<java.lang.String> top = frames.get(frames.size() - 1);
+                if (i >= s.length()) throw new java.io.IOException("invalid JSON: unexpected end");
+                char c = s.charAt(i);
+                if (top == null) {
+                    if (c == ',') { i = jsonWs(s, i + 1); phase = 0; }
+                    else if (c == ']') { frames.remove(frames.size() - 1); i++; }
+                    else { throw new java.io.IOException("invalid JSON: expected , or ]"); }
+                } else {
+                    if (c == ',') { i = jsonWs(s, i + 1); phase = 1; }
+                    else if (c == '}') { frames.remove(frames.size() - 1); i++; }
+                    else { throw new java.io.IOException("invalid JSON: expected , or }"); }
+                }
+            }
+        }
+    }
+
+    private static int jsonWs(java.lang.String s, int i) {
+        while (i < s.length() && (s.charAt(i) == ' ' || s.charAt(i) == '\t' || s.charAt(i) == '\n' || s.charAt(i) == '\r')) i++;
+        return i;
+    }
+
+    private static int jsonString(java.lang.String s, int i, java.lang.StringBuilder key) throws java.io.IOException {
+        if (i >= s.length() || s.charAt(i) != '"') throw new java.io.IOException("invalid JSON: expected string");
+        i++;
+        while (true) {
+            if (i >= s.length()) throw new java.io.IOException("invalid JSON: unterminated string");
+            char c = s.charAt(i);
+            if (c == '"') return i + 1;
+            if (c < 0x20) throw new java.io.IOException("invalid JSON: control char in string");
+            if (c == '\\') {
+                i++;
+                if (i >= s.length()) throw new java.io.IOException("invalid JSON: unterminated escape");
+                char esc = s.charAt(i);
+                if (esc == '"') { if (key != null) key.append('"'); i++; }
+                else if (esc == '\\') { if (key != null) key.append('\\'); i++; }
+                else if (esc == '/') { if (key != null) key.append('/'); i++; }
+                else if (esc == 'b') { if (key != null) key.append('\b'); i++; }
+                else if (esc == 'f') { if (key != null) key.append('\f'); i++; }
+                else if (esc == 'n') { if (key != null) key.append('\n'); i++; }
+                else if (esc == 'r') { if (key != null) key.append('\r'); i++; }
+                else if (esc == 't') { if (key != null) key.append('\t'); i++; }
+                else if (esc == 'u') {
+                    i++;
+                    if (i + 4 > s.length()) throw new java.io.IOException("invalid JSON: bad \\u escape");
+                    int code = 0;
+                    for (int j = 0; j < 4; j++) {
+                        char h = s.charAt(i + j);
+                        int d;
+                        if (h >= '0' && h <= '9') d = h - '0';
+                        else if (h >= 'a' && h <= 'f') d = h - 'a' + 10;
+                        else if (h >= 'A' && h <= 'F') d = h - 'A' + 10;
+                        else throw new java.io.IOException("invalid JSON: bad hex digit");
+                        code = (code << 4) | d;
+                    }
+                    char decoded = (char) code;
+                    i += 4;
+                    if (decoded >= 0xD800 && decoded <= 0xDBFF) {
+                        if (i + 6 > s.length()) throw new java.io.IOException("invalid JSON: bad surrogate pair");
+                        if (s.charAt(i) != '\\' || s.charAt(i + 1) != 'u') throw new java.io.IOException("invalid JSON: bad surrogate pair");
+                        int code2 = 0;
+                        for (int j = 0; j < 4; j++) {
+                            char h = s.charAt(i + 2 + j);
+                            int d;
+                            if (h >= '0' && h <= '9') d = h - '0';
+                            else if (h >= 'a' && h <= 'f') d = h - 'a' + 10;
+                            else if (h >= 'A' && h <= 'F') d = h - 'A' + 10;
+                            else throw new java.io.IOException("invalid JSON: bad hex digit");
+                            code2 = (code2 << 4) | d;
+                        }
+                        char decoded2 = (char) code2;
+                        if (decoded2 < 0xDC00 || decoded2 > 0xDFFF) throw new java.io.IOException("invalid JSON: bad surrogate pair");
+                        if (key != null) { key.append(decoded); key.append(decoded2); }
+                        i += 6;
+                    } else if (decoded >= 0xDC00 && decoded <= 0xDFFF) {
+                        throw new java.io.IOException("invalid JSON: lone low surrogate");
+                    } else {
+                        if (key != null) key.append(decoded);
+                    }
+                }
+                else throw new java.io.IOException("invalid JSON: bad escape");
+            } else {
+                if (java.lang.Character.isHighSurrogate(c)) {
+                    i++;
+                    if (i >= s.length()) throw new java.io.IOException("invalid JSON: unterminated string");
+                    char c2 = s.charAt(i);
+                    if (!java.lang.Character.isLowSurrogate(c2)) throw new java.io.IOException("invalid JSON: bad surrogate pair");
+                    if (key != null) { key.append(c); key.append(c2); }
+                    i++;
+                } else if (java.lang.Character.isLowSurrogate(c)) {
+                    throw new java.io.IOException("invalid JSON: lone low surrogate");
+                } else {
+                    if (key != null) key.append(c);
+                    i++;
+                }
+            }
+        }
+    }
+
+    private static int jsonScalar(java.lang.String s, int i) throws java.io.IOException {
+        if (i >= s.length()) throw new java.io.IOException("invalid JSON: unexpected end");
+        char c = s.charAt(i);
+        if (c == 't') {
+            if (!s.startsWith("true", i)) throw new java.io.IOException("invalid JSON: bad literal");
+            return i + 4;
+        } else if (c == 'f') {
+            if (!s.startsWith("false", i)) throw new java.io.IOException("invalid JSON: bad literal");
+            return i + 5;
+        } else if (c == 'n') {
+            if (!s.startsWith("null", i)) throw new java.io.IOException("invalid JSON: bad literal");
+            return i + 4;
+        } else if (c == '-' || (c >= '0' && c <= '9')) {
+            int j = i;
+            if (s.charAt(j) == '-') j++;
+            if (j >= s.length()) throw new java.io.IOException("invalid JSON: bad number");
+            if (s.charAt(j) == '0') { j++; }
+            else if (s.charAt(j) >= '1' && s.charAt(j) <= '9') { j++; while (j < s.length() && s.charAt(j) >= '0' && s.charAt(j) <= '9') j++; }
+            else { throw new java.io.IOException("invalid JSON: bad number"); }
+            if (j < s.length() && s.charAt(j) == '.') {
+                j++;
+                if (j >= s.length() || s.charAt(j) < '0' || s.charAt(j) > '9') throw new java.io.IOException("invalid JSON: bad number");
+                while (j < s.length() && s.charAt(j) >= '0' && s.charAt(j) <= '9') j++;
+            }
+            if (j < s.length() && (s.charAt(j) == 'e' || s.charAt(j) == 'E')) {
+                j++;
+                if (j < s.length() && (s.charAt(j) == '+' || s.charAt(j) == '-')) j++;
+                if (j >= s.length() || s.charAt(j) < '0' || s.charAt(j) > '9') throw new java.io.IOException("invalid JSON: bad number");
+                while (j < s.length() && s.charAt(j) >= '0' && s.charAt(j) <= '9') j++;
+            }
+            return j;
+        } else {
+            throw new java.io.IOException("invalid JSON: unexpected token");
+        }
+    }
     private static JSONObject parseObject(byte[] data) throws IOException, JSONException {
         String s = decodeUtf8(data);
+        checkStrictJson(s);
         JSONTokener t = new JSONTokener(s);
         Object o = t.nextValue();
         if (!(o instanceof JSONObject) || ((JSONObject) o).length() == 0 || t.nextClean() != 0)
@@ -562,6 +766,36 @@ final class Codec {
     private static byte[] ascii(String s) {
         return s.getBytes(StandardCharsets.US_ASCII);
     }
+    private static void checkTlvValues(java.util.Map<Integer, byte[]> tlvs, boolean aswf6) throws java.io.IOException {
+        byte[] gps = tlvs.get(1);
+        if (gps != null) {
+            double lat = f64(gps, 0), lon = f64(gps, 8);
+            if (!(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180)) throw new java.io.IOException("invalid GPS");
+        }
+        byte[] dose = tlvs.get(2);
+        if (dose != null) {
+            if (!finiteFloat(dose) || little(dose).getFloat(0) < 0) throw new java.io.IOException("invalid dose rate");
+        }
+        byte[] temp = tlvs.get(3);
+        if (temp != null) {
+            if (!finiteFloat(temp)) throw new java.io.IOException("invalid temperature");
+        }
+        byte[] ticks = tlvs.get(5);
+        if (ticks != null) {
+            if (little(ticks).getLong(0) == Long.MIN_VALUE) throw new java.io.IOException("invalid start ticks");
+        }
+        if (aswf6) {
+            if (!tlvs.containsKey(4) || !tlvs.containsKey(6) || tlvs.containsKey(1) || tlvs.containsKey(2) || tlvs.containsKey(3))
+                throw new java.io.IOException("invalid ASWF6 fields");
+        } else if (tlvs.containsKey(6)) {
+            throw new java.io.IOException("invalid ASWF6 fields");
+        }
+    }
+    private static boolean finiteFloat(byte[] four) {
+        float v = Float.intBitsToFloat((int) u32(four, 0));
+        return !Float.isNaN(v) && !Float.isInfinite(v);
+    }
+
     private static boolean finite(double x) {
         return !Double.isNaN(x) && !Double.isInfinite(x);
     }

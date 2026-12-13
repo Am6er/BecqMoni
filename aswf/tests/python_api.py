@@ -50,7 +50,7 @@ class ApiTest(unittest.TestCase):
         meta = {"title": "Измерение", "fields": {"16500": "org.example.custom.v1"}}
         with AswfWriter(self.path, 1, metadata=meta, baseline_type=2, baseline=[0.25],
                         grids={2: Grid(65, [1, 0.125])}) as writer:
-            self.assertFalse(self.path.exists())
+            self.assertTrue(self.path.exists())
             writer.write([0], fields={16500: b"xyz"}, duration_us=2**64-1)
             writer.write(Spectrum([2**32-1]*65, grid=2, end_ticks=-1))
             writer.write([0]*65536, grid=255, fields={0x800A: pack("<HII", 0, 65536, 0)})
@@ -72,15 +72,22 @@ class ApiTest(unittest.TestCase):
                 with AswfWriter(self.path, 1) as writer:
                     writer.write([1])
                     writer.write(bad)
-            self.assertFalse(self.path.exists())
+            self.assertTrue(self.path.exists())
+            self.assertEqual(self.path.stat().st_size, writer._good)
+            self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()),
+                             [self.path.name])
+            self.path.unlink()
         with self.assertRaises(RuntimeError):
             with AswfWriter(self.path, 1) as writer:
                 writer.write([1])
                 raise RuntimeError("interrupted")
-        self.assertEqual(list(self.path.parent.iterdir()), [])
+        self.assertTrue(self.path.exists())
+        self.assertEqual(self.path.stat().st_size, writer._good)
+        self.assertEqual(self.path.read_bytes().rfind(b"ROW7"), writer._offsets[0])
+        self.path.unlink()
+        self.path.write_bytes(b"other writer")
         with self.assertRaises(FileExistsError):
-            with AswfWriter(self.path, 1) as writer:
-                self.path.write_bytes(b"other writer")
+            AswfWriter(self.path, 1)
         self.assertEqual(self.path.read_bytes(), b"other writer")
 
     def test_invalid_metadata(self):
@@ -109,14 +116,16 @@ class ApiTest(unittest.TestCase):
             with AswfWriter(self.path, 1) as dst:
                 dst.write([1], sequence=0)
                 dst.write([2], sequence=0)
-        self.assertFalse(self.path.exists())
+        self.assertTrue(self.path.exists())
+        self.assertEqual(self.path.stat().st_size, dst._good)
 
     def test_sensor_units(self):
         with self.assertRaises(AswfError):
             with AswfWriter(self.path, 1) as dst:
                 for unit in ("m", "cm"):
                     dst.write([1], telemetry={"org.example.distance.v1": {"unit": unit, "value": 23}})
-        self.assertFalse(self.path.exists())
+        self.assertTrue(self.path.exists())
+        self.assertEqual(self.path.stat().st_size, dst._good)
 
 
 if __name__ == "__main__":

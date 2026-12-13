@@ -1,0 +1,420 @@
+package aswf;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.MappedByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.ReadableByteChannel;
+import java.nio.channels.WritableByteChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.CRC32;
+
+public final class ResilienceTest {
+    static int failures = 0, checks = 0, counter = 0;
+    interface Action { void run() throws Exception; }
+
+    static void check(String name, boolean ok) {
+        System.out.println((ok ? "PASS " : "FAIL ") + name);
+        checks++; if (!ok) failures++;
+    }
+    static void expectIo(String name, Action a) {
+        try { a.run(); check(name + " (no exception)", false); }
+        catch (IOException e) { check(name, true); }
+        catch (Throwable t) { check(name + " (" + t.getClass().getName() + ": " + t.getMessage() + ")", false); }
+    }
+    static void expectOk(String name, Action a) {
+        try { a.run(); check(name, true); }
+        catch (Throwable t) { check(name + " (" + t.getClass().getName() + ": " + t.getMessage() + ")", false); }
+    }
+    static String meta(String extra) { return "{\"kind\":\"export\",\"source\":\"native\"" + extra + "}"; }
+    static List<Spectrum> one(long seq) { return Collections.singletonList(Spectrum.of(0L, 1000000L, 1L, seq, 0, new long[]{1,2,3}, null, null)); }
+    static long[] three() { return new long[]{1,2,3}; }
+    static byte[] f32(float v) { byte[] b = new byte[4]; int x = Float.floatToRawIntBits(v); for (int i=0;i<4;i++) b[i]=(byte)((x>>>(i*8))&0xFF); return b; }
+    static byte[] f64x2(double a, double b) { byte[] r = new byte[16]; long la=Double.doubleToRawLongBits(a), lb=Double.doubleToRawLongBits(b); for (int i=0;i<8;i++){r[i]=(byte)((la>>>(i*8))&0xFF); r[8+i]=(byte)((lb>>>(i*8))&0xFF);} return r; }
+    static byte[] i64(long v) { byte[] b = new byte[8]; for (int i=0;i<8;i++) b[i]=(byte)((v>>>(i*8))&0xFF); return b; }
+    static Map<Integer,byte[]> tlv(int tag, byte[] value) { Map<Integer,byte[]> m = new HashMap<>(); m.put(tag, value); return m; }
+    static void putLe(byte[] b, int pos, long v, int n) { for (int i=0;i<n;i++) b[pos+i]=(byte)((v>>>(i*8))&0xFF); }
+    static long u32(byte[] b, int p) { return (b[p]&255L)|((b[p+1]&255L)<<8)|((b[p+2]&255L)<<16)|((b[p+3]&255L)<<24); }
+    static int prefixRows(Path p) throws IOException {
+        byte[] b=Files.readAllBytes(p);
+        if(b.length<32 || b[0]!='A'||b[1]!='S'||b[2]!='W'||b[3]!='7') return -1;
+        int n=(b[12]&255)|((b[13]&255)<<8); if(n==0)n=65536;
+        int base=b[14]&255; long at=32+u32(b,8)+(long)n*4*base; int rows=0;
+        while(at<b.length){
+            if(at+48>b.length || b[(int)at]!='R'||b[(int)at+1]!='O'||b[(int)at+2]!='W'||b[(int)at+3]!='7')return -1;
+            long size=u32(b,(int)at+4); if(size<48||at+size>b.length)return -1;
+            CRC32 c=new CRC32(); c.update(b,(int)at,(int)size-4);
+            if(c.getValue()!=u32(b,(int)(at+size-4)))return -1;
+            rows++; at+=size;
+        }
+        return rows;
+    }
+    static boolean onlyAswfFiles(Path dir) throws IOException {
+        try(java.util.stream.Stream<Path> paths=Files.list(dir)) {
+            return paths.allMatch(p -> p.getFileName().toString().endsWith(".aswf"));
+        }
+    }
+    static long entryCount(Path dir) throws IOException {
+        try(java.util.stream.Stream<Path> paths=Files.list(dir)) { return paths.count(); }
+    }
+
+    // Forward only the operations used by WriterSession. Fail after a real
+    // partial write to exercise truncation, including on Android's FileChannel.
+    static final class InterruptedChannel extends FileChannel {
+        final FileChannel real;
+        boolean armed;
+        InterruptedChannel(FileChannel real) { this.real = real; }
+        public int write(ByteBuffer b) throws IOException {
+            if (!armed) return real.write(b);
+            armed = false;
+            b.limit(b.position() + 3);
+            while (b.hasRemaining()) real.write(b);
+            throw new IOException("injected partial write");
+        }
+        public long position() throws IOException { return real.position(); }
+        public FileChannel position(long p) throws IOException { real.position(p); return this; }
+        public long size() throws IOException { return real.size(); }
+        public FileChannel truncate(long p) throws IOException { real.truncate(p); return this; }
+        public void force(boolean meta) throws IOException { real.force(meta); }
+        protected void implCloseChannel() throws IOException { real.close(); }
+        public int read(ByteBuffer b) { throw new UnsupportedOperationException(); }
+        public int read(ByteBuffer b, long p) { throw new UnsupportedOperationException(); }
+        public long read(ByteBuffer[] b, int i, int n) { throw new UnsupportedOperationException(); }
+        public int write(ByteBuffer b, long p) { throw new UnsupportedOperationException(); }
+        public long write(ByteBuffer[] b, int i, int n) { throw new UnsupportedOperationException(); }
+        public long transferTo(long p, long n, WritableByteChannel c) { throw new UnsupportedOperationException(); }
+        public long transferFrom(ReadableByteChannel c, long p, long n) { throw new UnsupportedOperationException(); }
+        public MappedByteBuffer map(MapMode m, long p, long n) { throw new UnsupportedOperationException(); }
+        public FileLock lock(long p, long n, boolean s) { throw new UnsupportedOperationException(); }
+        public FileLock tryLock(long p, long n, boolean s) { throw new UnsupportedOperationException(); }
+    }
+
+    static Iterable<Spectrum> twoRows(final java.util.concurrent.Callable<Void> between) {
+        return new Iterable<Spectrum>() {
+            @Override
+            public java.util.Iterator<Spectrum> iterator() {
+                final Spectrum first = one(1).get(0);
+                final int[] pos = {0};
+                return new java.util.Iterator<Spectrum>() {
+                    @Override
+                    public boolean hasNext() {
+                        return pos[0] < 2;
+                    }
+
+                    @Override
+                    public Spectrum next() {
+                        if (pos[0] == 0) {
+                            pos[0]++;
+                            return first;
+                        }
+                        pos[0]++;
+                        try {
+                            between.call();
+                        } catch (RuntimeException e) {
+                            throw e;
+                        } catch (Exception e) {
+                            throw new RuntimeException(e);
+                        }
+                        return one(2).get(0);
+                    }
+                };
+            }
+        };
+    }
+    static void rawFile(Path p, String json, int channels) throws IOException {
+        byte[] jb = json.getBytes(StandardCharsets.UTF_8);
+        int jl = jb.length;
+        byte[] h = new byte[32];
+        h[0]='A'; h[1]='S'; h[2]='W'; h[3]='7';
+        putLe(h,4,7,2); putLe(h,6,1,2); putLe(h,8,jl,4); putLe(h,12,channels,2);
+        h[14]=0; h[15]=0; putLe(h,16,1,4); putLe(h,20,0,4); putLe(h,24,0,4);
+        CRC32 c = new CRC32(); c.update(h,0,28); c.update(jb,0,jl); long hc = c.getValue();
+        putLe(h,28,hc,4);
+        byte[] f = new byte[40];
+        f[0]='E'; f[1]='N'; f[2]='D'; f[3]='7';
+        putLe(f,4,0,4); putLe(f,8,0,8); putLe(f,16,32L+jl,8); putLe(f,24,0,4); putLe(f,28,hc,4); putLe(f,32,0,4);
+        CRC32 fc = new CRC32(); fc.update(f,0,36); putLe(f,36,fc.getValue(),4);
+        FileOutputStream fos = new FileOutputStream(p.toFile());
+        fos.write(h); fos.write(jb); fos.write(f); fos.close();
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path dir = Files.createTempDirectory("aswf-resilience");
+        try {
+        run(dir);
+        } finally {
+            try (java.util.stream.Stream<Path> paths = Files.walk(dir)) {
+                paths.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                    try { Files.deleteIfExists(p); } catch (IOException e) { throw new RuntimeException(e); }
+                });
+            }
+        }
+    }
+
+    static void run(Path dir) throws Exception {
+
+        // Group 1
+        {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            List<Spectrum> rows = new ArrayList<>();
+            rows.add(Spectrum.of(0L, 1000000L, 7L, 0L, 0, new long[]{1, 2, 3}, null, null));
+            rows.add(Spectrum.of(0L, 1000000L, 7L, 0L, 0, new long[]{1, 2, 3}, null, null));
+            try {
+                AswfWriter.write(p.toString(), 3, rows);
+                check("1a-args-thrown", false);
+            } catch (IllegalArgumentException e) {
+                check("1a-args-thrown", true);
+                check("1a-target-kept", p.toFile().exists());
+                check("1a-single-file", entryCount(dir) == 1);
+                check("1a-prefix-readable", prefixRows(p) == 1);
+                check("1a-single-aswf-files", onlyAswfFiles(dir));
+            }
+        }
+        {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            String json1 = "{\"x\":{\"value\":1,\"unit\":\"Pa\"}}";
+            String json2 = "{\"x\":{\"value\":1,\"unit\":\"kPa\"}}";
+            Map<Integer, byte[]> f1 = new HashMap<>();
+            f1.put(8, json1.getBytes(StandardCharsets.UTF_8));
+            Map<Integer, byte[]> f2 = new HashMap<>();
+            f2.put(8, json2.getBytes(StandardCharsets.UTF_8));
+            List<Spectrum> rows = new ArrayList<>();
+            rows.add(Spectrum.of(0L, 1000000L, 1L, 1L, 0, new long[]{1, 2, 3}, null, f1));
+            rows.add(Spectrum.of(0L, 1000000L, 1L, 2L, 0, new long[]{1, 2, 3}, null, f2));
+            try {
+                AswfWriter.write(p.toString(), 3, rows);
+                check("1b-unit-throws", false);
+            } catch (IOException e) {
+                check("1b-unit-throws", true);
+                check("1b-target-kept", p.toFile().exists());
+                check("1b-prefix-readable", prefixRows(p) == 1);
+                check("1b-single-aswf-files", onlyAswfFiles(dir));
+            }
+        }
+        {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            AswfWriter.write(p.toString(), 3, one(1));
+            check("1c-target", p.toFile().exists());
+            check("1c-single-aswf-files", onlyAswfFiles(dir));
+            AswfReader r = AswfReader.open(p.toString());
+            check("1c-read-one", r.readAll().size() == 1);
+            r.close();
+        }
+        {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            final long[] good = new long[1];
+            try {
+                AswfWriter.write(p.toString(), 3, twoRows(() -> {
+                    throw new IOException("simulated disk full");
+                }));
+                check("1d-thrown", false);
+            } catch (RuntimeException e) {
+                check("1d-thrown", true);
+                check("1d-target-kept", p.toFile().exists());
+                check("1d-prefix-readable", prefixRows(p) == 1);
+                check("1d-single-aswf-files", onlyAswfFiles(dir));
+            }
+        }
+        {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            Files.write(p, new byte[]{'x'});
+            try {
+                AswfWriter.write(p.toString(), 3, twoRows(() -> {
+                    return null;
+                }));
+                check("1e-no-overwrite-throws", false);
+            } catch (IOException e) {
+                check("1e-no-overwrite-throws", true);
+                check("1e-target-untouched", Files.readAllBytes(p).length == 1);
+                check("1e-single-aswf-files", onlyAswfFiles(dir));
+            }
+        }
+        {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            List<Spectrum> rows = new ArrayList<>();
+            rows.add(Spectrum.of(0L, 1000000L, 1L, 1L, 5, new long[]{1, 2, 3}, null, null));
+            try {
+                AswfWriter.write(p.toString(), 3, rows);
+                check("1f-thrown", false);
+            } catch (IllegalArgumentException e) {
+                check("1f-thrown", true);
+                check("1f-empty-file-retained", p.toFile().exists());
+                check("1f-empty-prefix", prefixRows(p) == 0);
+            }
+        }
+        {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            Files.write(p, new byte[]{'x'});
+            try {
+                AswfWriter.write(p.toString(), 3, one(1));
+                check("1g-existing-rejected", false);
+            } catch (IOException e) {
+                check("1g-existing-rejected", true);
+                check("1g-untouched", Files.readAllBytes(p).length == 1 && onlyAswfFiles(dir));
+            }
+        }
+        {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            try (AswfWriter.WriterSession writer = AswfWriter.open(p.toString(), 3)) {
+                writer.write(one(1).get(0));
+                try { writer.write(one(1).get(0)); check("1h-duplicate-retry", false); }
+                catch (IllegalArgumentException e) { check("1h-duplicate-retry", true); }
+                writer.write(one(2).get(0));
+                writer.complete();
+            }
+            AswfReader r = AswfReader.open(p.toString());
+            check("1h-retry-preserved-rows", r.readAll().size() == 2);
+            r.close();
+            check("1h-single-aswf-files", onlyAswfFiles(dir));
+        }
+        {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            String broken = meta(",\"title\":\"" + (char)0xd800 + "\"");
+            expectIo("1i-unpaired-surrogate", () -> AswfWriter.writeRawHeader(
+                p.toString(), broken, 3, 1, 1, 0, null, one(1)));
+            check("1i-no-target", !Files.exists(p));
+            String declared = meta(",\"fields\":{\"16384\":\"org.example.t.v1\"}");
+            byte[] data = "{\"org.example.t.v1\":{\"value\":1,\"unit\":\"C\"}}".getBytes(StandardCharsets.UTF_8);
+            try (AswfWriter.WriterSession writer = AswfWriter.openRawHeader(
+                    p.toString(), declared, 3, 1, 1, 0, null)) {
+                Spectrum bad = Spectrum.of(0L, 1000000L, 1L, 1L, 0, three(), null, tlv(8, data));
+                expectIo("1i-declared-sensor", () -> writer.write(bad));
+                writer.write(one(1).get(0));
+                writer.complete();
+            }
+            try (AswfReader r = AswfReader.open(p.toString())) {
+                check("1i-sensor-retry", r.readAll().size() == 1);
+            }
+        }
+        {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            try (AswfWriter.WriterSession writer = AswfWriter.open(p.toString(), 3)) {
+                java.lang.reflect.Field field = writer.getClass().getDeclaredField("out");
+                field.setAccessible(true);
+                InterruptedChannel channel = new InterruptedChannel((FileChannel)field.get(writer));
+                field.set(writer, channel);
+                writer.write(one(1).get(0));
+                channel.armed = true;
+                expectIo("1j-partial-row", () -> writer.write(one(2).get(0)));
+                check("1j-rollback-row", !channel.armed && prefixRows(p) == 1);
+                writer.write(one(2).get(0));
+                channel.armed = true;
+                expectIo("1j-partial-index", writer::complete);
+                check("1j-rollback-index", !channel.armed && prefixRows(p) == 2);
+                writer.complete();
+            }
+            try (AswfReader r = AswfReader.open(p.toString())) {
+                check("1j-complete-retry", r.readAll().size() == 2);
+            }
+        }
+        // Group 2
+        String j2a = "{'kind':'export','source':'native'}";
+        expectIo("2a-writer", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), j2a, 3,1,1,0,null,one(1)));
+        expectIo("2a-strict", () -> Codec.checkStrictJson(j2a));
+        String j2b = "{\"kind\":\"export\",\"source\":\"native\",\"kind\":\"segment\"}";
+        expectIo("2b-writer", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), j2b, 3,1,1,0,null,one(1)));
+        expectIo("2b-strict", () -> Codec.checkStrictJson(j2b));
+        String j2c = meta(",\"original\":{\"a\":1,\"a\":2}");
+        expectIo("2c-writer", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), j2c, 3,1,1,0,null,one(1)));
+        expectIo("2c-strict", () -> Codec.checkStrictJson(j2c));
+        String j2d = meta(",\"\\u0061\":1,\"\\u0061\":2");
+        expectIo("2d-writer", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), j2d, 3,1,1,0,null,one(1)));
+        expectIo("2d-strict", () -> Codec.checkStrictJson(j2d));
+        String baseDepth = meta(",\"x\":");
+        baseDepth = baseDepth.substring(0, baseDepth.length() - 1);
+        StringBuilder sb2e = new StringBuilder(baseDepth);
+        for (int i=0;i<16;i++) sb2e.append('['); sb2e.append('1'); for (int i=0;i<16;i++) sb2e.append(']'); sb2e.append('}');
+        String j2e = sb2e.toString();
+        expectIo("2e-writer", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), j2e, 3,1,1,0,null,one(1)));
+        expectIo("2e-strict", () -> Codec.checkStrictJson(j2e));
+        String j2f = meta(",\"title\":\"\\ud800\"");
+        expectIo("2f-writer", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), j2f, 3,1,1,0,null,one(1)));
+        expectIo("2f-strict", () -> Codec.checkStrictJson(j2f));
+        String j2g = "{\"kind\":\"export\",\"source\":\"native\",}";
+        expectIo("2g-writer", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), j2g, 3,1,1,0,null,one(1)));
+        expectIo("2g-strict", () -> Codec.checkStrictJson(j2g));
+        StringBuilder sb2h = new StringBuilder(baseDepth);
+        for (int i=0;i<100000;i++) sb2h.append('['); for (int i=0;i<100000;i++) sb2h.append(']'); sb2h.append('}');
+        String j2h = sb2h.toString();
+        expectIo("2h-writer", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), j2h, 3,1,1,0,null,one(1)));
+        expectIo("2h-strict", () -> Codec.checkStrictJson(j2h));
+        StringBuilder sb2p = new StringBuilder(baseDepth);
+        for (int i=0;i<15;i++) sb2p.append('['); sb2p.append('1'); for (int i=0;i<15;i++) sb2p.append(']'); sb2p.append('}');
+        expectOk("2p-depth-16-ok", () -> Codec.checkStrictJson(sb2p.toString()));
+        expectOk("2q-big-numbers-ok", () -> Codec.checkStrictJson(meta(",\"org.example.big\":1e400,\"org.example.n\":9007199254740993")));
+        expectOk("2r-escaped-pair-ok", () -> Codec.checkStrictJson(meta(",\"title\":\"\\ud83d\\ude00\"")));
+        expectIo("2x-reader-a", () -> { rawFile(dir.resolve("c"+(counter++)+".aswf"), j2a, 3); AswfReader.open(dir.resolve("c"+(counter-1)+".aswf").toString()).close(); });
+        expectIo("2x-reader-b", () -> { rawFile(dir.resolve("c"+(counter++)+".aswf"), j2b, 3); AswfReader.open(dir.resolve("c"+(counter-1)+".aswf").toString()).close(); });
+        expectIo("2x-reader-e", () -> { rawFile(dir.resolve("c"+(counter++)+".aswf"), j2e, 3); AswfReader.open(dir.resolve("c"+(counter-1)+".aswf").toString()).close(); });
+        {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            rawFile(p, meta(""), 3);
+            expectOk("2s-reader-ok", () -> { AswfReader r = AswfReader.open(p.toString()); check("2s-rowcount", r.rowCount() == 0); r.close(); });
+        }
+
+        // Group 3
+        String[] keys = {"x","01","0","255","1000","-1","1.0"," 1","+1"};
+        for (String k : keys) {
+            String j = meta(",\"grids\":{\"" + k + "\":{\"channels\":2}}");
+            expectIo("3-writer-key-" + k, () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), j, 3,1,1,0,null,one(1)));
+            Path rp = dir.resolve("c" + (counter++) + ".aswf");
+            rawFile(rp, j, 3);
+            expectIo("3-reader-key-" + k, () -> AswfReader.open(rp.toString()).close());
+        }
+        {
+            String j = "{\"kind\":\"export\",\"source\":\"native\",\"grids\":{\"1\":{\"channels\":2},\"254\":{\"channels\":5}}}";
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            rawFile(p, j, 3);
+            expectOk("3p-key-1-ok", () -> { AswfReader r = AswfReader.open(p.toString()); r.close(); });
+        }
+
+        // Group 4
+        expectIo("4a-dose-negative", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), meta(""), 3,1,1,0,null, Collections.singletonList(Spectrum.of(0L,1000000L,1L,1L,0,three(),null,tlv(2,f32(-1.0f))))));
+        expectIo("4b-temp-nan", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), meta(""), 3,1,1,0,null, Collections.singletonList(Spectrum.of(0L,1000000L,1L,1L,0,three(),null,tlv(3,f32(Float.NaN))))));
+        expectIo("4c-dose-inf", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), meta(""), 3,1,1,0,null, Collections.singletonList(Spectrum.of(0L,1000000L,1L,1L,0,three(),null,tlv(2,f32(Float.POSITIVE_INFINITY))))));
+        expectIo("4d-gps-lat-91", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), meta(""), 3,1,1,0,null, Collections.singletonList(Spectrum.of(0L,1000000L,1L,1L,0,three(),null,tlv(1,f64x2(91.0,10.0))))));
+        expectIo("4e-gps-lon-181", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), meta(""), 3,1,1,0,null, Collections.singletonList(Spectrum.of(0L,1000000L,1L,1L,0,three(),null,tlv(1,f64x2(10.0,181.0))))));
+        expectIo("4f-gps-nan", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), meta(""), 3,1,1,0,null, Collections.singletonList(Spectrum.of(0L,1000000L,1L,1L,0,three(),null,tlv(1,f64x2(Double.NaN,0.0))))));
+        expectIo("4g-start-min", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), meta(""), 3,1,1,0,null, Collections.singletonList(Spectrum.of(0L,1000000L,1L,1L,0,three(),null,tlv(5,i64(Long.MIN_VALUE))))));
+        expectIo("4h-tlv6-on-native", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), meta(""), 3,1,1,0,null, Collections.singletonList(Spectrum.of(0L,1000000L,1L,1L,0,three(),null,tlv(6,new byte[20])))));
+        String aswf6 = "{\"kind\":\"export\",\"source\":\"aswf6\"}";
+        expectIo("4i-aswf6-missing", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), aswf6, 3,1,1,0,null, Collections.singletonList(Spectrum.of(0L,1000000L,1L,1L,0,three(),null,null))));
+        {
+            Map<Integer,byte[]> f = new LinkedHashMap<>(); f.put(4,new byte[8]); f.put(6,new byte[20]); f.put(1,f64x2(1.0,1.0));
+            expectIo("4j-aswf6-with-gps", () -> AswfWriter.writeRawHeader(dir.resolve("c"+(counter++)+".aswf").toString(), aswf6, 3,1,1,0,null, Collections.singletonList(Spectrum.of(0L,1000000L,1L,1L,0,three(),null,f))));
+        }
+        {
+            Map<Integer,byte[]> f = new LinkedHashMap<>(); f.put(1,f64x2(45.0,-100.0)); f.put(2,f32(0.25f)); f.put(3,f32(-5.5f)); f.put(5,i64(0L));
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            expectOk("4p-valid-values", () -> AswfWriter.writeRawHeader(p.toString(), meta(""), 3,1,1,0,null, Collections.singletonList(Spectrum.of(0L,1000000L,1L,1L,0,three(),null,f))));
+            AswfReader r = AswfReader.open(p.toString()); check("4p-read", r.readAll().size()==1); r.close();
+        }
+        {
+            Map<Integer,byte[]> f = new LinkedHashMap<>(); f.put(1,f64x2(90.0,-180.0)); f.put(2,f32(0.0f)); f.put(5,i64(Long.MIN_VALUE+1));
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            expectOk("4q-boundaries", () -> AswfWriter.writeRawHeader(p.toString(), meta(""), 3,1,1,0,null, Collections.singletonList(Spectrum.of(0L,1000000L,1L,1L,0,three(),null,f))));
+            AswfReader r = AswfReader.open(p.toString()); check("4q-read", r.readAll().size()==1); r.close();
+        }
+        {
+            Map<Integer,byte[]> f = new LinkedHashMap<>(); f.put(4,new byte[8]); f.put(6,new byte[20]);
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            expectOk("4r-aswf6-ok", () -> AswfWriter.writeRawHeader(p.toString(), aswf6, 3,1,1,0,null, Collections.singletonList(Spectrum.of(0L,1000000L,1L,1L,0,three(),null,f))));
+            AswfReader r = AswfReader.open(p.toString()); check("4r-read", r.readAll().size()==1); r.close();
+        }
+
+        System.out.println("dir=" + dir);
+        System.out.println("checks=" + checks + " failures=" + failures);
+        if (failures != 0) throw new AssertionError("resilience tests failed: " + failures);
+    }
+}

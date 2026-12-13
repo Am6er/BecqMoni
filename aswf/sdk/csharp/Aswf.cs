@@ -30,7 +30,6 @@ namespace Aswf
     public sealed class AswfWriter : IDisposable
     {
         readonly FileStream stream;
-        readonly string path;
         readonly List<ulong> offsets = new List<ulong>();
         readonly IDictionary<string, object> meta;
         readonly uint headerCrc;
@@ -38,8 +37,10 @@ namespace Aswf
         readonly uint mask;
         readonly int n0, minor;
         readonly HashSet<ulong> identities = new HashSet<ulong>();
-        readonly Dictionary<string, string> units = new Dictionary<string, string>();
+        Dictionary<string, string> units = new Dictionary<string, string>();
         bool completed;
+        bool faulted;
+        long dataEnd;
 
         AswfWriter(string filePath, int channels, string metadataJson, uint[] baseline, bool extended,
                    double[] f64 = null, int? profile = null)
@@ -58,46 +59,47 @@ namespace Aswf
                 throw new ArgumentException("Baseline length must equal N0.");
             if (f64 != null && f64.Length != channels)
                 throw new ArgumentException("Baseline length must equal N0.");
-            path = Path.GetFullPath(filePath);
             n0 = channels;
             mask = extended ? 1U : 0U;
-            stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+            byte[] baseBytes = baseline == null ? new byte[0] : Format.EncodeRaw(baseline, 4);
+            if (f64 != null)
+            {
+                baseBytes = new byte[channels * 8];
+                for (int i = 0; i < channels; i++)
+                {
+                    if (double.IsInfinity(f64[i]) || double.IsNaN(f64[i]) || f64[i] < 0)
+                        throw new ArgumentException("Nonfinite or negative baseline.");
+                    Format.U64(baseBytes, 8 * i,
+                               unchecked((ulong)BitConverter.DoubleToInt64Bits(f64[i])));
+                }
+            }
+            byte[] h = new byte[32];
+            Encoding.ASCII.GetBytes("ASW7").CopyTo(h, 0);
+            Format.U16(h, 4, 7);
+            Format.U16(h, 6, minor);
+            Format.U32(h, 8, (uint)j.Length);
+            Format.U16(h, 12, channels);
+            h[14] = f64 != null ? (byte)2 : baseline == null ? (byte)0 : (byte)1;
+            Format.U32(h, 16, mask);
+            Format.U32(h, 24, Format.Crc(baseBytes));
+            Format.Crc32 crc = new Format.Crc32();
+            crc.Add(h, 0, 28);
+            crc.Add(j, 0, j.Length);
+            headerCrc = crc.Value;
+            Format.U32(h, 28, headerCrc);
+            // Validate and encode the complete header before claiming a new path.
+            stream = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
             try
             {
-                byte[] baseBytes = baseline == null ? new byte[0] : Format.EncodeRaw(baseline, 4);
-                if (f64 != null)
-                {
-                    baseBytes = new byte[channels * 8];
-                    for (int i = 0; i < channels; i++)
-                    {
-                        if (double.IsInfinity(f64[i]) || double.IsNaN(f64[i]) || f64[i] < 0)
-                            throw new ArgumentException("Nonfinite or negative baseline.");
-                        Format.U64(baseBytes, 8 * i,
-                                   unchecked((ulong)BitConverter.DoubleToInt64Bits(f64[i])));
-                    }
-                }
-                byte[] h = new byte[32];
-                Encoding.ASCII.GetBytes("ASW7").CopyTo(h, 0);
-                Format.U16(h, 4, 7);
-                Format.U16(h, 6, minor);
-                Format.U32(h, 8, (uint)j.Length);
-                Format.U16(h, 12, channels);
-                h[14] = f64 != null ? (byte)2 : baseline == null ? (byte)0 : (byte)1;
-                Format.U32(h, 16, mask);
-                Format.U32(h, 24, Format.Crc(baseBytes));
-                Format.Crc32 crc = new Format.Crc32();
-                crc.Add(h, 0, 28);
-                crc.Add(j, 0, j.Length);
-                headerCrc = crc.Value;
-                Format.U32(h, 28, headerCrc);
                 stream.Write(h, 0, h.Length);
                 stream.Write(j, 0, j.Length);
                 stream.Write(baseBytes, 0, baseBytes.Length);
+                stream.Flush();
+                dataEnd = stream.Position;
             }
             catch
             {
                 stream.Dispose();
-                TryDelete(path);
                 throw;
             }
         }
@@ -141,26 +143,20 @@ namespace Aswf
         {
             if (disposed || completed)
                 throw new ObjectDisposedException("AswfWriter");
-            try
-            {
-                Append(row);
-            }
-            catch
-            {
-                Dispose();
-                throw;
-            }
+            if (faulted)
+                throw new InvalidOperationException("Writer failed on an I/O error.");
+            // A rejected row throws before any byte is written; the file and the writer stay intact.
+            Append(row);
         }
 
         private void Append(Spectrum row)
         {
-            if (completed)
-                throw new InvalidOperationException("Writer is complete.");
             if (row == null || row.Counts == null)
                 throw new ArgumentNullException("row");
             IDictionary<string, object> grids = null;
             object g;
-            if (!identities.Add(((ulong)row.Session << 32) | row.Sequence))
+            ulong identity = ((ulong)row.Session << 32) | row.Sequence;
+            if (identities.Contains(identity))
                 throw new ArgumentException("Duplicate session and sequence.");
             if (minor > 0 && meta.TryGetValue("grids", out g))
                 grids = Json.Object(g, "grids");
@@ -194,7 +190,9 @@ namespace Aswf
             if (row.Calibration != null &&
                 !System.Linq.Enumerable.SequenceEqual(row.Calibration, calibration))
                 throw new ArgumentException("Calibration differs from declared grid.");
-            byte[] extensions = EncodeFields(row, meta);
+            var trialUnits = minor > 0 && row.Fields.ContainsKey(8)
+                ? new Dictionary<string, string>(units) : units;
+            byte[] extensions = EncodeFields(row, meta, trialUnits);
             byte code;
             byte[] packed = Format.EncodeCounts(row.Counts, out code);
             uint size = checked((uint)(48 + packed.Length + extensions.Length));
@@ -212,13 +210,54 @@ namespace Aswf
             Buffer.BlockCopy(packed, 0, b, 44, packed.Length);
             Buffer.BlockCopy(extensions, 0, b, 44 + packed.Length, extensions.Length);
             Format.U32(b, b.Length - 4, Format.Crc(b, 0, b.Length - 4));
-            offsets.Add((ulong)stream.Position);
-            stream.Write(b, 0, b.Length);
+            long rowStart = dataEnd;
+            long nextEnd = checked(rowStart + b.Length);
+            // Reserve both entries before the write so a resize cannot fail after publication.
+            offsets.Add((ulong)rowStart);
+            try
+            {
+                identities.Add(identity);
+            }
+            catch
+            {
+                offsets.RemoveAt(offsets.Count - 1);
+                throw;
+            }
+            try
+            {
+                stream.Write(b, 0, b.Length);
+                stream.Flush();
+            }
+            catch
+            {
+                identities.Remove(identity);
+                offsets.RemoveAt(offsets.Count - 1);
+                Truncate(rowStart);
+                throw;
+            }
+            dataEnd = nextEnd;
+            units = trialUnits;
             row.Code = code;
             row.Calibration = calibration;
         }
 
-        byte[] EncodeFields(Spectrum row, IDictionary<string, object> metadata)
+        // Cuts the file back to the last complete row after a failed write; if even that fails,
+        // the writer refuses further rows but never deletes the file.
+        void Truncate(long length)
+        {
+            try
+            {
+                stream.SetLength(length);
+                stream.Position = length;
+            }
+            catch
+            {
+                faulted = true;
+            }
+        }
+
+        byte[] EncodeFields(Spectrum row, IDictionary<string, object> metadata,
+                            Dictionary<string, string> units)
         {
             // The required bit must not affect the order of field IDs.
             var fields = new SortedDictionary<int, KeyValuePair<ushort, byte[]>>();
@@ -265,6 +304,7 @@ namespace Aswf
                 bytes.Add((byte)(value.Length >> 8));
                 bytes.AddRange(value);
             }
+            Format.CheckFieldSet(row.Fields.Keys, metadata);
             return bytes.ToArray();
         }
 
@@ -274,24 +314,30 @@ namespace Aswf
                 return;
             if (disposed)
                 throw new ObjectDisposedException("AswfWriter");
+            if (faulted)
+                throw new InvalidOperationException("Writer failed on an I/O error.");
             try
             {
                 Finish();
             }
             catch
             {
-                Dispose();
+                // A failed index or footer must not destroy previously accepted rows.
+                Truncate(dataEnd);
                 throw;
             }
+            Dispose();
+            completed = true;
         }
 
         private void Finish()
         {
-            ulong index = (ulong)stream.Position;
+            stream.Position = dataEnd;
+            ulong index = (ulong)dataEnd;
             Format.Crc32 crc = new Format.Crc32();
+            byte[] b = new byte[8];
             foreach (ulong off in offsets)
             {
-                byte[] b = new byte[8];
                 Format.U64(b, 0, off);
                 stream.Write(b, 0, 8);
                 crc.Add(b, 0, 8);
@@ -306,26 +352,15 @@ namespace Aswf
             stream.Position = (long)index + offsets.Count * 8L;
             stream.Write(footer, 0, footer.Length);
             stream.Flush(true);
-            stream.Dispose();
-            completed = true;
         }
+
+        // Disposing without Complete leaves the prefix at the original path, without END7.
         public void Dispose()
         {
-            if (!completed && !disposed)
+            if (!disposed)
             {
                 disposed = true;
                 stream.Dispose();
-                TryDelete(path);
-            }
-        }
-        static void TryDelete(string p)
-        {
-            try
-            {
-                File.Delete(p);
-            }
-            catch
-            {
             }
         }
     }
@@ -342,7 +377,7 @@ namespace Aswf
         public IDictionary<string, object> Metadata
         {
             get {
-                return Json.Object(Json.Parse(MetadataJson), "metadata");
+                return Json.Object(Json.ParsePublic(MetadataJson), "metadata");
             }
         }
         public string MetadataJson { get; private set; }
@@ -625,6 +660,7 @@ namespace Aswf
                     throw new InvalidDataException("Calibration.");
             foreach (var pair in r.Fields)
                 Format.CheckField(pair.Key, pair.Value, n, r.Fields.ContainsKey(4), metadata, minor > 0);
+            Format.CheckFieldSet(r.Fields.Keys, metadata);
             if (p - 44 > 4 * n)
                 throw new InvalidDataException("Spectrum payload too large.");
             r.Counts = DecodeCounts(b, 44, p - 44, n, b[40]);
@@ -745,6 +781,17 @@ namespace Aswf
                 throw new InvalidDataException("Invalid TLV size.");
             if (tag == 4 && R16(b, 2) > n)
                 throw new InvalidDataException("sat_ch");
+            if (tag == 1 && !(Math.Abs(BitConverter.Int64BitsToDouble(unchecked((long)R64(b, 0)))) <= 90 &&
+                              Math.Abs(BitConverter.Int64BitsToDouble(unchecked((long)R64(b, 8)))) <= 180))
+                throw new InvalidDataException("GPS range.");
+            if (tag == 2 || tag == 3)
+            {
+                float value = BitConverter.ToSingle(BitConverter.GetBytes(R32(b, 0)), 0);
+                if (float.IsNaN(value) || float.IsInfinity(value) || (tag == 2 && value < 0))
+                    throw new InvalidDataException("Invalid sensor value.");
+            }
+            if (tag == 5 && unchecked((long)R64(b, 0)) == long.MinValue)
+                throw new InvalidDataException("Invalid start ticks.");
             if (tag == 0x800a && (hasSat || n != 65536 || b.Length != 10 || R32(b, 2) != 65536 ||
                                   (string)meta["source"] == "aswf6"))
                 throw new InvalidDataException("Invalid extended saturation.");
@@ -754,11 +801,16 @@ namespace Aswf
                     Json.Object(Json.Parse(new UTF8Encoding(false, true).GetString(b)), "telemetry");
                 if (sensors.Count == 0)
                     throw new InvalidDataException("Empty telemetry.");
+                object declarations;
+                if (meta.TryGetValue("fields", out declarations))
+                    foreach (var name in Json.Object(declarations, "fields").Values)
+                        if (name is string && sensors.ContainsKey((string)name))
+                            throw new InvalidDataException("Sensor already declared in fields.");
                 foreach (var entry in sensors)
                 {
                     var sensor = Json.Object(entry.Value, "sensor");
                     if (entry.Key.Length == 0 || !sensor.ContainsKey("value") ||
-                        !(sensor["value"] is double) || !sensor.ContainsKey("unit") ||
+                        !Json.IsNumber(sensor["value"]) || !sensor.ContainsKey("unit") ||
                         string.IsNullOrEmpty(sensor["unit"] as string))
                         throw new InvalidDataException("Invalid sensor.");
                     string unit = (string)sensor["unit"], prev;
@@ -769,6 +821,18 @@ namespace Aswf
                         units[entry.Key] = unit;
                 }
             }
+        }
+
+        internal static void CheckFieldSet(ICollection<ushort> tags, IDictionary<string, object> meta)
+        {
+            if ((string)meta["source"] == "aswf6")
+            {
+                if (!tags.Contains((ushort)4) || !tags.Contains((ushort)6) || tags.Contains((ushort)1) ||
+                    tags.Contains((ushort)2) || tags.Contains((ushort)3))
+                    throw new InvalidDataException("ASWF6 fields.");
+            }
+            else if (tags.Contains((ushort)6))
+                throw new InvalidDataException("Unexpected ASWF6 field.");
         }
 
         internal static byte[] EncodeCounts(uint[] a, out byte code)
@@ -927,14 +991,26 @@ namespace Aswf
     {
         readonly string s;
         int p;
-        Json(string text)
+        readonly bool plain;
+        static readonly object OutOfRange = new object();
+        Json(string text, bool publicView)
         {
             s = text;
             p = 0;
+            plain = publicView;
         }
         static public object Parse(string s)
         {
-            Json j = new Json(s);
+            return Parse(s, false);
+        }
+        // Public view: integers stay double and out-of-binary64 numbers become +-Infinity.
+        static public object ParsePublic(string s)
+        {
+            return Parse(s, true);
+        }
+        static object Parse(string s, bool publicView)
+        {
+            Json j = new Json(s, publicView);
             object v = j.Value();
             j.Ws();
             if (j.p != s.Length)
@@ -984,7 +1060,7 @@ namespace Aswf
         }
         bool Word(string w)
         {
-            if (s.Substring(p).StartsWith(w, StringComparison.Ordinal))
+            if (s.Length - p >= w.Length && String.CompareOrdinal(s, p, w, 0, w.Length) == 0)
             {
                 p += w.Length;
                 return true;
@@ -1052,7 +1128,17 @@ namespace Aswf
             {
                 char c = Take();
                 if (c == '\"')
-                    return b.ToString();
+                {
+                    string value = b.ToString();
+                    for (int i = 0; i < value.Length; ++i)
+                        if (Char.IsSurrogate(value[i]))
+                        {
+                            if (!Char.IsSurrogatePair(value, i))
+                                throw new FormatException("Unpaired JSON surrogate.");
+                            ++i;
+                        }
+                    return value;
+                }
                 if (c < 32)
                     throw new FormatException("JSON control character.");
                 if (c == '\\')
@@ -1127,11 +1213,16 @@ namespace Aswf
                 while (p < s.Length && (s[p] >= '0' && s[p] <= '9'))
                     p++;
             }
+            string token = s.Substring(start, p - start);
             double v;
-            if (!Double.TryParse(s.Substring(start, p - start), NumberStyles.Float,
-                                 CultureInfo.InvariantCulture, out v) ||
-                Double.IsNaN(v) || Double.IsInfinity(v))
-                throw new FormatException("Invalid JSON number.");
+            long whole;
+            if (!Double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out v) ||
+                Double.IsInfinity(v))
+                return plain ? (object)(token[0] == '-' ? Double.NegativeInfinity : Double.PositiveInfinity)
+                             : OutOfRange;
+            if (!plain && Int64.TryParse(token, NumberStyles.AllowLeadingSign,
+                                           CultureInfo.InvariantCulture, out whole))
+                return whole;
             return v;
         }
         internal static void CheckHeader(IDictionary<string, object> d, bool extended)
@@ -1165,10 +1256,13 @@ namespace Aswf
         static public int Integer(IDictionary<string, object> d, string key)
         {
             object v;
-            if (!d.TryGetValue(key, out v) || !(v is double) || ((double)v) < 1 || ((double)v) > 65536 ||
-                Math.Truncate((double)v) != (double)v)
+            if (!d.TryGetValue(key, out v) || !(v is long) || (long)v < 1 || (long)v > 65536)
                 throw new FormatException("Invalid " + key + ".");
-            return (int)(double)v;
+            return (int)(long)v;
+        }
+        static public bool IsNumber(object o)
+        {
+            return o is double || o is long;
         }
         static public double[] Calibration(IDictionary<string, object> d)
         {
@@ -1181,9 +1275,9 @@ namespace Aswf
             double[] r = new double[a.Length];
             for (int i = 0; i < a.Length; i++)
             {
-                if (!(a[i] is double) || Double.IsNaN((double)a[i]) || Double.IsInfinity((double)a[i]))
+                if (!IsNumber(a[i]))
                     throw new FormatException("Invalid calibration coefficient.");
-                r[i] = (double)a[i];
+                r[i] = Convert.ToDouble(a[i], CultureInfo.InvariantCulture);
             }
             return r;
         }
