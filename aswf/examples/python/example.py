@@ -1,0 +1,62 @@
+"""Run after installing the local wheel, for example: python example.py read demo.aswf"""
+import argparse
+
+from aswf import AswfReader, AswfWriter, Grid
+
+
+def create(path):
+    with AswfWriter(path, 5, calibration=[0, 3], metadata={"title": "SDK"},
+                    baseline=[17, 0, 0, 0, 0], grids={1: Grid(3, [1, 2.5])}) as writer:
+        writer.write([1, 0, 3, 4, 0], duration_us=1_000_000, end_ticks=10_000_000,
+                     session=7, temperature=21.5)
+        writer.write([0, 0xffffffff, 2], duration_us=1_000_000, end_ticks=20_000_000,
+                     session=7, grid=1)
+        writer.write([0]*64 + [42], duration_us=1_000_000, end_ticks=30_000_000,
+                     session=7, grid=255, calibration=[0.25, 4],
+                     telemetry={"org.example.pressure.v1": {"value": 101325, "unit": "Pa"}})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    for name in ("write", "read", "slice", "row", "copy"):
+        p = commands.add_parser(name)
+        p.add_argument("path")
+        if name == "copy":
+            p.add_argument("output")
+        if name in ("row", "slice"):
+            p.add_argument("start", type=int)
+        if name == "slice":
+            p.add_argument("stop", type=int)
+    args = parser.parse_args()
+    if args.action == "write":
+        create(args.path)
+        return
+    with AswfReader(args.path) as reader:
+        if args.action == "copy":
+            with AswfWriter(args.output, reader.channels, metadata=reader.metadata_json,
+                            minor=reader.minor, mask=reader.mask, baseline=reader.baseline,
+                            baseline_type=reader.baseline_type) as dst:
+                for row in reader:
+                    dst.write(row)
+            return
+        if args.action == "read":
+            rows = reader.read_all()
+        elif args.action == "slice":
+            rows = reader.iter_slice(args.start, args.stop)
+        else:
+            rows = [reader.read_row(args.start)]
+        seen = total = 0
+        for row in rows:
+            print(f"row={row.index} N={len(row.counts)} grid={row.grid} cal={row.calibration} "
+                  f"temperature={row.temperature} sensors={row.telemetry}")
+            total += sum(row.counts)
+            seen += 1
+        print(f"rows={seen} total={total}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, IndexError) as exc:
+        raise SystemExit(f"ASWF: {exc}")

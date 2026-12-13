@@ -1,0 +1,66 @@
+package example;
+
+import android.content.Context;
+import android.net.Uri;
+import aswf.AswfReader;
+import aswf.AswfWriter;
+import aswf.Spectrum;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.util.Collections;
+import java.util.UUID;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** Call from a worker thread. Android 8 (API 26) or newer. */
+public final class AndroidExample {
+    private AndroidExample() {}
+
+    /** Create a file in private app storage. Requires no shared-storage permission. */
+    public static File record(Context context) throws IOException, JSONException {
+        File target = new File(context.getFilesDir(), UUID.randomUUID() + ".aswf");
+        JSONObject metadata = new JSONObject()
+                .put("kind", "export").put("source", "native").put("title", "Android");
+        long ticks = Math.multiplyExact(System.currentTimeMillis(), 10000L);
+        Spectrum first = Spectrum.of(ticks, 1000000, 1, 0, 0, new long[]{1, 0, 3, 4, 0},
+                                     null, null);
+        AswfWriter.write(target.getAbsolutePath(), metadata, 5, 1, null,
+                         Collections.singletonList(first));
+        return target;
+    }
+
+    /** Direct indexed read of a local file, without copying the complete spectrogram. */
+    public static Spectrum readLocal(File file, long index) throws IOException {
+        try (AswfReader reader = AswfReader.open(file.getAbsolutePath())) {
+            return reader.readRow(index);
+        }
+    }
+
+    /** For a URI returned by ACTION_OPEN_DOCUMENT. A provider may expose only a stream.
+     * Copy once to obtain random access. Limit the space used by this example.
+     */
+    public static void readSelected(Context context, Uri uri, long start, long stop,
+                                    long maxBytes, AswfReader.Consumer visitor) throws IOException {
+        File cache = File.createTempFile("aswf-", ".aswf", context.getCacheDir());
+        try {
+            try (InputStream in = context.getContentResolver().openInputStream(uri);
+                 java.io.OutputStream out = Files.newOutputStream(cache.toPath())) {
+                if (in == null) throw new IOException("Provider returned no stream");
+                byte[] buffer = new byte[65536];
+                int n;
+                while ((n = in.read(buffer)) != -1) {
+                    if (n > maxBytes) throw new IOException("Selected file exceeds the cache budget");
+                    out.write(buffer, 0, n);
+                    maxBytes -= n;
+                }
+            }
+            try (AswfReader reader = AswfReader.open(cache.getAbsolutePath())) {
+                reader.readSlice(start, stop, visitor);
+            }
+        } finally {
+            Files.deleteIfExists(cache.toPath());
+        }
+    }
+}

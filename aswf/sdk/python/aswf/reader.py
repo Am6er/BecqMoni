@@ -1,0 +1,152 @@
+"""Random access and bounded page streaming for closed ASWF files."""
+import math
+import os
+from struct import unpack, unpack_from
+from zlib import crc32
+
+from . import _g64
+from ._format import (AswfError, END, MAX_JSON, PREFIX, ROW, Grid, Spectrum,
+                      check_units, grids, parse_json, read_fields, require, same_measurement)
+
+
+class AswfReader:
+    """Open one local file per reader. Use as a context manager, one per thread."""
+
+    @classmethod
+    def open(cls, path):
+        return cls(path)
+
+    def __init__(self, path):
+        self.file = open(path, "rb")
+        try:
+            self._open()
+        except BaseException:
+            self.file.close()
+            raise
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        self.file.close()
+
+    def _at(self, offset, size):
+        self.file.seek(offset)
+        b = self.file.read(size)
+        require(len(b) == size, "truncated file")
+        return b
+
+    def _open(self):
+        raw = self._at(0, 32)
+        magic, major, minor, j, n, b, z, mask, z2, bc, h = PREFIX.unpack(raw)
+        require(magic == b"ASW7" and major == 7 and not z and not z2, "prefix")
+        require(mask in (0, 1) and (minor >= 1 if mask else 2 <= n <= 8192), "profile")
+        require(2 <= j <= MAX_JSON and b <= 2, "header lengths")
+        self.minor, self.mask, self.n = minor, mask, n or 65536
+        body = self._at(32, j)
+        require(crc32(raw[:28]+body) == h, "header CRC")
+        self.metadata_json = body
+        self.metadata = parse_json(body)
+        self.channels = self.n
+        self.baseline_type = b
+        self.table = grids(self.n, self.metadata, minor, mask)
+        self.grids = {i: Grid(*g) for i, g in self.table.items()}
+        base = self._at(32+j, 4*b*self.n)
+        require(crc32(base) == bc, "baseline CRC")
+        self.baseline = unpack("<%d%s" % (self.n, ("I" if b == 1 else "d")), base) if b else None
+        if b == 2:
+            require(all(math.isfinite(x) and x >= 0 for x in self.baseline), "baseline value")
+        self.start = 32+j+len(base)
+        size = os.fstat(self.file.fileno()).st_size
+        require(self.start+40 <= size <= 2**63-1, "file length")
+        end = self._at(size-40, 40)
+        magic, z, r, ix, self.index_crc, saved_h, z2, c = END.unpack(end)
+        require(magic == b"END7" and not z and not z2 and h == saved_h and
+                crc32(end[:36]) == c, "footer")
+        require(self.start <= ix <= size-40 and size-40-ix == 8*r and
+                48*r <= ix-self.start, "index size")
+        self.count, self.index = r, ix
+        require(self._offset(0) == self.start, "first offset")
+
+    def _offset(self, i):
+        if i == self.count:
+            return self.index
+        return unpack("<Q", self._at(self.index+i*8, 8))[0]
+
+    def _read(self, i, start, stop):
+        require(self.start <= start < stop <= self.index and 48 <= stop-start <= (327727 if self.mask else 98351), "offset")
+        raw = self._at(start, stop-start)
+        magic, size, number, t, d, session, seq, code, grid, x = ROW.unpack_from(raw)
+        require(magic == b"ROW7" and size == len(raw) and number == i and size >= 48+x, "row")
+        require(crc32(raw[:-4]) == unpack_from("<I", raw, size-4)[0], "row CRC %d" % i)
+        p = size-4-x
+        try:
+            n, coeff, fields, sensors = read_fields(raw[p:-4], self.metadata, self.minor, self.mask, grid, self.table)
+            counts = _g64.decode(code, raw[44:p], n)
+        except ValueError as exc:
+            raise AswfError("row %d: %s" % (i, exc)) from exc
+        return Spectrum(counts=counts, end_ticks=t, duration_us=d, session=session, sequence=seq,
+                        grid=grid, fields=fields, calibration=coeff, code=code, index=i,
+                        temperature=unpack("<f", fields[3])[0] if 3 in fields else None,
+                        telemetry=sensors)
+
+    def __len__(self):
+        return self.count
+
+    def __iter__(self):
+        return self.read_all()
+
+    def __getitem__(self, key):
+        if isinstance(key, slice):
+            start, stop, step = key.indices(self.count)
+            if step == 1:
+                return list(self.iter_slice(start, max(start, stop)))
+            return [self.read_row(i) for i in range(start, stop, step)]
+        return self.read_row(key + self.count if key < 0 else key)
+
+    def read_slice(self, start, stop):
+        """Return a list with strictly checked [start, stop) bounds."""
+        return list(self.iter_slice(start, stop))
+
+    def read_row(self, i):
+        if not 0 <= i < self.count:
+            raise IndexError(i)
+        return self._read(i, self._offset(i), self._offset(i+1))
+
+    def iter_slice(self, start, stop):
+        """Read only [start, stop). No global index scan or preceding spectra."""
+        require(0 <= start <= stop <= self.count, "slice out of bounds")
+        if start == stop:
+            return
+        # Read offsets a page at a time, then consume adjacent spectra in order.
+        for first in range(start, stop, 8192):
+            end = min(first+8192, stop)
+            length = min(end+1, self.count)-first
+            offsets = unpack("<%dQ" % length, self._at(self.index+8*first, 8*length))
+            if end == self.count:
+                offsets += (self.index,)
+            for j in range(end-first):
+                yield self._read(first+j, offsets[j], offsets[j+1])
+
+    def read_all(self):
+        """Validate index CRC and stream physical rows, including zero duration."""
+        checksum = 0
+        for p in range(self.index, self.index+8*self.count, 65536):
+            checksum = crc32(self._at(p, min(65536, self.index+8*self.count-p)), checksum)
+        require(checksum == self.index_crc, "index CRC")
+        units, seen = {}, {}
+        for row in self.iter_slice(0, self.count):
+            check_units(units, row.telemetry)
+            first = seen.setdefault((row.session, row.sequence), row.index)
+            if first != row.index:
+                require(same_measurement(self.read_row(first), row, self.metadata), "conflicting identity")
+            yield row
+
+    def verify(self):
+        """Consume the full physical stream and return the validated row count."""
+        for _ in self.read_all():
+            pass
+        return self.count

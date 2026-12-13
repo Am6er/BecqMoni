@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<package>
+  <metadata>
+    <id>Aswf</id>
+    <version>7.0.0</version>
+    <authors>ASWF</authors>
+    <description>Indexed reader and writer for ASWF 7 spectrograms.</description>
+    <readme>README.md</readme>
+    <dependencies>
+      <group targetFramework="net48" />
+      <group targetFramework="netstandard2.1" />
+    </dependencies>
+  </metadata>
+  <files>
+    <file src="$build$\Aswf.dll" target="lib\net48" />
+    <file src="$build$\bin\Aswf.dll" target="lib\netstandard2.1" />
+    <file src="README.md" target="" />
+  </files>
+</package>

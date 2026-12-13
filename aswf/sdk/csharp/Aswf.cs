@@ -1,0 +1,1191 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+
+namespace Aswf
+{
+    public sealed class Spectrum
+    {
+        public ulong Index { get; internal set; }
+        public long EndTicks { get; set; }
+        public ulong DurationUs { get; set; }
+        public uint Session { get; set; }
+        public uint Sequence { get; set; }
+        public byte Grid { get; set; }
+        public uint[] Counts { get; set; }
+        public IDictionary<ushort, byte[]> Fields { get; private set; }
+        public double[] Calibration { get; set; }
+        public byte Code { get; internal set; }
+
+        public Spectrum()
+        {
+            EndTicks = long.MinValue;
+            Fields = new SortedDictionary<ushort, byte[]>();
+            Counts = new uint[0];
+        }
+    }
+
+    public sealed class AswfWriter : IDisposable
+    {
+        readonly FileStream stream;
+        readonly string path;
+        readonly List<ulong> offsets = new List<ulong>();
+        readonly IDictionary<string, object> meta;
+        readonly uint headerCrc;
+        bool disposed;
+        readonly uint mask;
+        readonly int n0, minor;
+        readonly HashSet<ulong> identities = new HashSet<ulong>();
+        readonly Dictionary<string, string> units = new Dictionary<string, string>();
+        bool completed;
+
+        AswfWriter(string filePath, int channels, string metadataJson, uint[] baseline, bool extended,
+                   double[] f64 = null, int? profile = null)
+        {
+            if (channels < (extended ? 1 : 2) || channels > (extended ? 65536 : 8192))
+                throw new ArgumentOutOfRangeException("channels");
+            if (metadataJson == null)
+                throw new ArgumentNullException("metadataJson");
+            meta = Json.Object(Json.Parse(metadataJson), "metadata");
+            minor = profile ?? (extended ? 1 : 0);
+            Json.CheckHeader(meta, minor > 0);
+            byte[] j = new UTF8Encoding(false, true).GetBytes(metadataJson);
+            if (j.Length < 2 || j.Length > 1048576)
+                throw new ArgumentOutOfRangeException("metadataJson");
+            if (baseline != null && baseline.Length != channels)
+                throw new ArgumentException("Baseline length must equal N0.");
+            if (f64 != null && f64.Length != channels)
+                throw new ArgumentException("Baseline length must equal N0.");
+            path = Path.GetFullPath(filePath);
+            n0 = channels;
+            mask = extended ? 1U : 0U;
+            stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+            try
+            {
+                byte[] baseBytes = baseline == null ? new byte[0] : Format.EncodeRaw(baseline, 4);
+                if (f64 != null)
+                {
+                    baseBytes = new byte[channels * 8];
+                    for (int i = 0; i < channels; i++)
+                    {
+                        if (double.IsInfinity(f64[i]) || double.IsNaN(f64[i]) || f64[i] < 0)
+                            throw new ArgumentException("Nonfinite or negative baseline.");
+                        Format.U64(baseBytes, 8 * i,
+                                   unchecked((ulong)BitConverter.DoubleToInt64Bits(f64[i])));
+                    }
+                }
+                byte[] h = new byte[32];
+                Encoding.ASCII.GetBytes("ASW7").CopyTo(h, 0);
+                Format.U16(h, 4, 7);
+                Format.U16(h, 6, minor);
+                Format.U32(h, 8, (uint)j.Length);
+                Format.U16(h, 12, channels);
+                h[14] = f64 != null ? (byte)2 : baseline == null ? (byte)0 : (byte)1;
+                Format.U32(h, 16, mask);
+                Format.U32(h, 24, Format.Crc(baseBytes));
+                Format.Crc32 crc = new Format.Crc32();
+                crc.Add(h, 0, 28);
+                crc.Add(j, 0, j.Length);
+                headerCrc = crc.Value;
+                Format.U32(h, 28, headerCrc);
+                stream.Write(h, 0, h.Length);
+                stream.Write(j, 0, j.Length);
+                stream.Write(baseBytes, 0, baseBytes.Length);
+            }
+            catch
+            {
+                stream.Dispose();
+                TryDelete(path);
+                throw;
+            }
+        }
+
+        public static AswfWriter Create(string path, int channels, string metadataJson, uint[] baseline,
+                                        bool extended)
+        {
+            return new AswfWriter(path, channels, metadataJson, baseline, extended);
+        }
+        public static AswfWriter Create(string path, int channels, string metadataJson)
+        {
+            return Create(path, channels, metadataJson, null, true);
+        }
+
+        public static AswfWriter CreateWithDoubleBaseline(string path, int channels, string metadataJson,
+                                                          double[] baseline, bool extended = true)
+        {
+            if (baseline == null)
+                throw new ArgumentNullException("baseline");
+            return new AswfWriter(path, channels, metadataJson, null, extended, baseline);
+        }
+
+        public static AswfWriter CreateLike(string path, AswfReader source)
+        {
+            return new AswfWriter(path, source.Channels, source.MetadataJson, source.Baseline,
+                                  source.Mask == 1, source.BaselineF64, source.Minor);
+        }
+
+        public static AswfWriter Create(string path, int channels)
+        {
+            return Create(path, channels, "{\"kind\":\"export\",\"source\":\"native\"}");
+        }
+
+        public void Write(uint[] counts, ulong durationUs, long endTicks = long.MinValue)
+        {
+            Write(new Spectrum { Counts = counts, DurationUs = durationUs, EndTicks = endTicks, Session = 1,
+                                 Sequence = (uint)offsets.Count });
+        }
+
+        public void Write(Spectrum row)
+        {
+            if (disposed || completed)
+                throw new ObjectDisposedException("AswfWriter");
+            try
+            {
+                Append(row);
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        private void Append(Spectrum row)
+        {
+            if (completed)
+                throw new InvalidOperationException("Writer is complete.");
+            if (row == null || row.Counts == null)
+                throw new ArgumentNullException("row");
+            IDictionary<string, object> grids = null;
+            object g;
+            if (!identities.Add(((ulong)row.Session << 32) | row.Sequence))
+                throw new ArgumentException("Duplicate session and sequence.");
+            if (minor > 0 && meta.TryGetValue("grids", out g))
+                grids = Json.Object(g, "grids");
+            int n = row.Counts.Length;
+            double[] calibration;
+            if (row.Grid == 255)
+            {
+                if (mask == 0 || row.Calibration == null || row.Calibration.Length > 33)
+                    throw new ArgumentException("Inline grid needs 0..33 calibration coefficients.");
+                calibration = row.Calibration;
+            }
+            else if (row.Grid == 0)
+            {
+                if (n != n0)
+                    throw new ArgumentException("Grid 0 row must have N0 channels.");
+                calibration = Json.Calibration(meta);
+            }
+            else
+            {
+                if ((mask & 1) == 0 || grids == null ||
+                    !grids.ContainsKey(row.Grid.ToString(CultureInfo.InvariantCulture)))
+                    throw new ArgumentException("Undeclared grid.");
+                IDictionary<string, object> desc =
+                    Json.Object(grids[row.Grid.ToString(CultureInfo.InvariantCulture)], "grid");
+                if (Json.Integer(desc, "channels") != n)
+                    throw new ArgumentException("Row channel count does not match grid.");
+                calibration = Json.Calibration(desc);
+            }
+            if (n < 1 || n > ((mask & 1) != 0 ? 65536 : 8192))
+                throw new ArgumentOutOfRangeException("row.Counts");
+            if (row.Calibration != null &&
+                !System.Linq.Enumerable.SequenceEqual(row.Calibration, calibration))
+                throw new ArgumentException("Calibration differs from declared grid.");
+            byte[] extensions = EncodeFields(row, meta);
+            byte code;
+            byte[] packed = Format.EncodeCounts(row.Counts, out code);
+            uint size = checked((uint)(48 + packed.Length + extensions.Length));
+            byte[] b = new byte[size];
+            Encoding.ASCII.GetBytes("ROW7").CopyTo(b, 0);
+            Format.U32(b, 4, size);
+            Format.U64(b, 8, (ulong)offsets.Count);
+            Format.U64(b, 16, unchecked((ulong)row.EndTicks));
+            Format.U64(b, 24, row.DurationUs);
+            Format.U32(b, 32, row.Session);
+            Format.U32(b, 36, row.Sequence);
+            b[40] = code;
+            b[41] = row.Grid;
+            Format.U16(b, 42, (ushort)extensions.Length);
+            Buffer.BlockCopy(packed, 0, b, 44, packed.Length);
+            Buffer.BlockCopy(extensions, 0, b, 44 + packed.Length, extensions.Length);
+            Format.U32(b, b.Length - 4, Format.Crc(b, 0, b.Length - 4));
+            offsets.Add((ulong)stream.Position);
+            stream.Write(b, 0, b.Length);
+            row.Code = code;
+            row.Calibration = calibration;
+        }
+
+        byte[] EncodeFields(Spectrum row, IDictionary<string, object> metadata)
+        {
+            // The required bit must not affect the order of field IDs.
+            var fields = new SortedDictionary<int, KeyValuePair<ushort, byte[]>>();
+            foreach (var pair in row.Fields)
+                fields.Add(pair.Key & 0x7fff, pair);
+            if (row.Grid == 255)
+            {
+                byte[] data = new byte[5 + row.Calibration.Length * 8];
+                Format.U32(data, 0, (uint)row.Counts.Length);
+                data[4] = (byte)row.Calibration.Length;
+                for (int i = 0; i < row.Calibration.Length; ++i)
+                {
+                    double coefficient = row.Calibration[i];
+                    if (double.IsInfinity(coefficient) || double.IsNaN(coefficient))
+                        throw new ArgumentException("Nonfinite inline calibration.");
+                    Format.U64(data, 5 + i * 8,
+                               unchecked((ulong)BitConverter.DoubleToInt64Bits(coefficient)));
+                }
+                if (fields.ContainsKey(9) &&
+                    (fields[9].Key != 0x8009 || !System.Linq.Enumerable.SequenceEqual(fields[9].Value, data)))
+                    throw new ArgumentException("Conflicting inline grid.");
+                fields[9] = new KeyValuePair<ushort, byte[]>(0x8009, data);
+            }
+            List<byte> bytes = new List<byte>();
+            foreach (var pair in fields.Values)
+            {
+                int id = pair.Key & 0x7fff;
+                byte[] value = pair.Value;
+                if (id == 0 || value == null || value.Length > 65535 - bytes.Count - 4)
+                    throw new ArgumentException("Invalid field ID or length.");
+                bool special = minor > 0 && (id == 9 || id == 10);
+                if ((special ? mask == 0 || pair.Key == id : pair.Key != id) ||
+                    (mask != 0 && id == 9 && row.Grid != 255))
+                    throw new ArgumentException("Invalid mandatory field.");
+                if (id >= 16384 && (!metadata.ContainsKey("fields") ||
+                                    !Json.Object(metadata["fields"], "fields")
+                                         .ContainsKey(id.ToString(CultureInfo.InvariantCulture))))
+                    throw new ArgumentException("Undeclared private field.");
+                Format.CheckField(pair.Key, value, row.Counts.Length, row.Fields.ContainsKey(4), metadata,
+                                  minor > 0, units);
+                bytes.Add((byte)pair.Key);
+                bytes.Add((byte)(pair.Key >> 8));
+                bytes.Add((byte)value.Length);
+                bytes.Add((byte)(value.Length >> 8));
+                bytes.AddRange(value);
+            }
+            return bytes.ToArray();
+        }
+
+        public void Complete()
+        {
+            if (completed)
+                return;
+            if (disposed)
+                throw new ObjectDisposedException("AswfWriter");
+            try
+            {
+                Finish();
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        private void Finish()
+        {
+            ulong index = (ulong)stream.Position;
+            Format.Crc32 crc = new Format.Crc32();
+            foreach (ulong off in offsets)
+            {
+                byte[] b = new byte[8];
+                Format.U64(b, 0, off);
+                stream.Write(b, 0, 8);
+                crc.Add(b, 0, 8);
+            }
+            byte[] footer = new byte[40];
+            Encoding.ASCII.GetBytes("END7").CopyTo(footer, 0);
+            Format.U64(footer, 8, (ulong)offsets.Count);
+            Format.U64(footer, 16, index);
+            Format.U32(footer, 24, crc.Value);
+            Format.U32(footer, 28, headerCrc);
+            Format.U32(footer, 36, Format.Crc(footer, 0, 36));
+            stream.Position = (long)index + offsets.Count * 8L;
+            stream.Write(footer, 0, footer.Length);
+            stream.Flush(true);
+            stream.Dispose();
+            completed = true;
+        }
+        public void Dispose()
+        {
+            if (!completed && !disposed)
+            {
+                disposed = true;
+                stream.Dispose();
+                TryDelete(path);
+            }
+        }
+        static void TryDelete(string p)
+        {
+            try
+            {
+                File.Delete(p);
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    public sealed class AswfReader : IDisposable
+    {
+        readonly FileStream stream;
+        readonly ulong dataStart, indexStart, rowCount, indexCrc;
+        readonly int n0, minor, baselineType;
+        readonly uint mask;
+        readonly IDictionary<string, object> metadata;
+        readonly Dictionary<int, int> grids = new Dictionary<int, int>();
+        readonly Dictionary<int, double[]> calibrations = new Dictionary<int, double[]>();
+        public IDictionary<string, object> Metadata
+        {
+            get {
+                return Json.Object(Json.Parse(MetadataJson), "metadata");
+            }
+        }
+        public string MetadataJson { get; private set; }
+        public ulong RowCount
+        {
+            get {
+                return rowCount;
+            }
+        }
+        public int Channels
+        {
+            get {
+                return n0;
+            }
+        }
+        public int Minor
+        {
+            get {
+                return minor;
+            }
+        }
+        public uint Mask
+        {
+            get {
+                return mask;
+            }
+        }
+        public uint[] Baseline { get; private set; }
+        public double[] BaselineF64 { get; private set; }
+
+        AswfReader(string path)
+        {
+            stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            try
+            {
+                if (stream.Length < 72)
+                    throw new InvalidDataException("File is too short.");
+                byte[] h = At(0, 32);
+                if (Encoding.ASCII.GetString(h, 0, 4) != "ASW7" || Format.R16(h, 4) != 7)
+                    throw new InvalidDataException("Not ASWF 7.");
+                minor = Format.R16(h, 6);
+                uint jl = Format.R32(h, 8);
+                int encodedN = Format.R16(h, 12);
+                baselineType = h[14];
+                mask = Format.R32(h, 16);
+                if (h[15] != 0 || mask > 1 || (minor == 0 && mask != 0) || Format.R32(h, 20) != 0 ||
+                    baselineType > 2 || jl < 2 || jl > 1048576)
+                    throw new InvalidDataException("Invalid header.");
+                n0 = encodedN == 0 && mask == 1 ? 65536 : encodedN;
+                if (n0 < (mask == 1 ? 1 : 2) || n0 > (mask == 1 ? 65536 : 8192))
+                    throw new InvalidDataException("Invalid channel count.");
+                byte[] j = At(32, (int)jl);
+                if (j[0] == 0xef)
+                    throw new InvalidDataException("JSON BOM.");
+                Format.Crc32 hc = new Format.Crc32();
+                hc.Add(h, 0, 28);
+                hc.Add(j, 0, j.Length);
+                if (hc.Value != Format.R32(h, 28))
+                    throw new InvalidDataException("Header CRC.");
+                MetadataJson = new UTF8Encoding(false, true).GetString(j);
+                metadata = Json.Object(Json.Parse(MetadataJson), "metadata");
+                Json.CheckHeader(metadata, minor > 0);
+                double[] baseCal = Json.Calibration(metadata);
+                grids.Add(0, n0);
+                calibrations.Add(0, baseCal);
+                object gv;
+                if (minor > 0 && metadata.TryGetValue("grids", out gv))
+                {
+                    if (mask == 0)
+                        throw new InvalidDataException("Grid capability missing.");
+                    IDictionary<string, object> table = Json.Object(gv, "grids");
+                    foreach (KeyValuePair<string, object> kv in table)
+                    {
+                        int id;
+                        if (!Int32.TryParse(kv.Key, NumberStyles.None, CultureInfo.InvariantCulture,
+                                            out id) ||
+                            id < 1 || id > 254 || id.ToString(CultureInfo.InvariantCulture) != kv.Key)
+                            throw new InvalidDataException("Invalid grid ID.");
+                        IDictionary<string, object> def = Json.Object(kv.Value, "grid");
+                        int n = Json.Integer(def, "channels");
+                        if (n < 1 || n > 65536)
+                            throw new InvalidDataException("Invalid grid channels.");
+                        grids.Add(id, n);
+                        calibrations.Add(id, Json.Calibration(def));
+                    }
+                }
+                dataStart = 32UL + jl + (ulong)n0 * (uint)(baselineType * 4);
+                byte[] baseline = At(32 + (int)jl, checked(n0 * baselineType * 4));
+                if (Format.Crc(baseline) != Format.R32(h, 24))
+                    throw new InvalidDataException("Baseline CRC.");
+                if (baselineType == 1)
+                {
+                    Baseline = new uint[n0];
+                    for (int i = 0; i < n0; i++)
+                        Baseline[i] = Format.R32(baseline, 4 * i);
+                }
+                if (baselineType == 2)
+                {
+                    BaselineF64 = new double[n0];
+                    for (int i = 0; i < n0; i++)
+                    {
+                        long bits = unchecked((long)Format.R64(baseline, 8 * i));
+                        BaselineF64[i] = BitConverter.Int64BitsToDouble(bits);
+                        if (Double.IsNaN(BaselineF64[i]) || Double.IsInfinity(BaselineF64[i]) ||
+                            BaselineF64[i] < 0)
+                            throw new InvalidDataException("Invalid f64 baseline.");
+                    }
+                }
+                byte[] f = At(stream.Length - 40, 40);
+                ulong footerRows = Format.R64(f, 8);
+                indexStart = Format.R64(f, 16);
+                indexCrc = Format.R32(f, 24);
+                rowCount = footerRows;
+                if (Encoding.ASCII.GetString(f, 0, 4) != "END7" || Format.R32(f, 4) != 0 ||
+                    Format.R32(f, 32) != 0 || Format.Crc(f, 0, 36) != Format.R32(f, 36) ||
+                    Format.R32(f, 28) != Format.R32(h, 28) || indexStart < dataStart ||
+                    indexStart > (ulong)stream.Length - 40 ||
+                    ((ulong)stream.Length - 40 - indexStart) % 8 != 0 ||
+                    ((ulong)stream.Length - 40 - indexStart) / 8 != rowCount ||
+                    rowCount > (indexStart - dataStart) / 48)
+                    throw new InvalidDataException("Invalid footer/index.");
+                if (Offset(0) != dataStart)
+                    throw new InvalidDataException("First offset.");
+            }
+            catch
+            {
+                stream.Dispose();
+                throw;
+            }
+        }
+        public static AswfReader Open(string path)
+        {
+            return new AswfReader(path);
+        }
+        public Spectrum ReadRow(ulong i)
+        {
+            if (i >= rowCount)
+                throw new ArgumentOutOfRangeException("i");
+            return Decode(i, Offset(i), Offset(i + 1));
+        }
+        public IEnumerable<Spectrum> ReadSlice(ulong first, ulong stop)
+        {
+            if (first > stop || stop > rowCount)
+                throw new ArgumentOutOfRangeException("range");
+            while (first < stop)
+            {
+                int count = (int)Math.Min(8192UL, stop - first);
+                int entries = first + (ulong)count == rowCount ? count : count + 1;
+                byte[] page = At(checked((long)(indexStart + first * 8)), entries * 8);
+                for (int j = 0; j < count; j++)
+                {
+                    ulong left = Format.R64(page, j * 8),
+                          right = j + 1 < entries ? Format.R64(page, (j + 1) * 8) : indexStart;
+                    yield return Decode(first + (ulong)j, left, right);
+                }
+                first += (ulong)count;
+            }
+        }
+        public IEnumerable<Spectrum> ReadAll()
+        {
+            Format.Crc32 c = new Format.Crc32();
+            for (ulong p = indexStart; p < indexStart + rowCount * 8; p += 65536)
+            {
+                byte[] b = At((long)p, (int)Math.Min(65536UL, indexStart + rowCount * 8 - p));
+                c.Add(b, 0, b.Length);
+            }
+            if (c.Value != indexCrc)
+                throw new InvalidDataException("Index CRC.");
+            var first = new Dictionary<ulong, ulong>();
+            var units = new Dictionary<string, string>();
+            foreach (Spectrum row in ReadSlice(0, rowCount))
+            {
+                ulong id = ((ulong)row.Session << 32) | row.Sequence, previous;
+                if (!first.TryGetValue(id, out previous))
+                    first.Add(id, row.Index);
+                else if (!SameMeasurement(ReadRow(previous), row))
+                    throw new InvalidDataException("Conflicting session and sequence.");
+                if (minor > 0 && row.Fields.ContainsKey(8))
+                    Format.CheckField(8, row.Fields[8], row.Counts.Length, false, metadata, true, units);
+                yield return row;
+            }
+        }
+
+        bool SameMeasurement(Spectrum a, Spectrum b)
+        {
+            if ((string)metadata["kind"] == "segment" || a.Grid != b.Grid || a.DurationUs != b.DurationUs ||
+                ((string)metadata["source"] != "aswf6" && a.EndTicks != b.EndTicks) ||
+                !System.Linq.Enumerable.SequenceEqual(a.Counts, b.Counts) || a.Fields.Count != b.Fields.Count)
+                return false;
+            foreach (var pair in a.Fields)
+            {
+                byte[] other;
+                if (!b.Fields.TryGetValue(pair.Key, out other) || other.Length != pair.Value.Length)
+                    return false;
+                for (int j = pair.Key == 4 || pair.Key == 0x800a ? 2 : 0; j < other.Length; ++j)
+                    if (pair.Value[j] != other[j])
+                        return false;
+            }
+            return true;
+        }
+        ulong Offset(ulong i)
+        {
+            if (i == rowCount)
+                return indexStart;
+            return Format.R64(At(checked((long)(indexStart + i * 8)), 8), 0);
+        }
+        Spectrum Decode(ulong i, ulong start, ulong stop)
+        {
+            if (start < dataStart || start >= stop || stop > indexStart || stop - start < 48UL ||
+                stop - start > (mask == 1 ? 327727UL : 98351UL))
+                throw new InvalidDataException("Row offsets.");
+            byte[] b = At((long)start, (int)(stop - start));
+            int x = Format.R16(b, 42), p = b.Length - 4 - x;
+            if (Encoding.ASCII.GetString(b, 0, 4) != "ROW7" || Format.R32(b, 4) != b.Length ||
+                Format.R64(b, 8) != i || p < 44 ||
+                Format.Crc(b, 0, b.Length - 4) != Format.R32(b, b.Length - 4))
+                throw new InvalidDataException("Row CRC/prefix.");
+            int grid = b[41];
+            int n = grid == 0 ? n0 : grid == 255 ? 0 : grids.ContainsKey(grid) ? grids[grid] : 0;
+            if (n == 0 && grid != 255)
+                throw new InvalidDataException("Unknown grid.");
+            Spectrum r = new Spectrum { Index = i,
+                                        EndTicks = unchecked((long)Format.R64(b, 16)),
+                                        DurationUs = Format.R64(b, 24),
+                                        Session = Format.R32(b, 32),
+                                        Sequence = Format.R32(b, 36),
+                                        Grid = (byte)grid };
+            int t = p, last = 0, inline = 0;
+            while (t < b.Length - 4)
+            {
+                if (t + 4 > b.Length - 4)
+                    throw new InvalidDataException("Short TLV.");
+                int tag = Format.R16(b, t);
+                int id = tag & 0x7fff, len = Format.R16(b, t + 2), v = t + 4;
+                if (id == 0 || id <= last || len > b.Length - 4 - v)
+                    throw new InvalidDataException("TLV bounds/order.");
+                last = id;
+                bool known = id == 9 || id == 10;
+                if ((known && minor > 0) ? (mask == 0 || tag != 0x8000 + id) : tag != id)
+                    throw new InvalidDataException("Unknown required TLV.");
+                if (id <= 7 && len != new int[] { 0, 16, 4, 4, 8, 8, 20, 8 }[id])
+                    throw new InvalidDataException("TLV size.");
+                if (id >= 16384)
+                {
+                    object fields;
+                    IDictionary<string, object> declared =
+                        metadata.TryGetValue("fields", out fields) ? Json.Object(fields, "fields") : null;
+                    if (declared == null || !declared.ContainsKey(id.ToString(CultureInfo.InvariantCulture)))
+                        throw new InvalidDataException("Undeclared private TLV.");
+                }
+                byte[] value = new byte[len];
+                Buffer.BlockCopy(b, v, value, 0, len);
+                r.Fields.Add((ushort)tag, value);
+                if (tag == 0x8009)
+                {
+                    if (len < 5)
+                        throw new InvalidDataException("Short inline grid.");
+                    inline ++;
+                    n = (int)Format.R32(b, v);
+                    int k = b[v + 4];
+                    if (n < 1 || n > 65536 || k > 33 || len != 5 + 8 * k)
+                        throw new InvalidDataException("Inline grid.");
+                    r.Calibration = new double[k];
+                    for (int z = 0; z < k; z++)
+                        r.Calibration[z] =
+                            BitConverter.Int64BitsToDouble(unchecked((long)Format.R64(b, v + 5 + 8 * z)));
+                }
+                t = v + len;
+            }
+            if ((grid == 255 && inline != 1) || (grid != 255 && inline != 0))
+                throw new InvalidDataException("Unexpected or missing inline grid.");
+            if (grid == 255 && r.Calibration == null)
+                throw new InvalidDataException("Missing inline grid.");
+            if (grid != 255)
+                r.Calibration = (double[])calibrations[grid].Clone();
+            if (n < 1 || n > 65536)
+                throw new InvalidDataException("Bad grid channels.");
+            foreach (double a in r.Calibration)
+                if (double.IsNaN(a) || double.IsInfinity(a))
+                    throw new InvalidDataException("Calibration.");
+            foreach (var pair in r.Fields)
+                Format.CheckField(pair.Key, pair.Value, n, r.Fields.ContainsKey(4), metadata, minor > 0);
+            if (p - 44 > 4 * n)
+                throw new InvalidDataException("Spectrum payload too large.");
+            r.Counts = DecodeCounts(b, 44, p - 44, n, b[40]);
+            r.Code = b[40];
+            return r;
+        }
+        static uint[] DecodeCounts(byte[] b, int at, int len, int n, byte code)
+        {
+            uint[] a = new uint[n];
+            if (code == 0)
+            {
+                if (len != 0)
+                    throw new InvalidDataException("zero payload");
+                return a;
+            }
+            if (code == 1 || code == 2 || code == 4)
+            {
+                if (len != n * code)
+                    throw new InvalidDataException("raw size");
+                for (int i = 0; i < n; i++)
+                    a[i] = code == 1   ? (uint)b[at + i]
+                           : code == 2 ? (uint)Format.R16(b, at + 2 * i)
+                                       : Format.R32(b, at + 4 * i);
+                return a;
+            }
+            if (code != 64)
+                throw new InvalidDataException("Unknown codec.");
+            int p = at, end = at + len;
+            for (int s = 0; s < n; s += 64)
+            {
+                int m = Math.Min(64, n - s);
+                if (p >= end)
+                    throw new InvalidDataException("Short G64");
+                int d = b[p++];
+                if (d == 0)
+                    continue;
+                if (d == 1 || d == 2 || d == 4 || d == 8 || d == 16 || d == 32)
+                {
+                    int z = (m * d + 7) / 8;
+                    if (z > end - p)
+                        throw new InvalidDataException("Short G64");
+                    for (int j = 0; j < m; j++)
+                    {
+                        uint v = 0;
+                        for (int q = 0; q < d; q++)
+                        {
+                            int bit = j * d + q;
+                            if ((b[p + bit / 8] & (1 << (bit % 8))) != 0)
+                                v |= 1U << q;
+                        }
+                        a[s + j] = v;
+                    }
+                    if ((m * d & 7) != 0 && ((b[p + z - 1] & 255) >> ((m * d) & 7)) != 0)
+                        throw new InvalidDataException("G64 padding bits must be zero.");
+                    p += z;
+                }
+                else if (d >= 129 && d <= 128 + m)
+                {
+                    int k = d - 128, last = -1;
+                    for (int j = 0; j < k; j++)
+                    {
+                        if (p >= end)
+                            throw new InvalidDataException("Short sparse G64");
+                        int z = b[p++], ix = z & 63, type = z >> 6;
+                        if (ix <= last || ix >= m)
+                            throw new InvalidDataException("Sparse G64");
+                        last = ix;
+                        if (type == 3)
+                        {
+                            if (end - p < 4)
+                                throw new InvalidDataException("Short G64 escape");
+                            uint v = Format.R32(b, p);
+                            p += 4;
+                            if (v < 4)
+                                throw new InvalidDataException("G64 escape value");
+                            a[s + ix] = v;
+                        }
+                        else
+                            a[s + ix] = (uint)(type + 1);
+                    }
+                }
+                else
+                    throw new InvalidDataException("G64 descriptor");
+            }
+            if (p != end)
+                throw new InvalidDataException("G64 trailing bytes");
+            return a;
+        }
+        byte[] At(long pos, int len)
+        {
+            if (pos < 0 || len < 0 || pos > stream.Length - len)
+                throw new EndOfStreamException();
+            stream.Position = pos;
+            byte[] b = new byte[len];
+            int n = 0;
+            while (n < len)
+            {
+                int r = stream.Read(b, n, len - n);
+                if (r == 0)
+                    throw new EndOfStreamException();
+                n += r;
+            }
+            return b;
+        }
+        public void Dispose()
+        {
+            stream.Dispose();
+        }
+    }
+
+    internal static class Format
+    {
+        internal static void CheckField(ushort tag, byte[] b, int n, bool hasSat,
+                                        IDictionary<string, object> meta, bool extended,
+                                        Dictionary<string, string> units = null)
+        {
+            if (tag <= 7 && b.Length != new int[] { 0, 16, 4, 4, 8, 8, 20, 8 }[tag])
+                throw new InvalidDataException("Invalid TLV size.");
+            if (tag == 4 && R16(b, 2) > n)
+                throw new InvalidDataException("sat_ch");
+            if (tag == 0x800a && (hasSat || n != 65536 || b.Length != 10 || R32(b, 2) != 65536 ||
+                                  (string)meta["source"] == "aswf6"))
+                throw new InvalidDataException("Invalid extended saturation.");
+            if (tag == 8 && extended)
+            {
+                var sensors =
+                    Json.Object(Json.Parse(new UTF8Encoding(false, true).GetString(b)), "telemetry");
+                if (sensors.Count == 0)
+                    throw new InvalidDataException("Empty telemetry.");
+                foreach (var entry in sensors)
+                {
+                    var sensor = Json.Object(entry.Value, "sensor");
+                    if (entry.Key.Length == 0 || !sensor.ContainsKey("value") ||
+                        !(sensor["value"] is double) || !sensor.ContainsKey("unit") ||
+                        string.IsNullOrEmpty(sensor["unit"] as string))
+                        throw new InvalidDataException("Invalid sensor.");
+                    string unit = (string)sensor["unit"], prev;
+                    if ((entry.Key == "org.example.pressure.v1" && unit != "Pa") ||
+                        (units != null && units.TryGetValue(entry.Key, out prev) && prev != unit))
+                        throw new InvalidDataException("Sensor unit mismatch.");
+                    if (units != null)
+                        units[entry.Key] = unit;
+                }
+            }
+        }
+
+        internal static byte[] EncodeCounts(uint[] a, out byte code)
+        {
+            uint max = 0;
+            foreach (uint x in a)
+                if (x > max)
+                    max = x;
+            byte raw = max == 0 ? (byte)0 : max < 256 ? (byte)1 : max < 65536 ? (byte)2 : (byte)4;
+            byte[] r = raw == 0 ? new byte[0] : EncodeRaw(a, raw);
+            byte[] g = EncodeG64(a);
+            if (max == 0)
+            {
+                code = 0;
+                return r;
+            }
+            if (g.Length < r.Length)
+            {
+                code = 64;
+                return g;
+            }
+            code = raw;
+            return r;
+        }
+        internal static byte[] EncodeRaw(uint[] a, int w)
+        {
+            byte[] b = new byte[a.Length * w];
+            for (int i = 0; i < a.Length; i++)
+                for (int q = 0; q < w; q++)
+                    b[i * w + q] = (byte)(a[i] >> (q * 8));
+            return b;
+        }
+        internal static byte[] EncodeG64(uint[] a)
+        {
+            List<byte> b = new List<byte>();
+            for (int s = 0; s < a.Length; s += 64)
+            {
+                int m = Math.Min(64, a.Length - s), w = 0, k = 0, large = 0;
+                for (int j = 0; j < m; j++)
+                {
+                    uint x = a[s + j];
+                    int bits = 0;
+                    while (x != 0)
+                    {
+                        bits++;
+                        x >>= 1;
+                    }
+                    w = Math.Max(w, bits);
+                    if (a[s + j] != 0)
+                    {
+                        k++;
+                        if (a[s + j] >= 4)
+                            large++;
+                    }
+                }
+                if (k == 0)
+                {
+                    b.Add(0);
+                    continue;
+                }
+                int width = w <= 1 ? 1 : w <= 2 ? 2 : w <= 4 ? 4 : w <= 8 ? 8 : w <= 16 ? 16 : 32;
+                int bitsLen = (m * width + 7) / 8, sparse = k + 4 * large;
+                if (sparse < bitsLen)
+                {
+                    b.Add((byte)(128 + k));
+                    for (int j = 0; j < m; j++)
+                    {
+                        uint x = a[s + j];
+                        if (x == 0)
+                            continue;
+                        b.Add((byte)((uint)j | (x < 4 ? (x - 1) << 6 : 3U << 6)));
+                        if (x >= 4)
+                            for (int q = 0; q < 4; q++)
+                                b.Add((byte)(x >> (8 * q)));
+                    }
+                }
+                else
+                {
+                    b.Add((byte)width);
+                    int begin = b.Count;
+                    b.AddRange(new byte[bitsLen]);
+                    for (int j = 0; j < m; j++)
+                        for (int q = 0; q < width; q++)
+                            if (((a[s + j] >> q) & 1) != 0)
+                            {
+                                int bit = j * width + q;
+                                b[begin + bit / 8] |= (byte)(1 << (bit % 8));
+                            }
+                }
+            }
+            return b.ToArray();
+        }
+        sealed internal class Crc32
+        {
+            uint c = 0xffffffff;
+            public void Add(byte[] b, int o, int n)
+            {
+                for (int i = o; i < o + n; i++)
+                {
+                    c ^= b[i];
+                    for (int j = 0; j < 8; j++)
+                        c = (c & 1) != 0 ? (c >> 1) ^ 0xedb88320 : c >> 1;
+                }
+            }
+            public uint Value
+            {
+                get {
+                    return c ^ 0xffffffff;
+                }
+            }
+        }
+        internal static uint Crc(byte[] b)
+        {
+            return Crc(b, 0, b.Length);
+        }
+        internal static uint Crc(byte[] b, int o, int n)
+        {
+            Crc32 c = new Crc32();
+            c.Add(b, o, n);
+            return c.Value;
+        }
+        internal static void U16(byte[] b, int o, int v)
+        {
+            b[o] = (byte)v;
+            b[o + 1] = (byte)(v >> 8);
+        }
+        internal static void U32(byte[] b, int o, uint v)
+        {
+            for (int i = 0; i < 4; i++)
+                b[o + i] = (byte)(v >> (i * 8));
+        }
+        internal static void U64(byte[] b, int o, ulong v)
+        {
+            for (int i = 0; i < 8; i++)
+                b[o + i] = (byte)(v >> (i * 8));
+        }
+        internal static int R16(byte[] b, int o)
+        {
+            return b[o] | b[o + 1] << 8;
+        }
+        internal static uint R32(byte[] b, int o)
+        {
+            return (uint)(b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24);
+        }
+        internal static ulong R64(byte[] b, int o)
+        {
+            return R32(b, o) | ((ulong)R32(b, o + 4) << 32);
+        }
+        internal static uint R32(byte[] b)
+        {
+            return R32(b, 0);
+        }
+    }
+
+    internal sealed class Json
+    {
+        readonly string s;
+        int p;
+        Json(string text)
+        {
+            s = text;
+            p = 0;
+        }
+        static public object Parse(string s)
+        {
+            Json j = new Json(s);
+            object v = j.Value();
+            j.Ws();
+            if (j.p != s.Length)
+                throw new FormatException("Trailing JSON content.");
+            return v;
+        }
+        void Ws()
+        {
+            while (p < s.Length && " \t\r\n".IndexOf(s[p]) >= 0)
+                p++;
+        }
+        char Take()
+        {
+            if (p >= s.Length)
+                throw new FormatException("Truncated JSON.");
+            return s[p++];
+        }
+        int depth;
+        object Value()
+        {
+            Ws();
+            if (p >= s.Length)
+                throw new FormatException("Empty JSON.");
+            char c = s[p];
+            if (c == '{' || c == '[')
+            {
+                if (++depth > 16)
+                    throw new FormatException("JSON too deep.");
+                try
+                {
+                    return c == '{' ? (object)ObjectValue() : ArrayValue();
+                }
+                finally
+                {
+                    depth--;
+                }
+            }
+            if (c == '\"')
+                return StringValue();
+            if (c == 't' && Word("true"))
+                return true;
+            if (c == 'f' && Word("false"))
+                return false;
+            if (c == 'n' && Word("null"))
+                return null;
+            return Number();
+        }
+        bool Word(string w)
+        {
+            if (s.Substring(p).StartsWith(w, StringComparison.Ordinal))
+            {
+                p += w.Length;
+                return true;
+            }
+            return false;
+        }
+        IDictionary<string, object> ObjectValue()
+        {
+            Take();
+            Dictionary<string, object> d = new Dictionary<string, object>(StringComparer.Ordinal);
+            Ws();
+            if (p < s.Length && s[p] == '}')
+            {
+                p++;
+                return d;
+            }
+            while (true)
+            {
+                Ws();
+                if (Take() != '\"')
+                    throw new FormatException("JSON object key expected.");
+                p--;
+                string k = StringValue();
+                Ws();
+                if (Take() != ':')
+                    throw new FormatException("JSON colon expected.");
+                if (d.ContainsKey(k))
+                    throw new FormatException("Duplicate JSON key.");
+                d.Add(k, Value());
+                Ws();
+                char c = Take();
+                if (c == '}')
+                    return d;
+                if (c != ',')
+                    throw new FormatException("JSON comma expected.");
+            }
+        }
+        object[] ArrayValue()
+        {
+            Take();
+            List<object> a = new List<object>();
+            Ws();
+            if (p < s.Length && s[p] == ']')
+            {
+                p++;
+                return a.ToArray();
+            }
+            while (true)
+            {
+                a.Add(Value());
+                Ws();
+                char c = Take();
+                if (c == ']')
+                    return a.ToArray();
+                if (c != ',')
+                    throw new FormatException("JSON comma expected.");
+            }
+        }
+        string StringValue()
+        {
+            if (Take() != '\"')
+                throw new FormatException();
+            StringBuilder b = new StringBuilder();
+            while (true)
+            {
+                char c = Take();
+                if (c == '\"')
+                    return b.ToString();
+                if (c < 32)
+                    throw new FormatException("JSON control character.");
+                if (c == '\\')
+                {
+                    char e = Take();
+                    if (e == '\"' || e == '\\' || e == '/')
+                        b.Append(e);
+                    else if (e == 'b')
+                        b.Append('\b');
+                    else if (e == 'f')
+                        b.Append('\f');
+                    else if (e == 'n')
+                        b.Append('\n');
+                    else if (e == 'r')
+                        b.Append('\r');
+                    else if (e == 't')
+                        b.Append('\t');
+                    else if (e == 'u')
+                    {
+                        int n = 0;
+                        for (int i = 0; i < 4; i++)
+                        {
+                            int x = UriHex(Take());
+                            n = (n << 4) | x;
+                        }
+                        b.Append((char)n);
+                    }
+                    else
+                        throw new FormatException("JSON escape.");
+                }
+                else
+                    b.Append(c);
+            }
+        }
+        static int UriHex(char c)
+        {
+            if (c >= '0' && c <= '9')
+                return c - '0';
+            if (c >= 'a' && c <= 'f')
+                return c - 'a' + 10;
+            if (c >= 'A' && c <= 'F')
+                return c - 'A' + 10;
+            throw new FormatException("JSON unicode escape.");
+        }
+        object Number()
+        {
+            int start = p;
+            if (p < s.Length && s[p] == '-')
+                p++;
+            if (p >= s.Length || !(s[p] >= '0' && s[p] <= '9'))
+                throw new FormatException("JSON value.");
+            if (s[p] == '0')
+                p++;
+            else
+                while (p < s.Length && (s[p] >= '0' && s[p] <= '9'))
+                    p++;
+            if (p < s.Length && s[p] == '.')
+            {
+                p++;
+                if (p >= s.Length || s[p] < '0' || s[p] > '9')
+                    throw new FormatException("JSON fraction.");
+                while (p < s.Length && (s[p] >= '0' && s[p] <= '9'))
+                    p++;
+            }
+            if (p < s.Length && (s[p] == 'e' || s[p] == 'E'))
+            {
+                p++;
+                if (p < s.Length && (s[p] == '+' || s[p] == '-'))
+                    p++;
+                if (p >= s.Length || s[p] < '0' || s[p] > '9')
+                    throw new FormatException("JSON exponent.");
+                while (p < s.Length && (s[p] >= '0' && s[p] <= '9'))
+                    p++;
+            }
+            double v;
+            if (!Double.TryParse(s.Substring(start, p - start), NumberStyles.Float,
+                                 CultureInfo.InvariantCulture, out v) ||
+                Double.IsNaN(v) || Double.IsInfinity(v))
+                throw new FormatException("Invalid JSON number.");
+            return v;
+        }
+        internal static void CheckHeader(IDictionary<string, object> d, bool extended)
+        {
+            if (!d.ContainsKey("kind") || !d.ContainsKey("source") ||
+                Array.IndexOf(new[] { "export", "segment", "stitched" }, d["kind"] as string) < 0 ||
+                Array.IndexOf(new[] { "native", "aswf6", "atom3", "rc-ios", "rc-android" },
+                              d["source"] as string) < 0)
+                throw new FormatException("Invalid kind/source.");
+            Calibration(d);
+            if (extended && d.ContainsKey("grids"))
+                foreach (var pair in Object(d["grids"], "grids"))
+                {
+                    int id;
+                    if (!int.TryParse(pair.Key, NumberStyles.None, CultureInfo.InvariantCulture, out id) ||
+                        id < 1 || id > 254 || pair.Key != id.ToString(CultureInfo.InvariantCulture))
+                        throw new FormatException("Invalid grid ID.");
+                    var grid = Object(pair.Value, "grid");
+                    Integer(grid, "channels");
+                    Calibration(grid);
+                }
+        }
+
+        static public IDictionary<string, object> Object(object o, string label)
+        {
+            IDictionary<string, object> d = o as IDictionary<string, object>;
+            if (d == null)
+                throw new FormatException(label + " must be an object.");
+            return d;
+        }
+        static public int Integer(IDictionary<string, object> d, string key)
+        {
+            object v;
+            if (!d.TryGetValue(key, out v) || !(v is double) || ((double)v) < 1 || ((double)v) > 65536 ||
+                Math.Truncate((double)v) != (double)v)
+                throw new FormatException("Invalid " + key + ".");
+            return (int)(double)v;
+        }
+        static public double[] Calibration(IDictionary<string, object> d)
+        {
+            object o;
+            if (!d.TryGetValue("calibration", out o))
+                return new double[0];
+            object[] a = o as object[];
+            if (a == null || a.Length < 1 || a.Length > 33)
+                throw new FormatException("Invalid calibration.");
+            double[] r = new double[a.Length];
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (!(a[i] is double) || Double.IsNaN((double)a[i]) || Double.IsInfinity((double)a[i]))
+                    throw new FormatException("Invalid calibration coefficient.");
+                r[i] = (double)a[i];
+            }
+            return r;
+        }
+    }
+}

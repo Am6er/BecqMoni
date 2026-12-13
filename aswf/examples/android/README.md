@@ -1,0 +1,36 @@
+# Подключение ASWF 7 на Android
+
+1. Скопируйте [aswf-7.0.0.aar](../../packages/android/aswf-7.0.0.aar) в `app/libs`. Минимальный API 26. На Android используется системный `org.json`. Подключение десктопного JAR вместе с AAR приведёт к дублированию классов.
+2. Добавьте строку в `app/build.gradle.kts` и синхронизируйте Gradle.
+
+~~~kotlin
+dependencies {
+    implementation(files("libs/aswf-7.0.0.aar"))
+}
+~~~
+
+3. Скопируйте [AndroidExample.java](AndroidExample.java) в `app/src/main/java/example/` и вызовите в фоновом потоке. Пример использует приватное хранилище приложения.
+
+~~~java
+File file = AndroidExample.record(context);
+Spectrum first = AndroidExample.readLocal(file, 0);
+long count = first.counts[2]; // 3
+~~~
+
+## Файл из системного диалога
+
+Передайте полученный от `ACTION_OPEN_DOCUMENT` объект `Uri` в `readSelected`. Системный поставщик может вернуть поток без позиционирования. Пример копирует его в кэш приложения, читает требуемый диапазон и удаляет копию. Вызов ниже ограничивает копирование 128 МиБ. Выберите бюджет с учётом свободного места и размера записи.
+
+~~~java
+AndroidExample.readSelected(context, uri, 5, 9, 128L * 1024 * 1024, row -> {
+    android.util.Log.d("ASWF", "N=" + row.counts.length);
+});
+~~~
+
+Для многократного чтения большого файла стоит сохранить один локальный экземпляр и использовать `AswfReader.open(file.getAbsolutePath())`. Тогда каждый срез требует только доступа к индексу и нужным строкам. Строки с разными калибровками нельзя автоматически объединять по номеру канала.
+
+## Как повторить проверку
+
+В Windows из корня комплекта выполните `adb devices`, затем `./verify-sdk.ps1 -AndroidSerial emulator-5554`, подставив серийный номер тестового устройства. Нужны Android SDK Platform 36, Build Tools 36.0.0 и Platform Tools в стандартном каталоге `%LOCALAPPDATA%\Android\Sdk`.
+
+[Скрипт](../../tests/android.ps1) извлекает классы из готового AAR, проверяет manifest и отсутствие лишнего `org.json`, компилирует оба примера и собирает DEX. Через ART с `-Xmx64m` он запускает [консольный пример](../java/Example.java), проверяет чтение и запись на выбранном устройстве, затем возвращает файл для проверки на ПК. Системный диалог и экран приложения в этот тест не входят.

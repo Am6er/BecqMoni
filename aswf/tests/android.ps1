@@ -1,0 +1,52 @@
+#requires -Version 7.3
+param([Parameter(Mandatory)][string]$Build, [Parameter(Mandatory)][string]$Serial,
+      [string]$Sdk = "$env:LOCALAPPDATA\Android\Sdk")
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$root = Split-Path -Parent $PSScriptRoot
+$adb = "$Sdk\platform-tools\adb.exe"
+$android = "$Sdk\platforms\android-36\android.jar"
+$d8 = "$Sdk\build-tools\36.0.0\lib\d8.jar"
+$remote = '/data/local/tmp/aswf7sdk_' + [guid]::NewGuid().ToString('N')
+$work = Join-Path $Build 'android'
+$classes = Join-Path $work 'classes'
+$null = New-Item -ItemType Directory -Force -Path $classes
+[IO.Compression.ZipFile]::ExtractToDirectory("$root\packages\android\aswf-7.0.0.aar", "$work\aar")
+$jar = "$work\aar\classes.jar"
+[xml]$manifest = Get-Content -Raw -LiteralPath "$work\aar\AndroidManifest.xml"
+if ($manifest.manifest.'uses-sdk'.minSdkVersion -ne '26') { throw 'Expected Android API 26 minimum' }
+if (jar.exe tf $jar | Select-String '^org/json/') { throw 'AAR must use Android org.json' }
+javac --release 8 -Xlint:-options -encoding UTF-8 -cp "$jar;$android" -d $classes "$root\examples\java\Example.java" "$root\examples\android\AndroidExample.java"
+$files = (Get-ChildItem -LiteralPath $classes -Filter '*.class' -Recurse).FullName
+java -cp $d8 com.android.tools.r8.D8 --min-api 26 --lib $android --output "$work\app.jar" $jar $files
+function Test-AndroidSdkOperation([string]$Command, [string]$Expected) {
+    $out = & $adb -s $Serial shell "cd $remote && dalvikvm -Xmx64m -cp app.jar Example $Command"
+    if ($Expected -and @($out)[-1].Trim() -ne $Expected) { throw "$Command returned $out" }
+    Write-Host "Android $Command OK"
+}
+$names = @('python','java','csharp')
+if (Test-Path "$Build\files\nuget.aswf") { $names += 'nuget' }
+& $adb -s $Serial shell "mkdir $remote"
+try {
+    & $adb -s $Serial push "$work\app.jar" "$root\samples\demo.aswf" "$root\samples\mixed.aswf" "$root\samples\sample.aswf" "$remote/"
+    foreach ($name in $names) {
+        & $adb -s $Serial push "$Build\files\$name.aswf" "$remote/"
+    }
+    Test-AndroidSdkOperation 'write android.aswf' ''
+    foreach ($stem in @('sample','mixed','demo')) {
+        Test-AndroidSdkOperation "copy $stem.aswf $stem.copy" ''
+        & $adb -s $Serial pull "$remote/$stem.copy" "$work\$stem.copy"
+    }
+    foreach ($name in ($names + 'android')) {
+        Test-AndroidSdkOperation "read $name.aswf" 'rows=3 total=4294967347'
+        Test-AndroidSdkOperation "slice $name.aswf 1 3" 'rows=2 total=4294967339'
+        Test-AndroidSdkOperation "row $name.aswf 1" 'rows=1 total=4294967297'
+    }
+    Test-AndroidSdkOperation 'read demo.aswf' 'rows=16 total=390000317688'
+    Test-AndroidSdkOperation 'slice demo.aswf 5 9' 'rows=4 total=9265'
+    Test-AndroidSdkOperation 'read mixed.aswf' 'rows=10 total=55'
+    Test-AndroidSdkOperation 'read sample.aswf' 'rows=1 total=8'
+    & $adb -s $Serial pull "$remote/android.aswf" "$Build\files\android.aswf"
+} finally {
+    & $adb -s $Serial shell "cd $remote && rm -f sample.copy mixed.copy demo.copy app.jar demo.aswf sample.aswf mixed.aswf python.aswf java.aswf csharp.aswf nuget.aswf android.aswf && cd .. && rmdir $remote"
+}
