@@ -42,6 +42,12 @@ class AswfReader:
     def _open(self):
         raw = self._at(0, 32)
         magic, major, minor, j, n, b, z, mask, z2, bc, h = PREFIX.unpack(raw)
+        # Mask 3 is the explicitly selected live v7 layout.  Keep the legacy
+        # footer reader unchanged for every existing profile.
+        if magic == b"ASW7" and major == 7 and ((minor >= 2 and mask in (3, 7)) or (minor >= 4 and mask == 15)):
+            from ._live import open_snapshot
+            open_snapshot(self, strict=True)
+            return
         require(magic == b"ASW7" and major == 7 and not z and not z2, "prefix")
         require(mask in (0, 1) and (minor >= 1 if mask else 2 <= n <= 8192), "profile")
         require(2 <= j <= MAX_JSON and b <= 2, "header lengths")
@@ -69,6 +75,7 @@ class AswfReader:
         require(self.start <= ix <= size-40 and size-40-ix == 8*r and
                 48*r <= ix-self.start, "index size")
         self.count, self.index = r, ix
+        self.row_count, self.is_complete, self.incomplete_tail_bytes = r, True, 0
         require(self._offset(0) == self.start, "first offset")
 
     def _offset(self, i):
@@ -114,12 +121,21 @@ class AswfReader:
     def read_row(self, i):
         if not 0 <= i < self.count:
             raise IndexError(i)
+        if getattr(self, "_live_reader", False):
+            from ._live import _rows_from
+            for row in _rows_from(self, i, i+1):
+                return row
+            raise AswfError("live row missing")
         return self._read(i, self._offset(i), self._offset(i+1))
 
     def iter_slice(self, start, stop):
         """Read only [start, stop). No global index scan or preceding spectra."""
         require(0 <= start <= stop <= self.count, "slice out of bounds")
         if start == stop:
+            return
+        if getattr(self, "_live_reader", False):
+            from ._live import _rows_from
+            yield from _rows_from(self, start, stop)
             return
         # Read offsets a page at a time, then consume adjacent spectra in order.
         for first in range(start, stop, 8192):
@@ -133,6 +149,16 @@ class AswfReader:
 
     def read_all(self):
         """Validate index CRC and stream physical rows, including zero duration."""
+        if getattr(self, "_live_reader", False):
+            from ._live import _all_rows, _IdentityState
+            state = _IdentityState(self.metadata)
+            yield from _all_rows(self, state)
+            if self.mask in (7, 15) and self.is_complete:
+                saved = self._state_identity
+                require(state.intervals == saved.intervals and state.units == saved.units and
+                        state.last_session == saved.last_session and
+                        state.last_sequence == saved.last_sequence, "STA7 does not match rows")
+            return
         checksum = 0
         for p in range(self.index, self.index+8*self.count, 65536):
             checksum = crc32(self._at(p, min(65536, self.index+8*self.count-p)), checksum)
@@ -150,3 +176,16 @@ class AswfReader:
         for _ in self.read_all():
             pass
         return self.count
+
+    @classmethod
+    def open_live(cls, path):
+        """Open a bounded snapshot of an active or completed live recording."""
+        obj = cls.__new__(cls)
+        obj.file = open(path, "rb")
+        try:
+            from ._live import open_snapshot
+            open_snapshot(obj, strict=False)
+        except BaseException:
+            obj.file.close()
+            raise
+        return obj

@@ -19,7 +19,7 @@ def create(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    for name in ("write", "read", "slice", "row", "copy"):
+    for name in ("write", "read", "slice", "row", "copy", "live", "resume", "recover", "peek"):
         p = commands.add_parser(name)
         p.add_argument("path")
         if name == "copy":
@@ -32,11 +32,30 @@ def main():
     if args.action == "write":
         create(args.path)
         return
+    if args.action in ("live", "resume", "recover"):
+        recording = (AswfWriter.create_live(args.path, 2) if args.action == "live"
+                     else AswfWriter.resume(args.path) if args.action == "resume"
+                     else AswfWriter.recover(args.path))
+        with recording as writer:
+            for _ in range(513 if args.action == "live" else int(args.action == "resume")):
+                writer.write([1, 0], duration_us=1_000_000)
+        return
+    if args.action == "peek":
+        with AswfReader.open_live(args.path) as reader:
+            if len(reader):
+                reader.read_row(len(reader)-1)
+            print(f"visible={len(reader)} closed={int(reader.is_complete)}")
+        return
     with AswfReader(args.path) as reader:
         if args.action == "copy":
-            with AswfWriter(args.output, reader.channels, metadata=reader.metadata_json,
-                            minor=reader.minor, mask=reader.mask, baseline=reader.baseline,
-                            baseline_type=reader.baseline_type) as dst:
+            options = dict(metadata=reader.metadata_json, baseline=reader.baseline,
+                           baseline_type=reader.baseline_type)
+            if reader.mask in (3, 7, 15):
+                target = AswfWriter.create_live(args.output, reader.channels, **options)
+            else:
+                target = AswfWriter(args.output, reader.channels, minor=reader.minor,
+                                    mask=reader.mask, **options)
+            with target as dst:
                 for row in reader:
                     dst.write(row)
             return

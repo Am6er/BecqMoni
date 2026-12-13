@@ -1,12 +1,37 @@
 # ASWF 7 SDK для C#
 
-Для .NET Framework 4.8 можно добавить ссылку на `packages/csharp/Aswf.dll` через Visual Studio. В NuGet-пакете `Aswf.7.0.0.nupkg` находятся сборки для .NET Framework 4.8 и .NET Standard 2.1, в том числе для проектов .NET 5 и новее. Используйте папку `packages/csharp` как локальный источник. Сторонних зависимостей времени выполнения нет.
+Для .NET Framework 4.8 можно добавить ссылку на `packages/csharp/Aswf.dll` через Visual Studio. В NuGet-пакете `Aswf.7.1.0.nupkg` находятся сборки для .NET Framework 4.8 и .NET Standard 2.1, в том числе для проектов .NET 5 и новее. Используйте папку `packages/csharp` как локальный источник. Сторонних зависимостей времени выполнения нет.
 
 ~~~powershell
-dotnet add .\MyApp\MyApp.csproj package Aswf --version 7.0.0 --source .\packages\csharp
+dotnet add .\MyApp\MyApp.csproj package Aswf --version 7.1.0 --source .\packages\csharp
 ~~~
 
 Фрагменты ниже выполняются внутри метода с директивами `using System;` и `using Aswf;`. Пути указаны относительно корня комплекта.
+
+## Длительная запись и продолжение
+
+~~~csharp
+using (var dst = AswfWriter.CreateLive("run.aswf", 2))
+{
+    dst.Write(new uint[] { 5, 0 }, 1000000);
+    using (var snapshot = AswfReader.OpenLive("run.aswf"))
+        Console.WriteLine(snapshot.ReadRow(snapshot.RowCount - 1).Counts[0]);
+    dst.Complete();
+}
+
+// Следующий запуск программы
+using (var dst = AswfWriter.Resume("run.aswf"))
+{
+    dst.Write(new uint[] { 6, 0 }, 1000000);
+    dst.Complete();
+}
+~~~
+
+`CreateLive` принимает необязательные JSON и начальный спектр u32. Для начального спектра f64 используйте `CreateLiveWithDoubleBaseline`. Упрощённая перегрузка `Write` продолжает последнюю сессию с `NextSequence`. Для явной смены сессии передайте `Spectrum` с `Session` и `Sequence`. У `segment` сессия одна.
+
+`OpenLive` фиксирует число видимых строк. Старый снимок остаётся пригодным после продолжения записи. Проверяйте `RowCount` перед доступом к последней строке. `IsComplete` относится к моменту открытия. Чтобы получить новые строки, откройте следующий снимок и вызовите `ReadSlice` от прежнего номера. В интерфейсе запускайте чтение в фоне, отменяйте ожидание следующего снимка через `CancellationToken` и завершайте перечисление при отмене. У каждого читателя свой дескриптор.
+
+`Resume` открывает штатно закрытую блочную запись, `Recover` проверяет также незавершённую. Оба удерживают блокировку писателя до `Dispose`. В файле с маской 7 `Resume` восстанавливает состояние из `STA7` и проверяет последний блок. Для проверки всех старых строк полностью перечислите `ReadAll()`. При маске 15 (minor=4) `Resume` и `Recover` начинают с последнего подтверждённого блока. При масках 3 и 7 `Recover` проверяет всю историю, а при маске 3 это делает и `Resume`. `IncompleteTailBytes` показывает длину неполного хвоста. После осмотра можно выйти без изменения файла через `Dispose`. Первая принятая строка или явный `Complete()` при восстановлении удалит этот хвост. При отказе синхронизации продолжать работу с тем же писателем нельзя. После сбоя используйте новый снимок и явное восстановление. Не отправляйте прежнюю строку повторно без сверки номера.
 
 ## Короткая запись
 
@@ -21,7 +46,7 @@ using (var dst = AswfWriter.Create("new.aswf", 5))
 
 В этой перегрузке задаются отсчёты и длительность в микросекундах. Идентификатор сессии равен 1, последовательность нумеруется автоматически с нуля. Неизвестное время конца обозначается `long.MinValue`. `Complete()` записывает индекс и завершитель, синхронизирует файл и закрывает поток. Для нового файла используйте уникальные пары сессии и номера.
 
-## Один файл и обработка ошибок
+## Обработка ошибок при обычном экспорте
 
 `AswfWriter.Create` сразу создаёт один файл по указанному пути с `FileMode.CreateNew`. Занятый путь вызывает исключение. Заголовок и каждая принятая строка передаются в ОС. Для синхронизации с носителем при завершении служит `Complete()`.
 
@@ -63,6 +88,6 @@ using (var dst = AswfWriter.Create("two-grids.aswf", 3, metadata))
 
 ## Копирование и сборка
 
-При переносе без изменения схемы используйте `AswfWriter.CreateLike(path, reader)`. Сохраняются профиль, исходный JSON и начальный спектр. Пример `examples/csharp/Example.cs` принимает `write PATH`, `read PATH`, `slice PATH START STOP`, `row PATH I`, `copy INPUT OUTPUT`.
+При переносе без изменения схемы используйте `AswfWriter.CreateLike(path, reader)`. Сохраняются исходный JSON и начальный спектр. Для блочного источника создаётся новый блочный файл с маской 15. Пример `examples/csharp/Example.cs` принимает `write PATH`, `read PATH`, `slice PATH START STOP`, `row PATH I`, `copy INPUT OUTPUT`.
 
 Сборка из корня комплекта в PowerShell 7.3+ требует .NET Framework 4.8 с csc.exe и .NET SDK 9. Команда `.\sdk\csharp\build.ps1` обновляет DLL и NuGet. Для проверки с отдельной программой выполните `.\verify-sdk.ps1 -Net9`.

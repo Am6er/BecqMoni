@@ -18,6 +18,26 @@ internal static class Example
                 Write(args[1]);
                 return 0;
             }
+            if (args[0] == "live" || args[0] == "resume" || args[0] == "recover")
+            {
+                using (var writer = args[0] == "live" ? AswfWriter.CreateLive(args[1], 2) :
+                                    args[0] == "resume" ? AswfWriter.Resume(args[1]) : AswfWriter.Recover(args[1]))
+                {
+                    int n = args[0] == "live" ? 513 : args[0] == "resume" ? 1 : 0;
+                    for (int i = 0; i < n; ++i) writer.Write(new uint[] { 1, 0 }, 1000000);
+                    writer.Complete();
+                }
+                return 0;
+            }
+            if (args[0] == "peek")
+            {
+                using (var reader = AswfReader.OpenLive(args[1]))
+                {
+                    if (reader.RowCount > 0) reader.ReadRow(reader.RowCount - 1);
+                    Console.WriteLine("visible={0} closed={1}", reader.RowCount, reader.IsComplete ? 1 : 0);
+                }
+                return 0;
+            }
             using (AswfReader reader = AswfReader.Open(args[1]))
             {
                 if (args[0] == "copy" && args.Length == 3)

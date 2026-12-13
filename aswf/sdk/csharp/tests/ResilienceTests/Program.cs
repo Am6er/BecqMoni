@@ -684,6 +684,432 @@ static class Program
             Check(orig["x"] is double d && double.IsNegativeInfinity(d), "x should be negative infinity");
             r.Dispose();
         });
+        Run("L1_snapshots_reopen_and_index", () =>
+        {
+            string p = NewPath();
+            using (var w = AswfWriter.CreateLive(p, 4))
+            {
+                using (var empty = AswfReader.OpenLive(p))
+                    Check(empty.RowCount == 0 && !empty.IsComplete, "empty open");
+                Expect<IOException>(() => AswfWriter.Recover(p));
+                for (uint i = 0; i < 2049; i++) w.Write(Row(5, i));
+                using (var first = AswfReader.OpenLive(p))
+                using (var second = AswfReader.OpenLive(p))
+                {
+                    w.Write(Row(5, 2049));
+                    w.Complete();
+                    Check(!first.IsComplete && first.RowCount == 2049, "fixed snapshot");
+                    foreach (uint i in new uint[] {0, 1, 255, 256, 257, 1024, 1791, 2048})
+                        Check(second.ReadRow(i).Sequence == i, "random " + i);
+                    using (var next = AswfWriter.Resume(p))
+                    {
+                        Check(next.NextSession == 5 && next.NextSequence == 2050, "identity");
+                        Expect<InvalidDataException>(() => next.Write(Row(5, 2)));
+                        next.Write(new uint[4], 100);
+                        next.Complete();
+                    }
+                    Check(first.ReadRow(2048).Sequence == 2048, "unchanged old snapshot");
+                }
+            }
+            using (var r = AswfReader.Open(p))
+                Check(r.IsComplete && System.Linq.Enumerable.Count(r.ReadAll()) == 2051, "full verification");
+            byte[] before = File.ReadAllBytes(p);
+            using (var w = AswfWriter.Resume(p)) w.Complete();
+            Check(System.Linq.Enumerable.SequenceEqual(before, File.ReadAllBytes(p)), "no-op resume");
+        });
+        Run("L2_recover_every_cut", () =>
+        {
+            string p = NewPath();
+            long good;
+            using (var w = AswfWriter.CreateLive(p, 4))
+            {
+                for (uint i = 0; i < 256; i++) w.Write(Row(1, i));
+                good = new FileInfo(p).Length;
+                w.Write(Row(1, 256));
+            }
+            byte[] bytes = File.ReadAllBytes(p);
+            for (int cut = (int)good; cut < bytes.Length; cut++)
+            {
+                File.WriteAllBytes(p, System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Take(bytes, cut)));
+                Expect<InvalidDataException>(() => AswfReader.Open(p));
+                using (var r = AswfReader.OpenLive(p))
+                    Check(r.RowCount == 256 && r.IncompleteTailBytes == cut - good, "torn tail");
+                using (var w = AswfWriter.Recover(p))
+                {
+                    Expect<InvalidDataException>(() => w.Write(Row(1, 0)));
+                    Check(new FileInfo(p).Length == cut, "rejected before trim");
+                    w.Write(Row(1, 256));
+                    w.Complete();
+                }
+                using (var r = AswfReader.Open(p)) Check(r.ReadRow(256).Sequence == 256, "retry");
+            }
+        });
+        Run("L3_refuse_corruption_without_truncating", () =>
+        {
+            string p = NewPath();
+            using (var w = AswfWriter.CreateLive(p, 4))
+            {
+                for (uint i = 0; i < 513; i++) w.Write(Row(1, i));
+                w.Complete();
+            }
+            byte[] bytes = File.ReadAllBytes(p);
+            int a = 32 + BitConverter.ToInt32(bytes, 8);
+            int lastBlock = (int)BitConverter.ToInt64(bytes, a+48+32);
+            foreach (int at in new[] {lastBlock+32+76+45, lastBlock+16, lastBlock+32+10, bytes.Length-1})
+            {
+                byte[] bad = (byte[])bytes.Clone();
+                bad[at] ^= 1;
+                File.WriteAllBytes(p, bad);
+                Expect<InvalidDataException>(() => AswfWriter.Recover(p));
+                Check(System.Linq.Enumerable.SequenceEqual(bad, File.ReadAllBytes(p)), "preserve corruption");
+            }
+            bytes[a+48+44] ^= 1; // generation 3 fails, fall back to generation 2
+            File.WriteAllBytes(p, bytes);
+            using (var r = AswfReader.OpenLive(p))
+                Check(!r.IsComplete && r.RowCount == 513, "slot fallback");
+            bytes[a+44] ^= 1;
+            File.WriteAllBytes(p, bytes);
+            Expect<InvalidDataException>(() => AswfWriter.Recover(p));
+        });
+        Run("L4_segment_wrap_and_units", () =>
+        {
+            string p = NewPath();
+            using (var w = AswfWriter.CreateLive(p, 4, Meta.Replace("export", "segment")))
+            {
+                var a = Row(9, uint.MaxValue);
+                a.Fields[8] = Sensor("C");
+                w.Write(a);
+                w.Complete();
+            }
+            using (var w = AswfWriter.Resume(p))
+            {
+                Check(w.NextSequence == 0, "wrap");
+                Expect<InvalidDataException>(() => w.Write(Row(9, 1)));
+                Expect<InvalidDataException>(() => w.Write(Row(10, 0)));
+                var b = Row(9, 0);
+                b.Fields[8] = Sensor("K");
+                Expect<InvalidDataException>(() => w.Write(b));
+                b.Fields[8] = Sensor("C");
+                w.Write(b);
+                w.Complete();
+            }
+        });
+        Run("L5_inflated_size_is_not_a_torn_row", () =>
+        {
+            string p = NewPath();
+            using (var w = AswfWriter.CreateLive(p, 4))
+            {
+                w.Write(Row(1, 0));
+                w.Write(Row(1, 1));
+            }
+            byte[] data = File.ReadAllBytes(p);
+            int start = 32 + BitConverter.ToInt32(data, 8) + 96 + 32;
+            BitConverter.GetBytes(9000).CopyTo(data, start + 4);
+            File.WriteAllBytes(p, data);
+            Expect<InvalidDataException>(() => AswfWriter.Recover(p));
+            Check(System.Linq.Enumerable.SequenceEqual(data, File.ReadAllBytes(p)), "ambiguous tail");
+        });
+        Run("L6_multisession_old_snapshot_and_baseline", () =>
+        {
+            string p = NewPath();
+            using (var w = AswfWriter.CreateLiveWithDoubleBaseline(p, 4, Meta.Replace("export", "stitched"),
+                                                                   new double[] {1.5, 0, 0, 0}))
+            {
+                w.Write(Row(7, 42));
+                w.Complete();
+            }
+            using (var old = AswfReader.Open(p))
+            {
+                using (var w = AswfWriter.Resume(p))
+                {
+                    w.Write(new Spectrum { Session = 8, Sequence = 42, Grid = 255,
+                                           Calibration = new double[] {0, 2}, Counts = new uint[] {7} });
+                    w.Complete();
+                }
+                Check(old.RowCount == 1 && old.ReadRow(0).Counts.Length == 4, "old reader");
+            }
+            using (var r = AswfReader.Open(p))
+                Check(r.RowCount == 2 && r.ReadRow(1).Calibration[1] == 2 && r.BaselineF64[0] == 1.5, "baseline");
+        });
+        Run("L7_torn_checkpoint_either_slot", () =>
+        {
+            foreach (int count in new[] { 1, 257 })
+            {
+                string p = NewPath();
+                byte[] before;
+                using (var w = AswfWriter.CreateLive(p, 4))
+                {
+                    for (int i = 0; i < count; ++i) w.Write(Row(1, (uint)i));
+                    using (var peer = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    {
+                        using (var input = new BinaryReader(peer))
+                            before = input.ReadBytes((int)peer.Length);
+                    }
+                    w.Complete();
+                }
+                byte[] after = File.ReadAllBytes(p);
+                int oldLength = before.Length;
+                Array.Resize(ref before, after.Length);
+                Buffer.BlockCopy(after, oldLength, before, oldLength, after.Length - oldLength);
+                int active = 32 + BitConverter.ToInt32(after, 8) + (count == 1 ? 48 : 0);
+                for (int cut = 0; cut <= 48; ++cut)
+                {
+                    Buffer.BlockCopy(after, active, before, active, cut);
+                    File.WriteAllBytes(p, before);
+                    using (var r = AswfReader.OpenLive(p))
+                    {
+                        Check(r.RowCount == (ulong)count && r.ReadRow((ulong)count-1).Sequence == count-1,
+                              "lost complete rows");
+                        if (cut == 48) Check(r.IsComplete, "missed closed state");
+                    }
+                    using (var w = AswfWriter.Recover(p)) w.Complete();
+                    using (var r = AswfReader.Open(p)) Check(r.RowCount == (ulong)count, "repair count");
+                }
+            }
+        });
+        Run("L8_repeat_reopen_keeps_reader_snapshots", () =>
+        {
+            string p = NewPath();
+            using (var w = AswfWriter.CreateLive(p, 4)) w.Complete();
+            for (int i = 0; i < 8; ++i)
+            {
+                using (var old = AswfReader.OpenLive(p))
+                using (var w = AswfWriter.Resume(p))
+                {
+                    w.Write(Row(1, (uint)i));
+                    using (var next = AswfReader.OpenLive(p))
+                        Check(!next.IsComplete && next.RowCount == (ulong)i + 1, "growth after close");
+                    Check(old.IsComplete && old.RowCount == (ulong)i, "old generation");
+                    Expect<IOException>(() => AswfWriter.Resume(p));
+                    w.Complete();
+                }
+            }
+        });
+        Run("L9_fast_resume_keeps_old_ids_and_units", () =>
+        {
+            string p = NewPath();
+            using (var w = AswfWriter.CreateLive(p, 4))
+            {
+                var old = Row(17, 128);
+                old.Fields[8] = Sensor("C");
+                w.Write(old);
+                for (uint i = 0; i < 512; i++) w.Write(Row(5, i));
+                w.Complete();
+            }
+            byte[] before = File.ReadAllBytes(p);
+            using (var w = AswfWriter.Resume(p))
+            {
+                Expect<InvalidDataException>(() => w.Write(Row(17, 128)));
+                var rejected = Row(5, 512);
+                rejected.Fields[8] = Sensor("K");
+                Expect<InvalidDataException>(() => w.Write(rejected));
+                w.Complete();
+            }
+            Check(System.Linq.Enumerable.SequenceEqual(before, File.ReadAllBytes(p)), "rejected before OPEN");
+            int d = 32 + BitConverter.ToInt32(before, 8) + 96;
+            before[d + 32 + 44] ^= 1;
+            File.WriteAllBytes(p, before);
+            using (var w = AswfWriter.Resume(p))
+                Check(w.NextSequence == 512, "unexpected full scan");
+            using (var r = AswfReader.Open(p))
+                Expect<InvalidDataException>(() => System.Linq.Enumerable.Count(r.ReadAll()));
+            using (var w = AswfWriter.Recover(p))
+            {
+                Check(w.NextSequence == 512, "unexpected historical recovery scan");
+                Expect<InvalidDataException>(() => w.Write(Row(17, 128)));
+                var rejected = Row(5, 512);
+                rejected.Fields[8] = Sensor("K");
+                Expect<InvalidDataException>(() => w.Write(rejected));
+            }
+            Check(System.Linq.Enumerable.SequenceEqual(before, File.ReadAllBytes(p)), "changed damaged bytes");
+        });
+        Run("L10_interrupted_state_at_every_byte", () =>
+        {
+            string p = NewPath();
+            int end;
+            using (var w = AswfWriter.CreateLive(p, 4))
+            {
+                w.Write(Row(4, 17));
+                end = (int)new FileInfo(p).Length;
+                w.Complete();
+            }
+            byte[] file = File.ReadAllBytes(p);
+            int a = 32 + BitConverter.ToInt32(file, 8);
+            Array.Clear(file, a+48, 48); // no CLOSED publication
+            for (int stop = end; stop <= file.Length; ++stop)
+            {
+                File.WriteAllBytes(p, System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Take(file, stop)));
+                using (var r = AswfReader.OpenLive(p))
+                    Check(r.RowCount == 1 && !r.IsComplete && r.IncompleteTailBytes == stop - end, "state prefix");
+                using (var w = AswfWriter.Recover(p)) w.Complete();
+                using (var r = AswfReader.Open(p))
+                    Check(System.Linq.Enumerable.Count(r.ReadAll()) == 1, "recovered trailer");
+            }
+            file[file.Length-1] ^= 1;
+            File.WriteAllBytes(p, file);
+            Expect<InvalidDataException>(() => AswfWriter.Recover(p));
+            Check(System.Linq.Enumerable.SequenceEqual(file, File.ReadAllBytes(p)), "invalid state removed");
+        });
+        Run("L11_closed_state_corruption", () =>
+        {
+            string p = NewPath();
+            using (var w = AswfWriter.CreateLive(p, 4))
+            {
+                for (uint i = 0; i < 513; ++i) w.Write(Row(8, i));
+                w.Complete();
+            }
+            byte[] file = File.ReadAllBytes(p);
+            int state = file.Length - 76;
+            foreach (int i in new[] {0, 4, 8, 12, 20, 28, 36, 44, 48, 52, 56, 60, 64, 68})
+            {
+                byte[] bad = (byte[])file.Clone();
+                bad[state+i] ^= 1;
+                Format.U32(bad, bad.Length-4, Format.Crc(bad, state, 72));
+                File.WriteAllBytes(p, bad);
+                Expect<InvalidDataException>(() => AswfWriter.Resume(p));
+                Expect<InvalidDataException>(() => AswfWriter.Recover(p));
+                Check(System.Linq.Enumerable.SequenceEqual(bad, File.ReadAllBytes(p)), "state modified");
+            }
+        });
+        Run("L12_checkpoint_difference_and_historical_units", () =>
+        {
+            string p = NewPath();
+            using (var w = AswfWriter.CreateLive(p, 4))
+            {
+                var old = Row(17, 100);
+                old.Fields[8] = Sensor("C");
+                w.Write(old);
+                for (uint i = 1; i < 769; ++i) w.Write(Row(5, i));
+            }
+            byte[] data = File.ReadAllBytes(p);
+            int slots = 32 + BitConverter.ToInt32(data, 8);
+            int end = (int)BitConverter.ToInt64(data, slots+48+24);
+            int diff = (int)BitConverter.ToInt64(data, slots+48+32) + 32;
+            int length = BitConverter.ToInt32(data, diff+4);
+            Check(Encoding.ASCII.GetString(data, diff, 4) == "DIF7", "missing compact state");
+            Check(Encoding.ASCII.GetString(data, end+32, 4) == "DIF7", "missing second difference");
+            Check(BitConverter.ToInt64(data, diff+60) == BitConverter.ToInt64(data, end+32+60),
+                  "difference chain");
+            foreach (int i in new[] {8, 12, 60, 68, 72, length-8})
+            {
+                byte[] bad = (byte[])data.Clone();
+                bad[diff+i] ^= 1;
+                Format.U32(bad, diff+length-4, Format.Crc(bad, diff, length-4));
+                File.WriteAllBytes(p, bad);
+                Expect<InvalidDataException>(() => AswfWriter.Recover(p));
+                Check(System.Linq.Enumerable.SequenceEqual(bad, File.ReadAllBytes(p)), "bad diff truncated");
+            }
+            for (int cut = end+32; cut < data.Length; ++cut)
+            {
+                var prefix = new byte[cut];
+                Buffer.BlockCopy(data, 0, prefix, 0, cut);
+                File.WriteAllBytes(p, prefix);
+                using (var w = AswfWriter.Recover(p))
+                    Check(w.RowCount == 768 && w.IncompleteTailBytes == cut-end, "torn compact block");
+            }
+            data[slots+48+44] ^= 1;
+            File.WriteAllBytes(p, data);
+            using (var w = AswfWriter.Recover(p))
+            {
+                Check(w.RowCount == 769 && w.NextSequence == 769, "missing post-checkpoint rows");
+                Expect<InvalidDataException>(() => w.Write(Row(17, 100)));
+                var wrong = Row(5, 769);
+                wrong.Fields[8] = Sensor("K");
+                Expect<InvalidDataException>(() => w.Write(wrong));
+                Check(new FileInfo(p).Length == data.Length, "premature repair");
+                w.Write(Row(5, 769));
+            }
+            using (var w = AswfWriter.Recover(p))
+            {
+                Check(w.RowCount == 770, "second crash");
+                w.Complete();
+            }
+            using (var r = AswfReader.Open(p))
+                Check(System.Linq.Enumerable.Count(r.ReadAll()) == 770, "restored compact state");
+        });
+        Run("C1_crc_vectors_and_incremental", () =>
+        {
+            var bytes = Encoding.ASCII.GetBytes("x123456789y");
+            var crc = new Format.Crc32();
+            Check(crc.Value == 0 && Format.Crc(bytes, 2, 0) == 0, "empty CRC");
+            crc.Add(bytes, 1, 3);
+            crc.Add(bytes, 4, 0);
+            crc.Add(bytes, 4, 6);
+            Check(crc.Value == 0xcbf43926U && Format.Crc(bytes, 1, 9) == crc.Value, "CRC-32/ISO-HDLC");
+        });
+
+        Run("C2_g64_canonical_groups_and_reuse", () =>
+        {
+            var encoder = new Format.RowEncoder();
+            byte code;
+            int size;
+            var raw = new uint[515];
+            for (int i = 0; i < raw.Length; i++) raw[i] = uint.MaxValue;
+            var large = encoder.Encode(raw, 0, out code, out size);
+            Check(code == 4 && size == 48 + raw.Length * 4, "dense RAW32");
+            var counts = new uint[515];
+            uint[] values = { 1, 3, 15, 255, 65535, uint.MaxValue };
+            var expected = new List<byte>();
+            for (int group = 0; group < values.Length; ++group)
+            {
+                int width = 1 << group;
+                expected.Add((byte)width);
+                for (int j = 0; j < 64; ++j) counts[group * 64 + j] = values[group];
+                for (int j = 0; j < 8 * width; ++j) expected.Add(255);
+            }
+            counts[384] = 1; counts[387] = 2; counts[391] = 3; counts[447] = 0x12345678;
+            counts[512] = counts[514] = 1;
+            expected.AddRange(new byte[] { 132, 0, 67, 135, 255, 0x78, 0x56, 0x34, 0x12, 0, 1, 5 });
+            var packed = encoder.Encode(counts, 0, out code, out size);
+            Check(ReferenceEquals(large, packed), "row buffer was not reused");
+            Check(code == 64 && size == 48 + expected.Count, "G64 size");
+            for (int i = 0; i < expected.Count; i++)
+                Check(packed[44+i] == expected[i], "G64 byte " + i);
+            var tie = encoder.Encode(new uint[] { 1, 0 }, 0, out code, out size);
+            Check(code == 1 && size == 50 && tie[44] == 1 && tie[45] == 0, "RAW wins row tie");
+            var groupTie = encoder.Encode(new uint[] { 1, 0, 0 }, 0, out code, out size);
+            Check(code == 64 && groupTie[44] == 1 && groupTie[45] == 1, "bits win group tie");
+            encoder.Encode(new uint[65], 0, out code, out size);
+            Check(code == 0 && size == 48, "empty payload");
+        });
+
+        Run("C3_alternating_payloads_and_fields", () =>
+        {
+            foreach (bool live in new[] { false, true })
+            {
+                string p = NewPath();
+                using (var w = live ? AswfWriter.CreateLive(p, 65) : AswfWriter.Create(p, 65))
+                {
+                    for (uint i = 0; i < 259; i++)
+                    {
+                        var r = Row(1, i);
+                        r.Counts = new uint[65];
+                        if (i % 3 == 0)
+                        {
+                            for (int j = 0; j < 65; j++) r.Counts[j] = 65535;
+                            r.Fields[8] = Sensor("C");
+                        }
+                        if (i % 3 == 1) r.Counts[64] = 1;
+                        w.Write(r);
+                    }
+                    w.Complete();
+                }
+                using (var reader = AswfReader.Open(p))
+                {
+                    int i = 0;
+                    foreach (var r in reader.ReadAll())
+                    {
+                        Check(r.Code == (i % 3 == 0 ? 2 : i % 3 == 1 ? 64 : 0), "row codec");
+                        Check(r.Fields.ContainsKey(8) == (i % 3 == 0), "row fields");
+                        for (int j = 0; j < 65; j++)
+                            Check(r.Counts[j] == (i % 3 == 0 ? 65535 : i % 3 == 1 && j == 64 ? 1 : 0), "counts");
+                        i++;
+                    }
+                    Check(i == 259, "row count");
+                }
+            }
+        });
+
         Directory.Delete(dir, true);
         Console.WriteLine("passed=" + passed + " failed=" + failed);
         return failed == 0 ? 0 : 1;

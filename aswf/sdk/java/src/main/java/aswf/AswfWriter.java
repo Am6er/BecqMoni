@@ -21,6 +21,18 @@ import org.json.JSONObject;
 public final class AswfWriter {
     private AswfWriter() {}
 
+    /** Reopens a closed live file without changing its bytes. */
+    public static WriterSession resume(String path) throws IOException {
+        if (path == null) throw new NullPointerException("path");
+        return new WriterSession(new File(path).getAbsoluteFile(), false);
+    }
+
+    /** Explicitly validates and reopens an interrupted live file for recovery. */
+    public static WriterSession recover(String path) throws IOException {
+        if (path == null) throw new NullPointerException("path");
+        return new WriterSession(new File(path).getAbsoluteFile(), true);
+    }
+
     /** Create a native export with no baseline or declared calibration. */
     public static void write(String path, int channels, Iterable<Spectrum> rows) throws IOException {
         writeRawHeader(path, "{\"kind\":\"export\",\"source\":\"native\"}", channels, 1, 1, 0, null, rows);
@@ -63,12 +75,34 @@ public final class AswfWriter {
         return openRawHeader(path, "{\"kind\":\"export\",\"source\":\"native\"}", channels, 1, 1, 0, null);
     }
 
+    /** Creates a live ASWF v7 fast-resume file (minor 4, mask 15). */
+    public static WriterSession createLive(String path, int channels) throws IOException {
+        return openRawHeader(path, "{\"kind\":\"export\",\"source\":\"native\"}", channels, 4, 15, 0, null);
+    }
+
+    /** Creates a live file with metadata and an optional unsigned-u32 baseline. */
+    public static WriterSession createLive(String path, JSONObject metadata, int channels, long[] baseline)
+        throws IOException {
+        if (metadata == null) throw new NullPointerException("metadata");
+        double[] values = null;
+        if (baseline != null) {
+            values = new double[baseline.length];
+            for (int i = 0; i < baseline.length; i++) {
+                if (baseline[i] < 0 || baseline[i] > 0xffffffffL) throw new IllegalArgumentException("baseline u32");
+                values[i] = baseline[i];
+            }
+        }
+        return openRawHeader(path, metadata.toString(), channels, 4, 15,
+            values == null ? 0 : 1, values);
+    }
+
     /** Opens the destination file using the supplied ASWF 7 header. */
     public static WriterSession openRawHeader(String path, String metadata, int channels, int minor, int mask,
         int baseKind, double[] baseline) throws IOException {
         if (path == null || metadata == null)
             throw new NullPointerException();
-        if (channels < 1 || channels > 65536 || mask != 0 && mask != 1)
+        if (channels < 1 || channels > 65536 || mask != 0 && mask != 1
+            && !(minor >= 2 && mask == 3) && !(minor >= 3 && (mask == 7 || minor >= 4 && mask == 15)))
             throw new IllegalArgumentException("invalid channel count or mask");
         if (mask == 0 && (channels < 2 || channels > 8192))
             throw new IllegalArgumentException("basic profile N0");
@@ -115,18 +149,31 @@ public final class AswfWriter {
     /** Incremental writer for one destination .aswf file. */
     public static final class WriterSession implements AutoCloseable {
         private final FileChannel out;
+        private final LiveFiles liveFiles;
         private final Codec.Header header;
         private final long headerCrc;
         private final List<Long> offsets = new ArrayList<>();
         private final Set<Long> identities = new HashSet<>();
+        private int unitBytes;
+        private long liveRows;
+        private long lastSession, lastSequence;
         private Map<String, String> units = new java.util.HashMap<>();
+        private WriterState state = new WriterState();
         private long dataEnd;
         private boolean finished, closed, faulted;
+        private boolean resumeNoChange, dirty, refreshBeforeAppend;
+        private final boolean live;
+        private long generation;
+        private long lastBlock;
+        private long incompleteTailBytes;
 
         private WriterSession(File path, byte[] json, byte[] base, Codec.Header header) throws IOException {
             this.header = header;
+            this.live = header.minor >= 2 && (header.mask == 3 || header.mask == 7 || header.mask == 15);
             try {
-                out = FileChannel.open(path.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                liveFiles = live ? LiveFiles.open(path, true) : null;
+                out = live ? liveFiles.channel : FileChannel.open(path.toPath(),
+                    StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, StandardOpenOption.READ);
             } catch (java.nio.file.FileAlreadyExistsException e) {
                 throw new IOException("target already exists", e);
             }
@@ -144,15 +191,89 @@ public final class AswfWriter {
             headerChecksum.update(prefix, 0, 28);
             headerChecksum.update(json);
             headerCrc = headerChecksum.getValue();
+            header.headerCrc = headerCrc;
             put32(prefix, 28, headerCrc);
             try {
                 writeFully(out, ByteBuffer.wrap(prefix));
                 writeFully(out, ByteBuffer.wrap(json));
                 writeFully(out, ByteBuffer.wrap(base));
                 dataEnd = out.position();
+                if (live) {
+                    slotsStart = dataEnd;
+                    long firstData = dataEnd + 96;
+                    header.startRows = firstData;
+                    byte[] slots = new byte[96];
+                    byte[] slot = checkpoint(0, 0, firstData, 0, headerCrc, false);
+                    System.arraycopy(slot, 0, slots, 0, 48);
+                    writeFully(out, ByteBuffer.wrap(slots));
+                    dataEnd = out.position();
+                    out.force(true);
+                }
             } catch (IOException | RuntimeException | Error e) {
-                try { out.close(); } catch (IOException close) { e.addSuppressed(close); }
+                try { close(); } catch (IOException close) { e.addSuppressed(close); }
                 throw e;
+            }
+        }
+
+        private WriterSession(File path, boolean recovery) throws IOException {
+            liveFiles = LiveFiles.open(path, false);
+            FileChannel channel = liveFiles.channel;
+            try {
+                try (AswfReader reader = AswfReader.openLive(channel, recovery)) {
+                    if (!recovery && !reader.isComplete()) throw new IOException("resume requires a closed live file");
+                    if (recovery) reader.validateRecoveryTail();
+                    Codec.Header h = reader.codecHeader();
+                    if (h.minor < 2 || (h.mask != 3 && h.mask != 7 && h.mask != 15)) throw new IOException("not a live ASWF file");
+                    this.out = channel;
+                    this.header = h;
+                    this.headerCrc = h.headerCrc;
+                    this.live = true;
+                    this.dataEnd = reader.liveEnd();
+                    this.liveRows = reader.rowCount();
+                    this.lastBlock = reader.liveLastBlock();
+                    this.generation = reader.liveGeneration();
+                    this.slotsStart = h.startRows - 96;
+                    this.incompleteTailBytes = reader.incompleteTailBytes();
+                    this.finished = false;
+                    this.resumeNoChange = reader.isComplete();
+                    refreshBeforeAppend = h.mask == 15 && recovery && reader.hasUnconfirmedRows();
+                    if (h.mask == 7 && reader.isComplete() && !recovery) {
+                        WriterState restored = reader.liveState();
+                        if (restored == null) throw new IOException("closed STA7 state is missing");
+                        reader.validateFastResumeTail();
+                        state = restored;
+                        units.putAll(restored.units);
+                        lastSession = restored.lastSession; lastSequence = restored.lastSequence;
+                    } else if (h.mask == 15) {
+                        WriterState restored = reader.recoveredState();
+                        if (restored == null) throw new IOException("inline block state is unavailable");
+                        state = restored;
+                        units.putAll(restored.units);
+                        lastSession = restored.lastSession; lastSequence = restored.lastSequence;
+                    } else {
+                        reader.readAll(row -> {
+                            lastSession = row.session; lastSequence = row.sequence;
+                            state.add(row.session, row.sequence);
+                            byte[] sensorBytes = row.fields.get(8);
+                            if (sensorBytes != null) {
+                                try {
+                                    JSONObject sensors = new JSONObject(new String(sensorBytes, StandardCharsets.UTF_8));
+                                    java.util.Iterator<String> names = sensors.keys();
+                                    while (names.hasNext()) {
+                                        String name = names.next();
+                                        units.put(name, sensors.getJSONObject(name).getString("unit"));
+                                    }
+                                } catch (org.json.JSONException ex) { throw new IOException("invalid sensor fields", ex); }
+                            }
+                        });
+                        state.units.putAll(units);
+                    }
+                }
+                if (header.mask == 7 || header.mask == 15) unitBytes = WriterState.unitBytes(units);
+                channel.position(dataEnd);
+            } catch (IOException | RuntimeException | Error failure) {
+                try { liveFiles.close(); } catch (IOException close) { failure.addSuppressed(close); }
+                throw failure;
             }
         }
 
@@ -166,8 +287,19 @@ public final class AswfWriter {
             if (row.session < 0 || row.session > 0xffffffffL || row.sequence < 0
                 || row.sequence > 0xffffffffL)
                 throw new IllegalArgumentException("session and sequence are u32");
+            boolean segment = "segment".equals(header.metadata.optString("kind"));
+            if (live && segment && liveRows != 0) {
+                if (row.session != lastSession || row.sequence != ((lastSequence + 1) & 0xffffffffL))
+                    throw new IllegalArgumentException("segment identity must be contiguous");
+                for (int tag : new int[] {4, 0x800a}) {
+                    byte[] flags = row.fields.get(tag);
+                    if (flags != null && flags.length >= 2 && (((flags[0] & 255) | ((flags[1] & 255) << 8)) & 0x00b0) != 0)
+                        throw new IllegalArgumentException("segment flags are allowed only on the first row");
+                }
+            }
             long identity = (row.session << 32) | row.sequence;
-            if (identities.contains(identity)) throw new IllegalArgumentException("duplicate session/sequence");
+            if (live ? state.contains(row.session, row.sequence) : identities.contains(identity))
+                throw new IllegalArgumentException("duplicate session/sequence");
             byte[] tlv = encodeFields(row.fields);
             Codec.Row checked = new Codec.Row();
             checked.grid = row.grid;
@@ -184,6 +316,17 @@ public final class AswfWriter {
             } catch (JSONException ex) {
                 throw new IOException("invalid telemetry", ex);
             }
+            if (live && nextUnits.size() > 65536) throw new IOException("live sensor-name limit exceeded");
+            int nextUnitBytes = unitBytes;
+            if (live) {
+                int intervals = state.intervalsAfter(row.session, row.sequence);
+                if (intervals > 65536) throw new IOException("live sequence-interval limit exceeded");
+                if (header.mask == 7 || header.mask == 15) {
+                    if (units.size() != nextUnits.size()) nextUnitBytes = WriterState.unitBytes(nextUnits);
+                    if (64 + intervals * 12 + nextUnitBytes > WriterState.MAX_BYTES)
+                        throw new IOException("STA7 size limit");
+                }
+            }
             if (checked.channels != row.counts.length)
                 throw new IllegalArgumentException("row channel count");
             if (row.calibration != null && !same(row.calibration, checked.calibration))
@@ -193,7 +336,7 @@ public final class AswfWriter {
             byte[] data = new byte[size];
             System.arraycopy("ROW7".getBytes(StandardCharsets.US_ASCII), 0, data, 0, 4);
             put32(data, 4, size);
-            put64(data, 8, offsets.size());
+            put64(data, 8, live ? liveRows : offsets.size());
             put64(data, 16, row.endTicks);
             put64(data, 24, row.durationUs);
             put32(data, 32, row.session);
@@ -204,38 +347,110 @@ public final class AswfWriter {
             System.arraycopy(encoded.data, 0, data, 44, encoded.data.length);
             System.arraycopy(tlv, 0, data, 44 + encoded.data.length, tlv.length);
             put32(data, size - 4, crc(data, 0, size - 4));
+            byte[] image = live && header.mask == 15 && liveRows != 0 && liveRows % 256 == 0
+                ? Codec.writerImage(out, header, liveRows/256, dataEnd, lastBlock, state) : null;
+            if (live && (dataEnd + size + (liveRows % 256 == 0 ? 32 : 0)
+                    + (image == null ? 0 : image.length) >= (1L << 62)
+                    || generation == Long.MAX_VALUE))
+                throw new IOException("recording limit reached");
             long rowStart = dataEnd;
+            boolean resumePublished = false;
+            if (live && (header.mask == 7 || header.mask == 15) && resumeNoChange) {
+                resumePublished = true;
+                publish(false);
+                resumeNoChange = false;
+            }
             try {
+                if (live && (incompleteTailBytes != 0 || resumePublished)) {
+                    out.truncate(dataEnd);
+                    incompleteTailBytes = 0;
+                }
+                if (refreshBeforeAppend) {
+                    publish(false);
+                    refreshBeforeAppend = false;
+                }
+                if (live && liveRows % 256 == 0) {
+                    long blockNo = liveRows / 256;
+                    byte[] block = block(blockNo, blockNo == 0 ? 0 : lastBlock,
+                        blockNo == 0 ? 0 : findBlockAddress(blockNo & (blockNo - 1)));
+                    out.position(dataEnd);
+                    writeFully(out, ByteBuffer.wrap(block));
+                    if (image != null) writeFully(out, ByteBuffer.wrap(image));
+                    lastBlock = dataEnd;
+                    rowStart = out.position();
+                }
                 out.position(rowStart);
                 writeFully(out, ByteBuffer.wrap(data));
             } catch (IOException | RuntimeException | Error failure) {
-                try {
-                    out.truncate(rowStart);
-                    out.position(rowStart);
+                if (!resumePublished) try {
+                    long rollback = live ? dataEnd : rowStart;
+                    out.truncate(rollback);
+                    out.position(rollback);
                 } catch (IOException rollback) {
                     faulted = true;
                     failure.addSuppressed(rollback);
                 }
+                if (live) faulted = true;
                 throw failure;
             }
             dataEnd = rowStart + size;
+            if (live) dirty = true;
             try {
-                offsets.add(rowStart);
-                identities.add(identity);
+                if (live) {
+                    state.add(row.session, row.sequence);
+                    if (units.size() != nextUnits.size()) state.units.putAll(nextUnits);
+                    unitBytes = nextUnitBytes;
+                    liveRows++;
+                    lastSession = row.session;
+                    lastSequence = row.sequence;
+                } else {
+                    offsets.add(rowStart);
+                    identities.add(identity);
+                }
                 units = nextUnits;
-            } catch (RuntimeException | Error failure) {
+            } catch (IOException | RuntimeException | Error failure) {
                 // Bytes may already be durable while in-memory index allocation failed.
                 // Keep the file intact and require explicit recovery before any next row.
                 faulted = true;
                 throw failure;
             }
+            if (live && liveRows % 256 == 0) publish(false);
         }
 
-        /** Writes the final index and END7. A previous valid row prefix is never deleted. */
+        /** Number of rows accepted by this writer session. */
+        public long rowCount() { return live ? liveRows : offsets.size(); }
+        /** Bytes excluded from the visible prefix and pending explicit recovery. */
+        public long incompleteTailBytes() { return incompleteTailBytes; }
+        public long nextPhysicalIndex() { return rowCount(); }
+        public long lastSession() { return liveRows == 0 ? -1 : lastSession; }
+        public long lastSequence() { return liveRows == 0 ? -1 : lastSequence; }
+
+        /** Publishes a closed checkpoint or the final export index and END7. */
         public void complete() throws IOException {
             if (closed) throw new IllegalStateException("writer is closed");
             if (faulted) throw new IOException("writer cannot complete after rollback failed");
             if (finished) return;
+            if (live) {
+                if (resumeNoChange && !dirty) { finished = true; return; }
+                try {
+                    byte[] trailer = header.mask == 7 || header.mask == 15
+                        ? state.encode(headerCrc, generation + 1, liveRows, dataEnd, lastBlock) : null;
+                    if (incompleteTailBytes != 0) {
+                        out.truncate(dataEnd);
+                        incompleteTailBytes = 0;
+                    }
+                    if (trailer != null) {
+                        out.position(dataEnd);
+                        writeFully(out, ByteBuffer.wrap(trailer));
+                    }
+                    publish(true);
+                } catch (IOException | RuntimeException | Error failure) {
+                    faulted = true;
+                    throw failure;
+                }
+                finished = true;
+                return;
+            }
             try {
                 out.position(dataEnd);
                 long index = dataEnd;
@@ -274,12 +489,35 @@ public final class AswfWriter {
             }
         }
 
-        /** Closes the channel. Call complete explicitly to add the index and END7. */
+        /** Closes the channel. Call complete explicitly to finalize the file. */
         @Override public void close() throws IOException {
             if (closed) return;
             closed = true;
-            out.close();
+            if (liveFiles != null) liveFiles.close();
+            else out.close();
         }
+
+        private long findBlockAddress(long wanted) throws IOException {
+            return Codec.findWriterBlock(out, lastBlock, liveRows / 256 - 1, wanted,
+                slotsStart + 96, dataEnd);
+        }
+
+        private void publish(boolean closedState) throws IOException {
+            try {
+                out.force(true);
+                generation = Math.incrementExact(generation);
+                byte[] slot = checkpoint(generation, liveRows, dataEnd, lastBlock, headerCrc, closedState);
+                long slotOffset = (generation & 1) == 0 ? baseSlotsOffset() : baseSlotsOffset() + 48;
+                writeAt(out, slotOffset, slot);
+                out.force(true);
+            } catch (IOException | RuntimeException | Error failure) {
+                faulted = true;
+                throw failure;
+            }
+        }
+
+        private long baseSlotsOffset() { return slotsStart; }
+        private long slotsStart;
 
         private static void writeFully(FileChannel channel, ByteBuffer bytes) throws IOException {
             while (bytes.hasRemaining()) {
@@ -328,10 +566,6 @@ public final class AswfWriter {
         }
         return true;
     }
-    private static long u32(byte[] b, int p) {
-        return (b[p] & 255L) | ((b[p + 1] & 255L) << 8) | ((b[p + 2] & 255L) << 16)
-            | ((b[p + 3] & 255L) << 24);
-    }
     private static int u16(byte[] b, int p) {
         return (b[p] & 255) | ((b[p + 1] & 255) << 8);
     }
@@ -344,6 +578,24 @@ public final class AswfWriter {
     }
     private static void put64(byte[] b, int p, long x) {
         for (int i = 0; i < 8; i++) b[p + i] = (byte) (x >>> (i * 8));
+    }
+    private static byte[] checkpoint(long generation, long count, long end, long lastBlock,
+        long hcrc, boolean closed) {
+        byte[] b = new byte[48];
+        System.arraycopy("CKP7".getBytes(StandardCharsets.US_ASCII), 0, b, 0, 4);
+        put32(b, 4, closed ? 1 : 0); put64(b, 8, generation); put64(b, 16, count);
+        put64(b, 24, end); put64(b, 32, lastBlock); put32(b, 40, hcrc); put32(b, 44, crc(b, 0, 44));
+        return b;
+    }
+    static byte[] block(long number, long previous, long skip) {
+        byte[] b = new byte[32];
+        System.arraycopy("BLK7".getBytes(StandardCharsets.US_ASCII), 0, b, 0, 4);
+        put64(b, 4, number); put64(b, 12, previous); put64(b, 20, skip); put32(b, 28, crc(b, 0, 28));
+        return b;
+    }
+    private static void writeAt(FileChannel f, long at, byte[] bytes) throws IOException {
+        ByteBuffer b = ByteBuffer.wrap(bytes);
+        while (b.hasRemaining()) { int n = f.write(b, at + b.position()); if (n <= 0) throw new IOException("file write made no progress"); }
     }
     private static long crc(byte[] b) {
         return crc(b, 0, b.length);

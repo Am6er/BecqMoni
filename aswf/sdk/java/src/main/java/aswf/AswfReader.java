@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Random access and streaming reader for closed ASWF 7 files. Not thread-safe. */
+/** Random access and streaming reader for ASWF 7 exports and live snapshots. Not thread-safe. */
 public final class AswfReader implements AutoCloseable {
     @FunctionalInterface
     public interface Consumer {
@@ -16,16 +16,31 @@ public final class AswfReader implements AutoCloseable {
     }
     private final Codec.Reader reader;
 
-    private AswfReader(String path) throws IOException {
+    public static AswfReader open(String path) throws IOException {
+        return new AswfReader(path, false);
+    }
+    private AswfReader(String path, boolean live) throws IOException {
         try {
-            reader = new Codec.Reader(path);
+            reader = new Codec.Reader(path, live);
         } catch (JSONException e) {
             throw new IOException("invalid ASWF metadata", e);
         }
     }
-    public static AswfReader open(String path) throws IOException {
-        return new AswfReader(path);
+    private AswfReader(Codec.Reader shared) { reader = shared; }
+    static AswfReader openLive(java.nio.channels.FileChannel shared) throws IOException {
+        try { return new AswfReader(new Codec.Reader(shared, true)); }
+        catch (JSONException e) { throw new IOException("invalid ASWF metadata", e); }
     }
+    static AswfReader openLive(java.nio.channels.FileChannel shared, boolean recovery) throws IOException {
+        try { return new AswfReader(new Codec.Reader(shared, recovery, recovery)); }
+        catch (JSONException e) { throw new IOException("invalid ASWF metadata", e); }
+    }
+    /** Opens a fixed snapshot of a live file, including complete rows after its latest checkpoint. */
+    public static AswfReader openLive(String path) throws IOException {
+        return new AswfReader(path, true);
+    }
+    /** True when this snapshot includes a closed checkpoint and no uncheckpointed file tail. */
+    public boolean isComplete() { return reader.complete; }
     public long rowCount() {
         return reader.rowCount;
     }
@@ -40,6 +55,22 @@ public final class AswfReader implements AutoCloseable {
     }
     public int baselineType() {
         return reader.h.baseKind;
+    }
+    Codec.Header codecHeader() { return reader.header(); }
+    long liveEnd() { return reader.liveEnd(); }
+    long liveLastBlock() { return reader.liveLastBlock(); }
+    long liveGeneration() { return reader.liveGeneration(); }
+    WriterState liveState() { return reader.liveState(); }
+    boolean hasUnconfirmedRows() { return reader.hasUnconfirmedRows(); }
+    WriterState recoveredState() { return reader.recoveredState(); }
+    void validateFastResumeTail() throws IOException {
+        try { reader.validateFastResumeTail(); }
+        catch (JSONException e) { throw new IOException("invalid live fields", e); }
+    }
+    public long incompleteTailBytes() { return reader.incompleteTailBytes(); }
+    void validateRecoveryTail() throws IOException {
+        try { reader.validateRecoveryTail(); }
+        catch (JSONException e) { throw new IOException("invalid live fields", e); }
     }
     public String metadataJson() {
         return reader.h.metadataJson;

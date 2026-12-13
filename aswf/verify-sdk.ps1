@@ -4,7 +4,10 @@ param(
     [string] $BuildRoot = 'D:\BqMoni_Claude\ASWF7-SDK\verification',
     [string] $AndroidSerial,
     [switch] $Net9,
-    [switch] $Year
+    [switch] $Year,
+    [switch] $CrashYear,
+    [ValidateSet(60,10,1)] [int] $StepSeconds = 60,
+    [switch] $Dense
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -19,18 +22,69 @@ try {
     # Interop uses packaged consumers. The optional C# fault-injection test also builds the source.
     python -I -B -m venv "$build\venv"
     $python = "$build\venv\Scripts\python.exe"
-    & $python -I -m pip install --no-index --no-deps "$packages\python\aswf-7.0.0-py3-none-any.whl"
+    & $python -I -m pip install --no-index --no-deps "$packages\python\aswf-7.1.0-py3-none-any.whl"
     & $python -I -B "$PSScriptRoot\tests\python_api.py"
     & $python -I -B "$PSScriptRoot\tests\test_writer_resilience.py"
-    javac --release 8 -Xlint:-options -encoding UTF-8 -cp "$packages\java\aswf-7.0.0.jar" -d $classes "$PSScriptRoot\examples\java\Example.java"
-    javac --release 8 -Xlint:-options -encoding UTF-8 -cp "$packages\java\aswf-7.0.0.jar" -d $classes "$PSScriptRoot\sdk\java\src\test\java\aswf\ResilienceTest.java"
-    java "-Djava.io.tmpdir=$build" -cp "$classes;$packages\java\aswf-7.0.0.jar" aswf.ResilienceTest
+    & $python -I -B "$PSScriptRoot\tests\test_live.py"
+    javac --release 8 -Xlint:-options -encoding UTF-8 -cp "$packages\java\aswf-7.1.0.jar" -d $classes "$PSScriptRoot\examples\java\Example.java"
+    javac --release 8 -Xlint:-options -encoding UTF-8 -cp "$packages\java\aswf-7.1.0.jar" -d $classes "$PSScriptRoot\sdk\java\src\test\java\aswf\ResilienceTest.java"
+    java "-Djava.io.tmpdir=$build" -cp "$classes;$packages\java\aswf-7.1.0.jar" aswf.ResilienceTest
     Copy-Item -LiteralPath "$packages\csharp\Aswf.dll" -Destination $build
     $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     & $csc /nologo /optimize+ "/r:$build\Aswf.dll" "/out:$build\Example.exe" "$PSScriptRoot\examples\csharp\Example.cs"
+    if ($Dense) {
+        & $csc /nologo /optimize+ "/r:$build\Aswf.dll" "/out:$build\LiveDense.exe" "$PSScriptRoot\tests\LiveDense.cs"
+        & "$build\LiveDense.exe" "$build\dense.aswf"
+    }
     if ($Year) {
         & $csc /nologo /optimize+ "/r:$build\Aswf.dll" "/out:$build\MinuteYear.exe" "$PSScriptRoot\tests\MinuteYear.cs"
         & "$build\MinuteYear.exe" "$build\minute-year"
+    }
+    if ($Year -or $CrashYear) {
+        & $csc /nologo /optimize+ "/out:$build\LiveYear.exe" "$PSScriptRoot\sdk\csharp\Aswf.cs" "$PSScriptRoot\sdk\csharp\Live.cs" "$PSScriptRoot\tests\LiveYear.cs"
+        if ($Year) { & "$build\LiveYear.exe" "$build\live-year" $StepSeconds }
+    }
+    if ($CrashYear) {
+        $trialYear = "$build\crash-year"
+        $jar = "$packages\java\aswf-7.1.0.jar"
+        javac --release 8 -Xlint:-options -encoding UTF-8 -cp $jar -d $classes "$PSScriptRoot\tests\RecoverYear.java"
+        $null = New-Item -ItemType Directory -Path "$trialYear-lag"
+        & "$build\LiveYear.exe" $trialYear $StepSeconds crash-fixture "$trialYear-lag\live.aswf"
+        $null = New-Item -ItemType Directory -Path "$trialYear-loss"
+        Copy-Item -LiteralPath "$trialYear\live.aswf" -Destination "$trialYear-loss"
+        # Damage only the last CKP7 CRC on an independent test copy.
+        $file = [IO.File]::Open("$trialYear-loss\live.aswf", 'Open', 'ReadWrite')
+        try {
+            $reader = [IO.BinaryReader]::new($file)
+            $file.Position = 8
+            $a = 32 + $reader.ReadUInt32()
+            $g = [Math]::Floor(31536000 / $StepSeconds / 256)
+            $file.Position = $a + 48 * ($g % 2) + 44
+            $value = $file.ReadByte()
+            $file.Position--
+            $file.WriteByte($value -bxor 1)
+        } finally { $file.Dispose() }
+        & "$build\LiveYear.exe" "$trialYear-loss" $StepSeconds crash-loss
+        & "$build\LiveYear.exe" "$trialYear-control" $StepSeconds crash-control
+        & "$build\LiveYear.exe" "$trialYear-loss-control" $StepSeconds crash-loss-control
+        & "$build\LiveYear.exe" "$trialYear-lag-control" $StepSeconds crash-lag-control
+        foreach ($suffix in '', '-lag') {
+            $trial = "$trialYear$suffix"
+            foreach ($peer in 'java', 'python') {
+                $null = New-Item -ItemType Directory -Path "$trial-$peer"
+                Copy-Item -LiteralPath "$trial\live.aswf" -Destination "$trial-$peer"
+            }
+            & "$build\LiveYear.exe" $trial $StepSeconds "crash$suffix"
+            java -Xmx64m -cp "$classes;$jar" RecoverYear "$trial-java\live.aswf" $StepSeconds
+            & $python -I -B "$PSScriptRoot\tests\recover_year.py" "$trial-python\live.aswf" $StepSeconds
+            $expected = (Get-FileHash -LiteralPath "$trial\live.aswf").Hash
+            foreach ($peer in 'java', 'python') {
+                if ((Get-FileHash -LiteralPath "$trial-$peer\live.aswf").Hash -ne $expected) {
+                    throw "Recovered $peer year differs from C#"
+                }
+            }
+            Write-Host "PASS recovered year$suffix SHA256 $expected"
+        }
     }
     if ($Net9) {
         $test = Join-Path $build 'resilience'

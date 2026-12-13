@@ -11,5 +11,6 @@
     <Compile Include="Program.cs" />
     <!-- The SDK source is compiled in directly so the tests can reach its internal Json and Format classes. -->
     <Compile Include="..\..\Aswf.cs" Link="Aswf.cs" />
+    <Compile Include="..\..\Live.cs" Link="Live.cs" />
   </ItemGroup>
 </Project>

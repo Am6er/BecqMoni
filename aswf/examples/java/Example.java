@@ -17,6 +17,26 @@ public final class Example {
         if (args.length < 2)
             throw new IllegalArgumentException("write PATH | read PATH | slice PATH START STOP | row PATH I");
         switch (args[0]) {
+            case "live":
+            case "resume":
+            case "recover":
+                try (AswfWriter.WriterSession writer = args[0].equals("live")
+                        ? AswfWriter.createLive(args[1], 2)
+                        : args[0].equals("resume") ? AswfWriter.resume(args[1]) : AswfWriter.recover(args[1])) {
+                    int n = args[0].equals("live") ? 513 : args[0].equals("resume") ? 1 : 0;
+                    for (int i = 0; i < n; ++i)
+                        writer.write(Spectrum.of(Long.MIN_VALUE, 1000000,
+                            writer.rowCount() == 0 ? 1 : writer.lastSession(),
+                            (writer.lastSequence() + 1) & 0xffffffffL, 0, new long[]{1, 0}, null, null));
+                    writer.complete();
+                }
+                break;
+            case "peek":
+                try (AswfReader r = AswfReader.openLive(args[1])) {
+                    if (r.rowCount() > 0) r.readRow(r.rowCount() - 1);
+                    System.out.println("visible=" + r.rowCount() + " closed=" + (r.isComplete() ? 1 : 0));
+                }
+                break;
             case "copy":
                 if (args.length != 3) throw new IllegalArgumentException("copy INPUT OUTPUT");
                 // This copy example is for the small supplied fixtures. The API also accepts a lazy Iterable.

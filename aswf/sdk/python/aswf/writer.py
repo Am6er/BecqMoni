@@ -13,7 +13,9 @@ from ._format import (END, MAX_JSON, PREFIX, ROW, Grid, Spectrum, check_units, f
 
 def _header(channels, calibration, grids, metadata, minor, mask):
     require(type(minor) is int and 0 <= minor <= 65535, "minor")
-    require(mask in (0, 1) and (minor >= 1 if mask else 2 <= channels <= 8192), "profile")
+    require(mask in (0, 1, 3, 7, 15) and
+            ((minor >= (4 if mask == 15 else 3 if mask == 7 else 2 if mask == 3 else 1)) if mask else 2 <= channels <= 8192),
+            "profile")
     if isinstance(metadata, bytes):
         require(not calibration and not grids, "raw JSON already defines grids")
         raw = metadata
@@ -74,11 +76,28 @@ def _write_all(stream, data):
 class AswfWriter:
     """Write spectra into one file and build its index when closed."""
 
+    @classmethod
+    def create_live(cls, path, channels, **kwargs):
+        """Create an explicitly selected ASWF v7 live recording."""
+        from ._live import AswfLiveWriter
+        return AswfLiveWriter.create(path, channels, **kwargs)
+
+    @classmethod
+    def resume(cls, path):
+        from ._live import AswfLiveWriter
+        return AswfLiveWriter.resume(path)
+
+    @classmethod
+    def recover(cls, path):
+        from ._live import AswfLiveWriter
+        return AswfLiveWriter.recover(path)
+
     def __init__(self, path, channels, *, calibration=(), grids=None, metadata=None,
                  baseline=None, baseline_type=1, minor=1, mask=None):
         self.path = Path(path).absolute()
         self.minor = minor
         self.mask = int(minor > 0) if mask is None else mask
+        require(self.mask in (0, 1), "mask 3 is reserved for create_live()")
         raw, self._metadata, self._table = _header(
             channels, calibration, grids, metadata, minor, self.mask)
         b = 0 if baseline is None else baseline_type

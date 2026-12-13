@@ -1,0 +1,109 @@
+// Desktop adapter. benchmark.ps1 inserts the original serializer methods from AtomSpectra.
+import java.io.*;
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import static java.lang.foreign.ValueLayout.*;
+
+public class BenchmarkAtom {
+    @interface NonNull {}
+    static class Context {}
+    static class Calibration {
+        int getFactor() { return 1; }
+        double[] getCoeffArray() { return new double[]{0, 3}; }
+        // INSERT_COEFFICIENT
+    }
+    static class Spectrum {
+        int row;
+        long[] counts = new long[1024];
+        String getComments() { return "benchmark"; }
+        long getSpectrumDate() { return (1735689600L + (row+1)*60L)*1000; }
+        long getGPSDate() { return 0; }
+        double getLatitude() { return 0; }
+        double getLongitude() { return 0; }
+        String getSuffix() { return "TEST"; }
+        String getDeviceInfo() { return "TEST"; }
+        double getSpectrumTime() { return row < 0 ? 1 : 60; }
+        Calibration getSpectrumCalibration() { return new Calibration(); }
+        long[] getDataArray() { return counts; }
+    }
+    final Spectrum spectrum = new Spectrum();
+    final List<Spectrum> spectrumList = Collections.singletonList(spectrum);
+    final Spectrum backgroundSpectrum = null;
+    // INSERT_VALIDATION
+    // INSERT_HEADER
+    // INSERT_DELTA
+
+    void write(Path file, int rows) throws IOException {
+        spectrum.row = -1;
+        Arrays.fill(spectrum.counts, 0);
+        saveSpectrumAndCloseStream(new OutputStreamWriter(Files.newOutputStream(file,
+            StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), StandardCharsets.UTF_8), null);
+        for (int i = 0; i < rows; i++) append(file, i);
+    }
+
+    void append(Path file, int i) throws IOException {
+        spectrum.row = i;
+        Arrays.fill(spectrum.counts, 0);
+        for (int j = 0; j < 64; j++)
+            spectrum.counts[(i*37 + j*151) % 1024] = (i+j)%9 + 1;
+        saveDeltaSpectrumAndCloseStream(new OutputStreamWriter(new FileOutputStream(file.toFile(), true),
+            StandardCharsets.UTF_8));
+    }
+
+    // Same Windows process counters as Benchmark.cs. Use a 64-bit JDK.
+    static final Linker LINK = Linker.nativeLinker();
+    static final SymbolLookup WIN = SymbolLookup.libraryLookup("kernel32.dll", Arena.global());
+    static MethodHandle win(String name, MemoryLayout... args) {
+        return LINK.downcallHandle(WIN.find(name).orElseThrow(), FunctionDescriptor.of(JAVA_INT, args));
+    }
+    static final MethodHandle IO = win("GetProcessIoCounters", ADDRESS, ADDRESS);
+    static final MethodHandle RAM = win("K32GetProcessMemoryInfo", ADDRESS, ADDRESS, JAVA_INT);
+    static final MemorySegment SELF = MemorySegment.ofAddress(-1);
+    static final MemorySegment MEM = Arena.global().allocate(80, 8);
+    static final com.sun.management.OperatingSystemMXBean OS =
+        (com.sun.management.OperatingSystemMXBean)java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+    static long[] io() throws Throwable {
+        if ((int)IO.invokeExact(SELF, MEM) == 0) throw new IOException("GetProcessIoCounters");
+        return new long[]{MEM.get(JAVA_LONG,0), MEM.get(JAVA_LONG,8), MEM.get(JAVA_LONG,24), MEM.get(JAVA_LONG,32)};
+    }
+    static long peak() throws Throwable {
+        if ((int)RAM.invokeExact(SELF, MEM, 80) == 0) throw new IOException("K32GetProcessMemoryInfo");
+        return MEM.get(JAVA_LONG,8);
+    }
+    public static void main(String[] args) throws Throwable {
+        Path dir = Paths.get(args[0]);
+        int n = Integer.parseInt(args[1]);
+        boolean append = args[2].equals("append");
+        Path data = dir.resolve("data.txt");
+        var test = new BenchmarkAtom();
+        Path warm = dir.resolve(append ? "warm-append.txt" : "warm.txt");
+        test.write(warm, 60);
+        test.write(dir.resolve(append ? "jit-append.txt" : "jit.txt"), 2048);
+        io(); peak(); OS.getProcessCpuTime();
+        int reps = append ? 1024 : n == 60 ? 32 : 1;
+        long[] times = new long[reps];
+        long[] before = io();
+        long cpu = OS.getProcessCpuTime(), total = 0;
+        for (int k = 0; k < reps; ++k) {
+            long start = System.nanoTime();
+            if (append) test.append(data, n+k);
+            else test.write(k == 0 ? data : dir.resolve("trial" + k + ".txt"), n);
+            times[k] = System.nanoTime() - start;
+            total += times[k];
+        }
+        cpu = OS.getProcessCpuTime() - cpu;
+        long[] after = io();
+        long ws = peak();
+        double count = reps;
+        for (int j = 0; j < 4; j++) after[j] -= before[j];
+        Arrays.sort(times);
+        String p95 = reps < 20 ? "" : String.format(Locale.US, "%.6f", times[(int)Math.ceil(count*.95)-1]/1e6);
+        System.out.printf(Locale.US,"txt,%d,%s,%d,%d,%.6f,%s,%.6f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%d,%d,0%n",
+            n, args[2], append ? n : -1, reps, total/1e6/count, p95, cpu/1e6/count, 100.0*cpu/total,
+            after[0]/count, after[1]/count, (after[0]+after[1])*1e9/total,
+            after[2]/count, after[3]/count, ws, Files.size(data));
+    }
+}

@@ -1,0 +1,950 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+namespace Aswf
+{
+    // The high byte-range lock is shared with the Python and Java SDKs.
+    // The slots and the replaceable writer state are outside the immutable row stream.
+    internal sealed class LiveLayout
+    {
+        internal const long LockByte = 1L << 62;
+        internal const int BlockSize = 256;
+        readonly FileStream file;
+        readonly long slots;
+        readonly uint headerCrc;
+        internal readonly long Start;
+        internal long End, LastBlock;
+        internal ulong Count;
+        internal bool Closed;
+        internal readonly bool HasState;
+        internal byte[] State;
+        byte[] interruptedState;
+        internal LiveIdentities SavedIds;
+        internal Dictionary<string, string> SavedUnits;
+        internal long DroppedBytes;
+        ulong generation;
+        long confirmedEnd, confirmedBlock;
+        ulong confirmedCount;
+
+        LiveLayout(FileStream stream, long offset, uint crc, bool hasState, bool anchored)
+        {
+            file = stream;
+            HasState = hasState;
+            Anchored = anchored;
+            slots = offset;
+            headerCrc = crc;
+            Start = End = offset + 96;
+        }
+
+        static void Require(bool ok, string error)
+        {
+            if (!ok) throw new InvalidDataException(error);
+        }
+
+        byte[] Read(long pos, int size)
+        {
+            if (pos < 0 || size < 0) throw new InvalidDataException("Invalid address.");
+            file.Position = pos;
+            byte[] data = new byte[size];
+            for (int i = 0; i < size;)
+            {
+                int n = file.Read(data, i, size - i);
+                if (n == 0) throw new EndOfStreamException();
+                i += n;
+            }
+            return data;
+        }
+
+        internal static LiveLayout Create(FileStream file, long slots, uint crc)
+        {
+            var layout = new LiveLayout(file, slots, crc, true, true);
+            byte[] slot = layout.Slot(false, 0);
+            file.Write(slot, 0, slot.Length);
+            file.Write(new byte[48], 0, 48);
+            file.Flush(true);
+            return layout;
+        }
+
+        byte[] Slot(bool closed, ulong gen)
+        {
+            byte[] b = new byte[48];
+            Encoding.ASCII.GetBytes("CKP7").CopyTo(b, 0);
+            Format.U32(b, 4, closed ? 1U : 0U);
+            Format.U64(b, 8, gen);
+            Format.U64(b, 16, Count);
+            Format.U64(b, 24, (ulong)End);
+            Format.U64(b, 32, (ulong)LastBlock);
+            Format.U32(b, 40, headerCrc);
+            Format.U32(b, 44, Format.Crc(b, 0, 44));
+            return b;
+        }
+
+        internal void Publish(bool closed)
+        {
+            Require(generation < long.MaxValue, "Checkpoint generation overflow.");
+            ulong gen = generation + 1;
+            byte[] b = Slot(closed, gen);
+            file.Flush(true);
+            file.Position = slots + (long)(gen & 1) * 48;
+            file.Write(b, 0, b.Length);
+            file.Flush(true);
+            file.Position = End;
+            generation = gen;
+            Closed = closed;
+        }
+
+        internal static LiveLayout Open(FileStream file, long offset, uint crc, bool observe, bool hasState, bool anchored, bool recovery)
+        {
+            var layout = new LiveLayout(file, offset, crc, hasState, anchored);
+            // Capture slots first. An append between this read and Length can only
+            // extend the immutable prefix. Never read an unbounded moving EOF.
+            byte[] slots = layout.Read(offset, 96);
+            long size = file.Length;
+            bool found = false;
+            int validSlots = 0;
+            for (int pos = 0; pos <= 48; pos += 48)
+            {
+                if (Format.Crc(slots, pos, 44) != Format.R32(slots, pos + 44)) continue;
+                ulong gen = Format.R64(slots, pos + 8);
+                Require(Encoding.ASCII.GetString(slots, pos, 4) == "CKP7" &&
+                        Format.R32(slots, pos + 40) == crc && Format.R32(slots, pos + 4) <= 1 &&
+                        gen <= long.MaxValue && gen % 2 == (ulong)(pos / 48), "Invalid checkpoint.");
+                ++validSlots;
+                if (found && gen <= layout.generation) continue;
+                found = true;
+                layout.generation = gen;
+                layout.Closed = Format.R32(slots, pos + 4) == 1;
+                layout.Count = Format.R64(slots, pos + 16);
+                layout.End = unchecked((long)Format.R64(slots, pos + 24));
+                layout.LastBlock = unchecked((long)Format.R64(slots, pos + 32));
+            }
+            Require(found && layout.End >= layout.Start && layout.End <= size && size < LockByte &&
+                    layout.Count <= (ulong)(layout.End - layout.Start) / 48, "Missing or damaged checkpoint.");
+            if (layout.Count == 0)
+                Require(layout.LastBlock == 0 && layout.End == layout.Start, "Invalid empty checkpoint.");
+            else
+                layout.Block(layout.LastBlock, (layout.Count - 1) / BlockSize);
+            layout.confirmedEnd = layout.End;
+            layout.confirmedBlock = layout.LastBlock;
+            layout.confirmedCount = layout.Count;
+            // The newer OPEN slot can have a damaged CRC after an append.
+            // Only explicit recovery may accept a complete successor row
+            // instead of the previous CLOSED trailer. VerifyLive follows.
+            if (hasState && layout.Closed && recovery && validSlots == 1 && size - layout.End >= 4 &&
+                Encoding.ASCII.GetString(layout.Read(layout.End, 4)) ==
+                    (layout.Count % BlockSize == 0 ? "BLK7" : "ROW7"))
+            {
+                layout.Closed = false;
+                layout.ScanTail(size, recovery);
+                Require(layout.Count > layout.confirmedCount && layout.interruptedState == null,
+                        "Unconfirmed successor to closed checkpoint.");
+                return layout;
+            }
+            if (hasState && layout.Closed)
+            {
+                Require(size - layout.End >= 64 && size - layout.End <= StateLimit, "Missing writer state.");
+                layout.State = layout.Read(layout.End, (int)(size - layout.End));
+                layout.ParseState();
+                return layout;
+            }
+            layout.Closed &= layout.End == size;
+            Require(observe || layout.Closed, "Recording not completed.");
+            if (layout.End < size) layout.ScanTail(size, recovery);
+            return layout;
+        }
+
+        static ulong Skip(ulong block) { return block & (block - 1); }
+
+        byte[] Block(long at, ulong number)
+        {
+            Require(at >= Start && at <= End - 32, "Block address.");
+            byte[] b = Read(at, 32);
+            Require(Encoding.ASCII.GetString(b, 0, 4) == "BLK7" && Format.R64(b, 4) == number &&
+                    Format.Crc(b, 0, 28) == Format.R32(b, 28), "Invalid block header.");
+            long prev = (long)Format.R64(b, 12), skip = (long)Format.R64(b, 20);
+            Require(number == 0 ? at == Start && prev == 0 && skip == 0 :
+                    Start <= skip && skip <= prev && prev < at, "Invalid block links.");
+            return b;
+        }
+
+        internal long Find(ulong target, ulong block, long address)
+        {
+            Require(target <= block, "Block range.");
+            for (;;)
+            {
+                byte[] b = Block(address, block);
+                if (block == target) return address;
+                bool jump = Skip(block) >= target;
+                address = (long)Format.R64(b, jump ? 20 : 12);
+                block = jump ? Skip(block) : block - 1;
+            }
+        }
+
+        internal byte[] NewBlock(ulong number, long previous)
+        {
+            byte[] b = new byte[32];
+            Encoding.ASCII.GetBytes("BLK7").CopyTo(b, 0);
+            Format.U64(b, 4, number);
+            Format.U64(b, 12, (ulong)previous);
+            if (number != 0)
+                Format.U64(b, 20, (ulong)Find(Skip(number), number - 1, previous));
+            Format.U32(b, 28, Format.Crc(b, 0, 28));
+            return b;
+        }
+
+        static void Match(byte[] data, int at, byte[] expected)
+        {
+            for (int i = 0; i < expected.Length && i + at < data.Length; ++i)
+                Require(data[at + i] == expected[i], "Unexpected bytes in recording.");
+        }
+
+        internal int Size(long pos, ulong index, long limit, bool allowShort)
+        {
+            Require(pos >= Start && pos <= limit, "Row position.");
+            long left = limit - pos;
+            byte[] header = Read(pos, (int)Math.Min(16, left));
+            Match(header, 0, Encoding.ASCII.GetBytes("ROW7"));
+            byte[] number = new byte[8];
+            Format.U64(number, 0, index);
+            Match(header, 8, number);
+            if (header.Length < 8 && allowShort)
+            {
+                if (header.Length == 7)
+                {
+                    int low = Format.R16(header, 4) + (header[6] << 16);
+                    Require(low >= 48 && low <= 327727, "Impossible partial row length.");
+                }
+                return 0;
+            }
+            Require(header.Length >= 8, "Short row header.");
+            uint n = Format.R32(header, 4);
+            Require(n >= 48 && n <= 327727, "Invalid row length.");
+            if (left < n && allowShort)
+            {
+                if (left >= 44)
+                {
+                    int extra = Format.R16(Read(pos + 42, 2), 0);
+                    Require(n >= 48 + extra && n <= 48 + extra + 4*65536, "Invalid row fields length.");
+                }
+                return 0;
+            }
+            Require(left >= n, "Truncated row.");
+            return (int)n;
+        }
+
+        // Each nonzero block starts with the state immediately before its
+        // first row. The block number replaces the mutable CKP7 generation.
+        internal readonly bool Anchored;
+        internal bool RefreshBeforeAppend;
+        ulong pendingNumber;
+        int pendingRowOffset;
+        byte[] pendingImage;
+
+        LiveLayout Boundary(ulong number, long address, long previous)
+        {
+            return new LiveLayout(file, slots, headerCrc, true, true) {
+                generation = number, Count = number * BlockSize, End = address, LastBlock = previous
+            };
+        }
+
+        static int ImageLength(byte[] head)
+        {
+            string tag = Encoding.ASCII.GetString(head, 0, 4);
+            uint n = Format.R32(head, 4);
+            Require((tag == "STA7" || tag == "DIF7") &&
+                    n >= (tag == "STA7" ? 64 : 84) && n <= StateLimit, "Invalid block state size.");
+            return (int)n;
+        }
+
+        byte[] ImageAt(long block, long limit)
+        {
+            Require(block >= Start && block <= limit - 40, "Short block state.");
+            int length = ImageLength(Read(block + 32, 8));
+            Require(length <= limit - block - 32, "Truncated block state.");
+            byte[] image = Read(block + 32, length);
+            Require(Format.Crc(image, 0, length-4) == Format.R32(image, length-4), "Block state CRC.");
+            return image;
+        }
+
+        // A difference always points directly to a full image in an earlier
+        // block of this chain. Following another difference is forbidden.
+        byte[] BaseImage(long address, ulong number, long reference)
+        {
+            Require(reference >= Start && reference <= address - 96, "Invalid state reference.");
+            ulong basis = Format.R64(Read(reference, 12), 4);
+            Require(basis > 0 && basis < number && Find(basis, number, address) == reference,
+                    "Unrelated state reference.");
+            byte[] image = ImageAt(reference, address);
+            Require(image[0] == 'S', "Chained state reference.");
+            long previous = (long)Format.R64(Block(reference, basis), 12);
+            var prior = Boundary(basis, reference, previous);
+            prior.State = image;
+            prior.ParseState();
+            return image;
+        }
+
+        static byte[] Compact(byte[] full, byte[] basis, long reference)
+        {
+            int overlap = Math.Min(full.Length, basis.Length) - 64;
+            int p = 0, s = 0;
+            while (p < overlap && full[60+p] == basis[60+p]) ++p;
+            while (s < overlap-p && full[full.Length-5-s] == basis[basis.Length-5-s]) ++s;
+            if (p+s <= 20) return full;
+            byte[] diff = new byte[full.Length + 20 - p - s];
+            Encoding.ASCII.GetBytes("DIF7").CopyTo(diff, 0);
+            Format.U32(diff, 4, (uint)diff.Length);
+            Buffer.BlockCopy(full, 8, diff, 8, 52);
+            Format.U64(diff, 60, (ulong)reference);
+            Format.U32(diff, 68, (uint)p);
+            Format.U32(diff, 72, (uint)s);
+            Buffer.BlockCopy(full, 60+p, diff, 76, diff.Length-84);
+            Buffer.BlockCopy(full, full.Length-4, diff, diff.Length-8, 4);
+            Format.U32(diff, diff.Length-4, Format.Crc(diff, 0, diff.Length-4));
+            return diff;
+        }
+
+        byte[] Expand(byte[] image, ulong number, long address)
+        {
+            if (image[0] == 'S') return image;
+            long reference = (long)Format.R64(image, 60);
+            byte[] basis = BaseImage(address, number, reference);
+            long left = Format.R32(image, 68), right = Format.R32(image, 72);
+            long n = image.Length - 20 + left + right;
+            Require(left+right > 20 && left+right <= basis.Length-64 && n <= StateLimit,
+                    "Invalid state spans.");
+            int p = (int)left, s = (int)right;
+            byte[] full = new byte[(int)n];
+            Encoding.ASCII.GetBytes("STA7").CopyTo(full, 0);
+            Format.U32(full, 4, (uint)n);
+            Buffer.BlockCopy(image, 8, full, 8, 52);
+            Buffer.BlockCopy(basis, 60, full, 60, p);
+            Buffer.BlockCopy(image, 76, full, 60+p, image.Length-84);
+            Buffer.BlockCopy(basis, basis.Length-4-s, full, full.Length-4-s, s);
+            Buffer.BlockCopy(image, image.Length-8, full, full.Length-4, 4);
+            Require(System.Linq.Enumerable.SequenceEqual(Compact(full, basis, reference), image),
+                    "Noncanonical block state.");
+            return full;
+        }
+
+        internal byte[] NewImage(ulong number, long address, long previous,
+                                 LiveIdentities ids, Dictionary<string, string> units)
+        {
+            if (!Anchored || number == 0) return null;
+            byte[] full = Boundary(number, address, previous).Serialize(number, ids, units);
+            if (number == 1 || full.Length <= 84) return full;
+            byte[] prior = ImageAt(previous, address);
+            long reference = prior[0] == 'S' ? previous : (long)Format.R64(prior, 60);
+            byte[] basis;
+            if (reference == previous)
+            {
+                var old = Boundary(number-1, previous, (long)Format.R64(Block(previous, number-1), 12));
+                old.State = prior;
+                old.ParseState();
+                basis = prior;
+            }
+            else basis = BaseImage(previous, number-1, reference);
+            return Compact(full, basis, reference);
+        }
+
+        internal long RowStart(ulong number, long address, LiveIdentities ids, Dictionary<string, string> units)
+        {
+            if (!Anchored || number == 0) return address+32;
+            long previous = (long)Format.R64(Block(address, number), 12);
+            byte[] image = ImageAt(address, End);
+            if (ids != null)
+                Require(System.Linq.Enumerable.SequenceEqual(image, NewImage(number, address, previous, ids, units)),
+                        "Block state disagrees with row history.");
+            else
+            {
+                var start = Boundary(number, address, previous);
+                start.State = Expand(image, number, address);
+                start.ParseState();
+            }
+            return address + 32 + image.Length;
+        }
+
+        internal ulong RestoreBlock(out LiveIdentities ids, out Dictionary<string, string> units)
+        {
+            ids = new LiveIdentities();
+            units = new Dictionary<string, string>();
+            if (confirmedCount <= BlockSize) return 0;
+            ulong b = (confirmedCount-1) / BlockSize;
+            byte[] header = Block(confirmedBlock, b);
+            long previous = (long)Format.R64(header, 12);
+            Block(previous, b-1);
+            Require(System.Linq.Enumerable.SequenceEqual(header, NewBlock(b, previous)),
+                    "Invalid checkpoint block links.");
+            var start = Boundary(b, confirmedBlock, previous);
+            start.State = Expand(ImageAt(confirmedBlock, confirmedEnd), b, confirmedBlock);
+            start.ParseState();
+            ids = start.SavedIds;
+            units = start.SavedUnits;
+            return b * BlockSize;
+        }
+
+        internal void CheckPendingImage(LiveIdentities ids, Dictionary<string, string> units)
+        {
+            if (pendingImage == null) return;
+            byte[] expected = NewImage(pendingNumber, End, LastBlock, ids, units);
+            Require(pendingImage.Length <= expected.Length, "Overlong partial state.");
+            Match(pendingImage, 0, expected);
+        }
+
+        void ScanTail(long size, bool recovery)
+        {
+            while (End < size)
+            {
+                if (HasState && Read(End, 1)[0] == (byte)'S')
+                {
+                    Require(size - End <= StateLimit, "Oversized writer state.");
+                    interruptedState = Read(End, (int)(size - End));
+                    Match(interruptedState, 0, Encoding.ASCII.GetBytes("STA7"));
+                    break;
+                }
+                long row = End, block = LastBlock;
+                if (Count % BlockSize == 0)
+                {
+                    byte[] expected = NewBlock(Count / BlockSize, LastBlock);
+                    byte[] actual = Read(End, (int)Math.Min(32, size - End));
+                    Match(actual, 0, expected);
+                    if (actual.Length != 32) break;
+                    block = End;
+                    row += 32;
+                    pendingRowOffset = 32;
+                    if (Anchored && Count != 0)
+                    {
+                        pendingNumber = Count / BlockSize;
+                        int head = (int)Math.Min(8, size-row);
+                        pendingImage = Read(row, head);
+                        if (head < 8) break;
+                        int length = ImageLength(pendingImage);
+                        pendingImage = Read(row, (int)Math.Min(length, size-row));
+                        if (pendingImage.Length < length) { pendingRowOffset += pendingImage.Length; break; }
+                        Require(Format.Crc(pendingImage, 0, length-4) == Format.R32(pendingImage, length-4),
+                                "Uncommitted block state CRC.");
+                        pendingRowOffset += length;
+                        row += length;
+                    }
+                }
+                int n = Size(row, Count, size, true);
+                if (n == 0) break;
+                byte[] data = Read(row, n);
+                Require(Format.Crc(data, 0, n - 4) == Format.R32(data, n - 4), "Uncommitted row CRC.");
+                pendingImage = null;
+                pendingRowOffset = 0;
+                LastBlock = block;
+                End = row + n;
+                Count++;
+            }
+            DroppedBytes = size - End;
+            RefreshBeforeAppend = Anchored && recovery && Count != confirmedCount;
+        }
+
+        // A corrupted length could make a short row in the middle look like
+        // a torn final row. A nested valid record is a reason to refuse repair,
+        // never a starting point from which to salvage arbitrary bytes.
+        static bool PossibleNextRecord(byte[] tail, int at)
+        {
+            if (at == tail.Length) return true;
+            string magic = tail[at] == 'R' ? "ROW7" : tail[at] == 'B' ? "BLK7" : "STA7";
+            for (int i = 0; i < 4 && at+i < tail.Length; ++i)
+                if (tail[at+i] != magic[i]) return false;
+            return true;
+        }
+
+        internal void CheckRepair()
+        {
+            if (interruptedState != null || DroppedBytes < 48) return;
+            byte[] tail = Read(End, checked((int)DroppedBytes));
+            int row = pendingRowOffset;
+            // The damaged row may be followed by just a prefix of the next record.
+            for (int end = row + 48; end <= tail.Length; ++end)
+            {
+                if (!PossibleNextRecord(tail, end)) continue;
+                Format.U32(tail, row + 4, (uint)(end - row));
+                Require(Format.Crc(tail, row, end - row - 4) != Format.R32(tail, end - 4),
+                        "Ambiguous final row length. No data removed.");
+            }
+            for (int i = row + 1; i <= tail.Length - 48; ++i)
+            {
+                if (Format.R32(tail, i) != 0x37574f52U) continue;
+                uint size = Format.R32(tail, i + 4);
+                if (size >= 48 && size <= tail.Length - i &&
+                    Format.Crc(tail, i, (int)size - 4) == Format.R32(tail, i + (int)size - 4))
+                    throw new InvalidDataException("Ambiguous tail. No data removed.");
+            }
+        }
+
+        internal const int StateLimit = 4194304;
+        static readonly Encoding Utf8 = new UTF8Encoding(false, true);
+
+        internal static int UnitBytes(Dictionary<string, string> units)
+        {
+            long length = 0;
+            foreach (var pair in units)
+                length += 8L + Utf8.GetByteCount(pair.Key) + Utf8.GetByteCount(pair.Value);
+            Require(length <= StateLimit - 64, "Writer state too large.");
+            return (int)length;
+        }
+
+        static int CompareNames(byte[] left, byte[] right)
+        {
+            for (int i = 0; i < Math.Min(left.Length, right.Length); ++i)
+                if (left[i] != right[i]) return left[i] - right[i];
+            return left.Length - right.Length;
+        }
+
+        byte[] Serialize(ulong gen, LiveIdentities ids, Dictionary<string, string> units)
+        {
+            int length = 64 + ids.runs.Count * 12 + UnitBytes(units);
+            Require(length <= StateLimit && gen <= long.MaxValue && End < LockByte - length,
+                    "Writer state out of bounds.");
+            var b = new byte[length];
+            Encoding.ASCII.GetBytes("STA7").CopyTo(b, 0);
+            Format.U32(b, 4, (uint)length);
+            Format.U32(b, 8, headerCrc);
+            Format.U64(b, 12, gen);
+            Format.U64(b, 20, Count);
+            Format.U64(b, 28, (ulong)End);
+            Format.U64(b, 36, (ulong)LastBlock);
+            if (Count != 0)
+            {
+                Format.U32(b, 44, ids.Session);
+                Format.U32(b, 48, unchecked(ids.Next - 1));
+            }
+            Format.U32(b, 52, (uint)ids.runs.Count);
+            Format.U32(b, 56, (uint)units.Count);
+            int p = 60;
+            foreach (var run in ids.runs)
+            {
+                Format.U32(b, p, (uint)(run.Key >> 32));
+                Format.U32(b, p + 4, unchecked((uint)run.Key));
+                Format.U32(b, p + 8, unchecked((uint)run.Value));
+                p += 12;
+            }
+            var fields = new List<KeyValuePair<byte[], byte[]>>();
+            foreach (var pair in units)
+                fields.Add(new KeyValuePair<byte[], byte[]>(Utf8.GetBytes(pair.Key), Utf8.GetBytes(pair.Value)));
+            fields.Sort((x, y) => CompareNames(x.Key, y.Key));
+            foreach (var pair in fields)
+            {
+                Format.U32(b, p, (uint)pair.Key.Length);
+                Format.U32(b, p + 4, (uint)pair.Value.Length);
+                pair.Key.CopyTo(b, p + 8);
+                pair.Value.CopyTo(b, p + 8 + pair.Key.Length);
+                p += 8 + pair.Key.Length + pair.Value.Length;
+            }
+            Format.U32(b, p, Format.Crc(b, 0, p));
+            return b;
+        }
+
+        void ParseState()
+        {
+            var b = State;
+            int stop = b.Length - 4;
+            Require(Encoding.ASCII.GetString(b, 0, 4) == "STA7" && Format.R32(b, 4) == b.Length &&
+                    Format.R32(b, 8) == headerCrc && Format.R64(b, 12) == generation &&
+                    Format.R64(b, 20) == Count && Format.R64(b, 28) == (ulong)End &&
+                    Format.R64(b, 36) == (ulong)LastBlock && Format.R32(b, stop) == Format.Crc(b, 0, stop),
+                    "Writer state checksum or checkpoint mismatch.");
+            uint n = Format.R32(b, 52), m = Format.R32(b, 56);
+            Require(n <= 65536 && m <= 65536 && 60 + n * 12 + m * 10 <= stop, "Writer state counts.");
+            var ids = new LiveIdentities();
+            ulong total = 0, previous = 0;
+            int p = 60;
+            for (int i = 0; i < n; ++i, p += 12)
+            {
+                ulong session = (ulong)Format.R32(b, p) << 32;
+                ulong first = session | Format.R32(b, p + 4), last = session | Format.R32(b, p + 8);
+                Require(first <= last && (i == 0 || (first > previous &&
+                    (first >> 32 != previous >> 32 || first - previous > 1))), "Invalid identity intervals.");
+                ids.runs.Add(first, last);
+                previous = last;
+                total += last - first + 1;
+            }
+            uint sessionId = Format.R32(b, 44), seq = Format.R32(b, 48);
+            Require(total == Count, "Identity count mismatch.");
+            if (Count == 0)
+                Require(sessionId == 0 && seq == 0 && m == 0, "Invalid empty writer state.");
+            else
+            {
+                Require(ids.Contains(((ulong)sessionId << 32) | seq), "Missing last identity.");
+                ids.Session = sessionId;
+                ids.Next = unchecked(seq + 1);
+            }
+            var units = new Dictionary<string, string>();
+            byte[] prior = null;
+            for (int i = 0; i < m; ++i)
+            {
+                Require(p <= stop - 8, "Short sensor entry.");
+                uint k = Format.R32(b, p), v = Format.R32(b, p + 4);
+                p += 8;
+                Require(k != 0 && v != 0 && k <= 65536 && v <= 65536 && (long)k + v <= stop - p, "Invalid sensor entry.");
+                var key = new byte[k];
+                Buffer.BlockCopy(b, p, key, 0, (int)k);
+                Require(prior == null || CompareNames(prior, key) < 0, "Sensor name order.");
+                prior = key;
+                try { units.Add(Utf8.GetString(key), Utf8.GetString(b, p + (int)k, (int)v)); }
+                catch (DecoderFallbackException e) { throw new InvalidDataException("Invalid sensor UTF-8.", e); }
+                p += (int)(k + v);
+            }
+            Require(p == stop, "Extra writer state.");
+            SavedIds = ids;
+            SavedUnits = units;
+        }
+
+        internal void CheckLastLinks()
+        {
+            if (Count <= BlockSize) return;
+            ulong number = (Count - 1) / BlockSize;
+            byte[] b = Block(LastBlock, number);
+            long previous = (long)Format.R64(b, 12);
+            Block(previous, number - 1);
+            Require(System.Linq.Enumerable.SequenceEqual(b, NewBlock(number, previous)), "Bad last block links.");
+        }
+
+        internal void CheckState(LiveIdentities ids, Dictionary<string, string> units)
+        {
+            if (State != null)
+                Require(System.Linq.Enumerable.SequenceEqual(State, Serialize(generation, ids, units)),
+                        "Writer state disagrees with row history.");
+        }
+
+        internal void CheckInterruptedState(LiveIdentities ids, Dictionary<string, string> units)
+        {
+            if (interruptedState == null) return;
+            // During close the trailer belongs to the next slot. During reopen
+            // the old trailer can survive publication of OPEN at the same end.
+            if (generation < long.MaxValue && IsPrefix(Serialize(generation + 1, ids, units))) return;
+            Require(generation != 0 && Count == confirmedCount &&
+                    IsPrefix(Serialize(generation - 1, ids, units)), "Invalid interrupted writer state.");
+        }
+
+        bool IsPrefix(byte[] expected)
+        {
+            if (interruptedState.Length > expected.Length) return false;
+            for (int i = 0; i < interruptedState.Length; ++i)
+                if (expected[i] != interruptedState[i]) return false;
+            return true;
+        }
+
+        internal void WriteState(LiveIdentities ids, Dictionary<string, string> units)
+        {
+            byte[] b = Serialize(generation + 1, ids, units);
+            file.Position = End;
+            file.Write(b, 0, b.Length);
+        }
+
+        internal void VerifyBoundary(ulong count, long end, long block)
+        {
+            if (count == confirmedCount)
+                Require(end == confirmedEnd && block == confirmedBlock, "Checkpoint chain mismatch.");
+            if (count == Count)
+                Require(end == End && block == LastBlock, "Unexpected recording end.");
+        }
+    }
+
+    // Track runs, not individual rows. Fragmented input fails at a defined budget.
+    internal sealed class LiveIdentities
+    {
+        internal readonly SortedList<ulong, ulong> runs = new SortedList<ulong, ulong>();
+        internal uint Session = 1, Next;
+        internal static void CheckFlags(Spectrum row)
+        {
+            byte[] flags;
+            if ((row.Fields.TryGetValue(4, out flags) || row.Fields.TryGetValue(0x800a, out flags))
+                && (Format.R16(flags, 0) & 0x00b0) != 0)
+                throw new InvalidDataException("Unexpected segment flags.");
+        }
+
+        internal bool Contains(ulong id)
+        {
+            int i = UpperBound(id);
+            return i > 0 && runs.Values[i - 1] >= id;
+        }
+
+        int UpperBound(ulong id)
+        {
+            int lo = 0, hi = runs.Count;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) / 2;
+                if (runs.Keys[mid] <= id) lo = mid + 1;
+                else hi = mid;
+            }
+            return lo;
+        }
+
+        internal void Add(Spectrum row, bool segment, int unitBytes = 0)
+        {
+            if (segment && runs.Count != 0)
+            {
+                if (Session != row.Session || Next != row.Sequence)
+                    throw new InvalidDataException("Non-contiguous segment.");
+                CheckFlags(row);
+            }
+            ulong id = ((ulong)row.Session << 32) | row.Sequence;
+            int lo = UpperBound(id);
+            if (lo > 0 && runs.Values[lo - 1] >= id)
+                throw new InvalidDataException("Duplicate live session and sequence.");
+            bool left = lo > 0 && row.Sequence != 0 && runs.Values[lo - 1] == id - 1;
+            bool right = lo < runs.Count && row.Sequence != uint.MaxValue && runs.Keys[lo] == id + 1;
+            int intervals = runs.Count + 1 - (left ? 1 : 0) - (right ? 1 : 0);
+            if (intervals > 65536 || 64L + intervals * 12L + unitBytes > LiveLayout.StateLimit)
+                throw new InvalidDataException("Recording identity budget exceeded.");
+            ulong last = right ? runs.Values[lo] : id;
+            if (right) runs.RemoveAt(lo);
+            if (left) runs[runs.Keys[lo - 1]] = last;
+            else runs.Add(id, last);
+            Session = row.Session;
+            Next = unchecked(row.Sequence + 1);
+        }
+    }
+
+    public sealed partial class AswfReader
+    {
+        internal readonly LiveLayout live;
+        public bool IsComplete { get { return live == null || live.Closed; } }
+        public long IncompleteTailBytes { get { return live == null ? 0 : live.DroppedBytes; } }
+
+        public static AswfReader OpenLive(string path) { return new AswfReader(path, true); }
+
+        IEnumerable<Spectrum> ReadLiveRange(ulong first, ulong stop, LiveIdentities ids = null,
+                                            Dictionary<string, string> units = null)
+        {
+            if (first == stop) yield break;
+            ulong group = first / LiveLayout.BlockSize;
+            long block = first == 0 ? 0 : live.Find(group, (rowCount - 1) / LiveLayout.BlockSize, live.LastBlock);
+            long pos = first == 0 ? live.Start : live.RowStart(group, block, null, null);
+            ulong i = group * LiveLayout.BlockSize;
+            if (first == 0) live.VerifyBoundary(0, pos, 0);
+            for (; i < stop; ++i)
+            {
+                if (i % LiveLayout.BlockSize == 0 && (first == 0 || i > first))
+                {
+                    if (pos > live.End - 32 || !System.Linq.Enumerable.SequenceEqual(
+                            At(pos, 32), live.NewBlock(i / LiveLayout.BlockSize, block)))
+                        throw new InvalidDataException("Incorrect block chain.");
+                    block = pos;
+                    pos = live.RowStart(i / LiveLayout.BlockSize, block, ids, units);
+                }
+                int n = live.Size(pos, i, live.End, false);
+                long next = pos + n;
+                live.VerifyBoundary(i + 1, next, block);
+                if (i >= first) yield return Decode(i, (ulong)pos, (ulong)next);
+                pos = next;
+            }
+        }
+
+        internal IEnumerable<Spectrum> VerifyLive(LiveIdentities ids, Dictionary<string, string> units,
+                                                   ulong first = 0)
+        {
+            foreach (Spectrum row in ReadLiveRange(first, rowCount, ids, units))
+            {
+                ids.Add(row, (string)metadata["kind"] == "segment");
+                if (row.Fields.ContainsKey(8))
+                    Format.CheckField(8, row.Fields[8], row.Counts.Length, false, metadata, true, units);
+                if (units.Count > 65536) throw new InvalidDataException("Sensor budget exceeded.");
+                yield return row;
+            }
+            live.CheckState(ids, units);
+            live.CheckPendingImage(ids, units);
+        }
+
+        internal static void CheckSegment(LiveIdentities ids, ulong rowCount)
+        {
+            if (rowCount != 0)
+            {
+                if (rowCount > 1UL << 32) throw new InvalidDataException("Segment too long.");
+                uint start = unchecked(ids.Next - (uint)rowCount);
+                var expected = new SortedList<ulong, ulong>();
+                ulong session = (ulong)ids.Session << 32;
+                uint last = unchecked(ids.Next - 1);
+                if (rowCount == 1UL << 32) expected.Add(session, session | uint.MaxValue);
+                else if (start <= last) expected.Add(session | start, session | last);
+                else
+                {
+                    expected.Add(session, session | last);
+                    expected.Add(session | start, session | uint.MaxValue);
+                }
+                if (!System.Linq.Enumerable.SequenceEqual(expected, ids.runs))
+                    throw new InvalidDataException("Segment identity range.");
+            }
+        }
+
+        internal void CheckLastBlock()
+        {
+            if (rowCount == 0) return;
+            live.CheckLastLinks();
+            var ids = live.SavedIds;
+            bool segment = (string)metadata["kind"] == "segment";
+            if (segment) CheckSegment(ids, rowCount);
+            var tail = new LiveIdentities();
+            int sensors = live.SavedUnits.Count;
+            ulong first = ((rowCount - 1) / LiveLayout.BlockSize) * LiveLayout.BlockSize;
+            foreach (var row in ReadLiveRange(first, rowCount))
+            {
+                if (!ids.Contains(((ulong)row.Session << 32) | row.Sequence))
+                    throw new InvalidDataException("Unregistered row identity.");
+                if (segment && row.Index != 0) LiveIdentities.CheckFlags(row);
+                tail.Add(row, segment);
+                if (row.Fields.ContainsKey(8))
+                    Format.CheckField(8, row.Fields[8], row.Counts.Length, false, metadata, true, live.SavedUnits);
+            }
+            if (tail.Session != ids.Session || tail.Next != ids.Next || live.SavedUnits.Count != sensors)
+                throw new InvalidDataException("Last block disagrees with writer state.");
+        }
+    }
+
+    public sealed partial class AswfWriter
+    {
+        readonly LiveLayout live;
+        readonly LiveIdentities liveIds = new LiveIdentities();
+        int unitBytes;
+        public ulong RowCount { get { return live == null ? (ulong)offsets.Count : live.Count; } }
+        public uint NextSession { get { return live == null ? 1U : liveIds.Session; } }
+        public uint NextSequence { get { return live == null ? (uint)offsets.Count : liveIds.Next; } }
+        public long IncompleteTailBytes { get { return live == null ? 0 : live.DroppedBytes; } }
+
+        public static AswfWriter CreateLive(string path, int channels,
+                                            string metadataJson = "{\"kind\":\"export\",\"source\":\"native\"}",
+                                            uint[] baseline = null)
+        {
+            return new AswfWriter(path, channels, metadataJson, baseline, true, null, 4, true);
+        }
+        public static AswfWriter CreateLiveWithDoubleBaseline(string path, int channels,
+                                                             string metadataJson, double[] baseline)
+        {
+            if (baseline == null) throw new ArgumentNullException("baseline");
+            return new AswfWriter(path, channels, metadataJson, null, true, baseline, 4, true);
+        }
+        public static AswfWriter Resume(string path) { return new AswfWriter(path, false); }
+        public static AswfWriter Recover(string path) { return new AswfWriter(path, true); }
+
+        AswfWriter(string path, bool recovery)
+            : this(new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read), recovery) {}
+
+        internal AswfWriter(FileStream source, bool recovery)
+        {
+            stream = source;
+            try
+            {
+                stream.Lock(LiveLayout.LockByte, 1);
+                // Borrow the writer's locked handle for the entire validation pass.
+                var reader = new AswfReader(stream, recovery, recovery);
+                live = reader.live;
+                if (live == null) throw new InvalidDataException("Expected a live recording.");
+                if (recovery) live.CheckRepair();
+                meta = Json.Object(Json.Parse(reader.MetadataJson), "metadata");
+                n0 = reader.Channels;
+                minor = reader.Minor;
+                mask = reader.Mask;
+                if (live.Anchored)
+                {
+                    ulong first = live.RestoreBlock(out liveIds, out units);
+                    if ((string)meta["kind"] == "segment") AswfReader.CheckSegment(liveIds, first);
+                    foreach (Spectrum row in reader.VerifyLive(liveIds, units, first)) { }
+                    live.CheckInterruptedState(liveIds, units);
+                }
+                else if (live.HasState && !recovery)
+                {
+                    reader.CheckLastBlock();
+                    liveIds = live.SavedIds;
+                    units = live.SavedUnits;
+                }
+                else
+                {
+                    foreach (Spectrum row in reader.VerifyLive(liveIds, units)) { }
+                    live.CheckInterruptedState(liveIds, units);
+                }
+                if (live.HasState)
+                {
+                    unitBytes = LiveLayout.UnitBytes(units);
+                    if (64 + liveIds.runs.Count*12 + unitBytes > LiveLayout.StateLimit)
+                        throw new InvalidDataException("Recovered writer state exceeds the size limit.");
+                }
+                dataEnd = live.End;
+                stream.Position = dataEnd;
+            }
+            catch
+            {
+                stream.Dispose();
+                throw;
+            }
+        }
+
+        void RemoveIncompleteTail()
+        {
+            if (live.DroppedBytes == 0) return;
+            stream.SetLength(live.End);
+            live.DroppedBytes = 0;
+        }
+
+        void AppendLive(Spectrum row, byte[] encoded, int size, Dictionary<string, string> trialUnits)
+        {
+            if (trialUnits.Count > 65536) throw new InvalidDataException("Sensor budget exceeded.");
+            byte[] block = live.Count % LiveLayout.BlockSize == 0 ?
+                live.NewBlock(live.Count / LiveLayout.BlockSize, live.LastBlock) : null;
+            byte[] image = block == null ? null : live.NewImage(live.Count / LiveLayout.BlockSize,
+                dataEnd, live.LastBlock, liveIds, units);
+            long next = checked(dataEnd + size + (block == null ? 0 : block.Length) +
+                                (image == null ? 0 : image.Length));
+            if (next >= LiveLayout.LockByte) throw new IOException("Recording too large.");
+            int bytes = live.HasState && trialUnits.Count != units.Count
+                ? LiveLayout.UnitBytes(trialUnits) : unitBytes;
+            liveIds.Add(row, (string)meta["kind"] == "segment", bytes);
+            if (live.HasState && live.Closed)
+            {
+                // Commit OPEN first. If publication fails the old trailer must survive.
+                Publish(false);
+                live.DroppedBytes = live.State.Length;
+                live.State = null;
+            }
+            try
+            {
+                RemoveIncompleteTail();
+                if (live.RefreshBeforeAppend)
+                {
+                    Publish(false);
+                    live.RefreshBeforeAppend = false;
+                }
+                stream.Position = dataEnd;
+                if (block != null) stream.Write(block, 0, block.Length);
+                if (image != null) stream.Write(image, 0, image.Length);
+                stream.Write(encoded, 0, size);
+                stream.Flush();
+            }
+            catch
+            {
+                faulted = true;
+                Truncate(dataEnd);
+                throw;
+            }
+            if (block != null) live.LastBlock = dataEnd;
+            live.Count++;
+            live.End = dataEnd = next;
+            live.Closed = false;
+            units = trialUnits;
+            unitBytes = bytes;
+            if (live.Count % LiveLayout.BlockSize == 0) Publish(false);
+        }
+
+        void Publish(bool closed)
+        {
+            try
+            {
+                RemoveIncompleteTail();
+                if (closed && live.HasState) live.WriteState(liveIds, units);
+                live.Publish(closed);
+            }
+            catch
+            {
+                // A failed sync can still leave a readable slot. Never truncate its data.
+                faulted = true;
+                throw;
+            }
+        }
+    }
+}

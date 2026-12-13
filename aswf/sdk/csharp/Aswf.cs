@@ -27,9 +27,11 @@ namespace Aswf
         }
     }
 
-    public sealed class AswfWriter : IDisposable
+    public sealed partial class AswfWriter : IDisposable
     {
         readonly FileStream stream;
+        readonly Format.RowEncoder encoder = new Format.RowEncoder();
+        static readonly byte[] NoFields = new byte[0];
         readonly List<ulong> offsets = new List<ulong>();
         readonly IDictionary<string, object> meta;
         readonly uint headerCrc;
@@ -43,7 +45,7 @@ namespace Aswf
         long dataEnd;
 
         AswfWriter(string filePath, int channels, string metadataJson, uint[] baseline, bool extended,
-                   double[] f64 = null, int? profile = null)
+                   double[] f64 = null, int? profile = null, bool recording = false)
         {
             if (channels < (extended ? 1 : 2) || channels > (extended ? 65536 : 8192))
                 throw new ArgumentOutOfRangeException("channels");
@@ -60,7 +62,7 @@ namespace Aswf
             if (f64 != null && f64.Length != channels)
                 throw new ArgumentException("Baseline length must equal N0.");
             n0 = channels;
-            mask = extended ? 1U : 0U;
+            mask = recording ? 15U : extended ? 1U : 0U;
             byte[] baseBytes = baseline == null ? new byte[0] : Format.EncodeRaw(baseline, 4);
             if (f64 != null)
             {
@@ -88,14 +90,21 @@ namespace Aswf
             headerCrc = crc.Value;
             Format.U32(h, 28, headerCrc);
             // Validate and encode the complete header before claiming a new path.
-            stream = new FileStream(filePath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+            stream = new FileStream(filePath, FileMode.CreateNew,
+                                    recording ? FileAccess.ReadWrite : FileAccess.Write, FileShare.Read);
             try
             {
+                if (recording) stream.Lock(LiveLayout.LockByte, 1);
                 stream.Write(h, 0, h.Length);
                 stream.Write(j, 0, j.Length);
                 stream.Write(baseBytes, 0, baseBytes.Length);
                 stream.Flush();
                 dataEnd = stream.Position;
+                if (recording)
+                {
+                    live = LiveLayout.Create(stream, dataEnd, headerCrc);
+                    dataEnd = live.End;
+                }
             }
             catch
             {
@@ -125,7 +134,7 @@ namespace Aswf
         public static AswfWriter CreateLike(string path, AswfReader source)
         {
             return new AswfWriter(path, source.Channels, source.MetadataJson, source.Baseline,
-                                  source.Mask == 1, source.BaselineF64, source.Minor);
+                                  source.Mask != 0, source.BaselineF64, source.Mask >= 3 ? 4 : source.Minor, source.Mask >= 3);
         }
 
         public static AswfWriter Create(string path, int channels)
@@ -135,8 +144,8 @@ namespace Aswf
 
         public void Write(uint[] counts, ulong durationUs, long endTicks = long.MinValue)
         {
-            Write(new Spectrum { Counts = counts, DurationUs = durationUs, EndTicks = endTicks, Session = 1,
-                                 Sequence = (uint)offsets.Count });
+            Write(new Spectrum { Counts = counts, DurationUs = durationUs, EndTicks = endTicks, Session = NextSession,
+                                 Sequence = NextSequence });
         }
 
         public void Write(Spectrum row)
@@ -194,12 +203,11 @@ namespace Aswf
                 ? new Dictionary<string, string>(units) : units;
             byte[] extensions = EncodeFields(row, meta, trialUnits);
             byte code;
-            byte[] packed = Format.EncodeCounts(row.Counts, out code);
-            uint size = checked((uint)(48 + packed.Length + extensions.Length));
-            byte[] b = new byte[size];
-            Encoding.ASCII.GetBytes("ROW7").CopyTo(b, 0);
-            Format.U32(b, 4, size);
-            Format.U64(b, 8, (ulong)offsets.Count);
+            int size;
+            byte[] b = encoder.Encode(row.Counts, extensions.Length, out code, out size);
+            Format.U32(b, 0, 0x37574f52U); // ROW7
+            Format.U32(b, 4, (uint)size);
+            Format.U64(b, 8, RowCount);
             Format.U64(b, 16, unchecked((ulong)row.EndTicks));
             Format.U64(b, 24, row.DurationUs);
             Format.U32(b, 32, row.Session);
@@ -207,11 +215,18 @@ namespace Aswf
             b[40] = code;
             b[41] = row.Grid;
             Format.U16(b, 42, (ushort)extensions.Length);
-            Buffer.BlockCopy(packed, 0, b, 44, packed.Length);
-            Buffer.BlockCopy(extensions, 0, b, 44 + packed.Length, extensions.Length);
-            Format.U32(b, b.Length - 4, Format.Crc(b, 0, b.Length - 4));
+            if (extensions.Length != 0)
+                Buffer.BlockCopy(extensions, 0, b, size - 4 - extensions.Length, extensions.Length);
+            Format.U32(b, size - 4, Format.Crc(b, 0, size - 4));
+            if (live != null)
+            {
+                AppendLive(row, b, size, trialUnits);
+                row.Code = code;
+                row.Calibration = calibration;
+                return;
+            }
             long rowStart = dataEnd;
-            long nextEnd = checked(rowStart + b.Length);
+            long nextEnd = checked(rowStart + size);
             // Reserve both entries before the write so a resize cannot fail after publication.
             offsets.Add((ulong)rowStart);
             try
@@ -225,7 +240,7 @@ namespace Aswf
             }
             try
             {
-                stream.Write(b, 0, b.Length);
+                stream.Write(b, 0, size);
                 stream.Flush();
             }
             catch
@@ -259,6 +274,11 @@ namespace Aswf
         byte[] EncodeFields(Spectrum row, IDictionary<string, object> metadata,
                             Dictionary<string, string> units)
         {
+            if (row.Grid != 255 && row.Fields.Count == 0)
+            {
+                Format.CheckFieldSet(row.Fields.Keys, metadata);
+                return NoFields;
+            }
             // The required bit must not affect the order of field IDs.
             var fields = new SortedDictionary<int, KeyValuePair<ushort, byte[]>>();
             foreach (var pair in row.Fields)
@@ -316,6 +336,13 @@ namespace Aswf
                 throw new ObjectDisposedException("AswfWriter");
             if (faulted)
                 throw new InvalidOperationException("Writer failed on an I/O error.");
+            if (live != null)
+            {
+                if (!live.Closed) Publish(true);
+                Dispose();
+                completed = true;
+                return;
+            }
             try
             {
                 Finish();
@@ -365,7 +392,7 @@ namespace Aswf
         }
     }
 
-    public sealed class AswfReader : IDisposable
+    public sealed partial class AswfReader : IDisposable
     {
         readonly FileStream stream;
         readonly ulong dataStart, indexStart, rowCount, indexCrc;
@@ -408,9 +435,13 @@ namespace Aswf
         public uint[] Baseline { get; private set; }
         public double[] BaselineF64 { get; private set; }
 
-        AswfReader(string path)
+        AswfReader(string path, bool observe)
+            : this(new FileStream(path, FileMode.Open, FileAccess.Read,
+                                  FileShare.ReadWrite), observe) {}
+
+        internal AswfReader(FileStream source, bool observe, bool recovery = false)
         {
-            stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            stream = source;
             try
             {
                 if (stream.Length < 72)
@@ -423,11 +454,11 @@ namespace Aswf
                 int encodedN = Format.R16(h, 12);
                 baselineType = h[14];
                 mask = Format.R32(h, 16);
-                if (h[15] != 0 || mask > 1 || (minor == 0 && mask != 0) || Format.R32(h, 20) != 0 ||
+                if (h[15] != 0 || (mask > 1 && !(mask == 3 && minor >= 2) && !(mask == 7 && minor >= 3) && !(mask == 15 && minor >= 4)) || (minor == 0 && mask != 0) || Format.R32(h, 20) != 0 ||
                     baselineType > 2 || jl < 2 || jl > 1048576)
                     throw new InvalidDataException("Invalid header.");
-                n0 = encodedN == 0 && mask == 1 ? 65536 : encodedN;
-                if (n0 < (mask == 1 ? 1 : 2) || n0 > (mask == 1 ? 65536 : 8192))
+                n0 = encodedN == 0 && mask != 0 ? 65536 : encodedN;
+                if (n0 < (mask != 0 ? 1 : 2) || n0 > (mask != 0 ? 65536 : 8192))
                     throw new InvalidDataException("Invalid channel count.");
                 byte[] j = At(32, (int)jl);
                 if (j[0] == 0xef)
@@ -486,6 +517,15 @@ namespace Aswf
                             throw new InvalidDataException("Invalid f64 baseline.");
                     }
                 }
+                if (mask == 3 || mask == 7 || mask == 15)
+                {
+                    live = LiveLayout.Open(stream, (long)dataStart, hc.Value, observe, mask >= 7, mask == 15, recovery);
+                    indexStart = (ulong)live.End;
+                    rowCount = live.Count;
+                    return;
+                }
+                if (observe)
+                    throw new InvalidDataException("Expected a live recording.");
                 byte[] f = At(stream.Length - 40, 40);
                 ulong footerRows = Format.R64(f, 8);
                 indexStart = Format.R64(f, 16);
@@ -510,18 +550,26 @@ namespace Aswf
         }
         public static AswfReader Open(string path)
         {
-            return new AswfReader(path);
+            return new AswfReader(path, false);
         }
         public Spectrum ReadRow(ulong i)
         {
             if (i >= rowCount)
                 throw new ArgumentOutOfRangeException("i");
+            if (live != null)
+                return System.Linq.Enumerable.First(ReadSlice(i, i + 1));
             return Decode(i, Offset(i), Offset(i + 1));
         }
         public IEnumerable<Spectrum> ReadSlice(ulong first, ulong stop)
         {
             if (first > stop || stop > rowCount)
                 throw new ArgumentOutOfRangeException("range");
+            if (live != null)
+            {
+                foreach (Spectrum row in ReadLiveRange(first, stop))
+                    yield return row;
+                yield break;
+            }
             while (first < stop)
             {
                 int count = (int)Math.Min(8192UL, stop - first);
@@ -538,6 +586,12 @@ namespace Aswf
         }
         public IEnumerable<Spectrum> ReadAll()
         {
+            if (live != null)
+            {
+                foreach (Spectrum row in VerifyLive(new LiveIdentities(), new Dictionary<string, string>()))
+                    yield return row;
+                yield break;
+            }
             Format.Crc32 c = new Format.Crc32();
             for (ulong p = indexStart; p < indexStart + rowCount * 8; p += 65536)
             {
@@ -587,7 +641,7 @@ namespace Aswf
         Spectrum Decode(ulong i, ulong start, ulong stop)
         {
             if (start < dataStart || start >= stop || stop > indexStart || stop - start < 48UL ||
-                stop - start > (mask == 1 ? 327727UL : 98351UL))
+                stop - start > (mask != 0 ? 327727UL : 98351UL))
                 throw new InvalidDataException("Row offsets.");
             byte[] b = At((long)start, (int)(stop - start));
             int x = Format.R16(b, 42), p = b.Length - 4 - x;
@@ -835,124 +889,168 @@ namespace Aswf
                 throw new InvalidDataException("Unexpected ASWF6 field.");
         }
 
-        internal static byte[] EncodeCounts(uint[] a, out byte code)
+        // One descriptor per group and a complete row buffer, private to this writer.
+        // Plan both sizes first. Only the winning representation is materialized.
+        internal sealed class RowEncoder
         {
-            uint max = 0;
-            foreach (uint x in a)
-                if (x > max)
-                    max = x;
-            byte raw = max == 0 ? (byte)0 : max < 256 ? (byte)1 : max < 65536 ? (byte)2 : (byte)4;
-            byte[] r = raw == 0 ? new byte[0] : EncodeRaw(a, raw);
-            byte[] g = EncodeG64(a);
-            if (max == 0)
+            byte[] descriptors = new byte[0];
+            byte[] buffer = new byte[0];
+
+            internal byte[] Encode(uint[] counts, int fieldBytes, out byte code, out int size)
             {
-                code = 0;
-                return r;
+                int groups = (counts.Length + 63) / 64;
+                if (descriptors.Length < groups) descriptors = new byte[groups];
+                int g64Size = groups;
+                uint all = 0;
+                for (int group = 0; group < groups; group++)
+                {
+                    int start = group * 64, end = Math.Min(start + 64, counts.Length);
+                    int nonzero = 0, large = 0;
+                    uint bits = 0;
+                    for (int i = start; i < end; i++)
+                    {
+                        uint value = counts[i];
+                        if (value == 0) continue;
+                        bits |= value;
+                        nonzero++;
+                        if (value >= 4) large++;
+                    }
+                    if (bits == 0)
+                    {
+                        descriptors[group] = 0;
+                        continue;
+                    }
+                    // OR preserves the highest set bit of the largest count.
+                    all |= bits;
+                    int width = bits < 2 ? 1 : bits < 4 ? 2 : bits < 16 ? 4 :
+                                bits < 256 ? 8 : bits < 65536 ? 16 : 32;
+                    int packed = ((end - start) * width + 7) / 8;
+                    int sparse = nonzero + 4 * large;
+                    descriptors[group] = (byte)(sparse < packed ? 128 + nonzero : width);
+                    g64Size += Math.Min(sparse, packed);
+                }
+
+                int raw = all == 0 ? 0 : all < 256 ? 1 : all < 65536 ? 2 : 4;
+                int rawSize = counts.Length * raw;
+                code = (byte)(g64Size < rawSize ? 64 : raw);
+                size = 48 + Math.Min(rawSize, g64Size) + fieldBytes;
+                if (buffer.Length < size)
+                    buffer = new byte[Math.Max(size, Math.Min(327727, buffer.Length * 2))];
+
+                if (code == 64) WriteGroups(counts, groups);
+                else if (code != 0) WriteRaw(counts, 0, counts.Length, code, buffer, 44);
+                return buffer;
             }
-            if (g.Length < r.Length)
+
+            void WriteGroups(uint[] counts, int groups)
             {
-                code = 64;
-                return g;
-            }
-            code = raw;
-            return r;
-        }
-        internal static byte[] EncodeRaw(uint[] a, int w)
-        {
-            byte[] b = new byte[a.Length * w];
-            for (int i = 0; i < a.Length; i++)
-                for (int q = 0; q < w; q++)
-                    b[i * w + q] = (byte)(a[i] >> (q * 8));
-            return b;
-        }
-        internal static byte[] EncodeG64(uint[] a)
-        {
-            List<byte> b = new List<byte>();
-            for (int s = 0; s < a.Length; s += 64)
-            {
-                int m = Math.Min(64, a.Length - s), w = 0, k = 0, large = 0;
-                for (int j = 0; j < m; j++)
+                int p = 44;
+                for (int group = 0; group < groups; group++)
                 {
-                    uint x = a[s + j];
-                    int bits = 0;
-                    while (x != 0)
+                    int start = group * 64, end = Math.Min(start + 64, counts.Length);
+                    byte d = descriptors[group];
+                    buffer[p++] = d;
+                    if (d == 0) continue;
+                    if (d >= 128)
                     {
-                        bits++;
-                        x >>= 1;
-                    }
-                    w = Math.Max(w, bits);
-                    if (a[s + j] != 0)
-                    {
-                        k++;
-                        if (a[s + j] >= 4)
-                            large++;
-                    }
-                }
-                if (k == 0)
-                {
-                    b.Add(0);
-                    continue;
-                }
-                int width = w <= 1 ? 1 : w <= 2 ? 2 : w <= 4 ? 4 : w <= 8 ? 8 : w <= 16 ? 16 : 32;
-                int bitsLen = (m * width + 7) / 8, sparse = k + 4 * large;
-                if (sparse < bitsLen)
-                {
-                    b.Add((byte)(128 + k));
-                    for (int j = 0; j < m; j++)
-                    {
-                        uint x = a[s + j];
-                        if (x == 0)
-                            continue;
-                        b.Add((byte)((uint)j | (x < 4 ? (x - 1) << 6 : 3U << 6)));
-                        if (x >= 4)
-                            for (int q = 0; q < 4; q++)
-                                b.Add((byte)(x >> (8 * q)));
-                    }
-                }
-                else
-                {
-                    b.Add((byte)width);
-                    int begin = b.Count;
-                    b.AddRange(new byte[bitsLen]);
-                    for (int j = 0; j < m; j++)
-                        for (int q = 0; q < width; q++)
-                            if (((a[s + j] >> q) & 1) != 0)
+                        for (int i = start; i < end; i++)
+                        {
+                            uint x = counts[i];
+                            if (x == 0) continue;
+                            buffer[p++] = (byte)((uint)(i - start) | (x < 4 ? (x - 1) << 6 : 192U));
+                            if (x >= 4)
                             {
-                                int bit = j * width + q;
-                                b[begin + bit / 8] |= (byte)(1 << (bit % 8));
+                                U32(buffer, p, x);
+                                p += 4;
                             }
+                        }
+                    }
+                    else if (d >= 8)
+                    {
+                        int bytes = d / 8;
+                        WriteRaw(counts, start, end, bytes, buffer, p);
+                        p += (end - start) * bytes;
+                    }
+                    else
+                    {
+                        // Widths 1, 2 and 4 divide a byte. Build from zero so the
+                        // last byte of a partial group never inherits old padding.
+                        int shift = 0;
+                        uint value = 0;
+                        for (int i = start; i < end; i++)
+                        {
+                            value |= counts[i] << shift;
+                            shift += d;
+                            if (shift != 8) continue;
+                            buffer[p++] = (byte)value;
+                            shift = 0;
+                            value = 0;
+                        }
+                        if (shift != 0) buffer[p++] = (byte)value;
+                    }
                 }
             }
-            return b.ToArray();
         }
+
+        static void WriteRaw(uint[] a, int start, int end, int width, byte[] result, int p)
+        {
+            if (width == 1)
+            {
+                for (int i = start; i < end; i++) result[p++] = (byte)a[i];
+            }
+            else if (width == 2)
+            {
+                for (int i = start; i < end; i++, p += 2) U16(result, p, (int)a[i]);
+            }
+            else if (BitConverter.IsLittleEndian)
+                Buffer.BlockCopy(a, start * 4, result, p, (end - start) * 4);
+            else
+                for (int i = start; i < end; i++, p += 4) U32(result, p, a[i]);
+        }
+
+        internal static byte[] EncodeRaw(uint[] a, int width)
+        {
+            byte[] result = new byte[a.Length * width];
+            WriteRaw(a, 0, a.Length, width, result, 0);
+            return result;
+        }
+
+        static readonly uint[] CrcTable = CreateCrcTable();
+
+        static uint[] CreateCrcTable()
+        {
+            var table = new uint[256];
+            for (uint i = 0; i < table.Length; i++)
+            {
+                uint c = i;
+                for (int bit = 0; bit < 8; bit++)
+                    c = (c & 1) != 0 ? (c >> 1) ^ 0xedb88320U : c >> 1;
+                table[i] = c;
+            }
+            return table;
+        }
+
+        static uint UpdateCrc(uint c, byte[] bytes, int offset, int count)
+        {
+            for (int i = offset; i < offset + count; i++)
+                c = CrcTable[(c ^ bytes[i]) & 255] ^ (c >> 8);
+            return c;
+        }
+
         sealed internal class Crc32
         {
             uint c = 0xffffffff;
-            public void Add(byte[] b, int o, int n)
-            {
-                for (int i = o; i < o + n; i++)
-                {
-                    c ^= b[i];
-                    for (int j = 0; j < 8; j++)
-                        c = (c & 1) != 0 ? (c >> 1) ^ 0xedb88320 : c >> 1;
-                }
-            }
-            public uint Value
-            {
-                get {
-                    return c ^ 0xffffffff;
-                }
-            }
+            public void Add(byte[] b, int o, int n) { c = UpdateCrc(c, b, o, n); }
+            public uint Value { get { return c ^ 0xffffffff; } }
         }
+
         internal static uint Crc(byte[] b)
         {
             return Crc(b, 0, b.Length);
         }
         internal static uint Crc(byte[] b, int o, int n)
         {
-            Crc32 c = new Crc32();
-            c.Add(b, o, n);
-            return c.Value;
+            return UpdateCrc(0xffffffff, b, o, n) ^ 0xffffffff;
         }
         internal static void U16(byte[] b, int o, int v)
         {
@@ -1241,7 +1339,8 @@ namespace Aswf
                         id < 1 || id > 254 || pair.Key != id.ToString(CultureInfo.InvariantCulture))
                         throw new FormatException("Invalid grid ID.");
                     var grid = Object(pair.Value, "grid");
-                    Integer(grid, "channels");
+                    int channels = Integer(grid, "channels");
+                    if (channels < 1 || channels > 65536) throw new FormatException("Invalid grid channels.");
                     Calibration(grid);
                 }
         }

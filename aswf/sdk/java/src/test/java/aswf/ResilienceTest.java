@@ -149,7 +149,26 @@ public final class ResilienceTest {
         fos.write(h); fos.write(jb); fos.write(f); fos.close();
     }
 
+    static int probeWriterLock(Path p) throws Exception {
+        boolean android = "Dalvik".equals(System.getProperty("java.vm.name"));
+        String vm = android ? "dalvikvm" : System.getProperty("java.home") + "/bin/java";
+        String cp = android ? "app.jar" : System.getProperty("java.class.path");
+        Process process = new ProcessBuilder(vm, "-cp", cp, "aswf.ResilienceTest",
+            "lock", p.toAbsolutePath().toString()).inheritIO().start();
+        if (!process.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)) {
+            process.destroy();
+            throw new IOException("lock probe timeout");
+        }
+        return process.exitValue();
+    }
+
     public static void main(String[] args) throws Exception {
+        if (args.length == 2 && "lock".equals(args[0])) {
+            try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(args[1], "rw")) {
+                if (f.getChannel().tryLock(1L << 62, 1, false) == null) System.exit(23);
+            }
+            return;
+        }
         Path dir = Files.createTempDirectory("aswf-resilience");
         try {
         run(dir);
@@ -163,6 +182,7 @@ public final class ResilienceTest {
     }
 
     static void run(Path dir) throws Exception {
+
 
         // Group 1
         {
@@ -413,8 +433,136 @@ public final class ResilienceTest {
             AswfReader r = AswfReader.open(p.toString()); check("4r-read", r.readAll().size()==1); r.close();
         }
 
+        // Live writer publishes two CKP7 slots after the header baseline.
+        {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            try (AswfWriter.WriterSession w = AswfWriter.createLive(p.toString(), 3)) {
+                w.write(Spectrum.of(new long[]{1, 2, 3}, 1000000, 0));
+                check("live-row-count", w.rowCount() == 1);
+                w.complete();
+            }
+            byte[] b = Files.readAllBytes(p);
+            int meta = (int) u32(b, 8);
+            int slot = 32 + meta;
+            check("live-header-v4-mask15", (b[6] & 255) == 4 && u32(b, 16) == 15);
+            check("live-checkpoint-slots", b[slot] == 'C' && b[slot + 48] == 'C'
+                && b[slot + 4] == 0 && b[slot + 48 + 4] == 1
+                && u32(b, slot + 48 + 44) == crc32(b, slot + 48, 44));
+            try (AswfReader r = AswfReader.openLive(p.toString())) {
+                check("live-snapshot-count", r.rowCount() == 1);
+                check("live-snapshot-complete", r.isComplete());
+                check("live-snapshot-read", r.readRow(0).counts[2] == 3);
+            }
+            byte[] beforeResume = Files.readAllBytes(p);
+            try (AswfWriter.WriterSession w = AswfWriter.resume(p.toString())) {
+                check("live-resume-count", w.rowCount() == 1);
+                try (AswfReader r = AswfReader.openLive(p.toString())) {
+                    check("live-read-during-write", r.readRow(0).counts[2] == 3);
+                }
+                expectIo("live-second-writer", () -> {
+                    try (AswfWriter.WriterSession ignored = AswfWriter.recover(p.toString())) { }
+                });
+                check("live-lock-after-read", probeWriterLock(p) == 23);
+                w.complete();
+            }
+            check("live-lock-after-release", probeWriterLock(p) == 0);
+            check("live-resume-byte-identical", java.util.Arrays.equals(beforeResume, Files.readAllBytes(p)));
+            try (AswfReader r = AswfReader.open(p.toString())) {
+                check("live-strict-open", r.rowCount() == 1 && r.isComplete());
+            }
+            // Model a torn row after Resume has durably reopened the closed file.
+            try (AswfWriter.WriterSession w = AswfWriter.resume(p.toString())) {
+                w.write(Spectrum.of(new long[]{4, 5, 6}, 1000000, 1));
+            }
+            Files.write(p, new byte[] {'R', 'O'}, java.nio.file.StandardOpenOption.APPEND);
+            try (AswfWriter.WriterSession w = AswfWriter.recover(p.toString())) {
+                check("live-recover-count", w.rowCount() == 2 && w.incompleteTailBytes() == 2);
+                try (AswfReader r = AswfReader.openLive(p.toString())) {
+                    check("live-torn-tail", !r.isComplete() && r.incompleteTailBytes() == 2);
+                }
+                w.write(Spectrum.of(new long[]{7, 8, 9}, 1000000, 2));
+                w.complete();
+            }
+            try (AswfReader r = AswfReader.openLive(p.toString())) {
+                check("live-recover-truncated-tail", r.rowCount() == 3 && r.readRow(2).counts[2] == 9);
+            }
+        }
+        {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            try (AswfWriter.WriterSession w = AswfWriter.createLive(p.toString(), 3)) {
+                for (int i = 0; i < 513; i++) w.write(Spectrum.of(new long[] {i, 2, 3}, 1000000, i));
+                w.complete();
+            }
+            AswfReader snapshot = AswfReader.openLive(p.toString());
+            byte[] bytes = Files.readAllBytes(p);
+            long at = 32 + u32(bytes, 8) + 96;
+            check("live-block-offset", bytes[(int) at] == 'B' && bytes[(int) at + 1] == 'L'
+                && bytes[(int) at + 2] == 'K' && bytes[(int) at + 3] == '7');
+            at += 32;
+            for (int i = 0; i < 256; i++) at += u32(bytes, (int) at + 4);
+            long block1 = at;
+            at += 32 + u32(bytes, (int)at + 36);
+            for (int i = 0; i < 256; i++) at += u32(bytes, (int) at + 4);
+            long block2 = at;
+            try (java.io.RandomAccessFile f = new java.io.RandomAccessFile(p.toFile(), "rw")) {
+                byte[] h = new byte[32]; f.seek(block2); f.readFully(h);
+                putLe(h, 20, block1, 8); putLe(h, 28, crc32(h, 0, 28), 4);
+                f.seek(block2); f.write(h);
+            }
+            expectIo("live-skip-corruption-readall", () -> snapshot.readAll(row -> { }));
+            snapshot.close();
+            expectIo("live-skip-corruption-recover", () -> {
+                try (AswfWriter.WriterSession ignored = AswfWriter.recover(p.toString())) { }
+            });
+        }
+
+        {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            byte[] header;
+            try (AswfWriter.WriterSession w = AswfWriter.createLive(p.toString(), 3)) {
+                header = Files.readAllBytes(p);
+                for (int i = 0; i < 1025; ++i)
+                    w.write(Spectrum.of(new long[] {i, 2, 3}, 1000000, i));
+            }
+            byte[] bytes = Files.readAllBytes(p);
+            System.arraycopy(header, 0, bytes, 0, header.length);
+            Files.write(p, bytes);
+            Files.write(p, new byte[] {'R', 'O'}, java.nio.file.StandardOpenOption.APPEND);
+            try (AswfWriter.WriterSession w = AswfWriter.recover(p.toString())) {
+                check("long-tail-recovery", w.rowCount() == 1025 && w.incompleteTailBytes() == 2);
+                w.write(Spectrum.of(new long[] {1025, 2, 3}, 1000000, 1025));
+                w.complete();
+            }
+            try (AswfReader r = AswfReader.open(p.toString())) {
+                check("long-tail-append", r.rowCount() == 1026 && r.readRow(1024).counts[0] == 1024
+                    && r.readRow(1025).counts[0] == 1025);
+            }
+            bytes[bytes.length - 1] ^= 1;
+            Files.write(p, bytes);
+            expectIo("long-tail-bad-crc", () -> {
+                try (AswfWriter.WriterSession ignored = AswfWriter.recover(p.toString())) { }
+            });
+            check("long-tail-bad-crc-unchanged", java.util.Arrays.equals(bytes, Files.readAllBytes(p)));
+            bytes[bytes.length - 1] ^= 1;
+            int last = bytes.length - 48;
+            while (last >= header.length && u32(bytes, last) != 0x37574f52L) --last;
+            if (last < header.length) throw new AssertionError("last row missing");
+            bytes[last + 4] ^= 128;
+            byte[] ambiguous = java.util.Arrays.copyOf(bytes, bytes.length + 1);
+            ambiguous[bytes.length] = 'R';
+            Files.write(p, ambiguous);
+            expectIo("long-tail-bad-length", () -> {
+                try (AswfWriter.WriterSession ignored = AswfWriter.recover(p.toString())) { }
+            });
+            check("long-tail-bad-length-unchanged", java.util.Arrays.equals(ambiguous, Files.readAllBytes(p)));
+        }
+
         System.out.println("dir=" + dir);
         System.out.println("checks=" + checks + " failures=" + failures);
         if (failures != 0) throw new AssertionError("resilience tests failed: " + failures);
+    }
+
+    static long crc32(byte[] b, int p, int n) {
+        CRC32 c = new CRC32(); c.update(b, p, n); return c.getValue();
     }
 }

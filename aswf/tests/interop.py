@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
-from struct import pack_into, unpack_from
+from struct import pack, pack_into, unpack_from
 from zlib import crc32
 import sys
 import tempfile
@@ -97,11 +97,368 @@ def invalid_rows(folder):
     return results
 
 
+def live_corruption_cases(original):
+    """Corrupt structural fields while repairing local CRCs."""
+    a = 32 + unpack_from("<I", original, 8)[0]
+    h = a+48  # 513 rows, generation 3
+    block = unpack_from("<Q", original, h+32)[0]
+    first = a+96
+    def changed(start, crc_offset, field, value):
+        data = bytearray(original)
+        pack_into("<Q", data, start+field, value)
+        pack_into("<I", data, start+crc_offset, crc32(data[start:start+crc_offset]))
+        return data
+    yield "wrong-slot", changed(h, 44, 8, 4)
+    yield "past-eof", changed(h, 44, 24, len(original)+1)
+    yield "wrong-count", changed(h, 44, 16, 512)
+    yield "wrong-link", changed(block, 28, 20, first+1)
+    yield "loop", changed(block, 28, 12, block)
+    # Alter just the last row sequence to repeat a previously committed ID.
+    data = bytearray(original)
+    image = block + 32
+    length = unpack_from("<I", original, image+4)[0]
+    row = image + length
+    yield "snapshot-number", changed(image, length-4, 12, 17)
+    yield "snapshot-position", changed(image, length-4, 28, first)
+    pack_into("<I", data, row+36, 1)
+    end = unpack_from("<Q", data, h+24)[0]
+    pack_into("<I", data, end-4, crc32(data[row:end-4]))
+    yield "duplicate", data
+    yield "state-truncated", original[:-1]
+    yield "state-excess", original + b"!"
+    yield "wrong-generation", changed(end, len(original)-end-4, 12, 1)
+    yield "wrong-last-sequence", changed(end, len(original)-end-4, 44, 1 | (511 << 32))
+    # Keep the number of used identities but shift the range above the latest row.
+    yield "state-interval", changed(end, len(original)-end-4, 64, 514 | (1026 << 32))
+    data = bytearray(original)
+    data[a+44] ^= 1
+    data[a+48+44] ^= 1
+    yield "both-slots", data
+
+
+def verify_segment_state(programs, path):
+    # The only row in the last block still matches. Corrupt just the
+    # historical segment summary and recompute its length and checksum.
+    with AswfWriter.create_live(path, 2, metadata={"kind": "segment"}) as writer:
+        for i in range(257):
+            writer.write([1, 0], session=1, sequence=i)
+    original = path.read_bytes()
+    end = len(original) - 76
+    check(original[end:end+4] == b"STA7", "unexpected segment summary")
+    bad = bytearray(original[:end+60])
+    bad.extend(pack("<IIIIII", 0, 0, 255, 1, 256, 256))
+    pack_into("<I", bad, end+4, 88)
+    pack_into("<I", bad, end+52, 2)
+    bad.extend(pack("<I", crc32(bad[end:])))
+    for program in programs.values():
+        path.write_bytes(original)
+        invoke(program, "resume", path)
+        invoke(program, "read", path, expected="rows=258 total=258")
+        path.write_bytes(bad)
+        invoke(program, "resume", path, reject=True)
+        check(path.read_bytes() == bad, "invalid segment summary modified")
+    path.unlink()
+
+
+def verify_crash_state(programs, path):
+    # The long-lived sensor table forces a compact snapshot in block 2.
+    # Record one more full block so the recovery anchor itself is a DIF7.
+    writer = AswfWriter.create_live(path, 2, metadata={"kind": "stitched"})
+    for i in range(769):
+        if i == 0:
+            writer.write([1, 0], sequence=i, telemetry={
+                "org.example.temperature": {"value": 20, "unit": "°C"}})
+        else:
+            writer.write([1, 0], sequence=i)
+    writer.abort()
+    data = path.read_bytes()
+    a = 32 + unpack_from("<I", data, 8)[0]
+    end, block2 = unpack_from("<QQ", data, a+48+24)
+    diff = block2+32
+    check(data[diff:diff+4] == data[end+32:end+36] == b"DIF7", "missing compact states")
+    length = unpack_from("<I", data, diff+4)[0]
+    base = unpack_from("<Q", data, diff+60)[0]
+    check(data[base+32:base+36] == b"STA7", "invalid full-state reference")
+    for program in programs.values():
+        for raw, rows in ((data+b"ROW7", 769), (data[:end+32+length//2], 768)):
+            path.write_bytes(raw)
+            invoke(program, "recover", path)
+            invoke(program, "read", path, expected=f"rows={rows} total={rows}")
+            with AswfReader(path) as r:
+                check(r.verify() == rows, "recovered DIF7")
+        for field in (8, 12, 60, 68, 72, length-8):
+            bad = bytearray(data)
+            bad[diff+field] ^= 1
+            pack_into("<I", bad, diff+length-4, crc32(bad[diff:diff+length-4]))
+            path.write_bytes(bad)
+            invoke(program, "recover", path, reject=True)
+            check(path.read_bytes() == bad, "damaged difference was removed")
+        bad = bytearray(data[:end+32+length//2])
+        bad[-1] ^= 1
+        path.write_bytes(bad)
+        invoke(program, "recover", path, reject=True)
+        check(path.read_bytes() == bad, "altered partial state was removed")
+        bad = bytearray(data)
+        bad[base+32+60] ^= 1
+        path.write_bytes(bad)
+        invoke(program, "recover", path, reject=True)
+        check(path.read_bytes() == bad, "bad reference was accepted")
+        # A bad historical row is detected by full verification only.
+        old = bytearray(data)
+        old[a+96+32+44] ^= 1
+        path.write_bytes(old)
+        invoke(program, "recover", path)
+        invoke(program, "read", path, reject=True)
+        check(path.read_bytes()[a+96:len(old)] == old[a+96:], "old bytes modified")
+    path.unlink()
+
+
+def verify_long_recovery(programs, path):
+    # Simulate both slots lagging behind data that made it to the medium.
+    writer = AswfWriter.create_live(path, 2)
+    header = path.read_bytes()
+    for i in range(513):
+        writer.write([1, 0], sequence=i)
+    writer.abort()
+    data = path.read_bytes()
+    end = unpack_from("<Q", data, len(header)-96+24)[0]  # 512th row
+    stale = header + data[len(header):]
+    damaged = bytearray(stale)
+    damaged[-1] ^= 1  # CRC of the complete 513th row
+
+    def bad_length(raw, fragment):
+        buf = bytearray(raw)
+        last = buf.rindex(b"ROW7")
+        buf[last+4] ^= 128
+        return buf + fragment
+
+    for program in programs.values():
+        for raw, n, stop in ((stale[:end+10], 512, end),
+                             (stale, 513, len(stale)),
+                             (stale+b"ROW7", 513, len(stale))):
+            path.write_bytes(raw)
+            invoke(program, "recover", path)
+            check(path.read_bytes()[len(header):stop] == stale[len(header):stop],
+                  "recovery changed valid rows")
+            invoke(program, "read", path, expected=f"rows={n} total={n}")
+        for bad in (damaged, bad_length(stale, b"R"), bad_length(stale, b"ROW7"),
+                    bad_length(stale[:end], b"BL"), bad_length(stale, b"STA7")):
+            path.write_bytes(bad)
+            invoke(program, "recover", path, reject=True)
+            check(path.read_bytes() == bad, "corrupt full row was truncated")
+    path.unlink()
+
+
+def verify_live(programs, files):
+    """Use a different process to read and then extend each new recording."""
+    for name, program in programs.items():
+        path = files/(name+".live")
+        invoke(program, "live", path)
+        with AswfReader(path) as reader:
+            check(reader.is_complete and reader.mask == 15 and reader.minor == 4, "live profile")
+            check(len(reader) == 513 and reader.verify() == 513, "live row count")
+        for peer, consumer in programs.items():
+            invoke(consumer, "read", path, expected="rows=513 total=513")
+            invoke(consumer, "peek", path, expected="visible=513 closed=1")
+            trial = files/(name+"-"+peer+".aswf")
+            original = path.read_bytes()
+            trial.write_bytes(original)
+            invoke(consumer, "resume", trial)
+            start = 32 + unpack_from("<I", original, 8)[0] + 96
+            end = unpack_from("<Q", original, start-48+24)[0]
+            check(original[end:end+4] == b"STA7", "missing writer state")
+            check(trial.read_bytes()[start:end] == original[start:end], "old blocks changed")
+            invoke(program, "read", trial, expected="rows=514 total=514")
+            trial.unlink()
+
+    verify_segment_state(programs, files/"segment.aswf")
+    verify_crash_state(programs, files/"compact.aswf")
+    verify_long_recovery(programs, files/"long-recovery.aswf")
+    path = files/"observed.aswf"
+    # Continue a recorder whose session and counters do not match physical
+    # indices. Preserve the baseline, per-row scale and original diagnostics.
+    diagnostic = pack("<HHI", 0x10, 2, 9)
+    with AswfWriter.create_live(path, 2, metadata={"kind": "stitched", "serial": "test"},
+                                calibration=[0, 3], baseline=[0.25, 4], baseline_type=2) as w:
+        w.write([3, 0], session=5, sequence=14, fields={4: diagnostic},
+                telemetry={"org.example.\U00010000": {"unit": "°C", "value": 21},
+                           "org.example.\ue000": {"unit": "м", "value": 15}})
+        w.write([2, 0], session=17, sequence=0xffffffff, grid=255, calibration=[1, 4])
+    initial = path.read_bytes()
+    for program in programs.values():
+        path.write_bytes(initial)
+        invoke(program, "resume", path)
+        with AswfReader(path) as r:
+            rows = list(r.read_all())
+            check(r.baseline == (0.25, 4) and r.metadata["serial"] == "test", "baseline or device")
+            check([row.calibration for row in rows] == [(0, 3), (1, 4), (0, 3)], "live grids")
+            check(rows[0].fields[4] == diagnostic, "live diagnostics")
+            check((rows[2].session, rows[2].sequence) == (17, 0), "resumed session or wrap")
+    original = (files/"csharp.live").read_bytes()
+    # Remove the two inline snapshots from the 513-row fixture. The three
+    # block links still point at the same first and second block addresses.
+    a = 32 + unpack_from("<I", original, 8)[0]
+    e, block2 = unpack_from("<QQ", original, a+48+24)
+    block1 = unpack_from("<Q", original, block2+12)[0]
+    for mask, minor in ((3, 2), (7, 3)):
+        legacy = bytearray(original[:e] if mask == 3 else original)
+        for block in (block2, block1):
+            check(legacy[block+32:block+36] == b"STA7", "legacy fixture state")
+            del legacy[block+32:block+32+76]
+        pack_into("<H", legacy, 6, minor)
+        pack_into("<I", legacy, 16, mask)
+        h = crc32(legacy[:28] + legacy[32:a])
+        pack_into("<I", legacy, 28, h)
+        for pos in (a, a+48):
+            end = unpack_from("<Q", legacy, pos+24)[0]
+            pack_into("<QQI", legacy, pos+24, end-76*(1 if pos == a else 2),
+                      block1 if pos == a else block2-76, h)
+            pack_into("<I", legacy, pos+44, crc32(legacy[pos:pos+44]))
+        if mask == 7:
+            trailer = e-152
+            pack_into("<I", legacy, trailer+8, h)
+            pack_into("<QQ", legacy, trailer+28, trailer, block2-76)
+            pack_into("<I", legacy, len(legacy)-4, crc32(legacy[trailer:-4]))
+        for program in programs.values():
+            path.write_bytes(legacy)
+            invoke(program, "read", path, expected="rows=513 total=513")
+            invoke(program, "recover", path)
+            check(path.read_bytes() == legacy, "closed legacy file modified")
+            invoke(program, "resume", path)
+            invoke(program, "read", path, expected="rows=514 total=514")
+    for case, bad in live_corruption_cases(original):
+        path.write_bytes(bad)
+        for program in programs.values():
+            invoke(program, "read", path, reject=True)
+            invoke(program, "resume", path, reject=True)
+            invoke(program, "recover", path, reject=True)
+            check(path.read_bytes() == bad, f"unsafe repair of {case}")
+    path.unlink()
+    # The producer runs in a separate process, answers through pipes, and
+    # exits without __exit__, close or any clean shutdown handler.
+    child = """
+import os, sys
+from aswf import AswfWriter
+w = AswfWriter.create_live(sys.argv[1], 2)
+for i in range(257):
+    w.write([1, 0], sequence=i)
+print("ready", flush=True)
+if sys.stdin.readline().strip() != "continue":
+    os._exit(2)
+w.write([1, 0], sequence=257)
+os._exit(0)
+"""
+    with subprocess.Popen([sys.executable, "-I", "-B", "-c", child, path],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as producer:
+        try:
+            check(producer.stdout.readline().strip() == "ready", "producer failed")
+            with AswfReader.open_live(path) as old:
+                for program in programs.values():
+                    invoke(program, "peek", path, expected="visible=257 closed=0")
+                    invoke(program, "read", path, reject=True)
+                    invoke(program, "recover", path, reject=True)
+                producer.communicate("continue\n", timeout=30)
+                check(producer.returncode == 0, "producer exit")
+                check(len(old) == 257 and old[256].index == 256, "mutable snapshot")
+        finally:
+            if producer.poll() is None:
+                producer.kill()
+    unclosed = path.read_bytes()
+    for program in programs.values():
+        path.write_bytes(unclosed)
+        invoke(program, "peek", path, expected="visible=258 closed=0")
+        invoke(program, "recover", path)
+        invoke(program, "read", path, expected="rows=258 total=258")
+    closed = path.read_bytes()
+    # Recovery closed generation 2 at the end of row 257. Reproduce the
+    # actual crash boundaries with and without the old writer trailer.
+    a = 32 + unpack_from("<I", closed, 8)[0]
+    closed_end = unpack_from("<Q", closed, a+24)[0]
+    check(closed[closed_end:closed_end+4] == b"STA7", "missing state after recovery")
+    opened = bytearray(closed)
+    opened[a+48:a+96] = opened[a:a+48]
+    pack_into("<IQ", opened, a+48+4, 0, 3)
+    pack_into("<I", opened, a+48+44, crc32(opened[a+48:a+48+44]))
+    path.write_bytes(closed)
+    with AswfWriter.resume(path) as writer:
+        writer.write([1, 0], sequence=258)
+        writer.abort()
+    stale = bytearray(path.read_bytes())
+    stale[a+48+44] ^= 1
+    for program in programs.values():
+        path.write_bytes(closed)
+        invoke(program, "recover", path)
+        check(path.read_bytes() == closed, "recovery changed valid closed data")
+        for damaged in (stale[:closed_end+4], stale[:closed_end+12], stale + b"STA7"):
+            path.write_bytes(damaged)
+            invoke(program, "recover", path, reject=True)
+            check(path.read_bytes() == damaged, "ambiguous successor to a stale slot was removed")
+        path.write_bytes(stale)
+        invoke(program, "resume", path, reject=True)
+        invoke(program, "recover", path)
+        invoke(program, "read", path, expected="rows=259 total=259")
+        for torn in (opened, opened[:closed_end], opened[:closed_end] + b"ROW7",
+                     unclosed + closed[closed_end:closed_end+17], unclosed + closed[closed_end:]):
+            path.write_bytes(torn)
+            invoke(program, "resume", path, reject=True)
+            check(path.read_bytes() == torn, "resume modified torn data")
+            invoke(program, "recover", path)
+            invoke(program, "read", path, expected="rows=258 total=258")
+        for suffix in (b"ROW7" + bytes([255, 255, 255]), b"ROW7" + bytes(3)):
+            bad = opened[:closed_end] + suffix
+            path.write_bytes(bad)
+            invoke(program, "recover", path, reject=True)
+            check(path.read_bytes() == bad, "impossible partial length removed")
+        bad = bytearray(opened)
+        bad[-1] ^= 1
+        path.write_bytes(bad)
+        invoke(program, "recover", path, reject=True)
+        check(path.read_bytes() == bad, "damaged state silently discarded")
+        bad = bytearray(unclosed)
+        # 256 committed rows, then BLK7 and two rows. A corrupted size in
+        # row 256 must not turn row 257 into supposedly disposable bytes.
+        a = 32 + unpack_from("<I", bad, 8)[0]
+        end = unpack_from("<Q", bad, a+48+24)[0]
+        row_at = end + 32 + unpack_from("<I", bad, end+36)[0]
+        pack_into("<I", bad, row_at+4, 9000)
+        path.write_bytes(bad)
+        invoke(program, "recover", path, reject=True)
+        check(path.read_bytes() == bad, "later valid row lost")
+        # The row claims more bytes than remain, but its own TLVs cannot
+        # fit even in that declared length. This is not a valid torn prefix.
+        bad = bytearray(unclosed)
+        del bad[row_at+48:]
+        pack_into("<I", bad, row_at+4, 60)
+        pack_into("<H", bad, row_at+42, 30)
+        path.write_bytes(bad)
+        invoke(program, "recover", path, reject=True)
+        check(path.read_bytes() == bad, "invalid field length was truncated")
+        bad = bytearray(unclosed[:end+32])
+        bad[a+48+44] ^= 1
+        path.write_bytes(bad)
+        invoke(program, "recover", path)
+        invoke(program, "read", path, expected="rows=256 total=256")
+        check(path.read_bytes()[a+96:end] == unclosed[a+96:end], "valid rows lost after slot failure")
+        bad = bytearray(unclosed)
+        last = row_at + unpack_from("<I", bad, row_at+4)[0]
+        pack_into("<I", bad, last+4, len(bad)-last+2)
+        path.write_bytes(bad)
+        invoke(program, "recover", path, reject=True)
+        check(path.read_bytes() == bad, "damaged length silently lost last row")
+        bad = bytearray(closed)
+        bad[len(unclosed)-1] ^= 1
+        path.write_bytes(bad)
+        invoke(program, "recover", path, reject=True)
+        check(path.read_bytes() == bad, "damaged row was truncated")
+    path.unlink()
+    print("PASS live snapshots, writer exclusion, recovery and cross-SDK resume", flush=True)
+
+
 def verify(build, folder):
     programs = {
         "python": [sys.executable, "-I", "-B", ROOT/"examples/python/example.py"],
         "java": ["java", "-Xmx64m", "-cp", os.pathsep.join(map(str, [
-            build/"classes", ROOT/"packages/java/aswf-7.0.0.jar"])), "Example"],
+            build/"classes", ROOT/"packages/java/aswf-7.1.0.jar"])), "Example"],
         "csharp": [build/"Example.exe"],
     }
     if (build/"modern/Consumer.dll").exists():
@@ -155,6 +512,7 @@ def verify(build, folder):
             invoke(program, "slice", folder/(case+".aswf"), 5, 9, expected=MIDDLE)
         invoke(program, "slice", folder/"row6.aswf", 5, 9, reject=True)
         print(name, "read, slice, row, edge cases and corruption checks OK", flush=True)
+    verify_live(programs, files)
     return programs
 
 
@@ -173,5 +531,8 @@ if __name__ == "__main__":
                 invoke(program, "read", path, expected=SDK_FULL)
                 invoke(program, "slice", path, 1, 3, expected=SDK_MIDDLE)
                 invoke(program, "row", path, 1, expected=SDK_ROW)
+            for program in programs.values():
+                invoke(program, "read", build_dir/"files/android.live", expected="rows=513 total=513")
+                invoke(program, "peek", build_dir/"files/android.live", expected="visible=513 closed=1")
             programs["android"] = None
-    print(f"PASS: {len(programs)} x {len(programs)} SDK consumers")
+    print(f"PASS: {len(programs)} x {len(programs)} SDK consumers (export and live)")

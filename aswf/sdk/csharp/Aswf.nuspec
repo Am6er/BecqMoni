@@ -2,7 +2,7 @@
 <package>
   <metadata>
     <id>Aswf</id>
-    <version>7.0.0</version>
+    <version>7.1.0</version>
     <authors>ASWF</authors>
     <description>Indexed reader and writer for ASWF 7 spectrograms.</description>
     <readme>README.md</readme>
