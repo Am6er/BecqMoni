@@ -1131,6 +1131,12 @@
   <data name="ERRLsrmSpeTruncated" xml:space="preserve">
     <value>Ошибка. Не могу импортировать {0}: файл обрезан, данных каналов меньше, чем должно быть.</value>
   </data>
+  <data name="ERRLsrmSpeCountRange" xml:space="preserve">
+    <value>В канале {0} записано {1} отсчётов. BecqMoni поддерживает до 2147483647 отсчётов на канал. Импорт отменён.</value>
+  </data>
+  <data name="ERRLsrmSpeDegree" xml:space="preserve">
+    <value>Невозможно экспортировать полином степени выше 6 в LSRM .spe. Файл оставлен без изменений.</value>
+  </data>
   <data name="LsrmSpeNoteNoEnergy" xml:space="preserve">
     <value>В файле нет годной калибровки энергии: шкала энергий взята не из файла, проверьте её. Ширина пика (FWHM) из файла не перенесена.</value>
   </data>

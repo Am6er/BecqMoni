@@ -124,13 +124,9 @@ namespace BecquerelMonitor
         public static LsrmSqrtPolyFwhmCalibration Create(double[] lsrmCoefficients, double[] energyCoefficients, int channels)
         {
             var inst = new LsrmSqrtPolyFwhmCalibration();
-            var c = new double[7];
-            if (lsrmCoefficients != null)
-            {
-                int n = Math.Min(7, lsrmCoefficients.Length);
-                Array.Copy(lsrmCoefficients, c, n);
-            }
-            inst.coefficients = c;
+            // Модель вычисляет весь полином. Ограничение на семь коэффициентов
+            // относится только к записи файла и проверяется до его замены.
+            inst.coefficients = lsrmCoefficients != null ? (double[])lsrmCoefficients.Clone() : new double[7];
             inst.energyCoefficients = energyCoefficients != null ? (double[])energyCoefficients.Clone() : new double[] { 0.0, 1.0 };
             inst.channels = channels;
             inst.peakType = GaussianPeakType;
@@ -249,7 +245,8 @@ namespace BecquerelMonitor
                 double v = RawWidthChannels(ch);
                 if (v > 0.0)
                 {
-                    if (bestIdx == -1 || v > bestVal)
+                    // Для постоянной ширины и плато берём правую границу максимума.
+                    if (bestIdx == -1 || v >= bestVal)
                     {
                         bestVal = v;
                         bestIdx = ch;

@@ -7,14 +7,143 @@ using System.Drawing;
 using System.Text;
 using System.Windows.Forms;
 using BecquerelMonitor;
+using BecquerelMonitor.Utils;
 
 namespace LsrmScenHarness
 {
     class Program
     {
+        // Standalone, no external fixtures. Run LsrmScenHarness.exe regression
+        // next to a private application build with its own config directory.
+        static void Regression()
+        {
+            void Check(bool ok, string name)
+            {
+                if (!ok) throw new InvalidOperationException(name);
+                Console.WriteLine("OK " + name);
+            }
+
+            var dm = DocumentManager.GetInstance();
+            var doc = dm.CreateDocument();
+            var dir = Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                "lsrm-" + Guid.NewGuid().ToString("N"))).FullName;
+            string spe = Path.Combine(dir, "test.spe");
+            string other = Path.Combine(dir, "other.txt");
+            string output = Path.Combine(dir, "saved.spe");
+            int reports = 0;
+            AppUi.Probe = (kind, message, caption) => { reports++; return false; };
+            try
+            {
+                var data = new LsrmSpeData {
+                    Counts = new uint[1024], Comment = "A SPECTR=xx", Shifr = "SPECTR=sample",
+                    LiveTime = 90, RealTime = 100, SampleMassGrams = 650, SampleVolumeMl = 500,
+                    EnergyCoefficients = new double[] { 1, 1 }, FwhmCoefficients = new double[] { 2 }
+                };
+                data.Counts[0] = 42;
+                data.Counts[1023] = int.MaxValue;
+                File.WriteAllBytes(spe, LsrmSpeFile.Build(data));
+                Check(dm.ImportDocumentLsrmSpe(doc, spe), "import");
+                ResultData rd = doc.ActiveResultData;
+                var curve = rd.FwhmCalibration as LsrmSqrtPolyFwhmCalibration;
+                Check(curve != null && curve.LastValidChannel == 1023 && curve.ChannelToFwhm(500) == 2,
+                    "constant width");
+                dm.WriteLsrmSpeFile(doc, output);
+                byte[] saved = File.ReadAllBytes(output);
+                var round = LsrmSpeFile.Parse(saved);
+                Check(round.Counts.Length == 1024 && round.Counts[0] == 42 && round.Counts[1023] == int.MaxValue
+                    && round.Shifr == data.Shifr && round.Comment == data.Comment
+                    && rd.EnergySpectrum.TotalPulseCount == int.MaxValue + 42L, "marker in text and count boundary");
+                var gap = LsrmSpeFile.Parse(Encoding.ASCII.GetBytes("ENERGY=2,0,,0.001\nFWHM=2,1, ,2\nSPECTR=abcd"));
+                Check(gap.EnergyCoefficients == null && gap.FwhmCoefficients == null, "coefficient gaps");
+                double[] high = { 1, 1, 0, 0, 0, 0, 0, 1e-10 };
+                var highCurve = LsrmSqrtPolyFwhmCalibration.Create(high, data.EnergyCoefficients, 1024);
+                Check(Math.Abs(highCurve.ChannelToFwhm(999) - (1 + Math.Sqrt(1000) + Math.Pow(1000, 3.5) * 1e-10))
+                    < 1e-8, "width includes highest coefficient");
+                var cal = rd.EnergySpectrum.EnergyCalibration;
+                rd.EnergySpectrum.EnergyCalibration = new PolynomialEnergyCalibration { PolynomialOrder = 7, Coefficients = high };
+                bool rejected = false;
+                try { dm.WriteLsrmSpeFile(doc, output); } catch (InvalidDataException) { rejected = true; }
+                rd.EnergySpectrum.EnergyCalibration = cal;
+                Check(rejected && Convert.ToBase64String(saved) == Convert.ToBase64String(File.ReadAllBytes(output)),
+                    "unsupported export preserves file");
+
+                string title = doc.Text;
+                void Unchanged(string name)
+                {
+                    Check(reports > 0 && doc.ActiveResultData == rd && doc.Text == title && rd.LsrmMarks != null
+                        && rd.SampleInfo.Weight == 0.65 && rd.SampleInfo.Volume == 0.5 && rd.FwhmCalibration == curve
+                        && rd.EnergySpectrum.Spectrum[0] == 42 && rd.EnergySpectrum.Spectrum[1023] == int.MaxValue, name);
+                    reports = 0;
+                }
+                reports = 0;
+                data.Counts[0] = 2147483648u;
+                File.WriteAllBytes(other, LsrmSpeFile.Build(data));
+                Check(!dm.ImportDocumentLsrmSpe(doc, other), "reject count overflow");
+                Unchanged("count rollback");
+                data.Counts[0] = 55;
+                data.EnergyCoefficients[1] = -1;
+                File.WriteAllBytes(other, LsrmSpeFile.Build(data));
+                Check(!dm.ImportDocumentLsrmSpe(doc, other), "reject descending energy");
+                Unchanged("energy rollback");
+                data.EnergyCoefficients[1] = 1;
+                data.RealTime = 1e20;
+                File.WriteAllBytes(other, LsrmSpeFile.Build(data));
+                Check(!dm.ImportDocumentLsrmSpe(doc, other), "reject impossible time");
+                Unchanged("time rollback");
+                File.WriteAllText(other, "invalid header\n");
+                dm.ImportCsvToDocument(doc, 0, other);
+                Unchanged("CSV early refusal");
+                File.WriteAllText(other, "FORMAT: 3\nnote\n0\n0\n0\n0\nother\ndevice\n100\n1024\n1\n0\n1\n11\n22\n");
+                dm.ImportDocumentAtomSpectra(doc, other);
+                Unchanged("AtomSpectra truncated channel data");
+                var validAtom = new StringBuilder();
+                for (int i = 2; i < 1024; i++) validAtom.AppendLine("5");
+                File.AppendAllText(other, validAtom.ToString());
+                dm.ImportDocumentAtomSpectra(doc, other);
+                Check(doc.ActiveResultData.LsrmMarks == null && doc.ActiveResultData.EnergySpectrum.Spectrum[0] == 11
+                    && doc.ActiveResultData.EnergySpectrum.Spectrum[1023] == 5, "AtomSpectra full channel data");
+
+                Check(dm.ImportDocumentLsrmSpe(doc, spe), "reload for multi-spectrum replacement");
+                var donor = dm.CreateDocument();
+                Check(dm.ImportDocumentLsrmSpe(donor, spe), "N42 donor");
+                donor.ResultDataFile.ResultDataList.Add(donor.ActiveResultData.Clone());
+                dm.WriteN42File(donor, other);
+                bool empty = GlobalConfigManager.GetInstance().GlobalConfig.ImportSpectrumWithEmptyConfig;
+                try
+                {
+                    GlobalConfigManager.GetInstance().GlobalConfig.ImportSpectrumWithEmptyConfig = false;
+                    dm.ImportDocumentN42(doc, other);
+                    Check(doc.ResultDataFile.ResultDataList.Count == 2 && doc.ResultDataFile.ResultDataList.TrueForAll(
+                        r => r.LsrmMarks == null && !(r.FwhmCalibration is LsrmSqrtPolyFwhmCalibration)
+                            && r.EnergySpectrum.Spectrum[0] == 42), "N42 replaces both curves");
+                }
+                finally { GlobalConfigManager.GetInstance().GlobalConfig.ImportSpectrumWithEmptyConfig = empty; }
+                Check(dm.ImportDocumentLsrmSpe(doc, spe), "reload for CSV");
+                File.WriteAllText(other, "Channel,Counts (TotalTime=100.0s)\n0,7\n1,8\n");
+                dm.ImportCsvToDocument(doc, 0, other);
+                rd = doc.ActiveResultData;
+                Check(rd.LsrmMarks == null && !(rd.FwhmCalibration is LsrmSqrtPolyFwhmCalibration)
+                    && rd.SampleInfo.Weight == 1 && rd.SampleInfo.Volume == 1
+                    && rd.EnergySpectrum.Spectrum[0] == 7 && rd.EnergySpectrum.Spectrum[1] == 8, "CSV replacement");
+            }
+            finally
+            {
+                AppUi.Probe = null;
+                File.Delete(spe);
+                File.Delete(other);
+                File.Delete(output);
+                Directory.Delete(dir);
+            }
+        }
+
         [STAThread]
         static int Main(string[] args)
         {
+            if (args.Length == 1 && args[0] == "regression")
+            {
+                try { Regression(); return 0; }
+                catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+            }
             if (args.Length != 5)
             {
                 Console.Error.WriteLine("Usage: LsrmScenHarness <scenario> <argA> <argB> <out.spe> <out.json>");

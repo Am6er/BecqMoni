@@ -42501,6 +42501,12 @@ Device channels: {0}, spectrum files channels: {1}</value>
   <data name="ERRLsrmSpeTruncated" xml:space="preserve">
     <value>Error. Cannot import {0}: the file is truncated, it holds less channel data than it should.</value>
   </data>
+  <data name="ERRLsrmSpeCountRange" xml:space="preserve">
+    <value>Channel {0} contains {1} counts. BecqMoni supports up to 2147483647 counts per channel. Import cancelled.</value>
+  </data>
+  <data name="ERRLsrmSpeDegree" xml:space="preserve">
+    <value>Cannot export a polynomial of degree greater than 6 to LSRM .spe. The file was left unchanged.</value>
+  </data>
   <data name="LsrmSpeNoteNoEnergy" xml:space="preserve">
     <value>The file has no usable energy calibration: the energy scale does not come from the file, check it. The peak width (FWHM) of the file was not imported.</value>
   </data>

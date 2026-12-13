@@ -75,7 +75,7 @@ namespace BecquerelMonitor.Utils
                 throw new LsrmSpeFormatException(LsrmSpeFailure.TextVariant, "Неподдерживаемый текстовый вариант");
 
             byte[] marker = { (byte)'S', (byte)'P', (byte)'E', (byte)'C', (byte)'T', (byte)'R', (byte)'=' };
-            int idx = IndexOf(raw, marker);
+            int idx = FindLineStart(raw, marker);
             if (idx < 0) throw new LsrmSpeFormatException(LsrmSpeFailure.NoMarker, "Маркер SPECTR= не найден");
 
             int headerLen = idx;
@@ -169,11 +169,19 @@ namespace BecquerelMonitor.Utils
             return result;
         }
 
+        public static bool HasUnsupportedDegree(double[] coefficients)
+        {
+            return coefficients != null && coefficients.Length > 7;
+        }
+
         // Сборка файла
         public static byte[] Build(LsrmSpeData data)
         {
             if (data == null) throw new ArgumentNullException("data");
             if (data.Counts == null || data.Counts.Length == 0) throw new ArgumentException("Counts");
+
+            if (HasUnsupportedDegree(data.EnergyCoefficients) || HasUnsupportedDegree(data.FwhmCoefficients))
+                throw new ArgumentException("LSRM .spe supports at most seven coefficients per polynomial.");
 
             var sb = new StringBuilder();
             void Add(string key, string value)
@@ -240,13 +248,14 @@ namespace BecquerelMonitor.Utils
             return outBuf;
         }
 
-        // Поиск подмассива
-        public static int IndexOf(byte[] hay, byte[] needle)
+        // SPECTR= внутри названия пробы или комментария не открывает блок отсчётов.
+        static int FindLineStart(byte[] hay, byte[] needle)
         {
             if (hay == null || needle == null || needle.Length == 0) return -1;
             int limit = hay.Length - needle.Length;
             for (int i = 0; i <= limit; i++)
             {
+                if (i > 0 && hay[i - 1] != (byte)'\n') continue;
                 bool ok = true;
                 for (int j = 0; j < needle.Length; j++)
                     if (hay[i + j] != needle[j]) { ok = false; break; }
@@ -277,22 +286,17 @@ namespace BecquerelMonitor.Utils
         {
             if (string.IsNullOrWhiteSpace(value)) return null;
             string[] parts = value.Split(',');
-            var list = new List<string>();
-            foreach (string p in parts)
-            {
-                string t = p.Trim();
-                if (t.Length > 0) list.Add(t);
-            }
-            if (list.Count == 0) return null;
-
+            int end = parts.Length;
+            while (end > 0 && string.IsNullOrWhiteSpace(parts[end - 1])) end--;
+            if (end == 0) return null;
             int start = 0;
-            if (int.TryParse(list[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+            if (int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
                 start = 1;
 
             var coeffs = new List<double>();
-            for (int i = start; i < list.Count; i++)
+            for (int i = start; i < end; i++)
             {
-                double? v = SafeFloat(list[i]);
+                double? v = SafeFloat(parts[i]);
                 // Нечитаемый коэффициент нельзя пропустить: старшие сдвинулись бы на степень вниз.
                 if (!v.HasValue) return null;
                 coeffs.Add(v.Value);

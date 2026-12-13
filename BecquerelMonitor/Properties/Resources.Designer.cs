@@ -64,6 +64,14 @@ namespace BecquerelMonitor.Properties {
             get { return ResourceManager.GetString("ERRLsrmSpeTruncated", resourceCulture); }
         }
 
+        public static string ERRLsrmSpeCountRange {
+            get { return ResourceManager.GetString("ERRLsrmSpeCountRange", resourceCulture); }
+        }
+
+        public static string ERRLsrmSpeDegree {
+            get { return ResourceManager.GetString("ERRLsrmSpeDegree", resourceCulture); }
+        }
+
         public static string LsrmSpeNoteNoEnergy {
             get { return ResourceManager.GetString("LsrmSpeNoteNoEnergy", resourceCulture); }
         }

@@ -3429,7 +3429,12 @@ namespace BecquerelMonitor
             foreach (string filePath in openFileDialog.FileNames)
             {
                 if (!CreateDocument()) return; // документ не создан — не писать в прежний
-                this.documentManager.ImportDocumentLsrmSpe(this.activeDocument, filePath);
+                DocEnergySpectrum imported = this.activeDocument;
+                if (!this.documentManager.ImportDocumentLsrmSpe(imported, filePath))
+                {
+                    this.documentManager.CloseDocument(imported);
+                    continue;
+                }
                 this.activeDocument.Dirty = true;
                 this.UpdateAllView();
                 if (this.activeDocument.EnergySpectrumView.HorizontalMagnification == HorizontalMagnification.Fit)

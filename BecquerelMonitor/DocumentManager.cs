@@ -1692,7 +1692,7 @@ namespace BecquerelMonitor
             ImportReplacing(doc, () => ImportDocumentSpecUtilsCore(doc, filepath, presettime));
         }
 
-        void ImportDocumentSpecUtilsCore(DocEnergySpectrum doc, string filepath, int presettime)
+        bool ImportDocumentSpecUtilsCore(DocEnergySpectrum doc, string filepath, int presettime)
         {
             IntPtr file_h = IntPtr.Zero;
             string tempCopy = null;
@@ -2479,7 +2479,7 @@ namespace BecquerelMonitor
                     if (!AppUi.AskYesNo(repair, Resources.ResetCalibrationQuestion))
                     {
                         Cursor.Current = Cursors.Default;
-                        return;
+                        return false;
                     }
                     this.CheckDocument(doc.ResultDataFile, doCorrections: true);
                     doc.Dirty = true;
@@ -2487,6 +2487,7 @@ namespace BecquerelMonitor
 
                 // `A234`: та же дверь, что у импорта N42 — одна на обе.
                 this.ReportMissingFwhmCalibration(doc, filepath);
+                return true;
             }
             catch (Exception ex)
             {
@@ -2503,6 +2504,7 @@ namespace BecquerelMonitor
                         + "): " + Detail(ex) + ". Документ остался разобранным наполовину.", ex);
                 }
                 AppUi.Report(text, Resources.ErrorDialogTitle, MessageBoxIcon.Error); // П319 Н6: отказ — с заголовком
+                return false;
             }
             finally
             {
@@ -2511,8 +2513,8 @@ namespace BecquerelMonitor
                 //   тоже. Она нужна только на время разбора: содержимое уже
                 //   лежит в документе, а файл в TEMP остался бы мусором.
                 SpecUtilsPath.Drop(tempCopy);
+                Cursor.Current = Cursors.Default;
             }
-            Cursor.Current = Cursors.Default;
         }
 
         public void ImportDocumentGBS(DocEnergySpectrum doc, string filePath)
@@ -2520,7 +2522,7 @@ namespace BecquerelMonitor
             ImportReplacing(doc, () => ImportDocumentGBSCore(doc, filePath));
         }
 
-        void ImportDocumentGBSCore(DocEnergySpectrum doc, string filePath)
+        bool ImportDocumentGBSCore(DocEnergySpectrum doc, string filePath)
         {
 
             SampleInfoData info = doc.ActiveResultData.SampleInfo;
@@ -2668,6 +2670,7 @@ namespace BecquerelMonitor
                 //   дверей (соглашение `A160`/`A175`), место — конец разбора:
                 //   на брошенном на полпути импорте голос не звучит.
                 this.ReportMissingFwhmCalibration(doc, filePath);
+                return true;
             }
             catch (Exception ex)
             {
@@ -2681,8 +2684,12 @@ namespace BecquerelMonitor
                         + "): " + Detail(ex) + ". Документ остался разобранным наполовину.", ex);
                 }
                 AppUi.Report(text, Resources.ErrorDialogTitle, MessageBoxIcon.Error); // П319 Н6: отказ — с заголовком
+                return false;
             }
-            Cursor.Current = Cursors.Default;
+            finally
+            {
+                Cursor.Current = Cursors.Default;
+            }
         }
 
         public void ImportDocumentAtomSpectra(DocEnergySpectrum doc, string filePath)
@@ -2690,7 +2697,7 @@ namespace BecquerelMonitor
             ImportReplacing(doc, () => ImportDocumentAtomSpectraCore(doc, filePath));
         }
 
-        void ImportDocumentAtomSpectraCore(DocEnergySpectrum doc, string filePath)
+        bool ImportDocumentAtomSpectraCore(DocEnergySpectrum doc, string filePath)
         {
 
             try
@@ -2727,7 +2734,7 @@ namespace BecquerelMonitor
                 {
                     string text = RepairQuestion(doc.ResultDataFile, filePath);
                     // Дверь та же (AppUi.AskYesNo): без окон отвечать некому.
-                    if (!AppUi.AskYesNo(text, Resources.ResetCalibrationQuestion)) return;
+                    if (!AppUi.AskYesNo(text, Resources.ResetCalibrationQuestion)) return false;
                     this.CheckDocument(doc.ResultDataFile, doCorrections: true);
                     doc.Dirty = true;
                 }
@@ -2743,7 +2750,7 @@ namespace BecquerelMonitor
                         "BecqMoni: " + text + " (Atom Spectra, " + AppUi.Where(filePath) + ")", ex);
                 }
                 AppUi.Report(text, Resources.ErrorDialogTitle, MessageBoxIcon.Error); // П319 Н6: отказ — с заголовком
-                return;
+                return false;
             }
             
 
@@ -2898,7 +2905,7 @@ namespace BecquerelMonitor
                             if (!AppUi.AskYesNo(repair, Resources.ResetCalibrationQuestion))
                             {
                                 Cursor.Current = Cursors.Default;
-                                return;
+                                return false;
                             }
                             this.CheckDocument(doc.ResultDataFile, doCorrections: true);
                             doc.Dirty = true;
@@ -2925,6 +2932,7 @@ namespace BecquerelMonitor
                                  "", MessageBoxIcon.None);
                 }
                 Cursor.Current = Cursors.Default;
+                return true;
             }
             catch (Exception ex)
             {
@@ -2938,7 +2946,7 @@ namespace BecquerelMonitor
                         + "): " + Detail(ex) + ". Спектр в документе неполон.", ex);
                 }
                 AppUi.Report(text, Resources.ErrorDialogTitle, MessageBoxIcon.Error); // П319 Н6: отказ — с заголовком
-                return;
+                return false;
             }
         }
 
@@ -3041,7 +3049,7 @@ namespace BecquerelMonitor
             ImportReplacing(doc, () => ImportDocumentN42Core(doc, filename));
         }
 
-        void ImportDocumentN42Core(DocEnergySpectrum doc, string filename)
+        bool ImportDocumentN42Core(DocEnergySpectrum doc, string filename)
         {
 
             EnergySpectrum energySpectrum = doc.ActiveResultData.EnergySpectrum;
@@ -3088,7 +3096,7 @@ namespace BecquerelMonitor
                     {
                         string text = RepairQuestion(prepared, filename);
                         if (!AppUi.AskYesNo(text, Resources.ResetCalibrationQuestion))
-                            return;
+                            return false;
                         this.CheckDocument(prepared, doCorrections: true);
                     }
                     Util.CommitN42Spectra(doc, filename, prepared);
@@ -3132,13 +3140,14 @@ namespace BecquerelMonitor
                 {
                     string text = RepairQuestion(doc.ResultDataFile, filename);
                     // Дверь та же (AppUi.AskYesNo): без окон отвечать некому.
-                    if (!AppUi.AskYesNo(text, Resources.ResetCalibrationQuestion)) return;
+                    if (!AppUi.AskYesNo(text, Resources.ResetCalibrationQuestion)) return false;
                     this.CheckDocument(doc.ResultDataFile, doCorrections: true);
                     doc.Dirty = true;
                 }
 
                 // `A234`: та же дверь, что у импорта через SpecUtils — одна на обе.
                 this.ReportMissingFwhmCalibration(doc, filename);
+                return true;
             }
             catch (Exception ex)
             {
@@ -3170,7 +3179,7 @@ namespace BecquerelMonitor
                         + "): " + Detail(ex), ex);
                 }
                 AppUi.Report(text, Resources.ErrorDialogTitle, MessageBoxIcon.Error); // П319 Н6: отказ — с заголовком
-                return;
+                return false;
             }
             finally
             {
@@ -4192,7 +4201,7 @@ namespace BecquerelMonitor
             ImportReplacing(doc, () => ImportCsvToDocumentCore(doc, presetTime, fileName));
         }
 
-        void ImportCsvToDocumentCore(DocEnergySpectrum doc, int presetTime, string fileName)
+        bool ImportCsvToDocumentCore(DocEnergySpectrum doc, int presetTime, string fileName)
         {
             List<int> list = new List<int>();
             long totalpulsecount = 0;
@@ -4295,7 +4304,7 @@ namespace BecquerelMonitor
                 AppUi.Report(message, Resources.ErrorDialogTitle, MessageBoxIcon.Error); // П319 Н6: отказ — с заголовком
                 // Abort the import: falling through used to wipe the current spectrum
                 // (Initialize below) and write partially parsed data into the document.
-                return;
+                return false;
             }
             
             bool importWithEmtyConfig = GlobalConfigManager.GetInstance().GlobalConfig.ImportSpectrumWithEmptyConfig;
@@ -4333,6 +4342,7 @@ namespace BecquerelMonitor
             this.ReportMissingFwhmCalibration(doc, fileName);
             // (П263) `A207`: времени начала в CSV нет — один голос на файл.
             ReportCsvStartTimeUnknown();
+            return true;
         }
 
         /// <summary>
@@ -4371,7 +4381,7 @@ namespace BecquerelMonitor
             ImportReplacing(doc, () => ImportCsvEnergyToDocumentCore(doc, presetTime, fileName));
         }
 
-        void ImportCsvEnergyToDocumentCore(DocEnergySpectrum doc, int presetTime, string fileName)
+        bool ImportCsvEnergyToDocumentCore(DocEnergySpectrum doc, int presetTime, string fileName)
         {
             List<int> listCounts = new List<int>();
             List<CalibrationPoint> listCalibration = new List<CalibrationPoint>();
@@ -4492,7 +4502,7 @@ namespace BecquerelMonitor
                 AppUi.Report(message, Resources.ErrorDialogTitle, MessageBoxIcon.Error); // П319 Н6: отказ — с заголовком
                 // Abort the import: falling through used to wipe the current spectrum
                 // and write partially parsed data into the document.
-                return;
+                return false;
             }
 
             bool importWithEmtyConfig = GlobalConfigManager.GetInstance().GlobalConfig.ImportSpectrumWithEmptyConfig;
@@ -4549,6 +4559,7 @@ namespace BecquerelMonitor
             this.ReportMissingFwhmCalibration(doc, fileName);
             // (П263) `A207`: времени начала в CSV нет — один голос на файл.
             ReportCsvStartTimeUnknown();
+            return true;
         }
 
         /// <summary>
@@ -4694,7 +4705,7 @@ namespace BecquerelMonitor
             data.ForgetTractCurvature();
         }
 
-        public void ImportDocumentLsrmSpe(DocEnergySpectrum doc, string filePath)
+        public bool ImportDocumentLsrmSpe(DocEnergySpectrum doc, string filePath)
         {
             try
             {
@@ -4704,9 +4715,6 @@ namespace BecquerelMonitor
                 Utils.LsrmSpeData data = Utils.LsrmSpeFile.Parse(File.ReadAllBytes(filePath));
 
                 string fileName = Path.GetFileNameWithoutExtension(filePath);
-                doc.Filename = fileName + ".xml";
-                doc.Text = fileName;
-                info.Name = string.IsNullOrEmpty(data.Shifr) ? fileName : data.Shifr;
 
                 StringBuilder note = new StringBuilder();
                 if (!string.IsNullOrEmpty(data.Comment))
@@ -4734,53 +4742,14 @@ namespace BecquerelMonitor
                 {
                     note.AppendLine(string.Format(CultureInfo.InvariantCulture, Resources.LsrmSpeNoteBadMassVolume, bad.Key, bad.Value));
                 }
-                // масса и объём прежнего документа к новому файлу не относятся: нет в файле — значения по умолчанию
-                info.WeightEntered = data.SampleMassGrams.HasValue;
-                info.VolumeEntered = data.SampleVolumeMl.HasValue;
-                info.Weight = data.SampleMassGrams.HasValue ? data.SampleMassGrams.Value / 1000.0 : 1.0;
-                info.Volume = data.SampleVolumeMl.HasValue ? data.SampleVolumeMl.Value / 1000.0 : 1.0;
-
+                // Проверяем представимость отсчётов и шкалу до изменения документа.
                 int numberOfChannels = data.Counts.Length;
-                bool importWithEmtyConfig = GlobalConfigManager.GetInstance().GlobalConfig.ImportSpectrumWithEmptyConfig;
-                bool channelMismatch = doc.ActiveResultData.EnergySpectrum.NumberOfChannels != numberOfChannels;
-                if (channelMismatch || importWithEmtyConfig)
-                {
-                    this.ResetSpectrumConfig(doc.ActiveResultData, numberOfChannels);
-                }
-
-                EnergySpectrum energySpectrum = doc.ActiveResultData.EnergySpectrum;
-                energySpectrum.Initialize();
-                ResultDataStatus resultDataStatus = doc.ActiveResultData.ResultDataStatus;
-
-                long total = 0;
                 for (int i = 0; i < numberOfChannels; i++)
                 {
-                    uint count = data.Counts[i];
-                    total += count;
-                    energySpectrum.Spectrum[i] = count > int.MaxValue ? int.MaxValue : (int)count;
+                    if (data.Counts[i] > int.MaxValue)
+                        throw new InvalidDataException(string.Format(CultureInfo.InvariantCulture,
+                            Resources.ERRLsrmSpeCountRange, i, data.Counts[i]));
                 }
-                energySpectrum.TotalPulseCount = total;
-                energySpectrum.ValidPulseCount = total;
-                energySpectrum.LiveTime = data.LiveTime;
-                energySpectrum.MeasurementTime = data.RealTime;
-                resultDataStatus.TotalTime = TimeSpan.FromSeconds(data.RealTime);
-                resultDataStatus.ElapsedTime = TimeSpan.FromSeconds(data.RealTime);
-                resultDataStatus.PresetTime = (int)data.RealTime;
-
-                DateTime startTime = ResultData.UnknownStartTime;
-                bool startKnown = false;
-                if (data.Start.HasValue)
-                {
-                    DateTime t = DateTime.SpecifyKind(data.Start.Value, DateTimeKind.Local);
-                    if (IsStartTimeDisplayable(t))
-                    {
-                        startTime = t;
-                        startKnown = true;
-                    }
-                }
-                info.Time = startTime;
-                doc.ActiveResultData.StartTime = startTime;
-                doc.ActiveResultData.EndTime = startTime.AddSeconds(data.RealTime);
 
                 PolynomialEnergyCalibration energyCalibration = null;
                 if (data.EnergyCoefficients != null)
@@ -4797,7 +4766,7 @@ namespace BecquerelMonitor
                             {
                                 energy = energy * ch + coefs[j];
                             }
-                            points.Add(new CalibrationPoint(ch, (decimal)energy, energySpectrum.Spectrum[ch]));
+                            points.Add(new CalibrationPoint(ch, (decimal)energy, (int)data.Counts[ch]));
                         }
                         coefs = Utils.CalibrationSolver.Solve(points, 4);
                         note.AppendLine(string.Format(CultureInfo.InvariantCulture, Resources.LsrmSpeNoteEnergyFit, data.EnergyCoefficients.Length - 1));
@@ -4810,17 +4779,65 @@ namespace BecquerelMonitor
                     energyCalibration = new PolynomialEnergyCalibration();
                     energyCalibration.PolynomialOrder = coefs.Length - 1;
                     energyCalibration.Coefficients = (double[])coefs.Clone();
-                    energySpectrum.EnergyCalibration = energyCalibration;
+                    if (!energyCalibration.CheckCalibration(channels: numberOfChannels))
+                        throw new InvalidDataException(Resources.CalibrationFunctionError);
+                }
 
-                    if (!energyCalibration.CheckCalibration(channels: energySpectrum.NumberOfChannels))
+                DateTime startTime = ResultData.UnknownStartTime;
+                bool startKnown = false;
+                if (data.Start.HasValue)
+                {
+                    DateTime t = DateTime.SpecifyKind(data.Start.Value, DateTimeKind.Local);
+                    if (IsStartTimeDisplayable(t))
                     {
-                        if (!AppUi.HasWindows)
-                        {
-                            throw new InvalidOperationException("BecqMoni: " + Resources.CalibrationFunctionError + " (LSRM, " + AppUi.Where(filePath) + ", порядок " + energyCalibration.PolynomialOrder.ToString(CultureInfo.InvariantCulture) + "). Дальше по этому спектру считать нельзя: шкала энергий негодна.");
-                        }
-                        AppUi.Report(Resources.CalibrationFunctionError, Resources.ErrorDialogTitle, MessageBoxIcon.Error);
+                        startTime = t;
+                        startKnown = true;
                     }
                 }
+                TimeSpan elapsed = TimeSpan.FromSeconds(data.RealTime);
+                DateTime endTime = startTime.AddSeconds(data.RealTime);
+                int presetTime = checked((int)data.RealTime);
+
+                doc.Filename = fileName + ".xml";
+                doc.Text = fileName;
+                info.Name = string.IsNullOrEmpty(data.Shifr) ? fileName : data.Shifr;
+                // масса и объём прежнего документа к новому файлу не относятся: нет в файле — значения по умолчанию
+                info.WeightEntered = data.SampleMassGrams.HasValue;
+                info.VolumeEntered = data.SampleVolumeMl.HasValue;
+                info.Weight = data.SampleMassGrams.HasValue ? data.SampleMassGrams.Value / 1000.0 : 1.0;
+                info.Volume = data.SampleVolumeMl.HasValue ? data.SampleVolumeMl.Value / 1000.0 : 1.0;
+
+                bool importWithEmtyConfig = GlobalConfigManager.GetInstance().GlobalConfig.ImportSpectrumWithEmptyConfig;
+                bool channelMismatch = doc.ActiveResultData.EnergySpectrum.NumberOfChannels != numberOfChannels;
+                if (channelMismatch || importWithEmtyConfig)
+                {
+                    this.ResetSpectrumConfig(doc.ActiveResultData, numberOfChannels);
+                }
+
+                EnergySpectrum energySpectrum = doc.ActiveResultData.EnergySpectrum;
+                energySpectrum.Initialize();
+                ResultDataStatus resultDataStatus = doc.ActiveResultData.ResultDataStatus;
+
+                long total = 0;
+                for (int i = 0; i < numberOfChannels; i++)
+                {
+                    uint count = data.Counts[i];
+                    total += count;
+                    energySpectrum.Spectrum[i] = (int)count;
+                }
+                energySpectrum.TotalPulseCount = total;
+                energySpectrum.ValidPulseCount = total;
+                energySpectrum.LiveTime = data.LiveTime;
+                energySpectrum.MeasurementTime = data.RealTime;
+                resultDataStatus.TotalTime = elapsed;
+                resultDataStatus.ElapsedTime = elapsed;
+                resultDataStatus.PresetTime = presetTime;
+
+                info.Time = startTime;
+                doc.ActiveResultData.StartTime = startTime;
+                doc.ActiveResultData.EndTime = endTime;
+
+                if (energyCalibration != null) energySpectrum.EnergyCalibration = energyCalibration;
 
                 string rejectedFwhmReason = null;
                 // Кривая ЛСРМ прежнего импорта к новому файлу не относится.
@@ -4861,6 +4878,7 @@ namespace BecquerelMonitor
                 {
                     AppUi.Report(string.Format(CultureInfo.InvariantCulture, Resources.ERRMissingStartDateTime, 1), "", MessageBoxIcon.None);
                 }
+                return true;
             }
             catch (Utils.LsrmSpeFormatException ex)
             {
@@ -4888,6 +4906,7 @@ namespace BecquerelMonitor
                     throw new InvalidOperationException("BecqMoni: импорт LSRM .spe не выполнен (" + AppUi.Where(filePath) + "): " + ex.Message, ex);
                 }
                 AppUi.Report(text, Resources.ErrorDialogTitle, MessageBoxIcon.Error);
+                return false;
             }
             catch (Exception ex)
             {
@@ -4897,6 +4916,7 @@ namespace BecquerelMonitor
                     throw new InvalidOperationException("BecqMoni: импорт LSRM .spe оборвался (" + AppUi.Where(filePath) + "): " + Detail(ex) + ". Документ остался разобранным наполовину.", ex);
                 }
                 AppUi.Report(text, Resources.ErrorDialogTitle, MessageBoxIcon.Error);
+                return false;
             }
             finally
             {
@@ -4996,6 +5016,9 @@ namespace BecquerelMonitor
                 data.FwhmCoefficients = null;
                 data.EnergyMaxKeV = null;
             }
+            if (Utils.LsrmSpeFile.HasUnsupportedDegree(data.EnergyCoefficients) ||
+                Utils.LsrmSpeFile.HasUnsupportedDegree(data.FwhmCoefficients))
+                throw new InvalidDataException(Resources.ERRLsrmSpeDegree);
             byte[] bytes = Utils.LsrmSpeFile.Build(data);
             Utils.AtomicFileWriter.Write(fileName, stream =>
             {
@@ -5061,39 +5084,53 @@ namespace BecquerelMonitor
         // допуск расхождения пересчитанной кривой с кривой документа 5 %: порядок погрешности подгонки ширины пика по спектру, шире — уже другая кривая.
         const double LsrmFwhmTolerance = 0.05;
 
-        /// <summary>
-        /// Импорт чужого формата поверх документа: масса и объём прежнего файла сбрасываются до разбора (новый файл может
-        /// принести свои), а пометки и кривая ЛСРМ — только после УСПЕШНОЙ замены. Отказ (исключение) возвращает прежние
-        /// масса и объём: спектр остался прежним, и кривая ЛСРМ с пометками остаются при нём.
-        /// </summary>
-        void ImportReplacing(DocEnergySpectrum doc, Action core)
+        // Старые импортёры могут вернуть отказ уже после записи части каналов.
+        // При замене спектра с карточкой пробы разбираем файл на отдельном шаблоне.
+        // N42 и SpecUtils копируют именно его, поэтому старая кривая не попадёт и
+        // в дополнительные спектры. Обычный импорт в пустую вкладку остаётся прежним.
+        void ImportReplacing(DocEnergySpectrum doc, Func<bool> core)
         {
-            SampleInfoData info = doc != null && doc.ActiveResultData != null ? doc.ActiveResultData.SampleInfo : null;
-            double w = 1.0, v = 1.0;
-            bool we = false, ve = false;
-            if (info != null)
-            {
-                w = info.Weight; v = info.Volume; we = info.WeightEntered; ve = info.VolumeEntered;
-                info.Weight = 1.0; info.Volume = 1.0; info.WeightEntered = false; info.VolumeEntered = false;
-            }
-            try
+            ResultData original = doc.ActiveResultData;
+            SampleInfoData info = original.SampleInfo;
+            if (original.LsrmMarks == null && !(original.FwhmCalibration is LsrmSqrtPolyFwhmCalibration)
+                && !info.WeightEntered && !info.VolumeEntered && info.Weight == 1.0 && info.Volume == 1.0)
             {
                 core();
+                return;
             }
-            catch
-            {
-                if (info != null) { info.Weight = w; info.Volume = v; info.WeightEntered = we; info.VolumeEntered = ve; }
-                throw;
-            }
-            ClearLsrmMarks(doc);
-        }
 
-        void ClearLsrmMarks(DocEnergySpectrum doc)
-        {
-            if (doc != null && doc.ActiveResultData != null)
+            ResultDataFile previous = doc.ResultDataFile;
+            int index = doc.ActiveResultDataIndex;
+            string filename = doc.Filename, title = doc.Text;
+            bool dirty = doc.Dirty;
+            ResultData template = NewResultDataLike(original);
+            template.Visible = original.Visible;
+            template.Selected = original.Selected;
+            template.Efficiency = original.Efficiency;
+            template.FileEfficiency = original.FileEfficiency;
+            template.EnergySpectrum = new EnergySpectrum(1.0, original.EnergySpectrum.NumberOfChannels);
+            template.EnergySpectrum.EnergyCalibration = original.EnergySpectrum.EnergyCalibration?.Clone();
+            DropLsrmFwhm(template);
+            var prepared = new ResultDataFile { FormatVersion = previous.FormatVersion };
+            prepared.ResultDataList.Add(template);
+            try
             {
-                doc.ActiveResultData.LsrmMarks = null;
-                DropLsrmFwhm(doc.ActiveResultData);
+                doc.ResultDataFile = prepared;
+                doc.ActiveResultDataIndex = 0;
+                if (!core()) return;
+                previous.ResultDataList.RemoveAt(index);
+                previous.ResultDataList.InsertRange(index, prepared.ResultDataList);
+            }
+            finally
+            {
+                doc.ResultDataFile = previous;
+                doc.ActiveResultDataIndex = index;
+                if (ReferenceEquals(doc.ActiveResultData, original))
+                {
+                    if (doc.Filename != filename) doc.Filename = filename;
+                    if (doc.Dirty != dirty) doc.Dirty = dirty;
+                    doc.Text = title;
+                }
             }
         }
 
