@@ -24,6 +24,9 @@ namespace BecquerelMonitor
             DoubleBuffered = true;
             Enabled = TabStop = false;
             Dock = DockStyle.Fill;
+            // The native hover animation paints over this child after OnPaint.
+            // Disable visual styles only for the two underlying scroll bars.
+            bar.HandleCreated += (s, e) => SetWindowTheme(bar.Handle, "", "");
             bar.Controls.Add(this);
             bar.ValueChanged += (s, e) => Invalidate();
             bar.MouseMove += (s, e) => SetPointer(vertical ? e.Y : e.X);
@@ -63,6 +66,9 @@ namespace BecquerelMonitor
             public int Button, ThumbStart, ThumbEnd, Reserved;
             public int State, Previous, PageBefore, Thumb, PageAfter, Next;
         }
+
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern int SetWindowTheme(IntPtr handle, string subAppName, string subIdList);
 
         [DllImport("user32.dll")]
         static extern bool GetScrollBarInfo(IntPtr handle, int objectId, ref ScrollBarInfo info);
