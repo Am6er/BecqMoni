@@ -73,6 +73,7 @@ namespace BecquerelMonitor
         {
             internal int[] Delta;
             internal int Seconds;
+            internal long DurationUs;
             internal long End;
             internal double[] Calibration;
         }
@@ -83,7 +84,8 @@ namespace BecquerelMonitor
         int interval;
         int[] previous, latest;
         double[] calibration;
-        double origin, lastLive, lastWrittenLive;
+        double origin, lastLive;
+        long writtenUs;
         long elapsed, rows, lost;
         bool awaitPacket, fromZero, haveRows;
         BlockingCollection<Sample> queue;
@@ -135,7 +137,7 @@ namespace BecquerelMonitor
                 }
                 filePath = path;
                 lost = 0;
-                elapsed = 0;
+                elapsed = writtenUs = 0;
                 haveRows = Append;
                 failure = null;
                 return true;
@@ -220,7 +222,7 @@ namespace BecquerelMonitor
         {
             if (spectrum?.Spectrum?.Length != previous.Length || spectrum.Spectrum.Any(v => v < 0))
                 throw new InvalidDataException(Get("RecordChannels"));
-            origin = lastLive = lastWrittenLive = Live(spectrum);
+            origin = lastLive = Live(spectrum);
             Array.Copy(spectrum.Spectrum, previous, previous.Length);
             Array.Copy(previous, latest, previous.Length);
         }
@@ -260,7 +262,7 @@ namespace BecquerelMonitor
                 // this packet, then count the first fresh interval in full.
                 Array.Clear(previous, 0, previous.Length);
                 Array.Clear(latest, 0, latest.Length);
-                origin = lastLive = lastWrittenLive = 0;
+                origin = lastLive = 0;
                 awaitPacket = false;
                 Tick(spectrum);
             }
@@ -327,6 +329,10 @@ namespace BecquerelMonitor
             double total = live - origin;
             if (!final && total + 0.000001 < elapsed + interval) return;
             double seconds = Math.Round(total, MidpointRounding.AwayFromZero) - elapsed;
+            if (seconds > ushort.MaxValue) throw new InvalidDataException(Get("RecordTooLong"));
+            // Keep the v6 schedule, but carry the actual exposure independently of whole seconds.
+            long totalUs = checked((long)Math.Round(total * 1000000, MidpointRounding.AwayFromZero));
+            long durationUs = totalUs - writtenUs;
             var delta = new int[latest.Length];
             bool counts = false;
             for (int i = 0; i < latest.Length; i++)
@@ -336,17 +342,16 @@ namespace BecquerelMonitor
             }
             if (final)
             {
-                if (seconds <= 0 && !counts) return;
-                if (live <= lastWrittenLive && counts) throw new InvalidDataException(Get("RecordClock"));
+                if (durationUs <= 0 && !counts) return;
+                if (durationUs <= 0) throw new InvalidDataException(Get("RecordClock"));
                 if (seconds <= 0) seconds = 1;
             }
-            if (seconds > ushort.MaxValue) throw new InvalidDataException(Get("RecordTooLong"));
             calibration = coeff;
-            if (!queue.TryAdd(new Sample { Delta = delta, Seconds = (int)seconds,
+            if (!queue.TryAdd(new Sample { Delta = delta, Seconds = (int)seconds, DurationUs = durationUs,
                     End = lastEnd, Calibration = coeff }))
                 throw new InvalidDataException(Get("RecordQueue"));
             haveRows = true;
-            lastWrittenLive = live;
+            writtenUs = totalUs;
             elapsed += (int)seconds;
             Array.Copy(latest, previous, latest.Length);
         }
@@ -361,7 +366,7 @@ namespace BecquerelMonitor
                 foreach (var sample in queue.GetConsumingEnumerable())
                 {
                     if (writer == null) writer = new AswfWriter(output, sample.Delta.Length, interval, sample.Calibration, serial);
-                    writer.Write(sample.Delta, sample.Seconds, sample.End);
+                    writer.Write(sample.Delta, sample.Seconds, sample.End, sample.DurationUs);
                     if (continuation == null) output.Flush(true);
                     Interlocked.Exchange(ref lost, writer.LostCounts);
                     Interlocked.Exchange(ref rows, writer.Rows);

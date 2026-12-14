@@ -89,7 +89,7 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         d.MeasurementController.OnTimer(null, EventArgs.Empty);
     }
 
-    static void Verify(string path, int n, long rows, long seconds, long pulses, bool complete)
+    static void Verify(string path, int n, long rows, double seconds, long pulses, bool complete)
     {
         using (var file = (IDisposable)Activator.CreateInstance(Reader, path))
         {
@@ -206,7 +206,7 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
                 .Invoke(new object[] { disk, file });
             try
             {
-                writerType.GetMethod("Write", All).Invoke(writer, new object[] { new int[channels], 5, 1800000000L });
+                writerType.GetMethod("Write", All).Invoke(writer, new object[] { new int[channels], 5, 1800000000L, 5000000L });
                 throw new Exception("write failure ignored");
             }
             catch (TargetInvocationException ex) when (ex.InnerException is IOException)
@@ -283,6 +283,34 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         Console.WriteLine("PASS resume, lock, refusal, empty, original rows and repeated continuation");
     }
 
+    static void CheckRates(string dir)
+    {
+        var data = Bind(null, 1024);
+        var path = Path.Combine(dir, "rates.aswf");
+        var rec = Arm(data, path);
+        Check(data.MeasurementController.StartRecording(), "rate start");
+        for (int i = 1; i <= 4; ++i) Feed(data, 100 + i * 5.73, 30000);
+        Feed(data, 123.17, 2500);
+        data.MeasurementController.StopRecording();
+        WaitForClose(rec);
+        Verify(path, 1024, 5, 23.17, 122500, true);
+        using (var file = (IDisposable)Activator.CreateInstance(Reader, path))
+        {
+            var overview = Reader.Assembly.GetType("BecquerelMonitor.WaterfallOverview", true);
+            var view = overview.GetMethod("Build", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { file, 0L, 4L, 0, 1024, 32, 5, 1023, 1024,
+                    true, false, CancellationToken.None, false });
+            foreach (string curve in new[] { "Rate", "Band" })
+            {
+                var rates = Field<double[]>(view, curve);
+                for (int i = 0; i < 4; ++i)
+                    Check(Math.Abs(rates[i] - 30000 / 5.73) < 1e-8, curve + " fractional exposure");
+                Check(rates[4] == 10000, curve + " subsecond peak");
+            }
+        }
+        Console.WriteLine("PASS fractional CPS, both curves and 250 ms peak");
+    }
+
     [STAThread]
     public static void Main(string[] args)
     {
@@ -291,6 +319,7 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         CheckPulseHistory();
         string dir = Path.GetFullPath(args[0]);
         Directory.CreateDirectory(dir);
+        CheckRates(dir);
         foreach (int n in new[] { 1024, 2048, 4096, 8192 })
         {
             var d = Bind(null, n);
@@ -422,7 +451,7 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         Feed(source, 3610.8, 24);
         c.StopRecording();
         WaitForClose(recording);
-        Verify(target, 1024, 1, 6, 24, true);
+        Verify(target, 1024, 1, 5.8, 24, true);
         Console.WriteLine("PASS fractional packet at stop is counted once");
 
         target = Path.Combine(dir, "confirmed-clear.aswf");

@@ -70,7 +70,12 @@ namespace BecquerelMonitor
         internal long Rows { get { return rows; } }
         internal long LostCounts { get { return lostCounts; } }
 
-        internal void Write(int[] increments, int seconds, long unixEnd)
+        // v6 has no fractional duration. Two quiet NaNs still mean missing GPS to
+        // standard readers. A per-row marker also works when appending to older files.
+        internal const uint ExposureTag = 0x7FC25131u;
+        internal const uint ExposureBase = 0x7FD00000u;
+
+        internal void Write(int[] increments, int seconds, long unixEnd, long durationUs)
         {
             ThrowIfFinished();
             if (increments == null) throw new ArgumentNullException("increments");
@@ -80,6 +85,9 @@ namespace BecquerelMonitor
                 throw new ArgumentOutOfRangeException("seconds", "A recorded interval must be 1 to 65535 seconds.");
             if (unixEnd < 0 || unixEnd > MaximumUint)
                 throw new ArgumentOutOfRangeException("unixEnd", "ASWF v6 timestamps must fit uint32.");
+            long correction = durationUs - seconds * 1000000L;
+            if (durationUs <= 0 || correction < -1000000 || correction > 1000000)
+                throw new ArgumentOutOfRangeException(nameof(durationUs));
             if (rows >= MaximumUint) throw new InvalidOperationException("ASWF v6 row sequence is exhausted.");
 
             // Validate before writing any bytes so an invalid sample cannot partially
@@ -110,8 +118,8 @@ namespace BecquerelMonitor
             PutUInt16(row, 16384, (ushort)seconds);
             bool clockUnsynced = unixEnd < 1700000000L;
             PutUInt32(row, 16386, clockUnsynced ? 0u : (uint)unixEnd);
-            PutNaN(row, 16390); // latitude unknown
-            PutNaN(row, 16394); // longitude unknown
+            PutUInt32(row, 16390, correction == 0 ? 0x7fc00000u : ExposureTag);
+            PutUInt32(row, 16394, correction == 0 ? 0x7fc00000u : (uint)(ExposureBase + correction));
             PutNaN(row, 16398); // dose rate unavailable to the connected-device snapshot
             PutNaN(row, 16402); // detector temperature unavailable to the connected-device snapshot
             PutUInt32(row, 16406, session);

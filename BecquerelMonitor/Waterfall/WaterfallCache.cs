@@ -33,7 +33,8 @@ namespace BecquerelMonitor
                 Peak = new float[channels];
             }
             internal double Live;
-            internal long Time, DoseTime, TempTime;
+            internal long Time;
+            internal double DoseTime, TempTime;
             internal double Temp, Dose;
             internal string Event;
 
@@ -41,7 +42,8 @@ namespace BecquerelMonitor
             {
                 Array.Clear(Counts, 0, Counts.Length);
                 Array.Clear(Peak, 0, Peak.Length);
-                Live = Time = DoseTime = TempTime = 0;
+                Time = 0;
+                Live = DoseTime = TempTime = 0;
                 Temp = Dose = 0;
                 Event = null;
             }
@@ -60,12 +62,12 @@ namespace BecquerelMonitor
                 if (!double.IsNaN(row.Temperature) && !double.IsInfinity(row.Temperature))
                 {
                     Temp += row.Temperature * duration;
-                    TempTime += row.Duration;
+                    TempTime += duration;
                 }
                 if (!double.IsNaN(row.Dose) && !double.IsInfinity(row.Dose))
                 {
                     Dose += row.Dose * duration;
-                    DoseTime += row.Duration;
+                    DoseTime += duration;
                 }
                 for (int c = 0; c < Counts.Length; c++)
                 {
@@ -111,7 +113,7 @@ namespace BecquerelMonitor
             var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "BecqMoni", "Waterfall");
             string id = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(path))).Replace("-", "");
-            file = Path.Combine(dir, id + ".wf3");
+            file = Path.Combine(dir, id + ".wf4");
         }
 
         // Blocks are emitted in postorder. A complete prefix of n leaves contains
@@ -198,8 +200,7 @@ namespace BecquerelMonitor
         {
             using (var w = new BinaryWriter(new MemoryStream(bytes, 0, 128, true)))
             {
-                // Persistent caches are ASWF only and store whole seconds.
-                w.Write(checked((long)b.Live)); w.Write(b.Time); w.Write(b.TempTime); w.Write(b.DoseTime);
+                w.Write(b.Live); w.Write(b.Time); w.Write(b.TempTime); w.Write(b.DoseTime);
                 w.Write(b.Temp); w.Write(b.Dose); w.Write(b.Event ?? "");
             }
             Buffer.BlockCopy(b.Counts, 0, bytes, 128, 65536);
@@ -228,7 +229,7 @@ namespace BecquerelMonitor
             }
             using (var r = new BinaryReader(new MemoryStream(bytes, 0, 128, false)))
             {
-                b.Live = r.ReadInt64(); b.Time = r.ReadInt64(); b.TempTime = r.ReadInt64(); b.DoseTime = r.ReadInt64();
+                b.Live = r.ReadDouble(); b.Time = r.ReadInt64(); b.TempTime = r.ReadDouble(); b.DoseTime = r.ReadDouble();
                 b.Temp = r.ReadDouble(); b.Dose = r.ReadDouble(); b.Event = r.ReadString();
                 if (b.Event.Length == 0) b.Event = null;
             }

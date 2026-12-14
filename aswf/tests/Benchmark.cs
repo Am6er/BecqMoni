@@ -75,7 +75,7 @@ namespace BecquerelMonitor
                     for (int i = 0; i < rows; i++)
                     {
                         Fill(i, bins);
-                        w.Write(bins, Step, End(i));
+                        w.Write(bins, Step, End(i), Step * 1000000L);
                         if (recording) f.Flush(true);
                     }
                     w.Finish(End(rows - 1));
@@ -107,7 +107,7 @@ namespace BecquerelMonitor
                 using (var r = new AswfReader(path))
                 {
                     var w = new AswfWriter(f, r);
-                    w.Write(bins, Step, End(rows));
+                    w.Write(bins, Step, End(rows), Step * 1000000L);
                     w.Finish(End(rows));
                     f.Flush(true);
                 }

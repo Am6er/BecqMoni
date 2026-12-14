@@ -12,8 +12,9 @@ namespace BecquerelMonitor
         public long Timestamp;
         public long UtcTicks; // Preserve sub-second RCSPG timestamps when exporting again.
         public int Duration;
-        public int Microseconds; // Fractional part for imported AtomSpectra intervals.
-        public double LiveSeconds => Duration + Microseconds / 1000000.0;
+        public int Microseconds; // Signed correction to whole seconds for BecqMoni v6 or imported fractional intervals.
+        public long LiveUs => Duration * 1000000L + Microseconds;
+        public double LiveSeconds => LiveUs / 1000000.0;
         public uint Session, Sequence;
         public double Temperature, Dose;
         public string Warning;
@@ -228,6 +229,14 @@ namespace BecquerelMonitor
                 row.UtcTicks = 0;
                 row.Timestamp = U32(rowBuffer, 16386);
                 row.Duration = U16(rowBuffer, 16384);
+                if (recorded && U32(rowBuffer, 16390) == AswfWriter.ExposureTag)
+                {
+                    long correction = (long)U32(rowBuffer, 16394) - AswfWriter.ExposureBase;
+                    if (correction < -1000000 || correction > 1000000 ||
+                        row.Duration == 0 || row.Duration * 1000000L + correction <= 0)
+                        throw Invalid(AswfMessages.Get("Duration"));
+                    row.Microseconds = (int)correction;
+                }
                 row.Session = U32(rowBuffer, 16406);
                 row.Sequence = U32(rowBuffer, 16410);
                 row.RowFlags = U16(rowBuffer, 16414);
@@ -257,6 +266,7 @@ namespace BecquerelMonitor
 
         AswfSlice SumRows(long first, long last, CancellationToken token, AswfIndex index, bool unordered)
         {
+            long liveUs = 0;
             var result = new AswfSlice { Counts = new long[ChannelCount], Start = DateTime.MinValue, End = DateTime.MinValue };
             var bins = new ushort[Channels];
             var warnings = new StringBuilder();
@@ -309,15 +319,16 @@ namespace BecquerelMonitor
                 }
                 for (int c = 0; c < ChannelCount; c++) result.Counts[c] = checked(result.Counts[c] + bins[c]);
                 result.Rows++;
-                result.Seconds = checked(result.Seconds + row.Duration);
+                liveUs = checked(liveUs + row.LiveUs);
                 if (result.Rows == 1 && row.HasDate)
-                    result.Start = UnixLocal(row.Timestamp).AddSeconds(-row.Duration);
+                    result.Start = UnixLocal(row.Timestamp).AddTicks(-row.LiveUs * 10);
                 result.End = row.HasDate ? UnixLocal(row.Timestamp) : DateTime.MinValue;
                 if ((row.RowFlags & 0x9004) != 0 && warnings.Length < 8192) warnings.Append(AswfMessages.Get("Resync"));
                 if ((row.RowFlags & (1 << 12)) != 0 && warnings.Length < 8192) warnings.Append(AswfMessages.Get("LostTail"));
                 if ((row.RowFlags & 0x8000) != 0 && warnings.Length < 8192) warnings.Append(AswfMessages.Get("ResetWarning"));
 
             }
+            result.Seconds = liveUs / 1000000.0;
             result.Total = 0;
             for (int c = 0; c < ChannelCount; c++) result.Total = checked(result.Total + result.Counts[c]);
             if (result.Rows == 0) throw Invalid(AswfMessages.Get("NoRows"));
