@@ -46,6 +46,16 @@ namespace BecquerelMonitor
             internal double Limit;
             internal int Height => Data.Rate.Length;
             internal long Row(int line) => Data.Bounds[line];
+
+            // Group visible markers only. Keep every original boundary for CPS and smoothing.
+            internal int EventEnd(int start)
+            {
+                string code = Data.Events[start];
+                int end = start + 1;
+                if (code != null)
+                    while (end < Height && Data.Events[end] == code) end++;
+                return end;
+            }
         }
 
         static readonly SemaphoreSlim completeScan = new SemaphoreSlim(1);
@@ -160,6 +170,7 @@ namespace BecquerelMonitor
             else RequestFrame();
         }
 
+        enum RenderMode { Normal, Navigate, Follow }
         bool previewing, navigationPending;
 
         // Finish one bounded preview while the thumb or wheel moves. The viewport
@@ -168,14 +179,15 @@ namespace BecquerelMonitor
         {
             if (previewing && render != null && !render.IsCancellationRequested)
                 navigationPending = true;
-            else RenderFrame(true);
+            else RenderFrame(RenderMode.Navigate);
         }
 
-        void RequestFrame() => RenderFrame(false);
+        void RequestFrame() => RenderFrame(RenderMode.Normal);
 
-        async void RenderFrame(bool navigating)
+        async void RenderFrame(RenderMode mode)
         {
             if (closed || !Visible || !started || count == 0 || stamp == null) return;
+            bool navigating = mode == RenderMode.Navigate;
             colorsPending = navigationPending = false;
             previewing = navigating;
             render?.Cancel();
@@ -201,13 +213,15 @@ namespace BecquerelMonitor
             var reusable = frame != null && !frame.Data.Sampled && view.SameData(frame.View) ? frame.Data : null;
             try
             {
-                if (reusable == null && !navigating)
+                if (reusable == null && mode == RenderMode.Normal)
                 {
                     await Task.Delay(70, token);
                     // Resize requests run inside Dock layout. Updating the label there resets its width.
                     status.Text = Get("Reading");
                 }
-                bool quick = true;
+                // Follow already has a frame. Sampling individual rows would briefly
+                // change both the map intensity and the CPS scales on every append.
+                bool quick = mode != RenderMode.Follow;
                 while (true)
                 {
                     Frame next = await Task.Run(() =>

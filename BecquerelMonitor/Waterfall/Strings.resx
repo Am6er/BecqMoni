@@ -70,7 +70,7 @@
   <data name="ResetDisplayTip" xml:space="preserve"><value>Reset Display settings for all spectrograms. Keep graph choices, recording interval, zoom, selected rows, band and background.</value></data>
   <data name="DisplayNote" xml:space="preserve"><value>Display settings do not affect the spectrum. Smoothing uses adjacent time bins within a continuous section.</value></data>
   <data name="Events" xml:space="preserve"><value>Events</value></data>
-  <data name="EventHint" xml:space="preserve"><value>Select an event to highlight its rows. Zoom in to separate nearby events.</value></data>
+  <data name="EventHint" xml:space="preserve"><value>Consecutive events of the same type share a marker to the left of the map. Select an event to highlight its rows.</value></data>
   <data name="FitRows" xml:space="preserve"><value>Zoom to selection</value></data>
   <data name="EnergyAxis" xml:space="preserve"><value>Energy</value></data>
   <data name="ChannelAxis" xml:space="preserve"><value>Channels</value></data>
@@ -119,7 +119,7 @@
   <data name="Good" xml:space="preserve"><value>Selected rows passed verification</value></data>
   <data name="BadBand" xml:space="preserve"><value>Invalid band. Use a decimal point and increasing limits.</value></data>
   <data name="Start" xml:space="preserve"><value>View start</value></data>
-  <data name="EventInfo" xml:space="preserve"><value>{0} rows · {1} visible markers</value></data>
+  <data name="EventInfo" xml:space="preserve"><value>Rows {0} · Visible markers {1}</value></data>
   <data name="Sampled" xml:space="preserve"><value>Sampled overview · checking…</value></data>
   <data name="Ready" xml:space="preserve"><value>{3} · {0} rows · {1}–{2}</value></data>
   <data name="Time" xml:space="preserve"><value>Local</value></data>

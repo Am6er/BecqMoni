@@ -70,7 +70,7 @@
   <data name="ResetDisplayTip" xml:space="preserve"><value>Сбросить настройки вкладки «Отображение» для всех спектрограмм. Выбор графиков, интервал записи, масштаб, выделение, полоса и фон сохранятся.</value></data>
   <data name="DisplayNote" xml:space="preserve"><value>Настройки карты не меняют спектр. Сглаживание учитывает соседние интервалы до границы события.</value></data>
   <data name="Events" xml:space="preserve"><value>События</value></data>
-  <data name="EventHint" xml:space="preserve"><value>Выберите событие, чтобы выделить строки. Приблизьте участок для разделения близких событий.</value></data>
+  <data name="EventHint" xml:space="preserve"><value>Соседние события одного типа отмечены одной меткой слева от карты. Выберите событие, чтобы выделить его строки.</value></data>
   <data name="FitRows" xml:space="preserve"><value>Приблизить выделение</value></data>
   <data name="EnergyAxis" xml:space="preserve"><value>Энергия</value></data>
   <data name="ChannelAxis" xml:space="preserve"><value>Каналы</value></data>
@@ -119,7 +119,7 @@
   <data name="Good" xml:space="preserve"><value>Выбранные строки проверены</value></data>
   <data name="BadBand" xml:space="preserve"><value>Проверьте границы полосы. Используйте десятичную точку и укажите границы по возрастанию.</value></data>
   <data name="Start" xml:space="preserve"><value>Начало обзора</value></data>
-  <data name="EventInfo" xml:space="preserve"><value>Строк {0} · меток в обзоре {1}</value></data>
+  <data name="EventInfo" xml:space="preserve"><value>Строк в файле {0} · Меток в обзоре {1}</value></data>
   <data name="Sampled" xml:space="preserve"><value>Выборочный обзор · проверка…</value></data>
   <data name="Ready" xml:space="preserve"><value>{3} · строк {0} · {1}–{2}</value></data>
   <data name="Time" xml:space="preserve"><value>Местное</value></data>

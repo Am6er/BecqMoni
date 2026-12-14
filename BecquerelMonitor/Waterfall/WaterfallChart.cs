@@ -140,25 +140,10 @@ namespace BecquerelMonitor
             g.DrawImage(frame.Bitmap, map, 0, 0, frame.Bitmap.Width, frame.Bitmap.Height, GraphicsUnit.Pixel);
             g.PixelOffsetMode = PixelOffsetMode.Default;
             g.DrawRectangle(Pens.SlateGray, map);
-            var data = frame.Data;
-            if (!mapOnly && TrackCount > 0) DrawTracks(g, map);
-            int nextLabel = 0;
-            for (int i = 0; i < frame.Height; i++)
+            if (!mapOnly)
             {
-                int y = map.Top + i * map.Height / frame.Height;
-                if (!mapOnly && y >= nextLabel)
-                {
-                    TextAt(g, TimeLabel(i), Ink, 1, y - h / 2, map.Left - 7, TextFormatFlags.Right);
-                    nextLabel = y + Math.Max(2 * h, map.Height / 9);
-                }
-                if (data.Events[i] != null)
-                {
-                    using (var p = new Pen(Color.FromArgb(165, data.Events[i] == "WaterfallEventCrcError" ? Color.Salmon : Color.Khaki)))
-                    {
-                        p.DashStyle = DashStyle.Dash;
-                        g.DrawLine(p, map.Left - 6, y, ChartRight, y);
-                    }
-                }
+                if (TrackCount > 0) DrawTracks(g, map);
+                DrawTimeAxis(g, map);
             }
 
             DrawRange(g, map, First, Last, false);
@@ -198,6 +183,33 @@ namespace BecquerelMonitor
             TextAt(g, kev.Text, Ink, 3, axisY, map.Left - 12);
         }
 
+
+        void DrawTimeAxis(Graphics g, Rectangle map)
+        {
+            int nextLabel = 0, h = LineHeight;
+            for (int i = 0; i < frame.Height; i++)
+            {
+                int y = map.Top + i * map.Height / frame.Height;
+                if (y < nextLabel) continue;
+                TextAt(g, TimeLabel(i), Ink, 1, y - h / 2, map.Left - ScalePixels(7), TextFormatFlags.Right);
+                nextLabel = y + Math.Max(2 * h, map.Height / 9);
+            }
+
+            // Keep even dense, alternating warnings outside both the map and the tracks.
+            for (int i = 0, end; i < frame.Height; i = end)
+            {
+                end = frame.EventEnd(i);
+                string code = frame.Data.Events[i];
+                if (code == null) continue;
+                int y = map.Top + i * map.Height / frame.Height;
+                int bottom = map.Top + end * map.Height / frame.Height;
+                bool single = end == i + 1;
+                int width = ScalePixels(single ? 5 : 3);
+                int height = single ? Math.Min(ScalePixels(2), map.Bottom - y) : bottom - y;
+                var brush = code == "WaterfallEventCrcError" ? Brushes.Salmon : Brushes.Khaki;
+                g.FillRectangle(brush, map.Left - ScalePixels(2) - width, y, width, Math.Max(1, height));
+            }
+        }
 
         static void DrawCrosshair(Graphics g, Rectangle map, Point point)
         {

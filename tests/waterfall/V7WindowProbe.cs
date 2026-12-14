@@ -133,6 +133,112 @@ static class V7WindowProbe
         }
     }
 
+    static void CheckEventRuns(Form doc, object data, long[] bounds)
+    {
+        var list = Field<ListBox>(doc, "events");
+        var codes = Field<string[]>(data, "Events");
+        Check(codes.All(code => code == "WaterfallEventClock"), "fixture needs undated rows");
+        Check(list.Items.Count == 1 && list.Items[0].ToString().Contains("1–1001"),
+            "repeated clock warnings should form one range");
+        list.SelectedIndex = 0;
+        Check(Field<long>(doc, "First") == 0 && Field<long>(doc, "Last") == 1000, "incomplete event selection");
+        Pump(() => Field<object>(doc, "sum") == null);
+        Check(Field<string>(doc, "error") == null, "event selection failed");
+
+        // Changing only the marker colour must leave the entire map and both CPS tracks intact.
+        var canvas = Field<Control>(doc, "canvas");
+        var map = (Rectangle)Doc.GetMethod("MapBounds", All).Invoke(doc, null);
+        int[] ScanLine(string code)
+        {
+            for (int i = 0; i < codes.Length; i++) codes[i] = code;
+            Doc.GetMethod("UpdateEvents", All).Invoke(doc, null);
+            using (var image = new Bitmap(canvas.Width, canvas.Height))
+            {
+                canvas.DrawToBitmap(image, canvas.ClientRectangle);
+                return Enumerable.Range(0, canvas.Width)
+                    .Select(x => image.GetPixel(x, map.Top + map.Height / 2).ToArgb()).ToArray();
+            }
+        }
+        var crc = ScanLine("WaterfallEventCrcError");
+        var clock = ScanLine("WaterfallEventClock");
+        Check(!clock.Take(map.Left).SequenceEqual(crc.Take(map.Left)), "missing warning colour");
+        Check(clock.Skip(map.Left).SequenceEqual(crc.Skip(map.Left)), "marker overlaps the chart");
+
+        // Distinct codes and clean rows must both split adjacent runs.
+        codes[0] = null;
+        codes[3] = codes[4] = "WaterfallEventCrcError";
+        codes[6] = null;
+        codes[7] = "WaterfallEventGap";
+        Doc.GetMethod("UpdateEvents", All).Invoke(doc, null);
+        void Range(int index, int first, int end)
+        {
+            object item = list.Items[index];
+            Check(Field<long>(item, "Start") == bounds[first] && Field<long>(item, "End") == bounds[end] - 1,
+                "wrong event range " + index);
+        }
+        Check(list.Items.Count == 6, "merged different warnings or skipped a clean row");
+        Range(0, 0, 1); // start of view
+        Range(1, 1, 3);
+        Range(2, 3, 5);
+        Range(3, 5, 6);
+        Range(4, 6, 8); // gap includes the preceding bin
+        Range(5, 8, codes.Length);
+        Console.WriteLine("PASS event grouping, selection and gap context");
+    }
+
+    static void CheckFollow(string path)
+    {
+        using (var writer = Aswf.AswfWriter.CreateLive(path, 1024))
+        using (var doc = (Form)Activator.CreateInstance(Doc, All, null, new object[] { path }, null))
+        {
+            var bins = new uint[1024];
+            bins[100] = 10;
+            for (int i = 0; i < 1000; i++) writer.Write(bins, 1000000);
+            doc.ShowInTaskbar = false;
+            doc.StartPosition = FormStartPosition.Manual;
+            doc.Location = new Point(-16000, -16000);
+            doc.ClientSize = new Size(1200, 780);
+            var canvas = Field<Control>(doc, "canvas");
+            object last = null;
+            int previews = 0, complete = 0;
+            canvas.Invalidated += (s, e) =>
+            {
+                var current = Field<object>(doc, "frame");
+                if (current == null || current == last) return;
+                last = current;
+                if (Field<bool>(Field<object>(current, "Data"), "Sampled")) previews++;
+                else complete++;
+            };
+            void WaitForFrame()
+            {
+                Pump(() => Field<string>(doc, "error") != null || (!Field<bool>(doc, "reading") &&
+                    Field<object>(doc, "render") == null && Field<object>(doc, "frame") != null));
+                Check(Field<string>(doc, "error") == null, Field<string>(doc, "error"));
+            }
+            doc.Show();
+            Field<System.Windows.Forms.Timer>(doc, "poll").Stop();
+            WaitForFrame();
+            Check(previews == 1 && complete == 1, "expected initial preview and full frame");
+            previews = complete = 0;
+            bins[100] = 100;
+            writer.Write(bins, 1000000);
+            Doc.GetMethod("CheckSource", All).Invoke(doc, null);
+            WaitForFrame();
+            var data = Field<object>(last, "Data");
+            long[] bounds = Field<long[]>(data, "Bounds");
+            Check(bounds.Last() == 1001, "map missing appended row");
+            long rows = bounds.Last() - bounds[bounds.Length - 2];
+            double expected = (10 * rows + 90) / (double)rows;
+            Check(Field<double[]>(data, "Rate").Last() == expected &&
+                Field<double[]>(data, "Band").Last() == expected, "wrong CPS after append");
+            Console.WriteLine("Follow: previews={0} complete={1}", previews, complete);
+            Check(previews == 0 && complete == 1, "expected only a full frame on append");
+            CheckEventRuns(doc, data, bounds);
+            doc.Close();
+            writer.Complete();
+        }
+    }
+
     [STAThread]
     static void Main(string[] args)
     {
@@ -141,6 +247,7 @@ static class V7WindowProbe
         string source = Path.GetFullPath(args[0]);
         string dir = Path.GetFullPath(args[1]);
         Directory.CreateDirectory(dir);
+        CheckFollow(Path.Combine(dir, "follow.aswf"));
         string destination = Path.Combine(dir, "converted.aswf");
         byte[] before = File.ReadAllBytes(source);
         Open(source, null, false, true, null);

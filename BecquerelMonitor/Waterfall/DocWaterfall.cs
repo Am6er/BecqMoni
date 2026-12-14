@@ -544,7 +544,8 @@ namespace BecquerelMonitor
                     if (!reset && Background != null && BackgroundPath == null) RefreshPinnedBackground();
                     SelectRows(First, Last, false);
                 }
-                if (reset || frame == null || (previous != count && follow.Checked)) RequestFrame();
+                if (reset || frame == null) RequestFrame();
+                else if (previous != count && follow.Checked) RenderFrame(RenderMode.Follow);
                 RefreshTools();
             }
             catch (Exception ex)

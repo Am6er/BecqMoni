@@ -696,14 +696,18 @@ namespace BecquerelMonitor
             {
                 events.Items.Clear();
                 if (frame == null) { eventInfo.Text = ""; return; }
-                for (int i = 0; i < frame.Height; i++)
+                for (int i = 0, end; i < frame.Height; i = end)
                 {
+                    end = frame.EventEnd(i);
                     string code = frame.Data.Events[i];
                     if (code == null && i != 0) continue;
-                    long a = frame.Row(i), b = frame.Row(i + 1) - 1;
+                    long a = frame.Row(i), b = frame.Row(end) - 1;
                     if (i > 0 && code == "WaterfallEventGap") a = frame.Row(i - 1);
+                    string rows = (a + 1).ToString(Inv);
+                    if (end > i + 1) rows += "–" + (b + 1).ToString(Inv);
+                    string time = code == "WaterfallEventClock" ? "" : TimeLabel(i) + "   ";
                     events.Items.Add(new EventItem { Start = a, End = b,
-                        Label = (a + 1).ToString(Inv) + "   " + TimeLabel(i) + "   " + Get(code ?? "Start") });
+                        Label = rows + "   " + time + Get(code ?? "Start") });
                 }
                 eventInfo.Text = Format("EventInfo", count, events.Items.Count);
             }
