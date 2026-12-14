@@ -2399,45 +2399,72 @@ namespace BecquerelMonitor
 
         void UpdatesAToolStripMenuItem_Click(object sender, EventArgs e)
         {
+            ApplicationDeployment deployment;
+            UpdateCheckInfo info;
             try
             {
-                ApplicationDeployment updateCheck = null;
-                UpdateCheckInfo info = null;
+                deployment = ApplicationDeployment.CurrentDeployment;
+                info = deployment.CheckForDetailedUpdate();
+            }
+            catch
+            {
+                MessageBox.Show(Resources.ERRUpdateApp, Resources.NotificationDialogTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
 
-                try
-                {
-                    updateCheck = ApplicationDeployment.CurrentDeployment;
-                    info = updateCheck.CheckForDetailedUpdate();
-                }
-                catch
-                {
-                    // (П319, Н6) заголовок и значок у всех трёх окон «Проверить обновление».
-                    MessageBox.Show(Resources.ERRUpdateApp, Resources.NotificationDialogTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
-                }
-                if (info.UpdateAvailable)
-                {
-                    DialogResult dialogResult = MessageBox.Show(String.Format(Resources.MSGUpdateLong,info.AvailableVersion.ToString()),
-                        Resources.MSGUpdateShort, MessageBoxButtons.OKCancel);
-                    if (dialogResult == DialogResult.OK)
-                    {
-                        updateCheck.Update();
-                        DialogResult dialogRestartResult = MessageBox.Show(Resources.MSGRestartNeeded, 
-                            Resources.MSGUpdateShort, 
-                            MessageBoxButtons.OKCancel);
-                        if (dialogRestartResult == DialogResult.OK) Application.Restart();
-                    }
-                }
-                else
-                {
-                    MessageBox.Show(String.Format(Resources.MSGNoNewVersion, updateCheck.CurrentVersion.ToString()),
-                        Resources.NotificationDialogTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
+            if (!info.UpdateAvailable)
+            {
+                ShowNoNewVersion();
+                return;
+            }
+            if (MessageBox.Show(String.Format(Resources.MSGUpdateLong, info.AvailableVersion.ToString()),
+                Resources.MSGUpdateShort, MessageBoxButtons.OKCancel) != DialogResult.OK)
+                return;
+
+            InstallUpdate(deployment.Update);
+        }
+
+        static void ShowNoNewVersion()
+        {
+            MessageBox.Show(String.Format(Resources.MSGNoNewVersion, Package.GetInstance().PackageVersion),
+                Resources.NotificationDialogTitle, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        internal bool RestartAfterUpdate { get; private set; }
+
+        void InstallUpdate(Func<bool> update)
+        {
+            bool installed;
+            try
+            {
+                installed = update();
             }
             catch (Exception ex)
             {
                 MessageBox.Show(String.Format(Resources.ERRUpdateExc, ex.Message),
                     Resources.ErrorDialogTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            if (!installed)
+            {
+                ShowNoNewVersion();
+                return;
+            }
+
+            try
+            {
+                if (MessageBox.Show(Resources.MSGRestartNeeded, Resources.MSGUpdateShort,
+                    MessageBoxButtons.OKCancel) != DialogResult.OK)
+                    return;
+
+                // Restart enumerates OpenForms while FormClosing restores dock panels.
+                // Use the normal MDI close first. A cancelled Close leaves the form alive.
+                Close();
+                RestartAfterUpdate = IsDisposed;
+            }
+            catch (Exception ex)
+            {
+                Program.ReportRestartError(ex);
             }
         }
 

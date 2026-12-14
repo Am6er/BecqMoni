@@ -1713,6 +1713,16 @@ namespace BecquerelMonitor.Properties {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Update installed. The application could not restart automatically. Please reopen it manually.
+        ///{0}.
+        /// </summary>
+        public static string ERRRestartAfterUpdate {
+            get {
+                return ResourceManager.GetString("ERRRestartAfterUpdate", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to Can&apos;t install the latest version. Error happens.
         ///{0}.
         /// </summary>

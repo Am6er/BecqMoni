@@ -42114,6 +42114,10 @@ You must be completely sure, what you are doing.</value>
   <data name="MSGComPort" xml:space="preserve">
     <value>COM Port:</value>
   </data>
+  <data name="ERRRestartAfterUpdate" xml:space="preserve">
+    <value>Update installed. The application could not restart automatically. Please reopen it manually.
+{0}</value>
+  </data>
   <data name="ERRUpdateExc" xml:space="preserve">
     <value>Can't install the latest version. Error happens.
 {0}</value>

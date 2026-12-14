@@ -105,9 +105,30 @@ namespace BecquerelMonitor
 
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new MainForm(args));
+                var mainForm = new MainForm(args);
+                Application.Run(mainForm);
                 GC.KeepAlive(mutex);
+                if (!mainForm.RestartAfterUpdate)
+                    return;
             }
+
+            // The UI has shut down and the single-instance mutex has been released.
+            // Let ClickOnce activate the installed version.
+            try
+            {
+                Application.Restart();
+            }
+            catch (Exception ex)
+            {
+                ReportRestartError(ex);
+            }
+        }
+
+        internal static void ReportRestartError(Exception ex)
+        {
+            Trace.WriteLine("Restart after update: " + ex);
+            AppUi.Report(string.Format(Properties.Resources.ERRRestartAfterUpdate, ex.Message),
+                Properties.Resources.ErrorDialogTitle, MessageBoxIcon.Error);
         }
 
         /// <summary>

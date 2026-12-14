@@ -864,6 +864,10 @@
   <data name="MSGComPort" xml:space="preserve">
     <value>COM порт:</value>
   </data>
+  <data name="ERRRestartAfterUpdate" xml:space="preserve">
+    <value>Обновление установлено. Не удалось автоматически перезапустить приложение. Запустите его вручную.
+{0}</value>
+  </data>
   <data name="ERRUpdateExc" xml:space="preserve">
     <value>Произошла ошибка, не могу установить обновление.
  {0}</value>
