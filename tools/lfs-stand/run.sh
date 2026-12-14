@@ -4,25 +4,30 @@ set -eu
 cd "$(dirname "$0")"
 mkdir -p out build
 gcc -O2 -Wall -Wextra -Werror -Ilittlefs -I. -c lfs_bench.c -o build/bench.o
+sdk=../../aswf/sdk/c
+gcc -std=c99 -O2 -Wall -Wextra -Werror -I"$sdk" -include shim.h \
+    -c "$sdk/aswf7_writer.c" -o build/writer.o
 for v in head ckpa; do
-    gcc -O2 -Wall -Wextra -Werror -Ilittlefs -I. -include shim.h \
-        -c "aswf7_writer_$v.c" -o "build/w_$v.o"
+    mask=15; if [ "$v" = ckpa ]; then mask=31; fi
+    gcc -std=c99 -O2 -Wall -Wextra -Werror -I. -include shim.h \
+        -DASWF7_BENCH_MASK=$mask -c writer_adapter.c -o "build/a_$v.o"
     gcc -O2 -DLFS_NO_DEBUG -DLFS_NO_WARN -Ilittlefs -I. build/bench.o \
-        littlefs/lfs.c littlefs/lfs_util.c "build/w_$v.o" -o "build/bench_$v"
+        littlefs/lfs.c littlefs/lfs_util.c build/writer.o "build/a_$v.o" -o "build/bench_$v"
 done
-gcc -O2 -Wall -Wextra -Werror check_resume.c aswf7_writer_ckpa.c -o build/check_resume
+
+gcc -std=c99 -O2 -Wall -Wextra -Werror -Werror=frame-larger-than=3584 check_resume.c writer_adapter.c "$sdk/aswf7_writer.c" -o build/check_resume
 fixtures=$(mktemp -d out/fixtures.XXXXXX)
 (cd "$fixtures" && ../../build/check_resume)
 echo "Ordinary files for cross-reading: $fixtures"
 # Regression controls: each deliberately broken writer must fail check_resume.
 for fault in wrap state generation fullcycle; do
     case "$fault" in
-        fullcycle) sed 's/if (count == (UINT64_C(1) << 32))/if (0)/' aswf7_writer_ckpa.c > build/mutated.c ;;
-        wrap) sed '/if (w->count > 0) {/a\        if (w->last_seq == UINT32_MAX) return ASWF7_E_ARG;' aswf7_writer_ckpa.c > build/mutated.c ;;
-        state) sed 's/first_seq <= last_seq ? 1u : 2u/1u/' aswf7_writer_ckpa.c > build/mutated.c ;;
-        generation) sed 's/if (w->generation >= INT64_MAX) return ASWF7_E_UNSUPPORTED;/if (0) return ASWF7_E_UNSUPPORTED;/' aswf7_writer_ckpa.c > build/mutated.c ;;
+        fullcycle) sed 's/if (count == (UINT64_C(1) << 32))/if (0)/' "$sdk/aswf7_writer.c" > build/mutated.c ;;
+        wrap) sed '/if (w->count > 0) {/a\        if (w->last_seq == UINT32_MAX) return ASWF7_E_ARG;' "$sdk/aswf7_writer.c" > build/mutated.c ;;
+        state) sed 's/first_seq <= last_seq ? 1u : 2u/1u/' "$sdk/aswf7_writer.c" > build/mutated.c ;;
+        generation) sed 's/if (w->generation >= INT64_MAX) return ASWF7_E_UNSUPPORTED;/if (0) return ASWF7_E_UNSUPPORTED;/' "$sdk/aswf7_writer.c" > build/mutated.c ;;
     esac
-    gcc -O2 -Wall -Wextra -Werror -I. check_resume.c build/mutated.c -o build/mutated
+    gcc -std=c99 -O2 -Wall -Wextra -Werror -I"$sdk" check_resume.c writer_adapter.c build/mutated.c -o build/mutated
     controls=$(mktemp -d out/control.XXXXXX)
     if (cd "$controls" && ../../build/mutated) > "out/control-$fault.txt" 2>&1; then
         echo "FAIL survived regression mutation: $fault" >&2

@@ -1,4 +1,4 @@
-/* Forced include (gcc -include) for aswf7_writer_head.c and aswf7_writer_ckpa.c: stdio -> LittleFS. */
+/* Forced include (gcc -include) for the SDK writer and platform adapter: stdio -> LittleFS. */
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <unistd.h>
