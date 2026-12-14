@@ -41,13 +41,14 @@ namespace Aswf
         readonly uint mask;
         readonly int n0, minor;
         readonly HashSet<ulong> identities = new HashSet<ulong>();
-        Dictionary<string, string> units = new Dictionary<string, string>();
+        Dictionary<string, string> units = new SensorUnits();
         bool completed;
         bool faulted;
         long dataEnd;
 
         AswfWriter(string filePath, int channels, string metadataJson, uint[] baseline, bool extended,
-                   double[] f64 = null, int? profile = null, bool recording = false)
+                   double[] f64 = null, int? profile = null, bool recording = false,
+                   FileStream reservedStream = null)
         {
             if (channels < (extended ? 1 : 2) || channels > (extended ? 65536 : 8192))
                 throw new ArgumentOutOfRangeException("channels");
@@ -92,10 +93,12 @@ namespace Aswf
             headerCrc = crc.Value;
             Format.U32(h, 28, headerCrc);
             // Validate and encode the complete header before claiming a new path.
-            stream = new FileStream(filePath, FileMode.CreateNew,
+            stream = reservedStream ?? new FileStream(filePath, FileMode.CreateNew,
                                     recording ? FileAccess.ReadWrite : FileAccess.Write, FileShare.Read);
             try
             {
+                if (reservedStream != null && (!recording || !stream.CanRead || !stream.CanWrite || stream.Length != 0))
+                    throw new ArgumentException("A reserved live stream must be empty and readable and writable.", "reservedStream");
                 if (recording) stream.Lock(LiveLayout.LockByte, 1);
                 stream.Write(h, 0, h.Length);
                 stream.Write(j, 0, j.Length);
@@ -136,7 +139,7 @@ namespace Aswf
         public static AswfWriter CreateLike(string path, AswfReader source)
         {
             return new AswfWriter(path, source.Channels, source.MetadataJson, source.Baseline,
-                                  source.Mask != 0, source.BaselineF64, source.Mask >= 3 ? 4 : source.Minor, source.Mask >= 3);
+                                  source.Mask != 0, source.BaselineF64, source.Mask >= 3 ? Math.Max(4, source.Minor) : source.Minor, source.Mask >= 3);
         }
 
         public static AswfWriter Create(string path, int channels)
@@ -167,17 +170,28 @@ namespace Aswf
             if (faulted)
                 throw new InvalidOperationException("Writer failed on an I/O error.");
             // A rejected row throws before any byte is written; the file and the writer stay intact.
-            Append(row);
+            Append(row, false);
         }
 
-        private void Append(Spectrum row)
+        // Import staging only. An indexed v6 export may contain repeated identities.
+        // The caller must fully enumerate ReadAll before publishing the temporary file:
+        // it compares even remote repeats, including TLV bytes and the original timestamp.
+        internal void WriteConversionRow(Spectrum row)
+        {
+            if (live != null || disposed || completed || faulted) throw new InvalidOperationException();
+            Append(row, (string)meta["source"] == "aswf6" && (string)meta["kind"] != "segment");
+        }
+
+        private void Append(Spectrum row, bool verifyDuplicatesOnRead)
         {
             if (row == null || row.Counts == null)
                 throw new ArgumentNullException("row");
             IDictionary<string, object> grids = null;
             object g;
             ulong identity = ((ulong)row.Session << 32) | row.Sequence;
-            if (identities.Contains(identity))
+            if (live == null && offsets.Count >= 2000000)
+                throw new InvalidDataException("Indexed writer memory budget exceeded.");
+            if (!verifyDuplicatesOnRead && identities.Contains(identity))
                 throw new ArgumentException("Duplicate session and sequence.");
             if (minor > 0 && meta.TryGetValue("grids", out g))
                 grids = Json.Object(g, "grids");
@@ -213,7 +227,7 @@ namespace Aswf
                 !System.Linq.Enumerable.SequenceEqual(row.Calibration, calibration))
                 throw new ArgumentException("Calibration differs from declared grid.");
             var trialUnits = minor > 0 && row.Fields.ContainsKey(8)
-                ? new Dictionary<string, string>(units) : units;
+                ? new SensorUnits(units) : units;
             byte[] extensions = EncodeFields(row, meta, trialUnits);
             byte code;
             int size;
@@ -244,7 +258,7 @@ namespace Aswf
             offsets.Add((ulong)rowStart);
             try
             {
-                identities.Add(identity);
+                if (!verifyDuplicatesOnRead) identities.Add(identity);
             }
             catch
             {
@@ -258,7 +272,7 @@ namespace Aswf
             }
             catch
             {
-                identities.Remove(identity);
+                if (!verifyDuplicatesOnRead) identities.Remove(identity);
                 offsets.RemoveAt(offsets.Count - 1);
                 Truncate(rowStart);
                 throw;
@@ -601,7 +615,7 @@ namespace Aswf
         {
             if (live != null)
             {
-                foreach (Spectrum row in VerifyLive(new LiveIdentities(), new Dictionary<string, string>()))
+                foreach (Spectrum row in VerifyLive(new LiveIdentities(), new SensorUnits()))
                     yield return row;
                 yield break;
             }
@@ -614,12 +628,15 @@ namespace Aswf
             if (c.Value != indexCrc)
                 throw new InvalidDataException("Index CRC.");
             var first = new Dictionary<ulong, ulong>();
-            var units = new Dictionary<string, string>();
+            var units = new SensorUnits();
             foreach (Spectrum row in ReadSlice(0, rowCount))
             {
                 ulong id = ((ulong)row.Session << 32) | row.Sequence, previous;
                 if (!first.TryGetValue(id, out previous))
+                {
+                    if (first.Count >= 2000000) throw new InvalidDataException("Identity memory budget exceeded.");
                     first.Add(id, row.Index);
+                }
                 else if (!SameMeasurement(ReadRow(previous), row))
                     throw new InvalidDataException("Conflicting session and sequence.");
                 if (minor > 0 && row.Fields.ContainsKey(8))
@@ -853,6 +870,29 @@ namespace Aswf
         }
     }
 
+    // Bound the text retained between rows as well as the number of entries.
+    // Charge UTF-16 code units before insertion, including when cloning a checkpoint.
+    internal sealed class SensorUnits : Dictionary<string, string>
+    {
+        int remaining = 16 * 1024 * 1024;
+
+        internal SensorUnits() : base(StringComparer.Ordinal) { }
+        internal SensorUnits(Dictionary<string, string> source) : this()
+        {
+            foreach (var item in source) Register(item.Key, item.Value);
+        }
+
+        internal void Register(string key, string unit)
+        {
+            if (ContainsKey(key)) return;
+            int size = checked(key.Length + unit.Length);
+            if (Count >= 65536 || size > remaining)
+                throw new InvalidDataException("Sensor memory budget exceeded.");
+            remaining -= size;
+            Add(key, unit);
+        }
+    }
+
     internal static class Format
     {
         internal const uint RowMagic = 0x37574f52U; // ROW7
@@ -901,8 +941,8 @@ namespace Aswf
                     if ((entry.Key == "org.example.pressure.v1" && unit != "Pa") ||
                         (units != null && units.TryGetValue(entry.Key, out prev) && prev != unit))
                         throw new InvalidDataException("Sensor unit mismatch.");
-                    if (units != null)
-                        units[entry.Key] = unit;
+                    if (units is SensorUnits bounded) bounded.Register(entry.Key, unit);
+                    else if (units != null) units[entry.Key] = unit;
                 }
             }
         }
@@ -1252,7 +1292,21 @@ namespace Aswf
             }
             return false;
         }
-        IDictionary<string, object> ObjectValue()
+        // Return original member text so a recovery export can move metadata
+        // without changing arbitrary-precision numbers or unknown nested values.
+        internal static Dictionary<string, string> RawMembers(string json)
+        {
+            var parser = new Json(json, false);
+            var members = new Dictionary<string, string>(StringComparer.Ordinal);
+            parser.Ws();
+            if (parser.p >= json.Length || json[parser.p] != '{') throw new FormatException("JSON object expected.");
+            parser.ObjectValue(members);
+            parser.Ws();
+            if (parser.p != json.Length) throw new FormatException("Trailing JSON content.");
+            return members;
+        }
+
+        IDictionary<string, object> ObjectValue(Dictionary<string, string> members = null)
         {
             Take();
             Dictionary<string, object> d = new Dictionary<string, object>(StringComparer.Ordinal);
@@ -1268,6 +1322,7 @@ namespace Aswf
                 if (Take() != '\"')
                     throw new FormatException("JSON object key expected.");
                 p--;
+                int start = p;
                 string k = StringValue();
                 Ws();
                 if (Take() != ':')
@@ -1275,6 +1330,7 @@ namespace Aswf
                 if (d.ContainsKey(k))
                     throw new FormatException("Duplicate JSON key.");
                 d.Add(k, Value());
+                if (members != null) members.Add(k, s.Substring(start, p - start));
                 Ws();
                 char c = Take();
                 if (c == '}')

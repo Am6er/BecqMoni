@@ -32,7 +32,7 @@ namespace BecquerelMonitor
             timeFace.Apply(colors);
         }
 
-        int ChannelLimit => hideLast.Checked ? channels - 1 : channels;
+        int ChannelLimit => hideLast.Checked && channels > 1 ? channels - 1 : channels;
 
         // A WinForms scroll bar stops at Maximum - LargeChange + 1. Only very
         // long recordings need scaling. Keep room for a native page increment.

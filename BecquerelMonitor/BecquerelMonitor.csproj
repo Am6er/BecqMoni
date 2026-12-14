@@ -485,6 +485,14 @@
     <Compile Include="Waterfall\WaterfallRecordPanel.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="..\aswf\sdk\csharp\Aswf.cs">
+      <Link>Waterfall\Sdk\Aswf.cs</Link>
+    </Compile>
+    <Compile Include="..\aswf\sdk\csharp\Live.cs">
+      <Link>Waterfall\Sdk\Live.cs</Link>
+    </Compile>
+    <Compile Include="Waterfall\AswfConversion.cs" />
+    <Compile Include="Waterfall\AswfV7Reader.cs" />
     <Compile Include="Waterfall\AswfWriter.cs" />
     <Compile Include="Waterfall\WaterfallRecording.cs" />
     <Compile Include="Waterfall\AswfIndex.cs" />

@@ -33,7 +33,7 @@ namespace BecquerelMonitor
 
         void ValidateLegacyHeader(Dictionary<string, object> header)
         {
-            if ((Version != 1 && Version != 2 && Version != 3 && Version != 5) ||
+            if ((Version < 1 || Version > 5) ||
                 (header.ContainsKey("format") && StringValue(header, "format") != "atomspectra-waterfall") ||
                 (header.ContainsKey("channels") && CheckedInt(header, "channels", -1) != Channels) ||
                 (header.ContainsKey("dtype") && StringValue(header, "dtype") != "uint16") ||
@@ -48,6 +48,7 @@ namespace BecquerelMonitor
                 StringValue(header, "byte_order") != "little") ||
                 Version == 2 && RowStride != 16386 ||
                 Version == 3 && RowStride != 16386 && RowStride != 16402 ||
+                Version == 4 && RowStride != 16406 ||
                 Version == 5 && RowStride != 16410)
                 throw Invalid(AswfMessages.Get("LegacyLayout"));
 
@@ -79,7 +80,9 @@ namespace BecquerelMonitor
             string[] names = { "spectrum", "duration", "timestamp", "latitude", "longitude", "dose_rate", "temperature", "crc32" };
             int[] offsets = { 0, 16384, 16386, 16390, 16394, 16398, 16402, 16406 };
             string[] types = { "uint16", "uint16", "uint32", "float32", "float32", "float32", "float32", "uint32" };
-            int expected = RowStride == 16410 ? 8 : RowStride == 16402 ? 6 : 2;
+            // v4 ends with the CRC directly after dose. v5 inserts temperature before it.
+            if (Version == 4) { names[6] = "crc32"; types[6] = "uint32"; }
+            int expected = Version == 4 ? 7 : RowStride == 16410 ? 8 : RowStride == 16402 ? 6 : 2;
             if (fields.Count != expected) throw Invalid(AswfMessages.Get("LegacyLayout"));
             for (int i = 0; i < fields.Count; i++)
             {
@@ -93,7 +96,7 @@ namespace BecquerelMonitor
                     StringValue(field, "dtype") != types[i] || CheckedInt(field, "offset", -1) != offsets[i])
                     throw Invalid(AswfMessages.Get("LegacyLayout"));
                 if (i == 0 && CheckedInt(field, "channels", CheckedInt(field, "count", -1)) != Channels ||
-                    names[i] == "crc32" && (CheckedInt(field, "covers", -1) != 16406 || StringValue(field, "algo") != "crc32"))
+                    names[i] == "crc32" && (CheckedInt(field, "covers", -1) != RowStride - 4 || StringValue(field, "algo") != "crc32"))
                     throw Invalid(AswfMessages.Get("LegacyLayout"));
             }
         }
@@ -160,7 +163,7 @@ namespace BecquerelMonitor
             row = default(AswfRow);
             row.Temperature = double.NaN;
             row.Dose = double.NaN;
-            if (Version == 5 && Crc(rowBuffer, 0, 16406) != U32(rowBuffer, 16406)) return false;
+            if (Version >= 4 && Crc(rowBuffer, 0, RowStride - 4) != U32(rowBuffer, RowStride - 4)) return false;
             for (int i = 0, p = 0; i < Channels; i++, p += 2) bins[i] = U16(rowBuffer, p);
 
             row.Duration = LegacyDuration(rowBuffer, LegacyDurationOffset);

@@ -14,7 +14,8 @@ namespace BecquerelMonitor
         public int Duration;
         public int Microseconds; // Signed correction to whole seconds for BecqMoni v6 or imported fractional intervals.
         public long LiveUs => Duration * 1000000L + Microseconds;
-        public double LiveSeconds => LiveUs / 1000000.0;
+        public ulong ExposureUs; // v7 spans the full unsigned microsecond range.
+        public double LiveSeconds => ExposureUs != 0 ? ExposureUs / 1000000.0 : LiveUs / 1000000.0;
         public uint Session, Sequence;
         public double Temperature, Dose;
         public string Warning;
@@ -53,7 +54,7 @@ namespace BecquerelMonitor
         public string Path { get; private set; }
         public int Version { get; private set; }
         bool recorded;
-        public bool HasDose { get { return !recorded && (Version == 6 || Version == 5 || Version == 3 && RowStride >= 16402); } }
+        public bool HasDose { get { return !recorded && (Version >= 4 || Version == 3 && RowStride >= 16402); } }
         public bool HasTemperature { get { return !recorded && (Version == 6 || Version == 5 && RowStride >= 16410); } }
         public long Count { get; private set; }
         public string Warning { get; private set; }
@@ -77,9 +78,9 @@ namespace BecquerelMonitor
                 {
                     long pos = (rows - 1) * i / 4;
                     ReadAt(checked(dataOffset + pos * RowStride), rowBuffer, 0, RowStride);
-                    int covered = Version == 6 ? CoveredBytes : Version == 5 ? 16406 : RowStride;
+                    int covered = Version == 6 ? CoveredBytes : Version >= 4 ? RowStride - 4 : RowStride;
                     code = unchecked(code * 1000003 + Crc(rowBuffer, 0, covered));
-                    code = unchecked(code * 1000003 + (Version == 6 ? U32(rowBuffer, CoveredBytes) : Version == 5 ? U32(rowBuffer, 16406) : 0));
+                    code = unchecked(code * 1000003 + (Version >= 4 ? U32(rowBuffer, covered) : 0));
                 }
             }
             return code;
@@ -87,6 +88,7 @@ namespace BecquerelMonitor
         public long HdrCrc { get; private set; }
         public bool HasBaseline { get { return baselineBuffer != null; } }
         public uint BaselineCrc { get; private set; }
+        bool invalidBaseline;
         public bool TrailerValid { get; private set; }
         // Only a finalized, sequential export produced by our own writer can be extended.
         internal byte[] RecordingTrailer { get; private set; }
@@ -148,7 +150,7 @@ namespace BecquerelMonitor
                     Count = (fileLength - dataOffset) / RowStride;
                     if (Count == 0) throw Invalid(AswfMessages.Get("LegacyNoRows"));
                     if (legacyRemainder != 0) AppendWarning(AswfMessages.Get("Tail") + legacyRemainder.ToString(CultureInfo.InvariantCulture) + AswfMessages.Get("Bytes"));
-                    if (Version < 5) AppendWarning(AswfMessages.Get("LegacyNoCRC"));
+                    if (Version < 4) AppendWarning(AswfMessages.Get("LegacyNoCRC"));
                     InitializeLegacyTimeIndex(previous, token);
                     return;
                 }
@@ -178,8 +180,9 @@ namespace BecquerelMonitor
                     if (p + baselineBuffer.Length > fileLength) throw Invalid(AswfMessages.Get("ShortBaseline"));
                     ReadAt(p, baselineBuffer, 0, baselineBuffer.Length);
                     BaselineCrc = Crc(baselineBuffer, 0, baselineBuffer.Length);
-                    uint expected = UIntValue(h, "baseline_crc32", uint.MaxValue);
-                    if (Kind == "segment" && expected != BaselineCrc) AppendWarning(AswfMessages.Get("BaselineCRC"));
+                    invalidBaseline = (Kind == "segment" || h.ContainsKey("baseline_crc32")) &&
+                        (!TryUInt(h, "baseline_crc32", out uint expected) || expected != BaselineCrc);
+                    if (invalidBaseline) AppendWarning(AswfMessages.Get("BaselineCRC"));
                     p += baselineBuffer.Length;
                 }
                 else if (Kind == "segment") throw Invalid(AswfMessages.Get("MissingBaseline"));
@@ -225,6 +228,7 @@ namespace BecquerelMonitor
                 // Never hide real counts behind a forged or corrupt padding declaration.
                 for (int i = ChannelCount; i < Channels; i++)
                     if (bins[i] != 0) throw Invalid(AswfMessages.Get("Layout"));
+                row.ExposureUs = 0;
                 row.Microseconds = 0;
                 row.UtcTicks = 0;
                 row.Timestamp = U32(rowBuffer, 16386);

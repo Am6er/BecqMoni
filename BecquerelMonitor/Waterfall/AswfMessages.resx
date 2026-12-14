@@ -79,7 +79,7 @@
   <data name="Polynomial" xml:space="preserve"><value>Invalid calibration polynomial</value></data>
   <data name="Coefficient" xml:space="preserve"><value>Invalid calibration coefficient</value></data>
   <data name="Number" xml:space="preserve"><value>Invalid numeric field </value></data>
-  <data name="LegacyVersion" xml:space="preserve"><value>Supported ASWF versions are 1, 2, 3, 5 and 6</value></data>
+  <data name="LegacyVersion" xml:space="preserve"><value>Supported ASWF versions are 1–7</value></data>
   <data name="LegacyLayout" xml:space="preserve"><value>Unsupported legacy ASWF row layout</value></data>
   <data name="LegacyInterval" xml:space="preserve"><value>Legacy ASWF interval_sec must be positive</value></data>
   <data name="LegacyStart" xml:space="preserve"><value>Invalid legacy ASWF start time</value></data>

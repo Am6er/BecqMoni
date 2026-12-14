@@ -53,7 +53,7 @@ namespace BecquerelMonitor
                 if (Event == null || code == "WaterfallEventCrcError") Event = code;
             }
 
-            internal void Add(AswfRow row, int[] bins)
+            internal void Add(AswfRow row, int[] bins, uint[] wide = null)
             {
                 Time = row.HasDate ? row.Timestamp : 0;
                 double duration = row.LiveSeconds;
@@ -71,7 +71,7 @@ namespace BecquerelMonitor
                 }
                 for (int c = 0; c < Counts.Length; c++)
                 {
-                    int n = bins[c];
+                    long n = wide == null ? (long)bins[c] : wide[c];
                     Counts[c] = checked(Counts[c] + n);
                     float rate = (float)(n / duration);
                     if (rate > Peak[c]) Peak[c] = rate;

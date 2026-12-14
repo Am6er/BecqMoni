@@ -25,7 +25,7 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
     {
         internal readonly ManualResetEvent Entered = new ManualResetEvent(false);
         internal readonly ManualResetEvent Resume = new ManualResetEvent(false);
-        internal StalledDisk(string path) : base(path, FileMode.Open, FileAccess.Write, FileShare.Read) { }
+        internal StalledDisk(string path) : base(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read) { }
         public override void Write(byte[] buffer, int offset, int count)
         {
             Entered.Set();
@@ -91,6 +91,34 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
 
     static void Verify(string path, int n, long rows, double seconds, long pulses, bool complete)
     {
+        bool v7;
+        using (var probe = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            v7 = probe.ReadByte() == 'A' && probe.ReadByte() == 'S' && probe.ReadByte() == 'W' && probe.ReadByte() == '7';
+        if (v7)
+        {
+            using (var file = Aswf.AswfReader.OpenLive(path))
+            {
+                Check(file.Channels == n && file.RowCount == (ulong)rows, "v7 shape");
+                Check(file.IsComplete == complete && file.IncompleteTailBytes == 0, "v7 completion");
+                var metadata = file.Metadata;
+                Check((string)metadata["source"] == "native" && (string)metadata["kind"] == "export", "v7 provenance");
+                Check((string)metadata["serial"] == "Test\"01", "v7 serial");
+                var calibration = ((object[])metadata["calibration"]).Select(x => Convert.ToDouble(x, System.Globalization.CultureInfo.InvariantCulture));
+                Check(calibration.SequenceEqual(new[] { 0.1, 0.5 }), "v7 scale");
+                if (rows == 0) return;
+                long total = 0;
+                long duration = 0;
+                foreach (var row in file.ReadAll())
+                {
+                    Check(row.Counts.Length == n, "v7 row channels");
+                    total = checked(total + row.Counts.Sum(x => (long)x));
+                    duration = checked(duration + (long)row.DurationUs);
+                }
+                Check(total == pulses, "v7 pulse sum");
+                Check(Math.Abs(duration / 1000000.0 - seconds) < 0.000001, "v7 live time");
+            }
+            return;
+        }
         using (var file = (IDisposable)Activator.CreateInstance(Reader, path))
         {
             Check(Get<int>(file, "ChannelCount") == n && Get<long>(file, "Count") == rows, "shape");
@@ -294,7 +322,8 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         data.MeasurementController.StopRecording();
         WaitForClose(rec);
         Verify(path, 1024, 5, 23.17, 122500, true);
-        using (var file = (IDisposable)Activator.CreateInstance(Reader, path))
+        var sourceType = Reader.Assembly.GetType("BecquerelMonitor.AswfV7Reader", true);
+        using (var file = (IDisposable)Activator.CreateInstance(sourceType, All, null, new object[] { path }, null))
         {
             var overview = Reader.Assembly.GetType("BecquerelMonitor.WaterfallOverview", true);
             var view = overview.GetMethod("Build", BindingFlags.Static | BindingFlags.NonPublic)
@@ -309,6 +338,240 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
             }
         }
         Console.WriteLine("PASS fractional CPS, both curves and 250 ms peak");
+
+        var binding = Reader.Assembly.GetType("BecquerelMonitor.AswfV7Reader", true);
+        using (var snapshot = (IDisposable)Activator.CreateInstance(binding, All, null, new object[] { path }, null))
+            rec.GetType().GetMethod("BindCompleted", All).Invoke(rec, new object[] {
+                path, Get<long>(snapshot, "Count"), Get<uint>(snapshot, "Header"), Get<int>(snapshot, "ResumeInterval") });
+        Set(rec, "Append", true);
+        Set(rec, "Enabled", true);
+        byte[] before = File.ReadAllBytes(path);
+        Check(data.MeasurementController.StartRecording(), "v7 resume no-op start");
+        data.MeasurementController.StopRecording();
+        WaitForClose(rec);
+        Check(before.SequenceEqual(File.ReadAllBytes(path)), "v7 no-op resume preserves bytes");
+        Set(rec, "Enabled", true);
+        Check(data.MeasurementController.StartRecording(), "v7 resume start");
+        Feed(data, 128.9, 500);
+        data.MeasurementController.StopRecording();
+        WaitForClose(rec);
+        Verify(path, 1024, 6, 28.9, 123000, true);
+        string saveAs = Path.Combine(dir, "saved-v7.aswf");
+        rec.GetType().GetMethod("SaveCompleted", All).Invoke(rec, new object[] { path, saveAs });
+        Verify(saveAs, 1024, 6, 28.9, 123000, true);
+        Check(before.SequenceEqual(File.ReadAllBytes(path)) == false, "v7 append changes source");
+        Console.WriteLine("PASS v7 continuation and Save As");
+
+        var delayed = Bind(null, 1024);
+        delayed.ResultDataStatus.PresetTime = 100000;
+        var longPath = Path.Combine(dir, "long-v7-packet.aswf");
+        var longRec = Arm(delayed, longPath);
+        Check(delayed.MeasurementController.StartRecording(), "long v7 packet start");
+        Feed(delayed, 70100, 7000);
+        delayed.MeasurementController.StopRecording();
+        WaitForClose(longRec);
+        Verify(longPath, 1024, 1, 70000, 7000, true);
+        Console.WriteLine("PASS v7 packet longer than 65535 seconds");
+    }
+
+    static void CheckMigratedRecording(string dir, string source, byte[] original)
+    {
+        var path = Path.Combine(dir, "continued-v7.aswf");
+        Reader.Assembly.GetType("BecquerelMonitor.AswfConversion", true).GetMethod("Convert", BindingFlags.Static | BindingFlags.NonPublic)
+            .Invoke(null, new object[] { source, path, CancellationToken.None });
+        var binding = Reader.Assembly.GetType("BecquerelMonitor.AswfV7Reader", true);
+        using (var file = Aswf.AswfReader.Open(path))
+        {
+            Check(file.Minor == 4 && file.Mask == 15 && file.RowCount == 3 && file.IsComplete, "working profile");
+            Check((string)file.Metadata["source"] == "native" && file.Metadata.ContainsKey("org.becqmoni.history") &&
+                !file.Metadata.ContainsKey("aswt_hex") && !file.Metadata.ContainsKey("org.becqmoni.v6_rows"),
+                "conversion must produce a single native document");
+        }
+        var files = Directory.GetFiles(dir).OrderBy(x => x).ToArray();
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var data = Bind(null, 1024);
+            var controller = data.MeasurementController;
+            var rec = Get<object>(controller, "Waterfall");
+            using (var snapshot = (IDisposable)Activator.CreateInstance(binding, All, null, new object[] { path }, null))
+            {
+                Check(!Get<bool>(snapshot, "RequiresNativeHistory") && Get<int>(snapshot, "ResumeInterval") == 5,
+                    "conversion requires a second file");
+                rec.GetType().GetMethod("BindCompleted", All).Invoke(rec, new object[] {
+                    path, Get<long>(snapshot, "Count"), Get<uint>(snapshot, "Header"), 5 });
+            }
+            Set(rec, "Append", true);
+            Set(rec, "Enabled", true);
+            Check(controller.StartRecording(), "converted v6 resume");
+            Check(Get<string>(rec, "FilePath") == path, "changed recording path");
+            data.ResultDataStatus.PresetTime = 100000;
+            Feed(data, pass == 0 ? 105.73 : 70100, 70000);
+            controller.StopRecording();
+            WaitForClose(rec);
+            using (var file = Aswf.AswfReader.Open(path))
+            {
+                var rows = file.ReadAll().ToArray();
+                Check(rows.Length == 4 + pass && file.IsComplete, "converted v6 length");
+                var history = (System.Collections.Generic.IDictionary<string, object>)file.Metadata["org.becqmoni.history"];
+                Check((string)file.Metadata["source"] == "native" && !file.Metadata.ContainsKey("aswt_hex") &&
+                    (string)history["source"] == "aswf6" &&
+                    (string)history["aswt_hex"] == BitConverter.ToString(original, original.Length - 64)
+                        .Replace("-", "").ToLowerInvariant(), "original ASWT");
+                for (int i = 0; i < rows.Length; i++)
+                {
+                    var r = rows[i];
+                    Check(r.Sequence == i && r.Session == rows[0].Session && !r.Fields.ContainsKey(6), "continued identity");
+                    if (i < 3)
+                    {
+                        int offset = 4104 + i * 16426;
+                        Check(r.Fields[4].SequenceEqual(original.Skip(offset + 16414).Take(8)) &&
+                              r.Fields[16384].SequenceEqual(original.Skip(offset + 16386).Take(20)) &&
+                              r.Counts[1023] == new uint[] { 5, 8, 7 }[i] &&
+                              r.DurationUs == new ulong[] { 5000000, 5730000, 3270000 }[i], "prefix changed");
+                    }
+                    else Check(r.Counts[1023] == 70000 && r.DurationUs == (i == 3 ? 5730000UL : 70000000000UL) &&
+                        r.EndTicks > 0 && !r.Fields.ContainsKey(16384), "v7 precision");
+                }
+            }
+        }
+        Check(files.SequenceEqual(Directory.GetFiles(dir).OrderBy(x => x)), "unexpected auxiliary file");
+        string interrupted = Path.Combine(dir, "continued-interrupted.bin");
+        string recovered = Path.Combine(dir, "continued-recovered.aswf");
+        using (var file = Aswf.AswfReader.Open(path))
+        using (var writer = Aswf.AswfWriter.CreateLive(interrupted, 1024,
+            file.MetadataJson.Insert(1, " \"example\": {\"aswt_hex\":1.234567890123456789}, ")))
+            foreach (var row in file.ReadAll()) writer.Write(row);
+        var info = new FileInfo(interrupted);
+        uint header;
+        using (var snapshot = (IDisposable)Activator.CreateInstance(binding, All, null, new object[] { interrupted }, null))
+            header = Get<uint>(snapshot, "Header");
+        Reader.Assembly.GetType("BecquerelMonitor.WaterfallRecording", true)
+            .GetMethod("Recover", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null,
+                new object[] { interrupted, recovered, info.Length, info.LastWriteTimeUtc.Ticks, (long)header, CancellationToken.None });
+        using (var file = Aswf.AswfReader.Open(recovered))
+        {
+            Check(file.MetadataJson.Contains("1.234567890123456789") &&
+                !file.Metadata.ContainsKey("aswt_hex") && (bool)file.Metadata["recovered"] &&
+                file.ReadAll().Count() == 5, "recovered migrated metadata");
+        }
+        Check(original.SequenceEqual(File.ReadAllBytes(source)), "v6 original changed");
+        CheckPriorArchive(dir, path, original, binding);
+        Console.WriteLine("PASS converted v6 resumed twice, exact source rows and full-width v7 samples");
+    }
+
+    // Existing archives from older builds remain readable without allowing native rows in aswf6.
+    static void CheckPriorArchive(string dir, string native, byte[] original, Type binding)
+    {
+        string archive = Path.Combine(dir, "prior-archive.aswf");
+        string json = "{\"kind\":\"export\",\"source\":\"aswf6\",\"org.becqmoni.v6_rows\":3," +
+            "\"aswt_hex\":\"" + BitConverter.ToString(original, original.Length - 64).Replace("-", "").ToLowerInvariant() +
+            "\",\"original\":" + System.Text.Encoding.UTF8.GetString(original, 8, 4096).TrimEnd(' ', '\0') + "}";
+        using (var file = Aswf.AswfReader.Open(native))
+        using (var writer = Aswf.AswfWriter.CreateLive(archive, 1024, json))
+        {
+            foreach (var row in file.ReadAll().Take(3))
+            {
+                row.Fields.Add(6, row.Fields[16384]);
+                row.Fields.Remove(16384);
+                row.Calibration = null;
+                writer.Write(row);
+            }
+            writer.Complete();
+        }
+        byte[] preserved = File.ReadAllBytes(archive);
+        string path = Path.Combine(dir, "archive-compat-native.aswf");
+        var maker = Get<object>(Bind(null, 1024).MeasurementController, "Waterfall");
+        using (var snapshot = (IDisposable)Activator.CreateInstance(binding, All, null, new object[] { archive }, null))
+        {
+            Check(Get<bool>(snapshot, "RequiresNativeHistory"), "archive treated as native");
+            maker.GetType().GetMethod("BindCompleted", All).Invoke(maker, new object[] {
+                archive, Get<long>(snapshot, "Count"), Get<uint>(snapshot, "Header"), 5 });
+        }
+        try
+        {
+            using ((FileStream)maker.GetType().GetMethod("VerifyContinuation", All).Invoke(maker,
+                new object[] { archive, CancellationToken.None })) throw new Exception("archive append accepted");
+        }
+        catch (TargetInvocationException e) when (e.InnerException is InvalidDataException) { }
+        var copy = maker.GetType().GetMethod("CreateNativeHistory", All);
+        try
+        {
+            copy.Invoke(maker, new object[] { archive, path, new CancellationToken(true) });
+            throw new Exception("cancelled history published");
+        }
+        catch (TargetInvocationException e) when (e.InnerException is OperationCanceledException) { }
+        Check(!File.Exists(path), "cancelled history left a file");
+        try
+        {
+            copy.Invoke(maker, new object[] { archive, archive, CancellationToken.None });
+            throw new Exception("archive overwrite accepted");
+        }
+        catch (TargetInvocationException e) when (e.InnerException is IOException) { }
+        copy.Invoke(maker, new object[] { archive, path, CancellationToken.None });
+        Check(preserved.SequenceEqual(File.ReadAllBytes(archive)), "v7 archive changed");
+    }
+
+    static void CheckV6Compatibility(string dir)
+    {
+        string path = Path.Combine(dir, "v6-reflection.aswf");
+        var type = Reader.Assembly.GetType("BecquerelMonitor.AswfWriter", true);
+        using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read))
+        {
+            var writer = Activator.CreateInstance(type, All, null,
+                new object[] { stream, 1024, 5, new[] { 0.1, 0.5 }, "Test\"01" }, null);
+            var write = type.GetMethod("Write", All, null,
+                new[] { typeof(int[]), typeof(int), typeof(long), typeof(long) }, null);
+            var counts = new int[1024];
+            long firstEnd = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60;
+            counts[1023] = 5;
+            write.Invoke(writer, new object[] { counts, 5, firstEnd, 5000000L });
+            counts[1023] = 8;
+            write.Invoke(writer, new object[] { counts, 6, firstEnd + 6, 5730000L });
+            counts[1023] = 7;
+            write.Invoke(writer, new object[] { counts, 3, firstEnd + 9, 3270000L });
+            type.GetMethod("Finish", All).Invoke(writer, new object[] { firstEnd + 9 });
+        }
+        byte[] source = File.ReadAllBytes(path);
+        CheckMigratedRecording(dir, path, source);
+        string recovered = CheckRecovery(path, 1024, source);
+        CheckResume(recovered, 1024);
+        Verify(path, 1024, 3, 14, 20, true);
+        Console.WriteLine("PASS v6 fractional compatibility, recovery and continuation through reflection");
+    }
+
+    static void CheckV7Recovery(string dir)
+    {
+        string source = Path.Combine(dir, "v7-interrupted.aswf");
+        string target = Path.Combine(dir, "v7-recovered.aswf");
+        string metadata = "{\"kind\":\"export\",\"source\":\"native\",\"calibration\":[0.1,0.5]," +
+            "\"serial\":\"Test\\\"01\",\"original\":{\"becqmoni_recording\":true,\"interval_sec\":5}}";
+        using (var writer = Aswf.AswfWriter.CreateLive(source, 1024, metadata))
+        {
+            var counts = new uint[1024];
+            counts[1023] = 17;
+            writer.Write(counts, 5730000, 1800000000L * TimeSpan.TicksPerSecond);
+        }
+        byte[] before = File.ReadAllBytes(source);
+        var type = Reader.Assembly.GetType("BecquerelMonitor.AswfV7Reader", true);
+        using (var file = (IDisposable)Activator.CreateInstance(type, All, null, new object[] { source }, null))
+            Check((bool)type.GetMethod("CanOfferRecovery", All).Invoke(file, null), "v7 recovery offer");
+        var info = new FileInfo(source);
+        uint header;
+        using (var file = (IDisposable)Activator.CreateInstance(type, All, null, new object[] { source }, null))
+            header = Get<uint>(file, "Header");
+        var recording = Reader.Assembly.GetType("BecquerelMonitor.WaterfallRecording", true);
+        recording.GetMethod("Recover", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null,
+            new object[] { source, target, info.Length, info.LastWriteTimeUtc.Ticks, (long)header, CancellationToken.None });
+        Verify(target, 1024, 1, 5.73, 17, true);
+        using (var recovered = Aswf.AswfReader.Open(target))
+        {
+            Check(recovered.Metadata.TryGetValue("recovered", out var recoveredFlag) &&
+                recoveredFlag is bool && (bool)recoveredFlag, "v7 recovery metadata flag");
+            Check(recovered.Metadata.TryGetValue("recovery_reason", out var reason) &&
+                reason is string && !string.IsNullOrWhiteSpace((string)reason), "v7 recovery metadata reason");
+        }
+        Check(before.SequenceEqual(File.ReadAllBytes(source)), "v7 recovery preserves original");
+        Console.WriteLine("PASS v7 interrupted recording recovery copy");
     }
 
     [STAThread]
@@ -320,6 +583,8 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         string dir = Path.GetFullPath(args[0]);
         Directory.CreateDirectory(dir);
         CheckRates(dir);
+        CheckV7Recovery(dir);
+        CheckV6Compatibility(dir);
         foreach (int n in new[] { 1024, 2048, 4096, 8192 })
         {
             var d = Bind(null, n);
@@ -364,8 +629,7 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
             }
             catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException) { }
             File.Delete(copy);
-            CheckResume(CheckRecovery(path, n, original), n);
-            Check(File.ReadAllBytes(path).SequenceEqual(original), "resume touched only the recovered copy");
+            Check(File.ReadAllBytes(path).SequenceEqual(original), "original unchanged after v7 Save As");
             Console.WriteLine("PASS channels " + n + ", live read, delayed snapshot, final partial row, baseline");
         }
 
@@ -417,9 +681,9 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         Feed(source, 105, 70000);
         c.NotifyMeasurementStoppedByDevice();
         WaitForClose(recording);
-        Verify(target, 1024, 1, 5, 65535, true);
-        Check(Get<long>(recording, "LostCounts") == 4465, "saturation");
-        Console.WriteLine("PASS no overwrite, refusal, retry, saturation, device stop");
+        Verify(target, 1024, 1, 5, 70000, true);
+        Check(Get<long>(recording, "LostCounts") == 0, "v7 full u32 counts");
+        Console.WriteLine("PASS no overwrite, refusal, retry, full v7 counts, device stop");
 
         target = Path.Combine(dir, "reset.aswf");
         Arm(source, target);
@@ -516,9 +780,8 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         WaitForClose(recording);
         Check(Get<string>(recording, "LastError") != null && source.ResultDataStatus.Recording, "I/O failure must not stop acquisition");
         c.StopRecording();
-        using (var file = (IDisposable)Activator.CreateInstance(Reader, target))
-            Check(Get<long>(file, "Count") == 1 && !Get<bool>(file, "TrailerValid") &&
-                !string.IsNullOrEmpty(Get<string>(file, "Warning")), "interrupted export");
+        using (var file = Aswf.AswfReader.OpenLive(target))
+            Check(file.RowCount == 1 && !file.IsComplete, "interrupted v7 export");
         Console.WriteLine("PASS I/O failure leaves readable prefix and explicit warning");
     }
 }

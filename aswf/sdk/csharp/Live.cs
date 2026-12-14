@@ -421,7 +421,7 @@ namespace Aswf
         internal ulong RestoreBlock(out LiveIdentities ids, out Dictionary<string, string> units)
         {
             ids = new LiveIdentities();
-            units = new Dictionary<string, string>();
+            units = new SensorUnits();
             if (confirmedCount <= BlockSize) return 0;
             ulong b = (confirmedCount-1) / BlockSize;
             byte[] header = Block(confirmedBlock, b);
@@ -627,7 +627,7 @@ namespace Aswf
                 ids.Session = sessionId;
                 ids.Next = unchecked(seq + 1);
             }
-            var units = new Dictionary<string, string>();
+            var units = new SensorUnits();
             byte[] prior = null;
             for (int i = 0; i < m; ++i)
             {
@@ -639,7 +639,7 @@ namespace Aswf
                 Buffer.BlockCopy(b, p, key, 0, (int)k);
                 Require(prior == null || CompareNames(prior, key) < 0, "Sensor name order.");
                 prior = key;
-                try { units.Add(Utf8.GetString(key), Utf8.GetString(b, p + (int)k, (int)v)); }
+                try { units.Register(Utf8.GetString(key), Utf8.GetString(b, p + (int)k, (int)v)); }
                 catch (DecoderFallbackException e) { throw new InvalidDataException("Invalid sensor UTF-8.", e); }
                 p += (int)(k + v);
             }
@@ -873,6 +873,12 @@ namespace Aswf
                                             uint[] baseline = null)
         {
             return new AswfWriter(path, channels, metadataJson, baseline, true, null, 4, true);
+        }
+        internal static AswfWriter CreateLive(FileStream reservedStream, int channels,
+                                              string metadataJson, uint[] baseline = null)
+        {
+            if (reservedStream == null) throw new ArgumentNullException("reservedStream");
+            return new AswfWriter(null, channels, metadataJson, baseline, true, null, 4, true, reservedStream);
         }
         public static AswfWriter CreateLiveWithDoubleBaseline(string path, int channels,
                                                              string metadataJson, double[] baseline)

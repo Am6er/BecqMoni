@@ -306,8 +306,17 @@ function Get-AppWdAppSources {
     }
     $files = [System.Collections.Generic.List[object]]::new()
     $files.Add((Get-Item -LiteralPath $proj -Force))
+    # Связанные Compile Include могут находиться рядом с каталогом проекта.
+    # Включаем их в ту же проверку времени и SHA, ограничивая поиск деревом репозитория.
+    $rootPrefix = [IO.Path]::GetFullPath($Repo).TrimEnd('\') + '\'
     foreach ($k in $inc.Keys) {
-        if ($onDisk.ContainsKey($k)) { $files.Add($onDisk[$k]) }
+        if ($onDisk.ContainsKey($k)) { $files.Add($onDisk[$k]); continue }
+        $linked = [IO.Path]::GetFullPath([IO.Path]::Combine($appDir, $inc[$k]))
+        if ($linked.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase) -and
+            -not $linked.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and
+            $linked -notmatch '\\(bin|obj)\\' -and (Test-Path -LiteralPath $linked -PathType Leaf)) {
+            $files.Add((Get-Item -LiteralPath $linked -Force))
+        }
         else { $bad.Add("ПРОЕКТ ССЫЛАЕТСЯ НА ФАЙЛ, КОТОРОГО НЕТ НА ДИСКЕ: BecquerelMonitor\$($inc[$k]) — таким проектом приложение не собирается") }
     }
     foreach ($k in $onDisk.Keys) { if (-not $inc.ContainsKey($k)) { $loose.Add($k) } }

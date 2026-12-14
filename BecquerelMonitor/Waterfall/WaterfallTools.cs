@@ -39,6 +39,7 @@ namespace BecquerelMonitor
         readonly ToolStripButton spectrum = Toggle("Spectrum", true), graphs = Toggle("Graphs", true);
         readonly ToolStripButton refresh = new ToolStripButton(Get("Refresh"), Resources.RefreshBG);
         readonly ToolStripDropDownButton scale = new ToolStripDropDownButton("LOG");
+        readonly ToolStripButton gridMenu = new ToolStripButton { Available = false };
         readonly ToolStripButton cps = Toggle("Cps", true);
         readonly ToolStripLabel horizontalAxis = new ToolStripLabel();
         readonly ToolStripButton zoomXIn = new ToolStripButton("+"), zoomXOut = new ToolStripButton("−");
@@ -402,6 +403,7 @@ namespace BecquerelMonitor
             scale.DropDown.ShowItemToolTips = true;
             AddTool(scale, "Scale");
             AddTool(kev, "Units");
+            AddTool(gridMenu, "Grid", ShowGrids);
             kev.Enabled = false;
             kev.CheckedChanged += (s, e) => { UpdateAxisCaption(); UpdateBandFields(); UpdateCursorInfo(MapBounds()); canvas.Invalidate(); };
 
@@ -466,6 +468,54 @@ namespace BecquerelMonitor
             SetItemTip(item, name + "Tip");
             if (click != null) item.Click += (s, e) => click();
             bar.Items.Add(item);
+        }
+
+        async void ShowGrids()
+        {
+            if (indexing != null || reading || stamp == null || !stamp.V7) return;
+            var source = stamp;
+            using (var job = indexing = new System.Threading.CancellationTokenSource())
+            {
+                var token = job.Token;
+                UpdateBarState();
+                status.Text = Get("Reading");
+                try
+                {
+                    var grids = await System.Threading.Tasks.Task.Run(() =>
+                    {
+                        using (var file = (AswfV7Reader)source.Open(token)) return file.Grids(token);
+                    }, token);
+                    if (closed || token.IsCancellationRequested || stamp != source) return;
+                    var menu = new ContextMenuStrip();
+                    menu.Closed += (s, e) => menu.Dispose();
+                    foreach (var grid in grids)
+                    {
+                        var scaleText = string.Join(", ", grid.Calibration.Select(x => x.ToString("R", CultureInfo.InvariantCulture)));
+                        var item = new ToolStripMenuItem(Format("GridOption", grid.Id, grid.Channels, scaleText));
+                        item.Click += (s, e) => SelectGrid(source, grid);
+                        menu.Items.Add(item);
+                    }
+                    if (menu.Items.Count > 0) menu.Show(bar, gridMenu.Bounds.Left, gridMenu.Bounds.Bottom);
+                    else menu.Dispose();
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { if (!closed) ShowError(ex); }
+                finally
+                {
+                    indexing = null;
+                    if (!closed && status.Text == Get("Reading")) status.Text = readyStatus ?? "";
+                    UpdateBarState();
+                }
+            }
+        }
+
+        void SelectGrid(SourceStamp source, AswfV7Reader.Grid grid)
+        {
+            if (closed || stamp != source || reading) return;
+            selectedGrid = grid;
+            render?.Cancel();
+            sum?.Cancel();
+            CheckSource();
         }
 
         void UpdateAxisCaption()

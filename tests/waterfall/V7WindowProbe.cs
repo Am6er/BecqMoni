@@ -1,0 +1,178 @@
+using System;
+using System.IO;
+using System.Drawing;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Windows.Forms;
+using System.Diagnostics;
+using BecquerelMonitor;
+
+// Run beside an isolated Release build, with a private copy of config.
+// Arguments: complete v6 fixture and a fresh output directory.
+static class V7WindowProbe
+{
+    const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+    static readonly Type Doc = typeof(MainForm).Assembly.GetType("BecquerelMonitor.DocWaterfall", true);
+    static T Field<T>(object instance, string name) =>
+        (T)instance.GetType().GetField(name, All).GetValue(instance);
+    static void Check(bool ok, string detail)
+    {
+        if (!ok) throw new Exception(detail);
+    }
+
+    static void Pump(Func<bool> ready)
+    {
+        var clock = Stopwatch.StartNew();
+        do
+        {
+            Application.DoEvents();
+            Thread.Sleep(10);
+            if (clock.ElapsedMilliseconds > 30000) throw new TimeoutException("waterfall");
+        } while (!ready());
+    }
+
+    static void Open(string source, string destination, bool accept, bool legacy, string screen, bool fail = false)
+    {
+        int questions = 0, selections = 0, reports = 0, resume = 0;
+        uint header = 0;
+        AppUi.Probe = (kind, message, title) =>
+        {
+            Console.WriteLine("{0}: {1}", kind, message);
+            if (kind == "ask") questions++; else reports++;
+            return accept;
+        };
+        using (var doc = (Form)Activator.CreateInstance(Doc, All, null, new object[] { source }, null))
+        {
+            Doc.GetField("RecordingOpened", All).SetValue(doc,
+                new Action<long, uint, int>((n, crc, interval) => { resume = interval; header = crc; }));
+            Doc.GetField("ChooseConversionFile", All).SetValue(doc,
+                new Func<string, string>(input => { selections++; return destination; }));
+            doc.ShowInTaskbar = false;
+            doc.StartPosition = FormStartPosition.Manual;
+            doc.Location = new Point(-16000, -16000);
+            doc.ClientSize = new Size(1200, 780);
+            doc.Show();
+            Pump(() => Field<string>(doc, "error") != null ||
+                (Field<object>(doc, "Selection") != null && Field<object>(doc, "frame") != null &&
+                 Field<object>(doc, "render") == null && !Field<bool>(doc, "reading")));
+            Check(Field<string>(doc, "error") == null, Field<string>(doc, "error"));
+            var expected = accept && destination != null && !fail ? destination : source;
+            Check((string)Doc.GetProperty("SourcePath", All).GetValue(doc) == expected, "opened wrong file");
+            Check(questions == (legacy ? 1 : 0) && selections == (legacy && accept ? 1 : 0) &&
+                reports == (fail ? 1 : 0), "unexpected prompt");
+            if (screen != null && Path.GetFileName(screen) == "converted.png")
+            {
+                using (var file = Aswf.AswfReader.Open(expected))
+                    if (file.Metadata.ContainsKey("org.becqmoni.history") || file.Metadata.ContainsKey("org.becqmoni.v6_rows"))
+                        Check(resume > 0 && file.Mask == 15 && (string)file.Metadata["source"] == "native" &&
+                            !Field<bool>(doc, "requiresNativeHistory"), "converted copy not ready for direct resume");
+            }
+            var data = Field<object>(doc, "Selection");
+            if (doc.Text == "duplicates-v7.aswf")
+                Check(Field<long>(data, "Total") == 5 && Field<double>(data, "Seconds") == 1, "duplicate counted twice");
+            Console.WriteLine("PASS {0} rows={1} pulses={2} seconds={3}", doc.Text,
+                Field<long>(doc, "count"), Field<long>(data, "Total"), Field<double>(data, "Seconds"));
+            if (screen != null)
+            {
+                using (var bitmap = new Bitmap(doc.Width, doc.Height))
+                {
+                    doc.DrawToBitmap(bitmap, doc.ClientRectangle);
+                    bitmap.Save(screen, System.Drawing.Imaging.ImageFormat.Png);
+                }
+            }
+            if (screen != null && Path.GetFileName(screen) == "converted.png" &&
+                resume > 0)
+            {
+                var recType = Doc.Assembly.GetType("BecquerelMonitor.WaterfallRecording", true);
+                var recording = Activator.CreateInstance(recType, true);
+                recType.GetMethod("BindCompleted", All).Invoke(recording, new object[] {
+                    expected, Field<long>(doc, "count"), header, resume });
+                var bytes = File.ReadAllBytes(expected);
+                int choices = 0;
+                Doc.GetField("ChooseHistoryFile", All).SetValue(doc,
+                    new Func<string, string>(input => { choices++; return null; }));
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    var job = (System.Threading.Tasks.Task<FileStream>)Doc.GetMethod("CheckBeforeResumeAsync", All)
+                        .Invoke(doc, new object[] { recording });
+                    Pump(() => job.IsCompleted);
+                    using (var stream = job.GetAwaiter().GetResult())
+                        Check(stream != null && stream.Name == expected, "native resume stream");
+                    Check((string)Doc.GetProperty("SourcePath", All).GetValue(doc) == expected, "wrong document on resume");
+                }
+                Check(choices == 0 && bytes.SequenceEqual(File.ReadAllBytes(expected)), "extra dialog or changed bytes");
+                Check(reports == 0, "native history error");
+                Console.WriteLine("PASS same-file resume twice without a second file dialog");
+            }
+            if (Path.GetFileName(source) == "sdk.aswf")
+            {
+                object stamp = Field<object>(doc, "stamp");
+                using (var file = (IDisposable)stamp.GetType().GetMethod("Open", All)
+                    .Invoke(stamp, new object[] { CancellationToken.None }))
+                {
+                    var grids = (System.Collections.IList)file.GetType().GetMethod("Grids", All)
+                        .Invoke(file, new object[] { CancellationToken.None });
+                    Check(grids.Count == 3, "registered and inline grids");
+                    foreach (int i in new[] { 1, 2, 0 })
+                    {
+                        Doc.GetMethod("SelectGrid", All).Invoke(doc, new[] { Field<object>(doc, "stamp"), grids[i] });
+                        Pump(() => !Field<bool>(doc, "reading") && Field<object>(doc, "Selection") != null &&
+                            Field<object>(doc, "render") == null);
+                        var sum = Field<object>(doc, "Selection");
+                        Check(Field<long>(sum, "Total") == new long[] { 8, 4294967297L, 42 }[i] &&
+                            Field<double>(sum, "Seconds") == 1, "grid sum " + i);
+                        var overview = Field<object>(Field<object>(doc, "frame"), "Data");
+                        var rates = Field<double[]>(overview, "Rate");
+                        Check(rates[i] == Field<long>(sum, "Total") && double.IsNaN(rates[(i + 1) % 3]), "grid CPS");
+                    }
+                    Console.WriteLine("PASS switching grids without mixing counts or exposure");
+                }
+            }
+            doc.Close();
+        }
+    }
+
+    [STAThread]
+    static void Main(string[] args)
+    {
+        Application.EnableVisualStyles();
+        GlobalConfigManager.GetInstance().GlobalConfig.Spectrogram = new SpectrogramSettings();
+        string source = Path.GetFullPath(args[0]);
+        string dir = Path.GetFullPath(args[1]);
+        Directory.CreateDirectory(dir);
+        string destination = Path.Combine(dir, "converted.aswf");
+        byte[] before = File.ReadAllBytes(source);
+        Open(source, null, false, true, null);
+        Open(source, null, true, true, null);
+        Open(source, destination, true, true, Path.Combine(dir, "converted.png"));
+        Open(destination, null, false, false, null);
+        Open(source, destination, true, true, null, true);
+        Check(before.SequenceEqual(File.ReadAllBytes(source)), "original was changed");
+        string path = Path.Combine(dir, "live.aswf");
+        using (var writer = Aswf.AswfWriter.CreateLive(path, 1024,
+            "{\"kind\":\"export\",\"source\":\"native\",\"calibration\":[0,3]," +
+            "\"original\":{\"becqmoni_recording\":true,\"interval_sec\":5}}"))
+        {
+            var bins = new uint[1024];
+            bins[100] = 90000;
+            writer.Write(bins, 5730000);
+            Open(path, null, false, false, null);
+            writer.Complete();
+        }
+        Open(path, null, false, false, null);
+        if (args.Length > 2)
+            foreach (string sample in Directory.GetFiles(args[2], "*.aswf"))
+                Open(Path.GetFullPath(sample), null, false, false, Path.Combine(dir, Path.GetFileName(sample) + ".png"));
+        if (args.Length > 3)
+        {
+            foreach (var name in new[] { "v1", "v2", "v3", "v3early", "v4", "v5good", "1", "duplicates" })
+            {
+                string input = Path.GetFullPath(Path.Combine(args[3], name + ".aswf"));
+                Open(input, null, false, true, null);
+                Open(input, Path.Combine(dir, name + "-v7.aswf"), true, true, null);
+            }
+        }
+        AppUi.Probe = null;
+    }
+}

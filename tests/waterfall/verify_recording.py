@@ -1,4 +1,4 @@
-"""Independently verify BecqMoni-written ASWF v6 exports.
+"""Independently verify BecqMoni ASWF v7 recordings and v6 exports.
 
 Usage: python -I tests/waterfall/verify_recording.py recording.aswf [...]
 An optional --wf-recorder PATH imports the repository's independent v6 codec
@@ -43,6 +43,8 @@ def require(condition, reason):
 
 def verify(path, expected_channels=None, cross_codec=None, allow_incomplete=False):
     blob = Path(path).read_bytes()
+    if blob[:4] == b"ASW7":
+        return verify_v7(path, expected_channels, allow_incomplete)
     minimum_size = PREFIX if allow_incomplete else PREFIX + TRAILER_BYTES
     require(len(blob) >= minimum_size, "truncated export")
     require(blob[:4] == b"ASWF" and struct.unpack_from("<I", blob, 4)[0] == HEADER_BYTES,
@@ -216,6 +218,53 @@ def verify(path, expected_channels=None, cross_codec=None, allow_incomplete=Fals
     return rows
 
 
+def verify_v7(path, expected_channels=None, allow_incomplete=False):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "aswf" / "sdk" / "python"))
+    from aswf import AswfReader
+    opener = AswfReader.open_live if allow_incomplete else AswfReader.open
+    with opener(path) as file:
+        metadata = file.metadata
+        require(metadata.get("kind") == "export" and metadata.get("source") in ("native", "aswf6"),
+                "unexpected recording source")
+        if metadata["source"] == "aswf6":
+            require(0 < metadata["org.becqmoni.v6_rows"] <= file.row_count, "wrong v6 prefix")
+            trailer = (metadata["original"]["recovered_aswt_hex"] if metadata.get("recovered")
+                       else metadata["aswt_hex"])
+            require(bytes.fromhex(trailer)[:4] == b"ASWT", "missing original ASWT")
+        original = metadata.get("original", {})
+        require(original.get("becqmoni_recording") is True, "missing BecqMoni recording marker")
+        require(isinstance(original.get("interval_sec"), int) and original["interval_sec"] > 0,
+                "invalid nominal interval")
+        channels = file.channels
+        if expected_channels is not None:
+            require(channels == expected_channels, "original channel count differs from expectation")
+        require(file.row_count > 0 or file.is_complete, "incomplete file has no whole rows to recover")
+        require(file.is_complete or allow_incomplete, "recording is incomplete")
+        rows = list(file.read_all())
+        require(len(rows) == file.row_count, "row count mismatch")
+        history = metadata.get("org.becqmoni.history")
+        if history:
+            require(metadata["source"] == "native" and "aswt_hex" not in metadata and
+                    history["source"] == "aswf6", "invalid native history")
+            prefix = struct.unpack_from("<I", bytes.fromhex(history["aswt_hex"]), 8)[0]
+            tag = next(int(k) for k, v in metadata["fields"].items() if v == "org.becqmoni.aswf6.clock_sensors.v1")
+        for index, row in enumerate(rows):
+            if metadata["source"] == "native":
+                require(6 not in row.fields, "native row has ASWF6 marker")
+            if history:
+                require((tag in row.fields) == (index < prefix), "wrong history boundary")
+                if index < prefix:
+                    require(len(row.fields[tag]) == 20 and 4 in row.fields, "source diagnostics missing")
+            require(row.index == index and row.grid == 0 and len(row.counts) == channels,
+                    "incorrect row identity or shape at row " + str(index))
+            require(row.duration_us > 0, "invalid duration at row " + str(index))
+            require(row.session != 0 and row.sequence == index,
+                    "invalid recording identity at row " + str(index))
+        print("PASS {}: {} ASWF v7 rows, {} channels, complete={}, incomplete tail={} bytes".format(
+            path, len(rows), channels, file.is_complete, file.incomplete_tail_bytes))
+        return len(rows)
+
+
 def math_is_nan(value):
     return value != value
 
@@ -226,7 +275,7 @@ def main(argv=None):
     parser.add_argument("--allow-incomplete", action="store_true",
                         help="verify the complete row prefix of an interrupted recording")
     parser.add_argument("--wf-recorder", type=Path, help="optional repository path to wf_v6.py")
-    parser.add_argument("files", nargs="+", type=Path, help="ASWF v6 exports to verify")
+    parser.add_argument("files", nargs="+", type=Path, help="ASWF v6 or v7 files to verify")
     args = parser.parse_args(argv)
     if args.wf_recorder is not None and not args.wf_recorder.is_file():
         parser.error("wf-recorder codec does not exist: " + str(args.wf_recorder))

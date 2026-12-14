@@ -112,6 +112,10 @@ namespace BecquerelMonitor
         DocWaterfall NewWaterfall(string path)
         {
             var doc = new DocWaterfall(path);
+            if (path != null) doc.ChooseConversionFile = source =>
+                dcControlPanel.ChooseWaterfallRecordFile(source, true, conversion: true);
+            if (path != null) doc.ChooseHistoryFile = source =>
+                dcControlPanel.ChooseWaterfallRecordFile(source, true, history: true);
             if (path != null) doc.ChooseRecoveryFile = source =>
                 dcControlPanel.ChooseWaterfallRecordFile(source, true, recovery: true);
             if (path != null) doc.RecordingOpened = (rows, crc, interval) =>

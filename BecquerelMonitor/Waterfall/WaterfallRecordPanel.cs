@@ -213,10 +213,12 @@ namespace BecquerelMonitor
         {
             if (!doc.CanStartRecording) return;
             var recording = doc.Acquisition.ActiveResultData.MeasurementController.Waterfall;
+            string previous = doc.SourcePath;
             var check = doc.CheckBeforeResumeAsync(recording);
             mainForm.UpdateSaveCommands();
             UpdateWaterfallRecordPanel();
             var stream = await check;
+            if (!doc.IsDisposed && doc.SourcePath != previous) mainForm.SetWaterfallTitle(doc, doc.SourcePath);
             if (doc.IsDisposed || MainForm.ApplicationClosing || mainForm.ActiveWaterfall != doc)
             {
                 stream?.Dispose();
@@ -252,7 +254,7 @@ namespace BecquerelMonitor
             return started;
         }
 
-        internal string ChooseWaterfallRecordFile(string previous, bool saveAs, bool recovery = false)
+        internal string ChooseWaterfallRecordFile(string previous, bool saveAs, bool recovery = false, bool conversion = false, bool history = false)
         {
             string directory = !string.IsNullOrWhiteSpace(previous) ? Path.GetDirectoryName(previous) : null;
             if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
@@ -260,7 +262,17 @@ namespace BecquerelMonitor
             string timestamp = DateTime.Now.ToString("yyyy-MM-dd_HHmmss", CultureInfo.InvariantCulture);
             string stem = saveAs ? Path.GetFileNameWithoutExtension(previous) : "spectrogram_" + timestamp;
             string title = saveAs ? WaterfallText.Get("RecordSaveAs") : RecordText("WaterfallRecordTitle");
-            if (recovery)
+            if (history)
+            {
+                stem += "_continued";
+                title = WaterfallText.Get("NativeHistoryTitle");
+            }
+            else if (conversion)
+            {
+                stem += "_v7";
+                title = WaterfallText.Get("ConvertTitle");
+            }
+            else if (recovery)
             {
                 stem += "_recovered";
                 title = WaterfallText.Get("RecoverTitle");

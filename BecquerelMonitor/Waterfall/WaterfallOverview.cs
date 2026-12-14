@@ -105,7 +105,7 @@ namespace BecquerelMonitor
                 if (sampled)
                 {
                     long pos = y == 0 ? first : y == height - 1 ? last : (start + stop - 1) / 2;
-                    cursor.Fill(block, pos, pos + 1, token);
+                    cursor.Fill(block, pos, pos + 1, token, true);
                 }
                 else cursor.Fill(block, start, stop, token);
                 result.Project(y, block, low, high, width, bandLow, bandHigh, mean);
@@ -157,6 +157,7 @@ namespace BecquerelMonitor
             readonly int[] bins;
             AswfRow prior;
             long previous = -2;
+            System.Collections.Generic.Dictionary<ulong, ulong> identities;
 
             internal Cursor(IWaterfallReader reader)
             {
@@ -165,21 +166,44 @@ namespace BecquerelMonitor
                 bins = new int[reader is AswfReader ? 8192 : reader.ChannelCount];
             }
 
-            internal void Fill(Block b, long start, long end, CancellationToken token)
+            internal void Fill(Block b, long start, long end, CancellationToken token, bool single = false)
             {
                 b.Clear();
+                bool aggregate = end - start > 1 && reader is AswfV7Reader source && source.Indexed;
+                if (aggregate)
+                {
+                    if (identities == null) identities = new System.Collections.Generic.Dictionary<ulong, ulong>();
+                    else identities.Clear();
+                }
                 for (long i = start; i < end; i++)
                 {
                     token.ThrowIfCancellationRequested();
                     AswfRow row;
-                    if (!reader.ReadRow(i, bins, out row))
+                    uint[] wide = null;
+                    if (reader is AswfV7Reader v7)
+                    {
+                        wide = v7.OverviewRow(i, out row, out bool duplicate, single, aggregate ? identities : null);
+                        if (wide == null)
+                        {
+                            if (duplicate)
+                            {
+                                b.Mark("WaterfallEventWarning");
+                                if (previous == i - 1) previous = i;
+                                continue;
+                            }
+                            b.Mark("WaterfallEventOtherGrid");
+                            previous = -2;
+                            continue;
+                        }
+                    }
+                    else if (!reader.ReadRow(i, bins, out row))
                     {
                         b.Mark("WaterfallEventCrcError");
                         previous = -2;
                         continue;
                     }
                     b.Mark(Event(row, i == previous + 1));
-                    b.Add(row, bins);
+                    b.Add(row, bins, wide);
                     previous = i;
                     prior = row;
                 }
@@ -189,9 +213,10 @@ namespace BecquerelMonitor
             {
                 if ((row.RowFlags & 0x14) != 0) return "WaterfallEventGap";
                 if ((row.RowFlags & 0x8080) != 0) return "WaterfallEventReset";
-                if (row.LiveSeconds == 0) return "WaterfallEventZeroDuration";
+                if (row.LiveSeconds == 0 && (row.RowFlags & 8) == 0) return "WaterfallEventZeroDuration";
                 if (!row.HasDate) return "WaterfallEventClock";
-                if (adjacent && prior.HasDate && Math.Abs((row.UtcTicks > 0 && prior.UtcTicks > 0
+                // v7 exposure is live time. It can differ from wall time without a gap.
+                if (!(reader is AswfV7Reader) && adjacent && prior.HasDate && Math.Abs((row.UtcTicks > 0 && prior.UtcTicks > 0
                     ? (row.UtcTicks - prior.UtcTicks) / (double)TimeSpan.TicksPerSecond
                     : row.Timestamp - prior.Timestamp) - row.LiveSeconds) > 2)
                     return "WaterfallEventGap";

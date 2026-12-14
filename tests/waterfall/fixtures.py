@@ -6,7 +6,7 @@ import sys
 import zlib
 
 
-def header():
+def header(with_baseline=True, **extra):
     fields = []
     offset = 0
     for name, fmt in zip(
@@ -27,10 +27,13 @@ def header():
                 row_fields=fields, compressed=False, interval_sec=1, kind="stitched",
                 baseline=dict(dtype="uint32", channels=8192, byte_order="little"),
                 calibration=[0, 0.5], serial="TEST")
+    data.update(extra)
+    if not with_baseline:
+        del data["baseline"]
     prefix = b"ASWF" + struct.pack("<I", 4096)
     body = json.dumps(data, separators=(",", ":")).encode()[:-1]
     raw = body + b',"hdr_crc32":' + str(zlib.crc32(prefix + body)).encode() + b"}"
-    return prefix + raw.ljust(4096, b" ") + bytes(32768)
+    return prefix + raw.ljust(4096, b" ") + (bytes(32768) if with_baseline else b"")
 
 
 def row(seq, duration=1, peak=3, flags=0):
@@ -68,8 +71,8 @@ def old_header(version, stride):
     elif version == 3:
         data["row_fields"] = data["row_fields"][:6]
     else:
-        crc = dict(name="crc32", dtype="uint32", offset=16406, covers=16406, algo="crc32")
-        data["row_fields"] = data["row_fields"][:7] + [crc]
+        crc = dict(name="crc32", dtype="uint32", offset=stride - 4, covers=stride - 4, algo="crc32")
+        data["row_fields"] = data["row_fields"][:6 if version == 4 else 7] + [crc]
     body = json.dumps(data).encode()
     baseline = bytes([255]) * 32768 if version >= 3 else b""
     return b"ASWF" + struct.pack("<I", 4096) + body.ljust(4096, b" ") + baseline
@@ -80,6 +83,10 @@ def legacy():
     write("v2", [row(0, 0)[:16386], row(1, 2)[:16386]], old_header(2, 16386))
     write("v3early", (row(i, i % 3 + 1)[:16386] for i in range(260)), old_header(3, 16386))
     write("v3", [row(1)[:16402], row(2)[:16402]], old_header(3, 16402))
+    payload = row(1)[:16402]
+    v4 = payload + struct.pack("<I", zlib.crc32(payload))
+    write("v4", [v4], old_header(4, 16406))
+    write("v4bad", [bytes([v4[0] ^ 1]) + v4[1:]], old_header(4, 16406))
     payload = row(1)[:16406]
     checked = payload + struct.pack("<I", zlib.crc32(payload))
     damaged = checked.copy()
@@ -88,6 +95,7 @@ def legacy():
     struct.pack_into("<I", nominal, 16386, 3)
     nominal += struct.pack("<I", zlib.crc32(nominal))
     write("v5", [checked, damaged, nominal], old_header(5, 16410))
+    write("v5good", [checked, nominal], old_header(5, 16410))
     write("v5cache", [checked] * 4097, old_header(5, 16410))
     write("wrong-stride", [checked], old_header(5, 16409))
 
@@ -128,6 +136,29 @@ if __name__ == "__main__":
     damaged[1] ^= 1
     write("issues", [row(0), row(1, 0, flags=8), damaged, row(3), row(3, flags=32), row(4)[:300]], start)
     write("conflict", [row(1), row(1, peak=4)], start)
+    write("duplicates", [row(1), row(1)], start)
+    write("mixed-duplicates", [row(1, peak=8), row(1, peak=8), row(2, peak=88)], start)
+    write("wrong-device", [row(1)], start)
+    Path("wrong-device.segments.jsonl").write_text(json.dumps(dict(
+        file_row_index=0, rows=1, hdr=dict(serial="OTHER", calibration=[0, 0.5]))), encoding="utf-8")
+    # All CRCs and the general ASWT boundaries match, even in the two negative cases.
+    for name, first, interval in [("own-ok", 0, 5), ("own-seq", 3, 5), ("own-interval", 0, 0)]:
+        own = header(False, kind="export", rec_session=1, interval_sec=interval,
+                     becqmoni_recording=True, becqmoni_channels=8192)
+        trailer = bytearray(64)
+        struct.pack_into("<4sHHIIIIII", trailer, 0, b"ASWT", 1, 64, 1, first, first, 0, 1,
+                         json.loads(own[8:4104])["hdr_crc32"])
+        struct.pack_into("<I", trailer, 60, zlib.crc32(trailer[:60]))
+        write(name, [row(first), trailer], own)
+    segment = header(kind="segment", rec_session=1, row_seq_first=1, seg_seq=1,
+                     baseline_crc32=zlib.crc32(bytes(32768)))
+    trailer = bytearray(64)
+    struct.pack_into("<4sHHIIIIII", trailer, 0, b"ASWT", 1, 64, 1, 1, 1, 1, 1,
+                     json.loads(segment[8:4104])["hdr_crc32"])
+    struct.pack_into("<I", trailer, 48, 1)
+    struct.pack_into("<I", trailer, 60, zlib.crc32(trailer[:60]))
+    write("segment-good", [row(1), trailer], segment)
+    write("segment-bad", [row(1), trailer], segment[:-1] + bytes([1]))
     write("zero-conflict", [row(1, 0, flags=8), row(1)], start)
     write("badheader", [row(0)], start.replace(b"TEST", b"BAD!"))
     write("live", [row(0)], start)

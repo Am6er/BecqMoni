@@ -23,7 +23,7 @@ $oldTmp = $env:TMP
 try {
     $env:TEMP = $env:TMP = $work
     # Compile a private console entry point without modifying the project or starting the UI.
-    $files = 'tests\Benchmark.cs', 'sdk\csharp\Aswf.cs', 'sdk\csharp\Live.cs'
+    $files = 'tests\Benchmark.cs'
     $includes = foreach ($file in $files) {
         '<Compile Include="' + [Security.SecurityElement]::Escape((Join-Path $PSScriptRoot $file)) + '" />'
     }

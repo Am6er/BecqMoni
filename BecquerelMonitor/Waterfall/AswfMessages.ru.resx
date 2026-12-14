@@ -79,7 +79,7 @@
   <data name="Polynomial" xml:space="preserve"><value>Недопустимый полином calibration</value></data>
   <data name="Coefficient" xml:space="preserve"><value>Некорректный коэффициент calibration</value></data>
   <data name="Number" xml:space="preserve"><value>Недопустимое числовое поле </value></data>
-  <data name="LegacyVersion" xml:space="preserve"><value>Поддерживаются версии ASWF 1, 2, 3, 5 и 6</value></data>
+  <data name="LegacyVersion" xml:space="preserve"><value>Поддерживаются версии ASWF 1–7</value></data>
   <data name="LegacyLayout" xml:space="preserve"><value>Неподдерживаемая раскладка строк старого ASWF</value></data>
   <data name="LegacyInterval" xml:space="preserve"><value>Для старого ASWF нужен положительный interval_sec</value></data>
   <data name="LegacyStart" xml:space="preserve"><value>Недопустимое время начала старого ASWF</value></data>

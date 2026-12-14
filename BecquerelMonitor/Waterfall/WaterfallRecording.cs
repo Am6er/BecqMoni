@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Text;
 using System.Windows.Forms;
 using static BecquerelMonitor.WaterfallText;
 
@@ -16,6 +18,7 @@ namespace BecquerelMonitor
     // the UI thread, as are the ordinary spectrum and its live-time updates.
     internal sealed class WaterfallRecording
     {
+        const long UnixEpochTicks = 621355968000000000L;
         static readonly HashSet<string> active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         internal static bool IsWriting(string path) { lock (active) return active.Contains(path); }
 
@@ -35,7 +38,9 @@ namespace BecquerelMonitor
         }
         internal int IntervalSeconds { get; set; } = 60;
         internal bool Append { get; set; }
-        AswfWriter continuation;
+        AswfWriter legacyContinuation;
+        global::Aswf.AswfWriter continuation;
+        bool legacyFormat;
         string expectedSerial;
 
         internal void BindCompleted(string source, long count, uint crc, int seconds)
@@ -72,7 +77,7 @@ namespace BecquerelMonitor
         sealed class Sample
         {
             internal int[] Delta;
-            internal int Seconds;
+            internal long Seconds;
             internal long DurationUs;
             internal long End;
             internal double[] Calibration;
@@ -80,7 +85,7 @@ namespace BecquerelMonitor
 
         FileStream output;
         string path, serial;
-        long lastEnd;
+        long lastEnd = long.MinValue;
         int interval;
         int[] previous, latest;
         double[] calibration;
@@ -132,8 +137,9 @@ namespace BecquerelMonitor
                 else
                 {
                     if (File.Exists(path)) throw new IOException(Get("RecordExists"));
-                    output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 32768);
+                    output = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, 32768);
                     rows = 0;
+                    legacyFormat = false;
                 }
                 filePath = path;
                 lost = 0;
@@ -154,6 +160,22 @@ namespace BecquerelMonitor
         FileStream verified;
         internal FileStream VerifyContinuation(string source, CancellationToken token)
         {
+            if (AswfV7Reader.IsV7(source))
+            {
+                using (var file = global::Aswf.AswfReader.OpenLive(source))
+                {
+                    AswfV7Reader.ValidateMetadata(file, file.Metadata);
+                    if (!Equals(file.Metadata["source"], "native")) throw new InvalidDataException(Get("NativeHistoryRequired"));
+                    if (!file.IsComplete || file.RowCount != (ulong)Rows || file.HeaderChecksum != headerCrc ||
+                        file.IncompleteTailBytes != 0 || !IsRecordingMetadata(file.Metadata, file.RowCount))
+                        throw new InvalidDataException(Get("RecordIncomplete"));
+                }
+                token.ThrowIfCancellationRequested();
+                using (var validation = File.Open(source, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+                using (var writer = new global::Aswf.AswfWriter(validation, false))
+                    if (writer.RowCount != (ulong)Rows) throw new InvalidDataException(Get("RecordIncomplete"));
+                return new FileStream(source, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, 32768);
+            }
             var stream = new FileStream(source, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, 32768);
             try
             {
@@ -187,6 +209,45 @@ namespace BecquerelMonitor
             var stream = verified ?? VerifyContinuation(path, CancellationToken.None);
             try
             {
+                if (AswfV7Reader.IsV7(path))
+                {
+                    using (var file = global::Aswf.AswfReader.OpenLive(path))
+                    {
+                        if (!file.IsComplete || file.RowCount != (ulong)Rows || file.HeaderChecksum != headerCrc ||
+                            file.Channels != previous.Length || stream.Length <= 0)
+                            throw new InvalidDataException(Get("RecordIncomplete"));
+                        var metadata = file.Metadata;
+                        AswfV7Reader.ValidateMetadata(file, metadata);
+                        if (!Equals(metadata["source"], "native")) throw new InvalidDataException(Get("NativeHistoryRequired"));
+                        object original;
+                        var originalData = metadata.TryGetValue("original", out original)
+                            ? global::Aswf.Json.Object(original, "original") : null;
+                        if (!IsRecordingMetadata(metadata, file.RowCount)) throw new InvalidDataException(Get("RecordIncomplete"));
+                        object storedInterval;
+                        if (originalData == null || !originalData.TryGetValue("interval_sec", out storedInterval))
+                            throw new InvalidDataException(Get("RecordInterval"));
+                        double numericInterval = Convert.ToDouble(storedInterval, CultureInfo.InvariantCulture);
+                        if (double.IsNaN(numericInterval) || double.IsInfinity(numericInterval) ||
+                            numericInterval < 1 || numericInterval > ushort.MaxValue || numericInterval != Math.Truncate(numericInterval))
+                            throw new InvalidDataException(Get("RecordInterval"));
+                        interval = checked((int)numericInterval);
+                        if (interval < 1 || interval > ushort.MaxValue)
+                            throw new InvalidDataException(Get("RecordInterval"));
+                        double[] storedCalibration = global::Aswf.Json.Calibration(metadata);
+                        if (!(storedCalibration ?? Array.Empty<double>()).SequenceEqual(Coefficients(spectrum) ?? Array.Empty<double>()))
+                            throw new InvalidDataException(Get("ResumeScale"));
+                        object storedSerial;
+                        expectedSerial = metadata.TryGetValue("serial", out storedSerial) ? storedSerial as string : null;
+                        CheckSerial(serial);
+                        CheckSerial(spectrum.SerialNumber?.ToString());
+                        calibration = storedCalibration == null || storedCalibration.Length == 0 ? null : storedCalibration;
+                    }
+                    continuation = new global::Aswf.AswfWriter(stream, false);
+                    legacyFormat = false;
+                    output = stream;
+                    writtenUs = 0;
+                    return;
+                }
                 using (var file = new AswfReader(path))
                 {
                     if (file.RecordingTrailer == null || file.Count != Rows || file.HdrCrc != headerCrc ||
@@ -200,7 +261,8 @@ namespace BecquerelMonitor
                     CheckSerial(serial);
                     CheckSerial(spectrum.SerialNumber?.ToString());
                     calibration = file.Calibration;
-                    continuation = new AswfWriter(stream, file);
+                    legacyContinuation = new AswfWriter(stream, file);
+                    legacyFormat = true;
                 }
                 output = stream;
             }
@@ -308,10 +370,10 @@ namespace BecquerelMonitor
             if (awaitPacket) return;
             if (spectrum?.Spectrum?.Length != previous.Length)
                 throw new InvalidDataException(Get("RecordChannels"));
-            if (continuation != null) CheckSerial(spectrum.SerialNumber?.ToString());
+            if (continuation != null || legacyContinuation != null) CheckSerial(spectrum.SerialNumber?.ToString());
             double live = Live(spectrum);
             if (live < lastLive - 0.000001) throw new InvalidDataException(Get("RecordClock"));
-            if (live > lastLive) lastEnd = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (live > lastLive) lastEnd = DateTime.UtcNow.Ticks - UnixEpochTicks;
             lastLive = live;
             // A reset can be hidden by subsequent counts before the next
             // output boundary. Compare every snapshot with its predecessor.
@@ -328,8 +390,8 @@ namespace BecquerelMonitor
             // independently. A delayed packet forms one actual, longer row.
             double total = live - origin;
             if (!final && total + 0.000001 < elapsed + interval) return;
-            double seconds = Math.Round(total, MidpointRounding.AwayFromZero) - elapsed;
-            if (seconds > ushort.MaxValue) throw new InvalidDataException(Get("RecordTooLong"));
+            long seconds = checked((long)(Math.Round(total, MidpointRounding.AwayFromZero) - elapsed));
+            if (legacyFormat && seconds > ushort.MaxValue) throw new InvalidDataException(Get("RecordTooLong"));
             // Keep the v6 schedule, but carry the actual exposure independently of whole seconds.
             long totalUs = checked((long)Math.Round(total * 1000000, MidpointRounding.AwayFromZero));
             long durationUs = totalUs - writtenUs;
@@ -347,12 +409,13 @@ namespace BecquerelMonitor
                 if (seconds <= 0) seconds = 1;
             }
             calibration = coeff;
-            if (!queue.TryAdd(new Sample { Delta = delta, Seconds = (int)seconds, DurationUs = durationUs,
-                    End = lastEnd, Calibration = coeff }))
+            if (!queue.TryAdd(new Sample { Delta = delta, Seconds = seconds, DurationUs = durationUs,
+                    End = lastEnd,
+                    Calibration = coeff }))
                 throw new InvalidDataException(Get("RecordQueue"));
             haveRows = true;
             writtenUs = totalUs;
-            elapsed += (int)seconds;
+            elapsed += seconds;
             Array.Copy(latest, previous, latest.Length);
         }
 
@@ -362,19 +425,45 @@ namespace BecquerelMonitor
         {
             try
             {
-                AswfWriter writer = continuation;
+                AswfWriter legacyWriter = legacyContinuation;
+                global::Aswf.AswfWriter v7Writer = continuation;
                 foreach (var sample in queue.GetConsumingEnumerable())
                 {
-                    if (writer == null) writer = new AswfWriter(output, sample.Delta.Length, interval, sample.Calibration, serial);
-                    writer.Write(sample.Delta, sample.Seconds, sample.End, sample.DurationUs);
-                    if (continuation == null) output.Flush(true);
-                    Interlocked.Exchange(ref lost, writer.LostCounts);
-                    Interlocked.Exchange(ref rows, writer.Rows);
+                    if (legacyFormat)
+                    {
+                        if (legacyWriter == null) legacyWriter = new AswfWriter(output, sample.Delta.Length, interval, sample.Calibration, serial);
+                        legacyWriter.Write(sample.Delta, checked((int)sample.Seconds),
+                            sample.End == long.MinValue ? 0 : sample.End / TimeSpan.TicksPerSecond, sample.DurationUs);
+                        if (legacyContinuation == null) output.Flush(true);
+                        Interlocked.Exchange(ref lost, legacyWriter.LostCounts);
+                        Interlocked.Exchange(ref rows, legacyWriter.Rows);
+                    }
+                    else
+                    {
+                        if (v7Writer == null)
+                            v7Writer = global::Aswf.AswfWriter.CreateLive(output, sample.Delta.Length,
+                                Metadata(sample.Calibration, serial, interval));
+                        var counts = Array.ConvertAll(sample.Delta, value => checked((uint)value));
+                        v7Writer.Write(counts, checked((ulong)sample.DurationUs), sample.End);
+                        Interlocked.Exchange(ref rows, checked((long)v7Writer.RowCount));
+                    }
                 }
-                if (writer == null) writer = new AswfWriter(output, previous.Length, interval, calibration, serial);
-                writer.Finish(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-                headerCrc = writer.HeaderCrc;
-                output.Flush(true);
+                if (legacyFormat)
+                {
+                    if (legacyWriter == null) legacyWriter = new AswfWriter(output, previous.Length, interval, calibration, serial);
+                    legacyWriter.Finish(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                    headerCrc = legacyWriter.HeaderCrc;
+                    output.Flush(true);
+                }
+                else
+                {
+                    if (v7Writer == null)
+                        v7Writer = global::Aswf.AswfWriter.CreateLive(output, previous.Length,
+                            Metadata(calibration, serial, interval));
+                    v7Writer.Complete();
+                    headerCrc = V7Header(path);
+                    Interlocked.Exchange(ref rows, checked((long)v7Writer.RowCount));
+                }
             }
             catch (Exception ex) { failure = ex; }
             finally
@@ -386,11 +475,177 @@ namespace BecquerelMonitor
             }
         }
 
+        static string Metadata(double[] coefficients, string serialNumber, int intervalSeconds)
+        {
+            var json = new StringBuilder("{\"kind\":\"export\",\"source\":\"native\"");
+            if (coefficients != null && coefficients.Length != 0)
+            {
+                json.Append(",\"calibration\":[");
+                for (int i = 0; i < coefficients.Length; i++)
+                {
+                    if (i != 0) json.Append(',');
+                    json.Append(coefficients[i].ToString("R", CultureInfo.InvariantCulture));
+                }
+                json.Append(']');
+            }
+            if (!string.IsNullOrWhiteSpace(serialNumber))
+                json.Append(",\"serial\":\"").Append(EscapeJson(serialNumber)).Append('"');
+            json.Append(",\"original\":{\"becqmoni_recording\":true,\"interval_sec\":")
+                .Append(intervalSeconds.ToString(CultureInfo.InvariantCulture)).Append("}}");
+            return json.ToString();
+        }
+
+        static string EscapeJson(string value)
+        {
+            var escaped = new StringBuilder(value.Length);
+            foreach (char c in value)
+            {
+                if (c == '"' || c == '\\') escaped.Append('\\').Append(c);
+                else if (c < 0x20) escaped.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                else escaped.Append(c);
+            }
+            return escaped.ToString();
+        }
+
+        // A native continuation is a new document. The archive is opened read-only
+        // and its original v6 sensor bytes are preserved under a private field.
+        internal uint CreateNativeHistory(string source, string destination, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            string target = Path.GetFullPath(destination);
+            if (!string.Equals(Path.GetExtension(target), ".aswf", StringComparison.OrdinalIgnoreCase))
+                throw new IOException(Get("RecordPath"));
+            if (File.Exists(target)) throw new IOException(Get("RecordExists"));
+            string temp = Path.Combine(Path.GetDirectoryName(target), Path.GetRandomFileName());
+            bool created = false;
+            try
+            {
+                using (var guard = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var file = global::Aswf.AswfReader.OpenLive(source))
+                {
+                    var meta = file.Metadata;
+                    AswfV7Reader.ValidateMetadata(file, meta);
+                    if (Busy || file.Minor > 4 || !file.IsComplete || file.IncompleteTailBytes != 0 ||
+                        file.HeaderChecksum != headerCrc || file.RowCount != (ulong)Rows ||
+                        !Equals(meta["source"], "aswf6") || !IsRecordingMetadata(meta, file.RowCount) ||
+                        file.Baseline != null || file.BaselineF64 != null || file.Channels > 8192)
+                        throw new InvalidDataException(Get("RecordIncomplete"));
+
+                    var original = (IDictionary<string, object>)meta["original"];
+                    string trailer = (string)(meta.TryGetValue("aswt_hex", out object hex)
+                        ? hex : original["recovered_aswt_hex"]);
+                    string json = AswfConversion.NativeHistoryMetadata(file.MetadataJson, trailer, out ushort tag);
+                    using (var reserved = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read))
+                    {
+                        created = true;
+                        using (var writer = global::Aswf.AswfWriter.CreateLive(reserved, file.Channels, json))
+                        {
+                            foreach (var row in file.ReadAll())
+                            {
+                                token.ThrowIfCancellationRequested();
+                                AswfV7Reader.Decode(row);
+                                if (row.Grid != 0) throw new InvalidDataException(Get("ResumeScale"));
+                                var raw = row.Fields[6];
+                                row.Fields.Remove(6);
+                                row.Fields.Add(tag, raw);
+                                writer.Write(row);
+                            }
+                            writer.Complete();
+                        }
+                    }
+                    uint checksum;
+                    using (var check = global::Aswf.AswfReader.OpenLive(temp))
+                    {
+                        AswfV7Reader.ValidateMetadata(check, check.Metadata, out var history);
+                        if (!check.IsComplete || check.RowCount != file.RowCount)
+                            throw new InvalidDataException(Get("ConvertOutputIncomplete"));
+                        foreach (var row in check.ReadAll())
+                        {
+                            token.ThrowIfCancellationRequested();
+                            AswfV7Reader.Decode(row, history);
+                        }
+                        checksum = check.HeaderChecksum;
+                    }
+                    token.ThrowIfCancellationRequested();
+                    File.Move(temp, target);
+                    created = false;
+                    return checksum;
+                }
+            }
+            finally { if (created) File.Delete(temp); }
+        }
+
+        internal static bool IsRecordingMetadata(IDictionary<string, object> metadata, ulong count)
+        {
+            if (metadata == null || !metadata.TryGetValue("kind", out var kind) || !Equals(kind, "export") ||
+                !metadata.TryGetValue("source", out var source) ||
+                !metadata.TryGetValue("original", out var original) ||
+                !(original is IDictionary<string, object> details) ||
+                !details.TryGetValue("becqmoni_recording", out var recording) || !true.Equals(recording))
+                return false;
+            if (Equals(source, "native")) return true;
+            if (!Equals(source, "aswf6") ||
+                !metadata.TryGetValue("org.becqmoni.v6_rows", out var prefix) || !(prefix is double rows) ||
+                !(rows > 0 && rows == count && rows < uint.MaxValue && rows == Math.Truncate(rows)))
+                return false;
+
+            // Mixed files from early builds have no trustworthy v6 payload after the prefix.
+            object trailer;
+            if (metadata.ContainsKey("recovered"))
+            {
+                if (metadata.ContainsKey("aswt_hex") || !details.TryGetValue("recovered_aswt_hex", out trailer))
+                    return false;
+            }
+            else if (details.ContainsKey("recovered_aswt_hex") || !metadata.TryGetValue("aswt_hex", out trailer)) return false;
+            if (!(trailer is string hex) || hex.Length != 128) return false;
+            var bytes = new byte[64];
+            for (int i = 0; i < bytes.Length; i++)
+                if (!byte.TryParse(hex.Substring(2 * i, 2), NumberStyles.AllowHexSpecifier,
+                    CultureInfo.InvariantCulture, out bytes[i])) return false;
+            return global::Aswf.Format.R32(bytes, 0) == 0x54575341 &&
+                global::Aswf.Format.R32(bytes, 8) == (uint)rows &&
+                global::Aswf.Format.R32(bytes, 60) == global::Aswf.Format.Crc(bytes, 0, 60);
+        }
+
+        static uint V7Header(string source)
+        {
+            using (var file = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                var b = new byte[32];
+                int read = 0;
+                while (read < b.Length)
+                {
+                    int n = file.Read(b, read, b.Length - read);
+                    if (n == 0) throw new EndOfStreamException();
+                    read += n;
+                }
+                if (b[0] != 'A' || b[1] != 'S' || b[2] != 'W' || b[3] != '7')
+                    throw new InvalidDataException(Get("RecordIncomplete"));
+                return (uint)(b[28] | b[29] << 8 | b[30] << 16 | b[31] << 24);
+            }
+        }
+
         // Finish already flushed the trailer to disk. Pin the source while
         // checking its identity and, for Save As, copying the entire file.
         internal void SaveCompleted(string source, string destination)
         {
             if (!HasSavedRows) throw new IOException(Get("RecordIncomplete"));
+            if (AswfV7Reader.IsV7(source))
+            {
+                using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var file = global::Aswf.AswfReader.OpenLive(source))
+                {
+                    if (file.RowCount != (ulong)Rows || file.HeaderChecksum != headerCrc ||
+                        input.Length <= 0 || !file.IsComplete || file.IncompleteTailBytes != 0)
+                        throw new InvalidDataException(Get("RecordIncomplete"));
+                    if (!IsRecordingMetadata(file.Metadata, file.RowCount)) throw new InvalidDataException(Get("RecordIncomplete"));
+                    AswfV7Reader.ValidateMetadata(file, file.Metadata, out var history);
+                    foreach (var row in file.ReadAll()) AswfV7Reader.Decode(row, history);
+                    if (destination != null)
+                        SaveCopy(destination, copy => { input.Position = 0; input.CopyTo(copy); }, CancellationToken.None);
+                }
+                return;
+            }
             using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 using (var file = new AswfReader(source))
@@ -406,6 +661,11 @@ namespace BecquerelMonitor
         internal static void Recover(string source, string destination, long size, long modified, long header,
             CancellationToken token)
         {
+            if (AswfV7Reader.IsV7(source))
+            {
+                RecoverV7Copy(source, destination, size, modified, checked((uint)header), token);
+                return;
+            }
             // Exclude writers and renames for the entire check and copy. A file
             // that changed while the question was open needs a fresh decision.
             using (var guard = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -422,6 +682,80 @@ namespace BecquerelMonitor
                         if (check.RecordingTrailer == null || check.Count != file.Count || check.HdrCrc != header)
                             throw new InvalidDataException(Get("RecordIncomplete"));
                 }, token);
+            }
+        }
+
+        static void RecoverV7Copy(string source, string destination, long size, long modified, uint header,
+            CancellationToken token)
+        {
+            if (!string.Equals(Path.GetExtension(destination), ".aswf", StringComparison.OrdinalIgnoreCase))
+                throw new IOException(Get("RecordPath"));
+            if (File.Exists(destination)) throw new IOException(Get("RecordExists"));
+            string temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination)), Path.GetRandomFileName());
+            bool created = false;
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                using (var input = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var file = new global::Aswf.AswfReader(input, true, true))
+                {
+                    if (input.Length != size || File.GetLastWriteTimeUtc(source).Ticks != modified ||
+                        file.HeaderChecksum != header || IsWriting(source) || file.IsComplete ||
+                        !IsRecordingMetadata(file.Metadata, file.RowCount))
+                        throw new IOException(Get("Replaced"));
+
+                    // A separate recovered export needs a new header. Validate the entire
+                    // prefix against the SDK checkpoints without ever repairing the source.
+                    if (file.Minor > 4) throw new InvalidDataException(Get("V7Metadata"));
+                    AswfV7Reader.ValidateMetadata(file, file.Metadata, out var history);
+                    file.live.CheckRepair();
+                    var ids = new global::Aswf.LiveIdentities();
+                    var units = new global::Aswf.SensorUnits();
+                    string json = file.MetadataJson;
+                    string reason = "Unfinished recording. Discarded tail bytes: " +
+                        file.IncompleteTailBytes.ToString(CultureInfo.InvariantCulture);
+                    if (file.Metadata.TryGetValue("recovery_reason", out var previousReason))
+                    {
+                        var fields = global::Aswf.Json.RawMembers(json);
+                        fields["recovery_reason"] = "\"recovery_reason\":\"" +
+                            EscapeJson((string)previousReason + " " + reason) + "\"";
+                        json = "{" + string.Join(",", fields.Values) + "}";
+                    }
+                    else
+                    {
+                        if ((string)file.Metadata["source"] == "aswf6")
+                            json = AswfConversion.MoveRecoveredTrailer(json, file.Metadata);
+                        json = json.Insert(json.LastIndexOf('}'),
+                            ",\"recovered\":true,\"recovery_reason\":\"" + reason + "\"");
+                    }
+                    using (var writer = file.BaselineF64 != null
+                        ? global::Aswf.AswfWriter.CreateLiveWithDoubleBaseline(temp, file.Channels, json, file.BaselineF64)
+                        : global::Aswf.AswfWriter.CreateLive(temp, file.Channels, json, file.Baseline))
+                    {
+                        created = true;
+                        foreach (var row in file.VerifyLive(ids, units))
+                        {
+                            token.ThrowIfCancellationRequested();
+                            AswfV7Reader.Decode(row, history);
+                            writer.Write(row);
+                        }
+                        file.live.CheckInterruptedState(ids, units);
+                        token.ThrowIfCancellationRequested();
+                        writer.Complete();
+                    }
+                    using (var check = global::Aswf.AswfReader.Open(temp))
+                    {
+                        if (check.RowCount != file.RowCount) throw new InvalidDataException(Get("RecordIncomplete"));
+                        foreach (var row in check.ReadAll()) token.ThrowIfCancellationRequested();
+                    }
+                }
+                token.ThrowIfCancellationRequested();
+                File.Move(temp, destination);
+                created = false;
+            }
+            finally
+            {
+                if (created) File.Delete(temp);
             }
         }
 
@@ -461,10 +795,11 @@ namespace BecquerelMonitor
                 try
                 {
                     output.Dispose();
-                    if (continuation == null) File.Delete(path);
+                    continuation?.Dispose();
+                    if (continuation == null && legacyContinuation == null) File.Delete(path);
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { LastError = ex.Message; }
-                finally { output = null; continuation = null; previous = latest = null; }
+                finally { output = null; continuation = null; legacyContinuation = null; previous = latest = null; }
                 return;
             }
             try { if (failure == null) Capture(spectrum, true); }
@@ -486,8 +821,9 @@ namespace BecquerelMonitor
             completed = null;
             previous = latest = null;
             LastError = failure?.Message ?? reason;
-            if (continuation?.RestoredCheckpoint == true) failure = null;
+            if (legacyContinuation?.RestoredCheckpoint == true) failure = null;
             continuation = null;
+            legacyContinuation = null;
             output = null;
             if (deferred && Application.MessageLoop && !MainForm.ApplicationClosing)
             {
