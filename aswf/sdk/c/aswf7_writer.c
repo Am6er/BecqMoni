@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR MIT */
 #include "aswf7_writer.h"
 #include <stdio.h>
 #include <stdint.h>

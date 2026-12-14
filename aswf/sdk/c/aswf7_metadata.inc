@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: GPL-2.0-only OR MIT */
 /* Included by aswf7_resume.c after aswf7_writer.h and string.h. */
 #include "aswf7_metadata.h"
 #include <math.h>
