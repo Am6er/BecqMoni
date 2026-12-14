@@ -7,7 +7,9 @@ param(
     [switch] $Year,
     [switch] $CrashYear,
     [ValidateSet(60,10,1)] [int] $StepSeconds = 60,
-    [switch] $Dense
+    [switch] $Dense,
+    [switch] $C99,
+    [string] $DeviceFixture
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -99,6 +101,13 @@ try {
     }
     $extra = @()
     if ($AndroidSerial) { $extra += $AndroidSerial }
+    if ($C99) {
+        & $python -I -B "$PSScriptRoot\tests\test_c_writer.py"
+        & $python -I -B "$PSScriptRoot\tests\test_c_resume.py"
+        & $python -I -B "$PSScriptRoot\tests\test_ckpa.py"
+        $extra += "--c99"
+    }
+    if ($DeviceFixture) { $extra += @("--device-fixture", (Resolve-Path -LiteralPath $DeviceFixture).Path) }
     & $python -I -B "$PSScriptRoot\tests\interop.py" $build @extra
     Write-Host "Consumer builds and generated files: $build"
 } finally {

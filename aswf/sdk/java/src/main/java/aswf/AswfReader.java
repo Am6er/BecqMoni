@@ -65,6 +65,12 @@ public final class AswfReader implements AutoCloseable {
         try { reader.validateFastResumeTail(); }
         catch (JSONException e) { throw new IOException("invalid live fields", e); }
     }
+    /** Count covered by the most recent validated publication. */
+    public long confirmedRowCount() { return reader.confirmedRowCount(); }
+    /** A damaged or unverifiable tail precludes repair in place. */
+    public boolean ambiguousTail() { return reader.ambiguousTail(); }
+    boolean previousClose() { return reader.previousClose(); }
+    boolean needsCheckpoint() { return reader.needsCheckpoint(); }
     public long incompleteTailBytes() { return reader.incompleteTailBytes(); }
     void validateRecoveryTail() throws IOException {
         try { reader.validateRecoveryTail(); }

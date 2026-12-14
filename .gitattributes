@@ -3,3 +3,5 @@
 # сверяет её байтами: при core.autocrlf=true свежий worktree выписывал CRLF, и сторож краснел
 # на том же содержимом.
 tools/CORPUS/corpus/SUMMARY.md text eol=lf
+# Keep the LittleFS test script runnable in Linux checkouts.
+tools/lfs-stand/*.sh text eol=lf

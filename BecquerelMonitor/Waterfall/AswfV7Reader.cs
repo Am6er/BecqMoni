@@ -109,7 +109,7 @@ namespace BecquerelMonitor
             if (meta.TryGetValue("aswt_hex", out var trailer) != required) throw Bad();
             if (meta.TryGetValue("org.becqmoni.history", out var provenance))
             {
-                if (!export || !Equals(meta["source"], "native") || reader.Mask != 15 || reader.Minor < 4 ||
+                if (!export || !Equals(meta["source"], "native") || (reader.Mask != 15 && reader.Mask != 31) || reader.Minor < 4 ||
                     reader.Baseline != null || reader.BaselineF64 != null || reader.Channels < 2 || reader.Channels > 8192 ||
                     !(provenance is IDictionary<string, object> origin) ||
                     !origin.TryGetValue("source", out var sourceKind) || !Equals(sourceKind, "aswf6") ||
@@ -180,19 +180,30 @@ namespace BecquerelMonitor
                 var details = meta.TryGetValue("original", out var original) ? original as IDictionary<string, object> : null;
                 bool own = details != null && details.TryGetValue("becqmoni_recording", out var marker) && true.Equals(marker);
                 HasSensors = !own;
-                Recording = live && WaterfallRecording.IsRecordingMetadata(meta, file.RowCount);
+                bool device = WaterfallRecording.IsDeviceSegment(file, meta);
+                Recording = live && WaterfallRecording.IsRecording(file, meta);
                 RequiresNativeHistory = Recording && Equals(meta["source"], "aswf6");
-                CanChangeGrid = file.Mask != 0 && !Recording;
-                if (Recording && IsComplete && Count > 0 && details.TryGetValue("interval_sec", out var seconds) &&
-                    seconds is double interval && interval >= 1 && interval <= 65535 && interval == Math.Truncate(interval))
-                    ResumeInterval = (int)interval;
+                CanChangeGrid = file.Mask != 0 && (!Recording || device && file.live.AlternateGrid);
+                if (Recording && IsComplete && Count > 0 && file.Channels >= 2 && file.Channels <= 8192)
+                    ResumeInterval = WaterfallRecording.RecordingInterval(meta,
+                        device ? SpectrogramSettings.Current.IntervalSeconds : 0);
                 grid = selection ?? new Grid(0, file.Channels, file.PrimaryCalibration);
                 if (selection == null && CanChangeGrid && Count > 0)
                 {
                     var first = file.ReadRow(0);
                     if (first.Grid != 0) grid = new Grid(first.Grid, first.Counts.Length, first.Calibration);
                 }
-                if (!IsComplete) Warning = Join(Warning, Get("V7Open"));
+                if (!IsComplete)
+                {
+                    Warning = Join(Warning, Get("V7Open"));
+                    if (file.Mask == 31)
+                    {
+                        Warning = Join(Warning, Format("V7Confirmed", file.ConfirmedRowCount, file.RowCount));
+                        if (file.IncompleteTailBytes > 0)
+                            Warning = Join(Warning, Format(file.HasAmbiguousTail ? "V7Ambiguous" : "V7Partial",
+                                file.TailOffset, file.IncompleteTailBytes));
+                    }
+                }
                 if (meta.TryGetValue("recovery_reason", out var reason)) Warning = Join(Warning, (string)reason);
                 if (meta.TryGetValue("org.becqmoni.unverified_segments", out var unverified) && true.Equals(unverified))
                     Warning = Join(Warning, Get("V7Unverified"));
@@ -202,7 +213,7 @@ namespace BecquerelMonitor
 
         internal bool CanOfferRecovery()
         {
-            if (IsComplete || !Recording || WaterfallRecording.IsWriting(path)) return false;
+            if (IsComplete || !Recording || file.HasAmbiguousTail || WaterfallRecording.IsWriting(path)) return false;
             try
             {
                 using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read)) return true;

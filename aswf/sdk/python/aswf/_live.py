@@ -1,6 +1,8 @@
 """ASWF 7 live checkpoints and immutable reader snapshots."""
 import os
 import math
+import uuid
+import json
 from struct import Struct, pack, unpack, unpack_from
 from zlib import crc32
 
@@ -42,14 +44,18 @@ def _layout(obj):
     raw = _read_at(f, 0, 32)
     magic, major, minor, j, n, b, z, mask, z2, bc, h = PREFIX.unpack(raw)
     require(magic == b"ASW7" and major == 7 and
-            ((minor >= 4) if mask == 15 else (minor >= 3 if mask == 7 else minor >= 2 if mask == 3 else False)) and
-            mask in (3, 7, 15) and not z and not z2,
+            ((minor >= 4) if mask in (15, 31) else (minor >= 3 if mask == 7 else minor >= 2 if mask == 3 else False)) and
+            mask in (3, 7, 15, 31) and not z and not z2,
             "live profile")
     require(2 <= j <= MAX_JSON and b <= 2, "live header lengths")
     body = _read_at(f, 32, j)
     require(crc32(raw[:28] + body) == h, "header CRC")
     metadata = parse_json(body)
-    table = grids(n or 65536, metadata, minor, mask)
+    table = grids(n or 65536, metadata, minor, mask, b != 0)
+    if mask == 31:
+        rid = metadata.get("record_id")
+        require(isinstance(rid, str) and len(rid) == 32 and
+                all(c in "0123456789abcdef" for c in rid), "record_id")
     base = _read_at(f, 32+j, 4*b*(n or 65536))
     require(crc32(base) == bc, "baseline CRC")
     obj.minor, obj.mask, obj.n = minor, mask, n or 65536
@@ -358,6 +364,8 @@ def _inline_state(obj, block_at, number, previous, lower, upper, *, return_base=
 def open_snapshot(obj, strict=False, recovery=False, *, writer=False):
     obj._scratch = memoryview(bytearray(4096))
     obj._header_crc = _layout(obj)
+    if obj.mask == 31:
+        return _open_append_snapshot(obj, strict=strict, writer=writer)
     f = obj.file
     base_at = obj.start-96
     slots = [_slot(f, base_at+i*48, obj._header_crc, i) for i in range(2)]
@@ -467,6 +475,8 @@ def open_snapshot(obj, strict=False, recovery=False, *, writer=False):
     if stale_closed:
         require(visible > count and obj._state_tail_offset is None,
                 "unconfirmed successor to closed checkpoint")
+    obj.confirmed_row_count = count
+    obj.has_ambiguous_tail = False
     obj.count = obj.row_count = visible
     # A block without its first row is part of the torn tail. Keep every
     # complete row scanned since the last checkpoint, even after slot loss.
@@ -479,15 +489,141 @@ def open_snapshot(obj, strict=False, recovery=False, *, writer=False):
     return identity
 
 
+def _partial_append_row(obj, pos, size, count, ids):
+    require(size-pos <= 327727, "partial row too large")
+    tail = _read_at(obj.file, pos, size-pos)
+    require(b"ROW7".startswith(tail[:4]), "partial row magic")
+    if len(tail) < 7:
+        return
+    length = int.from_bytes(tail[4:8], "little")
+    require(48 <= length <= 327727, "partial row length")
+    if len(tail) <= 40:
+        require(length-48 in (0, obj.channels, 2*obj.channels, 4*obj.channels),
+                "unverified partial row size")
+    require(pack("<Q", count).startswith(tail[8:16]), "partial row index")
+    if count and obj.metadata.get("kind") == "segment":
+        pair = pack("<II", ids.last_session, (ids.last_sequence+1) & 0xffffffff)
+        require(pair.startswith(tail[32:40]), "partial segment identity")
+    if len(tail) >= 40:
+        session, seq = unpack_from("<II", tail, 32)
+        require(not any(a <= seq <= b for a, b in ids.intervals.get(session, ())),
+                "duplicate partial identity")
+    if len(tail) >= length-4:
+        raw = tail[:length-4] + pack("<I", crc32(tail[:length-4]))
+        require(raw.startswith(tail), "partial row CRC")
+        row = obj._decode(count, raw)
+        ids.copy().add(row.session, row.sequence, row.telemetry, row.fields)
+    elif len(tail) > 40:
+        code = tail[40]
+        require(code in (0, 1, 2, 4) and length == 48 + code*obj.channels and
+                not any(tail[41:44]), "unverified partial payload")
+    _check_repair(tail)
+
+
+def _open_append_snapshot(obj, *, strict=False, writer=False):
+    """Advance the snapshot only past a whole publication or a whole row."""
+    f = obj.file
+    size = os.fstat(f.fileno()).st_size
+    require(obj.start <= size < (1 << 62), "live file size")
+
+    def accept(at, expected):
+        part = _read_at(f, at, min(size-at, len(expected)))
+        require(expected.startswith(part), "unexpected recording bytes at %d" % at)
+        return len(part) == len(expected)
+
+    def publication(state, gen, rows, end, block):
+        raw = SLOT.pack(b"CKP7", state, gen, rows, end, block, obj._header_crc, 0)
+        return raw[:44]+pack("<I", crc32(raw[:44]))
+
+    accept(obj.start-96, publication(0, 0, 0, obj.start, 0) + bytes(48))
+    ids = _IdentityState(obj.metadata)
+    pos, count, last_block, generation, confirmed = obj.start, 0, 0, 0, 0
+    closed = needs_checkpoint = ambiguous = False
+    # Block addresses are linked on disk. Only internal closes have variable
+    # length and no forward link, so retain their verified end positions.
+    obj._closures = {}
+    try:
+        while pos < size:
+            require(not (closed and count == 0), "bytes after empty close")
+            if needs_checkpoint or (not closed and _read_at(f, pos, 1) == b"S"):
+                at = pos
+                if not needs_checkpoint:
+                    state = _encode_state(obj, generation+1, count, pos, last_block, ids)
+                    if not accept(at, state):
+                        break
+                    at += len(state)
+                slot = publication(int(not needs_checkpoint), generation+1, count, pos, last_block)
+                if not accept(at, slot):
+                    break
+                closed = not needs_checkpoint
+                if closed:
+                    obj._closures[pos] = at+48
+                pos = at+48
+                generation += 1
+                confirmed = count
+                needs_checkpoint = False
+                continue
+            at, block = pos, last_block
+            if count % BLOCK_ROWS == 0:
+                number = count//BLOCK_ROWS
+                if not accept(at, _new_block(f, number, last_block, obj.start, pos)):
+                    break
+                block = at
+                at += 32
+                if number:
+                    if at == size:
+                        break
+                    if _read_at(f, at, 1) == b"S":
+                        image = _encode_state(obj, number, count, block, last_block, ids)
+                    else:
+                        image, _, _ = _encode_inline(obj, number, block, last_block, ids)
+                    if not accept(at, image):
+                        break
+                    at += len(image)
+            if size-at < 8 or unpack("<I", _read_at(f, at+4, 4))[0] > size-at:
+                _partial_append_row(obj, at, size, count, ids)
+                break
+            row, end = _parse_row(f, obj, at, count, size)
+            ids.add(row.session, row.sequence, row.telemetry, row.fields)
+            _check_state_size(ids)
+            pos, last_block, count = end, block, count+1
+            closed = False
+            needs_checkpoint = count % BLOCK_ROWS == 0
+    except AswfError:
+        if strict or writer:
+            raise
+        ambiguous = True
+    obj._generation = generation
+    obj._durable_count = obj.confirmed_row_count = confirmed
+    obj._snapshot_end = pos
+    obj._last_visible_block = last_block
+    obj.count = obj.row_count = count
+    obj.is_complete = obj.complete = closed and pos == size
+    obj.incomplete_tail_bytes = size-pos
+    obj._live_reader = True
+    obj._state_tail_offset = None
+    obj.has_ambiguous_tail = ambiguous
+    obj._needs_checkpoint = needs_checkpoint
+    obj._previous_close = closed
+    if strict:
+        require(obj.is_complete, "append-only recording is not strictly closed")
+    return ids
+
+
+def _check_state_size(identity):
+    size = 64 + 12*sum(map(len, identity.intervals.values())) + identity.unit_bytes
+    require(size <= STATE_MAX, "STA7 size limit")
+
+
 def _check_repair(tail):
     # A damaged length can hide a full row followed by a partial next record.
     view = memoryview(tail)
     for end in range(48, len(tail)+1):
         if end != len(tail):
-            if tail[end] not in b"RBS":
+            if tail[end] not in b"RBSC":
                 continue
             prefix = tail[end:end+4]
-            if not any(magic.startswith(prefix) for magic in (b"ROW7", b"BLK7", b"STA7")):
+            if not any(magic.startswith(prefix) for magic in (b"ROW7", b"BLK7", b"STA7", b"CKP7")):
                 continue
         checksum = crc32(view[8:end-4], crc32(tail[:4] + pack("<I", end)))
         require(checksum != unpack_from("<I", tail, end-4)[0],
@@ -503,6 +639,11 @@ def _check_repair(tail):
 
 
 def _all_rows(obj, derived):
+    if obj.mask == 31:
+        for row in _iter_append_rows(obj, 0, obj.count):
+            derived.add(row.session, row.sequence, row.telemetry, row.fields)
+            yield row
+        return
     f = obj.file
     pos, index = obj.start, 0
     previous_block = 0
@@ -533,8 +674,37 @@ def _all_rows(obj, derived):
             "inconsistent snapshot")
 
 
+def _iter_append_rows(obj, start, stop):
+    if start >= stop:
+        return
+    f = obj.file
+    number = start//BLOCK_ROWS
+    pos = _find_block(f, obj._last_visible_block, (obj.count-1)//BLOCK_ROWS,
+                      number, obj.start, obj._snapshot_end)
+    index = number*BLOCK_ROWS
+    while index < stop:
+        if index % BLOCK_ROWS == 0:
+            pos += 32
+            if index:
+                length = unpack("<I", _read_at(f, pos+4, 4))[0]
+                require(64 <= length <= STATE_MAX, "append block state limit")
+                pos += length
+        row, pos = _parse_row(f, obj, pos, index, obj._snapshot_end,
+                              selected=index >= start)
+        if index >= start and row is not None:
+            yield row
+        index += 1
+        if index % BLOCK_ROWS == 0:
+            pos += 48
+        pos = obj._closures.get(pos, pos)
+
+
+
 def _rows_from(obj, start, stop):
     """Seek by the checkpoint block chain, then scan at most 256 rows."""
+    if obj.mask == 31:
+        yield from _iter_append_rows(obj, start, stop)
+        return
     f = obj.file
     block_no = start//BLOCK_ROWS
     pos, initial_previous = _find_block(
@@ -680,6 +850,34 @@ def _new_block(f, number, previous, start, end):
     return block[:28] + pack("<I", crc32(block[:28]))
 
 
+def _replace_record_id(metadata, record_id):
+    """Set one root JSON member while preserving all other number tokens."""
+    if not isinstance(metadata, bytes):
+        return {"kind": "segment", "source": "native", **(metadata or {}),
+                "record_id": record_id}
+    parsed = parse_json(metadata)
+    text = metadata.decode("utf-8")
+    encoded = json.dumps(record_id)
+    if "record_id" not in parsed:
+        end = text.rindex("}")
+        member = ("," if parsed else "") + '"record_id":' + encoded
+        return (text[:end] + member + text[end:]).encode("utf-8")
+
+    # The validated root can contain nested objects with the same member name.
+    # raw_decode locates complete JSON values without serializing them again.
+    decoder = json.JSONDecoder(parse_int=str, parse_float=str)
+    i = text.index("{")+1
+    for _ in parsed:
+        key, i = decoder.raw_decode(text, text.index('"', i))
+        start = text.index(":", i)+1
+        while text[start].isspace():
+            start += 1
+        _, i = decoder.raw_decode(text, start)
+        if key == "record_id":
+            return (text[:start] + encoded + text[i:]).encode("utf-8")
+    raise AswfError("missing root record_id")
+
+
 def _encode_inline(obj, number, block_at, previous, identity):
     full = _encode_state(obj, number, number*BLOCK_ROWS, block_at, previous, identity)
     if number == 1:
@@ -713,11 +911,23 @@ class AswfLiveWriter:
     @classmethod
     def create(cls, path, channels, *, calibration=(), grids=None, metadata=None,
                baseline=None, baseline_type=1):
+        return cls._create(path, channels, calibration, grids, metadata, baseline, baseline_type, 15)
+
+    @classmethod
+    def create_append_only(cls, path, channels, *, calibration=(), grids=None, metadata=None,
+                           baseline=None, baseline_type=1):
+        """Create mask 31, using fresh record identity and immutable CKP slots."""
+        meta = _replace_record_id(metadata, uuid.uuid4().hex)
+        return cls._create(path, channels, calibration, grids, meta, baseline, baseline_type, 31)
+
+    @classmethod
+    def _create(cls, path, channels, calibration, grids, metadata, baseline, baseline_type, mask):
         self = cls.__new__(cls)
         self.path = os.fspath(path)
         self._encoder = _g64.Encoder()
         self._simple_row = Spectrum(())
-        raw, self.metadata, self.table = _header(channels, calibration, grids, metadata, 4, 15)
+        raw, self.metadata, self.table = _header(channels, calibration, grids, metadata, 4, mask,
+                                                  baseline is not None)
         b = 0 if baseline is None else baseline_type
         if baseline is None:
             base = b""
@@ -728,7 +938,7 @@ class AswfLiveWriter:
             else:
                 require(all(type(x) is int and 0 <= x < 2**32 for x in baseline), "baseline u32")
             base = pack("<%d%s" % (channels, "I" if b == 1 else "d"), *baseline)
-        prefix = PREFIX.pack(b"ASW7", 7, 4, len(raw), channels & 65535, b, 0, 15, 0,
+        prefix = PREFIX.pack(b"ASW7", 7, 4, len(raw), channels & 65535, b, 0, mask, 0,
                              crc32(base), 0)
         self.h = crc32(prefix[:28] + raw)
         self._header_crc = self.h
@@ -758,7 +968,8 @@ class AswfLiveWriter:
         self._modified = False
         self._resumed_closed = False
         self.closed = False
-        self.channels, self.minor, self.mask = channels, 4, 15
+        self.channels, self.minor, self.mask = channels, 4, mask
+        self._needs_checkpoint = False
         return self
 
     @classmethod
@@ -786,7 +997,7 @@ class AswfLiveWriter:
 
     @property
     def incomplete_tail_bytes(self):
-        if self._resumed_closed:
+        if self._resumed_closed and self.mask != 31:
             return 0
         if self._truncate_to is None:
             return 0
@@ -843,21 +1054,22 @@ class AswfLiveWriter:
         if spectrum.calibration:
             require(shape(n, spectrum.calibration)[1] == coeff,
                     "calibration disagrees with grid")
-        pos = self._good
+        pos = self._good + (48 if self._needs_checkpoint else 0)
         block = b""
         inline = b""
         if self.count % BLOCK_ROWS == 0:
             number = self.count//BLOCK_ROWS
             block = _new_block(self._out, number, self._last_block, self.start, pos)
-            if self.mask == 15 and number:
+            if self.mask in (15, 31) and number:
                 inline, _, _ = _encode_inline(
                     self, number, pos, self._last_block, self._identity)
         body = _encode_row(self._encoder, self.count, spectrum, seq, extra, block + inline)
         require(pos + len(body) < 1 << 62, "live recording size")
-        if self.mask in (7, 15):
-            state_size = 64 + 12*sum(map(len, identity.intervals.values())) + identity.unit_bytes
-            require(state_size <= STATE_MAX, "STA7 size limit")
+        if self.mask in (7, 15, 31):
+            _check_state_size(identity)
         try:
+            if self.mask == 31:
+                self._repair_append_tail()
             if self._truncate_to is not None:
                 if self._resumed_closed and self.mask in (7, 15):
                     self._checkpoint(0)
@@ -871,6 +1083,8 @@ class AswfLiveWriter:
                 self._out.seek(pos)
             _write_all(self._out, body)
             self._out.flush()
+            if self.mask == 31:
+                os.fsync(self._out.fileno())
             self._good = pos+len(body)
             if block:
                 self._last_block = pos
@@ -878,7 +1092,10 @@ class AswfLiveWriter:
             self.count += 1
             self._modified = True
             if self.count % 256 == 0:
-                self._checkpoint(0)
+                if self.mask == 31:
+                    self._append_checkpoint(0, advance=True)
+                else:
+                    self._checkpoint(0)
         except BaseException:
             self._broken = True
             raise
@@ -904,16 +1121,52 @@ class AswfLiveWriter:
             raise
         self._active_slot = slot
 
+    def _repair_append_tail(self):
+        if self._truncate_to is not None:
+            self._out.truncate(self._truncate_to)
+            self._truncate_to = None
+            self._out.flush()
+            os.fsync(self._out.fileno())
+        if self._needs_checkpoint:
+            self._append_checkpoint(0, advance=True)
+            self._needs_checkpoint = False
+
+    def _append_checkpoint(self, state, *, advance=False):
+        try:
+            self._out.flush(); os.fsync(self._out.fileno())
+            require(self.generation < (1 << 63)-1, "checkpoint generation overflow")
+            generation = self.generation + 1
+            raw = SLOT.pack(b"CKP7", state, generation, self.count, self._good,
+                            self._last_block, self.h, 0)
+            raw = raw[:44]+pack("<I", crc32(raw[:44]))
+            self._out.seek(0, os.SEEK_END); _write_all(self._out, raw)
+            self._out.flush(); os.fsync(self._out.fileno())
+            self.generation = generation
+            if advance:
+                self._good += 48
+        except BaseException:
+            self._broken = True
+            raise
+
     def complete(self):
         if self.closed:
             return
         require(not self._broken, "live writer unavailable")
         try:
-            if self.mask in (7, 15) and self._resumed_closed and not self._modified:
+            if self.mask == 31:
+                self._repair_append_tail()
+            if self.mask in (7, 15, 31) and self._resumed_closed and not self._modified:
                 self._out.close()
                 self.closed = self._completed = True
                 return
-            if self.mask in (7, 15):
+            if self.mask == 31:
+                generation = self.generation + 1
+                state = _encode_state(self, generation, self.count, self._good,
+                                      self._last_block, self._identity)
+                self._out.seek(0, os.SEEK_END); _write_all(self._out, state)
+                self._out.flush(); os.fsync(self._out.fileno())
+                self._append_checkpoint(1)
+            elif self.mask in (7, 15):
                 next_generation = self.generation + 1
                 self._header_crc = self.h
                 if self._truncate_to is not None:
@@ -951,6 +1204,11 @@ def _restore_writer(cls, path, recover):
         reader = AswfReader.__new__(AswfReader)
         reader.file = f
         restored = open_snapshot(reader, strict=not recover, recovery=recover, writer=True)
+        if reader.mask == 31:
+            require(not reader.has_ambiguous_tail,
+                    "ambiguous append-only tail; original left unchanged")
+            require(not reader._previous_close or reader.count > 0,
+                    "cannot continue an empty closed append-only recording")
         require(reader._generation < (1 << 63)-1, "checkpoint generation overflow")
         self = cls.__new__(cls)
         self.path, self._out, self.file, self._lock = os.fspath(path), f, f, lock
@@ -966,7 +1224,7 @@ def _restore_writer(cls, path, recover):
         self._last_block = reader._last_visible_block
         if reader.mask == 7 and reader.is_complete and not recover:
             self._identity = reader._state_identity
-        elif reader.mask == 15:
+        elif reader.mask in (15, 31):
             self._identity = restored
         else:
             self._identity = _IdentityState(self.metadata)
@@ -1006,11 +1264,11 @@ def _restore_writer(cls, path, recover):
             self._truncate_to = self._good
         self._header_crc = self.h
         self._broken = self.closed = self._modified = self._completed = False
-        self._resumed_closed = reader.is_complete
+        self._needs_checkpoint = reader.mask == 31 and reader._needs_checkpoint
+        self._resumed_closed = reader._previous_close if reader.mask == 31 else reader.is_complete
         self._refresh_before_append = reader.mask == 15 and recover and reader.count != reader._durable_count
-        if reader.mask in (7, 15):
-            size = 64 + 12*sum(map(len, self._identity.intervals.values())) + self._identity.unit_bytes
-            require(size <= STATE_MAX, "recovered STA7 size limit")
+        if reader.mask in (7, 15, 31):
+            _check_state_size(self._identity)
         return self
     except BaseException:
         f.close()

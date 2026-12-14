@@ -1,0 +1,519 @@
+[
+  {
+    "name": "append-rewrites-head",
+    "file": "ckpa.py",
+    "old": "self.end += len(data)",
+    "new": "if not self.resumed:\n            self.f.seek(self.D-96)\n            _write_exact(self.f, _ckp(0, 0, 0, self.D, 0, self.H))\n            self.ops.append((\"w\", self.D-96, 48))\n        self.end += len(data)",
+    "expect": [
+      "test_new_file_only_appends",
+      "test_sync_around_each_publication"
+    ]
+  },
+  {
+    "name": "resume-rewrites-head",
+    "file": "ckpa.py",
+    "old": "w.resumed = True\n            return w",
+    "new": "w.resumed = True\n            f.seek(r.D-96)\n            _write_exact(f, _ckp(0, 0, 0, r.D, 0, r.H))\n            w.ops.append((\"w\", r.D-96, 48))\n            return w",
+    "expect": [
+      "test_resume_append_only"
+    ]
+  },
+  {
+    "name": "resume-no-lock",
+    "file": "ckpa.py",
+    "old": "_lock_file(f)\n            r = _read",
+    "new": "r = _read",
+    "expect": [
+      "test_interleaved_resume_locks_before_reading"
+    ]
+  },
+  {
+    "name": "create-without-record-id-check",
+    "file": "ckpa.py",
+    "old": "        _metadata(json)\n        _check_lock_support()\n",
+    "new": "        _check_lock_support()\n",
+    "expect": [
+      "test_invalid_record_id_leaves_destination_untouched"
+    ]
+  },
+  {
+    "name": "read-without-record-id-check",
+    "file": "ckpa.py",
+    "old": "    _metadata(image[32:head])\n",
+    "new": "",
+    "expect": [
+      "test_reader_requires_record_id"
+    ]
+  },
+  {
+    "name": "fixed-record-id",
+    "file": "ckpa.py",
+    "old": "os.urandom(16).hex().encode()",
+    "new": "b\"0\" * 32",
+    "expect": [
+      "test_reused_area_same_session_rejected_by_record_id"
+    ]
+  },
+  {
+    "name": "invalid-spectra",
+    "file": "ckpa.py",
+    "old": "        _spectrum(code, payload, self.channels)",
+    "new": "        pass",
+    "expect": [
+      "test_writer_rejects_invalid_rows"
+    ]
+  },
+  {
+    "name": "reader-skips-spectrum",
+    "file": "ckpa.py",
+    "old": "            _spectrum(code, image[row+44:end-4], out.channels)\n",
+    "new": "            pass\n",
+    "expect": [
+      "test_strict_reader_rejects_invalid_row_fields"
+    ]
+  },
+  {
+    "name": "reader-accepts-grid-and-extensions",
+    "file": "ckpa.py",
+    "old": "            if grid or extensions:\n                raise CkpaError(\"unsupported row metadata\")\n",
+    "new": "",
+    "expect": [
+      "test_strict_reader_rejects_invalid_row_fields"
+    ]
+  },
+  {
+    "name": "resume-after-empty-closure",
+    "file": "ckpa.py",
+    "old": "            if not r.count:\n                raise CkpaError(\"create a new file after empty closure\")\n",
+    "new": "",
+    "expect": [
+      "test_empty_closed_file_is_not_resumed"
+    ]
+  },
+  {
+    "name": "close-without-rows-writes-pair",
+    "file": "ckpa.py",
+    "old": "        if self.resumed and not self.modified:",
+    "new": "        if False:",
+    "expect": [
+      "test_close_without_new_rows_keeps_file"
+    ]
+  },
+  {
+    "name": "internal-close-keeps-old-checkpoint",
+    "file": "ckpa.py",
+    "old": "                out.durable, out.E = out.count, position\n                out.ckp_at = position + len(expected) - 48\n",
+    "new": "                out.durable = out.count\n",
+    "expect": [
+      "test_checkpoint_after_internal_close",
+      "test_damaged_closing_magic",
+      "test_damaged_internal_closing_pair_keeps_later_rows",
+      "test_torn_close_reported"
+    ]
+  },
+  {
+    "name": "no-open-durability",
+    "file": "ckpa.py",
+    "old": "out.durable, out.E, out.ckp_at = out.count, position, position",
+    "new": "pass",
+    "expect": [
+      "test_cut_after_every_row_and_inside_every_ckp",
+      "test_damaged_closed_ckp_falls_back",
+      "test_damaged_closing_magic",
+      "test_damaged_last_ckp_uses_previous",
+      "test_damaged_row_falls_back_to_earlier_ckp",
+      "test_reused_area_old_record",
+      "test_reused_area_same_session_rejected_by_record_id",
+      "test_tail_at_block_boundary",
+      "test_tail_at_ckp_position",
+      "test_tail_mid_block"
+    ]
+  },
+  {
+    "name": "ignore-closed-state",
+    "file": "ckpa.py",
+    "old": "if record == expected:",
+    "new": "if len(record) == len(expected) and record[:12] == expected[:12] and record[-48:] == expected[-48:]:",
+    "expect": [
+      "test_damaged_internal_closing_pair_keeps_later_rows",
+      "test_valid_crc_with_wrong_close_state_is_rejected"
+    ]
+  },
+  {
+    "name": "bad-row-magic-as-torn",
+    "file": "ckpa.py",
+    "old": "            ambiguous(\"row magic\")\n",
+    "new": "            out.warnings.append(\"torn row\")\n",
+    "expect": [
+      "test_tail_mid_block"
+    ]
+  },
+  {
+    "name": "reject-valid-cuts",
+    "file": "ckpa.py",
+    "old": "        if rest < 8:\n            prefix = image[row+4:size]",
+    "new": "        if rest < 8:\n            raise CkpaError(\"torn row\")\n            prefix = image[row+4:size]",
+    "expect": [
+      "test_cut_after_every_row_and_inside_every_ckp",
+      "test_partial_row_size"
+    ]
+  },
+  {
+    "name": "ignore-ckp-length-candidate",
+    "file": "ckpa.py",
+    "old": "(b\"ROW7\", b\"BLK7\", b\"STA7\", b\"CKP7\")",
+    "new": "(b\"ROW7\", b\"BLK7\", b\"STA7\")",
+    "expect": [
+      "test_corrupt_length_before_checkpoint_prefix_is_ambiguous"
+    ]
+  },
+  {
+    "name": "report-nested-ckp-closed",
+    "file": "ckpa.py",
+    "old": "    out.tail_bytes = size - position",
+    "new": "    if image[position:position + 4] == b\"ROW7\" and b\"CKP7\" in image[position:]:\n        out.complete = True\n    out.tail_bytes = size - position",
+    "expect": [
+      "test_closed_marker_embedded_in_unfinished_row",
+      "test_reused_area_old_record"
+    ]
+  },
+  {
+    "name": "skip-damaged-ckp-is-error",
+    "file": "ckpa.py",
+    "old": "out.warnings.append(f\"damaged ckp at {position}\")",
+    "new": "raise CkpaError(\"damaged checkpoint\")",
+    "expect": [
+      "test_damaged_last_ckp_uses_previous",
+      "test_strict_refuses_warnings"
+    ]
+  },
+  {
+    "name": "no-old-sdk-dispatch",
+    "file": "ckpa.py",
+    "old": "except NotCkpa:\n        return (\"sdk\", sdk_open(path))",
+    "new": "except KeyError:\n        return (\"sdk\", sdk_open(path))",
+    "expect": [
+      "test_old_profile_files_read_as_before"
+    ]
+  },
+  {
+    "name": "sdk-refuses-mask31",
+    "file": "aswf/_live.py",
+    "old": "mask in (3, 7, 15, 31) and not z and not z2",
+    "new": "mask in (3, 7, 15) and not z and not z2",
+    "expect": [
+      "test_sdk_reads_mask31"
+    ]
+  },
+  {
+    "name": "closing-pair-skip-off",
+    "file": "ckpa.py",
+    "old": "            if out.count and len(record) == len(expected) and follows:",
+    "new": "            if False:",
+    "expect": [
+      "test_damaged_closing_magic",
+      "test_damaged_internal_closing_pair_keeps_later_rows"
+    ]
+  },
+  {
+    "name": "closing-pair-skip-without-next",
+    "file": "ckpa.py",
+    "old": "len(record) == len(expected) and follows:",
+    "new": "len(record) == len(expected):",
+    "expect": [
+      "test_damaged_internal_closing_pair_keeps_later_rows"
+    ]
+  },
+  {
+    "name": "writer-sequence-exhausted",
+    "file": "ckpa.py",
+    "old": "        if self.generation >= (1 << 63) - 2:",
+    "new": "        if self.count and self.lastseq == 0xffffffff:\n            raise CkpaError(\"sequence exhausted\")\n        if self.generation >= (1 << 63) - 2:",
+    "expect": [
+      "test_sequence_capacity_precheck",
+      "test_sequence_wraps_past_u32"
+    ]
+  },
+  {
+    "name": "reader-sequence-exhausted",
+    "file": "ckpa.py",
+    "old": "            if session != out.session or seq != (out.lastseq + 1) & 0xffffffff:",
+    "new": "            if session != out.session or seq != (out.lastseq + 1) & 0xffffffff or out.lastseq == 0xffffffff:",
+    "expect": [
+      "test_sequence_wraps_past_u32"
+    ]
+  },
+  {
+    "name": "reader-session-sequence-unchecked",
+    "file": "ckpa.py",
+    "old": "            if session != out.session or seq != (out.lastseq + 1) & 0xffffffff:",
+    "new": "            if False:",
+    "expect": [
+      "test_row_session_and_sequence_checked"
+    ]
+  },
+  {
+    "name": "no-row-crc",
+    "file": "ckpa.py",
+    "old": "if crc(image[row:end-4]) != struct.unpack_from(\"<I\", image, end-4)[0]:",
+    "new": "if False:",
+    "expect": [
+      "test_damaged_row_falls_back_to_earlier_ckp"
+    ]
+  },
+  {
+    "name": "no-row-index",
+    "file": "ckpa.py",
+    "old": "        if index != out.count:\n",
+    "new": "        if False:\n",
+    "expect": [
+      "test_row_index_checked"
+    ]
+  },
+  {
+    "name": "no-header-crc",
+    "file": "ckpa.py",
+    "old": "if size < start or crc(image[:28] + image[32:head]) != header_crc:",
+    "new": "if size < start:",
+    "expect": [
+      "test_header_crc_checked"
+    ]
+  },
+  {
+    "name": "no-head-slot",
+    "file": "ckpa.py",
+    "old": "    if image[head:start] != _ckp(0, 0, 0, start, 0, header_crc) + bytes(48):",
+    "new": "    if False:",
+    "expect": [
+      "test_head_slots_checked"
+    ]
+  },
+  {
+    "name": "no-block-check",
+    "file": "ckpa.py",
+    "old": "            if image[position:position + len(expected)] != expected:",
+    "new": "            if False:",
+    "expect": [
+      "test_block_header_checked"
+    ]
+  },
+  {
+    "name": "damaged-ckp-no-next-block",
+    "file": "ckpa.py",
+    "old": "                  and image[position+48:position+80] == next_block()):",
+    "new": "                  ):",
+    "expect": [
+      "test_damaged_ckp_requires_next_block"
+    ]
+  },
+  {
+    "name": "damaged-ckp-any-body",
+    "file": "ckpa.py",
+    "old": "            elif (candidate[:-4] == expected[:-4]\n                  and",
+    "new": "            elif (True\n                  and",
+    "expect": [
+      "test_damaged_ckp_fields_not_skipped"
+    ]
+  },
+  {
+    "name": "damaged-ckp-keeps-generation",
+    "file": "ckpa.py",
+    "old": "                out.generation += 1\n            else:",
+    "new": "                pass\n            else:",
+    "expect": [
+      "test_damaged_last_ckp_uses_previous",
+      "test_strict_refuses_warnings"
+    ]
+  },
+  {
+    "name": "no-data-after-empty",
+    "file": "ckpa.py",
+    "old": "                elif out.count == 0:",
+    "new": "                elif False:",
+    "expect": [
+      "test_bytes_after_empty_closure"
+    ]
+  },
+  {
+    "name": "partial-session-off",
+    "file": "ckpa.py",
+    "old": "                    ambiguous(\"partial row session or sequence\")",
+    "new": "                    pass",
+    "expect": [
+      "test_partial_row_session"
+    ]
+  },
+  {
+    "name": "partial-spectrum-off",
+    "file": "ckpa.py",
+    "old": "                    ambiguous(\"partial row spectrum\")\n            if any",
+    "new": "                    pass\n            if any",
+    "expect": [
+      "test_partial_row_spectrum"
+    ]
+  },
+  {
+    "name": "partial-meta-off",
+    "file": "ckpa.py",
+    "old": "                ambiguous(\"partial row metadata\")",
+    "new": "                pass",
+    "expect": [
+      "test_partial_row_metadata"
+    ]
+  },
+  {
+    "name": "partial-crc-off",
+    "file": "ckpa.py",
+    "old": "                        ambiguous(\"partial row crc\")",
+    "new": "                        pass",
+    "expect": [
+      "test_partial_row_crc"
+    ]
+  },
+  {
+    "name": "nested-row-off",
+    "file": "ckpa.py",
+    "old": "                        ambiguous(\"complete row inside incomplete row\")",
+    "new": "                        pass",
+    "expect": [
+      "test_partial_row_nested_row"
+    ]
+  },
+  {
+    "name": "partial-index-off",
+    "file": "ckpa.py",
+    "old": "                ambiguous(\"partial row index\")",
+    "new": "                pass",
+    "expect": [
+      "test_partial_row_index"
+    ]
+  },
+  {
+    "name": "partial-size-off",
+    "file": "ckpa.py",
+    "old": "                ambiguous(\"partial row size\")",
+    "new": "                pass",
+    "expect": [
+      "test_partial_row_size"
+    ]
+  },
+  {
+    "name": "torn-block-not-ambiguous",
+    "file": "ckpa.py",
+    "old": "                    ambiguous(\"block or state\")\n                break",
+    "new": "                    pass\n                break",
+    "expect": [
+      "test_partial_block_checked"
+    ]
+  },
+  {
+    "name": "torn-ckp-not-ambiguous",
+    "file": "ckpa.py",
+    "old": "                    ambiguous(\"ckp\")\n                break",
+    "new": "                    pass\n                break",
+    "expect": [
+      "test_short_garbage_at_ckp"
+    ]
+  },
+  {
+    "name": "torn-close-no-warning",
+    "file": "ckpa.py",
+    "old": "                out.warnings.append(\"torn close\")",
+    "new": "                pass",
+    "expect": [
+      "test_torn_close_reported"
+    ]
+  },
+  {
+    "name": "strict-ignores-warnings",
+    "file": "ckpa.py",
+    "old": "(not out.complete or out.warnings)",
+    "new": "(not out.complete)",
+    "expect": [
+      "test_damaged_closing_magic",
+      "test_strict_refuses_warnings"
+    ]
+  },
+  {
+    "name": "no-append-position-guard",
+    "file": "ckpa.py",
+    "old": "if self.end!=os.fstat(self.f.fileno()).st_size:raise CkpaError(\"not append\")",
+    "new": "pass",
+    "expect": [
+      "test_append_requires_end_position"
+    ]
+  },
+  {
+    "name": "no-fsync",
+    "file": "ckpa.py",
+    "old": "        try:\n            os.fsync(self.f.fileno())\n        except OSError:",
+    "new": "        try:\n            pass\n        except OSError:",
+    "expect": [
+      "test_sync_around_each_publication",
+      "test_sync_failure_breaks_writer"
+    ]
+  },
+  {
+    "name": "writer-seq-unchecked",
+    "file": "ckpa.py",
+    "old": "if seq!=(self.lastseq+1)&0xffffffff:raise CkpaError(\"seq\")",
+    "new": "pass",
+    "expect": [
+      "test_writer_checks_session_and_sequence"
+    ]
+  },
+  {
+    "name": "lost-closing-magic-off",
+    "file": "ckpa.py",
+    "old": "if lost_close_magic or image[position:",
+    "new": "if image[position:",
+    "expect": [
+      "test_damaged_closing_magic"
+    ]
+  },
+  {
+    "name": "sequence-capacity-off",
+    "file": "ckpa.py",
+    "old": "if self.count >= 1 << 32:",
+    "new": "if False:",
+    "expect": [
+      "test_sequence_capacity_precheck"
+    ]
+  },
+  {
+    "name": "close-generation-off",
+    "file": "ckpa.py",
+    "old": "if self.generation >= (1 << 63) - 1:",
+    "new": "if False:",
+    "expect": [
+      "test_close_generation_precheck"
+    ]
+  },
+  {
+    "name": "short-write-ignored",
+    "file": "ckpa.py",
+    "old": "if f.write(data) != len(data):",
+    "new": "if f.write(data) < 0:",
+    "expect": [
+      "test_short_write_breaks_writer"
+    ]
+  },
+  {
+    "name": "sync-failure-not-broken",
+    "file": "ckpa.py",
+    "old": "os.fsync(self.f.fileno())\n        except OSError:\n            self.broken = True",
+    "new": "os.fsync(self.f.fileno())\n        except OSError:\n            self.broken = False",
+    "expect": [
+      "test_sync_failure_breaks_writer"
+    ]
+  },
+  {
+    "name": "full-sequence-cycle-not-merged",
+    "file": "ckpa.py",
+    "old": "if R == 1 << 32:",
+    "new": "if False:",
+    "expect": [
+      "test_sequence_capacity_precheck"
+    ]
+  }
+]

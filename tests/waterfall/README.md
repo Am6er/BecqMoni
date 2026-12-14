@@ -108,3 +108,27 @@ try {
 ```
 
 При отсутствии обновления и при откладывании перезапуска окно должно остаться открытым. Отмена в вопросе о сохранении должна сохранить обе вкладки и признак изменения спектра. После повторного подтверждения выхода и отказа от сохранения тестового спектра должны закрыться все окна и остаться запрос на перезапуск. Успех даёт код 0 и строку `PASS`. Тайм-аут ожидания диалога даёт код 2.
+
+<a id="device31"></a>
+## Файлы с платы и маска 31
+
+Соберите `RecordingProbe.exe` и `V7WindowProbe.exe` по инструкциям выше. Используйте изолированный каталог Release с копией конфигурации. Первая проба работает с копией образца, вторая открывает исходник в окне вне рабочего стола и проверяет доступность продолжения без диалога конвертации. Для внешнего контроля используйте C-писатель из [PR №44](https://github.com/Am6er/BecqMoni/pull/44) и GCC. Пример из корня проекта после получения коммита PR в локальный Git.
+
+~~~powershell
+$trial = Join-Path 'D:/BqMoni_Claude' ('device31-' + [guid]::NewGuid().ToString('N'))
+New-Item $trial -ItemType Directory -ErrorAction Stop
+git archive -o "$trial/src.zip" f2f0e2eb aswf/sdk/c aswf/tests/c_writer_fixture.c
+Expand-Archive "$trial/src.zip" $trial
+Push-Location $trial
+try {
+    gcc -std=c99 -Iaswf/sdk/c aswf/tests/c_writer_fixture.c aswf/sdk/c/aswf7_writer.c -o fixture.exe
+    ./fixture.exe
+} finally { Pop-Location }
+Push-Location $bin
+try {
+    ./V7WindowProbe.exe "$trial/mask31.aswf" "$trial/ui" --device31
+    ./RecordingProbe.exe "$trial/record" "$trial/mask31.aswf"
+} finally { Pop-Location }
+~~~
+
+`RecordingProbe` без второго аргумента сам создаёт файл с маской 31. Материалы этой проверки лежат в подкаталоге `append-only`. Проба сверяет все исходные байты, калибровку новой строки, число импульсов и живое время, копию, экспорт при обрыве закрытия и отказ при ошибке CRC.

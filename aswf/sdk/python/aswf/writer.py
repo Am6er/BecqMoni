@@ -11,10 +11,10 @@ from ._format import (END, MAX_JSON, PREFIX, ROW, Grid, Spectrum, check_units, f
                       require, shape)
 
 
-def _header(channels, calibration, grids, metadata, minor, mask):
+def _header(channels, calibration, grids, metadata, minor, mask, has_base=False):
     require(type(minor) is int and 0 <= minor <= 65535, "minor")
-    require(mask in (0, 1, 3, 7, 15) and
-            ((minor >= (4 if mask == 15 else 3 if mask == 7 else 2 if mask == 3 else 1)) if mask else 2 <= channels <= 8192),
+    require(mask in (0, 1, 3, 7, 15, 31) and
+            ((minor >= (4 if mask in (15, 31) else 3 if mask == 7 else 2 if mask == 3 else 1)) if mask else 2 <= channels <= 8192),
             "profile")
     if isinstance(metadata, bytes):
         require(not calibration and not grids, "raw JSON already defines grids")
@@ -36,7 +36,7 @@ def _header(channels, calibration, grids, metadata, minor, mask):
         raw = json_bytes(meta)
     require(2 <= len(raw) <= MAX_JSON, "header size")
     meta = parse_json(raw)
-    return raw, meta, parse_grids(channels, meta, minor, mask)
+    return raw, meta, parse_grids(channels, meta, minor, mask, has_base)
 
 
 def _encode_fields(row, minor):
@@ -113,6 +113,12 @@ class AswfWriter:
         """Create an explicitly selected ASWF v7 live recording."""
         from ._live import AswfLiveWriter
         return AswfLiveWriter.create(path, channels, **kwargs)
+
+    @classmethod
+    def create_append_only(cls, path, channels, **kwargs):
+        """Create a mask-31 recording whose checkpoint slots never change."""
+        from ._live import AswfLiveWriter
+        return AswfLiveWriter.create_append_only(path, channels, **kwargs)
 
     @classmethod
     def resume(cls, path):

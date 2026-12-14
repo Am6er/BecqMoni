@@ -5,6 +5,7 @@ from decimal import Decimal
 from dataclasses import dataclass, field
 from typing import Optional, Sequence
 from struct import Struct, pack, unpack, unpack_from
+from zlib import crc32
 
 
 PREFIX = Struct("<4sHHIHBBIIII")
@@ -93,11 +94,41 @@ def shape(n, coeff):
     return n, tuple(map(float, coeff))
 
 
-def grids(n, metadata, minor, mask):
+def _check_append_header(meta, has_base):
+    for key, limit in (("base_us", (1 << 64)-1), ("start", (1 << 63)-1)):
+        if key in meta:
+            text = meta[key]
+            digits = text[1:] if key == "start" and isinstance(text, str) and text.startswith("-") else text
+            require(isinstance(digits, str) and 1 <= len(digits) <= 20 and
+                    digits.isascii() and digits.isdecimal() and int(digits) <= limit and
+                    str(int(text)) == text, key)
+    original = meta.get("original", {})
+    require(isinstance(original, dict), "original")
+    recovered = "recovered" in meta
+    require(recovered == ("recovery_reason" in meta) and
+            (not recovered or (meta["recovered"] is True and meta["kind"] == "export" and
+                               isinstance(meta["recovery_reason"], str) and meta["recovery_reason"])),
+            "invalid recovery metadata")
+    v6 = meta["source"] == "aswf6"
+    require(not v6 or meta["kind"] != "segment" or has_base, "ASWF6 segment baseline")
+    required = v6 and not recovered and meta["kind"] != "stitched"
+    require(("aswt_hex" in meta) == required, "ASWT placement")
+    if required or (v6 and recovered and "recovered_aswt_hex" in original):
+        text = meta["aswt_hex"] if required else original["recovered_aswt_hex"]
+        require(isinstance(text, str) and len(text) == 128 and
+                all(x in "0123456789abcdef" for x in text), "ASWT hex")
+        raw = bytes.fromhex(text)
+        require(raw[:8] == b"ASWT\x01\x00\x40\x00" and
+                crc32(raw[:60]) == unpack_from("<I", raw, 60)[0], "invalid ASWT")
+
+
+def grids(n, metadata, minor, mask, has_base=False):
     require(metadata.get("kind") in ("export", "segment", "stitched"), "kind")
     require(metadata.get("source") in ("native", "aswf6", "atom3", "rc-ios", "rc-android"), "source")
     for key in ("title", "model", "serial"):
         require(key not in metadata or isinstance(metadata[key], str), key)
+    if mask == 31:
+        _check_append_header(metadata, has_base)
     fields = metadata.get("fields", {})
     require(isinstance(fields, dict), "fields")
     names = set()
@@ -144,6 +175,8 @@ def read_fields(data, metadata, minor, mask, grid, table):
             require(tag == key, "unknown mandatory TLV")
         if key >= 16384:
             require(str(key) in metadata.get("fields", {}), "undeclared private field")
+            if mask == 31 and metadata["fields"][str(key)] == "org.example.humidity.v1":
+                require(size == 2 and unpack_from("<H", data, pos)[0] <= 10000, "invalid humidity")
         require(size == FIELD_SIZES.get(key, size), "incorrect TLV size")
         fields[tag] = data[pos:pos+size]
         pos += size

@@ -320,6 +320,9 @@
   <data name="GridLimit" xml:space="preserve"><value>Слишком много разных шкал для списка.</value></data>
   <data name="IdentityLimit" xml:space="preserve"><value>Слишком много идентификаторов строк. Выберите меньший диапазон.</value></data>
   <data name="WaterfallEventOtherGrid" xml:space="preserve"><value>Другая энергетическая шкала</value></data>
+  <data name="V7Confirmed" xml:space="preserve"><value>Контрольными записями подтверждено {0} строк из {1}.</value></data>
+  <data name="V7Partial" xml:space="preserve"><value>Оборванный хвост начинается со смещения {0}, длина {1} байт.</value></data>
+  <data name="V7Ambiguous" xml:space="preserve"><value>Хвост со смещения {0} длиной {1} байт не прошёл проверку. Восстановление небезопасно.</value></data>
   <data name="V7Open" xml:space="preserve"><value>Запись продолжается или не была завершена. Показаны только целые строки.</value></data>
   <data name="ZeroExcluded" xml:space="preserve"><value>Строки с нулевым живым временем исключены.</value></data>
   <data name="V7Estimated" xml:space="preserve"><value>Начало интервала оценено по времени окончания и длительности.</value></data>

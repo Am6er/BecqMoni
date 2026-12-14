@@ -74,6 +74,7 @@ public final class ResilienceTest {
     static final class InterruptedChannel extends FileChannel {
         final FileChannel real;
         boolean armed;
+        int failForce;
         InterruptedChannel(FileChannel real) { this.real = real; }
         public int write(ByteBuffer b) throws IOException {
             if (!armed) return real.write(b);
@@ -86,7 +87,10 @@ public final class ResilienceTest {
         public FileChannel position(long p) throws IOException { real.position(p); return this; }
         public long size() throws IOException { return real.size(); }
         public FileChannel truncate(long p) throws IOException { real.truncate(p); return this; }
-        public void force(boolean meta) throws IOException { real.force(meta); }
+        public void force(boolean meta) throws IOException {
+            if (failForce > 0 && --failForce == 0) throw new IOException("injected force failure");
+            real.force(meta);
+        }
         protected void implCloseChannel() throws IOException { real.close(); }
         public int read(ByteBuffer b) { throw new UnsupportedOperationException(); }
         public int read(ByteBuffer b, long p) { throw new UnsupportedOperationException(); }
@@ -620,6 +624,122 @@ public final class ResilienceTest {
                 check("writer-simple-overload-resume-identity", r.rowCount() == 2
                     && r.readRow(0).session == 1 && r.readRow(0).sequence == 0
                     && r.readRow(1).session == 1 && r.readRow(1).sequence == 1);
+            }
+        });
+
+        expectOk("checkpoint-force-failure", () -> {
+            Path p = dir.resolve("force31.aswf");
+            try (AswfWriter.WriterSession w = AswfWriter.createAppendOnly(p.toString(), 3)) {
+                for (int i = 0; i < 255; ++i) w.write(new long[] {1, 0, 0}, 1000);
+                java.lang.reflect.Field field = w.getClass().getDeclaredField("out");
+                field.setAccessible(true);
+                InterruptedChannel channel = new InterruptedChannel((FileChannel)field.get(w));
+                field.set(w, channel);
+                channel.failForce = 3;  // row, pre-publication, then the CKP7 itself
+                expectIo("failed-CKP7-force", () -> w.write(new long[] {1, 0, 0}, 1000));
+                if (channel.failForce != 0 || w.rowCount() != 256 || w.confirmedRowCount() != 0)
+                    throw new AssertionError("unsynced checkpoint reported durable");
+                expectIo("no-write-after-force-failure", () -> w.write(new long[] {1, 0, 0}, 1000));
+            }
+        });
+        expectOk("mask15-checkpoint-count", () -> {
+            Path p = dir.resolve("confirmed15.aswf");
+            try (AswfWriter.WriterSession w = AswfWriter.createLive(p.toString(), 3)) {
+                w.write(new long[] {1, 0, 0}, 1000);
+                if (w.confirmedRowCount() != 0) throw new AssertionError("early confirmation");
+                w.complete();
+                if (w.confirmedRowCount() != 1) throw new AssertionError("missing confirmation");
+            }
+        });
+
+        expectOk("append-only-create-close-resume", () -> {
+            Path p = dir.resolve("append-only.aswf");
+            try (AswfWriter.WriterSession w = AswfWriter.createAppendOnly(p.toString(), 3)) {
+                for (int i = 0; i < 257; i++) w.write(new long[] {i, 2, 3}, 1000);
+                if (w.rowCount() != 257 || w.confirmedRowCount() != 256 || w.ambiguousTail())
+                    throw new AssertionError("writer checkpoint status");
+                w.complete();
+            }
+            byte[] original = Files.readAllBytes(p);
+            if (u32(original, 16) != 31) throw new AssertionError("mask");
+            String json = new String(original, 32, (int)u32(original, 8), StandardCharsets.UTF_8);
+            org.json.JSONObject metadata = new org.json.JSONObject(json);
+            String recordId = metadata.getString("record_id");
+            if (!recordId.matches("[0-9a-f]{32}")) throw new AssertionError("record_id");
+            try (AswfReader r = AswfReader.openLive(p.toString())) {
+                if (!r.isComplete() || r.rowCount() != 257 || r.confirmedRowCount() != 257 || r.ambiguousTail())
+                    throw new AssertionError("closed reader status complete=" + r.isComplete() + " rows=" + r.rowCount()
+                        + " confirmed=" + r.confirmedRowCount() + " ambiguous=" + r.ambiguousTail());
+                if (r.readRow(256).counts[0] != 256) throw new AssertionError("last row");
+            }
+            try (AswfWriter.WriterSession w = AswfWriter.resume(p.toString())) {
+                w.write(new long[] {257, 2, 3}, 1000);
+                w.complete();
+            }
+            byte[] resumed = Files.readAllBytes(p);
+            if (resumed.length <= original.length) throw new AssertionError("no appended bytes");
+            for (int i = 0; i < original.length; i++) if (original[i] != resumed[i])
+                throw new AssertionError("prefix changed at " + i);
+            try (AswfReader r = AswfReader.open(p.toString())) {
+                if (!r.isComplete() || r.rowCount() != 258 || !recordId.equals(r.metadata().getString("record_id")))
+                    throw new AssertionError("resumed closed file");
+            }
+        });
+
+        expectOk("append-only-recover-after-close-tail", () -> {
+            Path p = dir.resolve("append-tail.aswf");
+            try (AswfWriter.WriterSession w = AswfWriter.createAppendOnly(p.toString(), 3)) {
+                for (int i = 0; i < 256; i++) w.write(new long[] {i, 2, 3}, 1000);
+                w.complete();
+            }
+            byte[] closed = Files.readAllBytes(p);
+            long lastBlock;
+            try (AswfReader r = AswfReader.openLive(p.toString())) { lastBlock = r.liveLastBlock(); }
+            byte[] partial = AswfWriter.block(1, lastBlock, lastBlock);
+            try (java.io.OutputStream out = Files.newOutputStream(p, java.nio.file.StandardOpenOption.APPEND)) {
+                out.write(partial, 0, 24);
+            }
+            try (AswfWriter.WriterSession w = AswfWriter.recover(p.toString())) { w.complete(); }
+            byte[] repaired = Files.readAllBytes(p);
+            if (!java.util.Arrays.equals(closed, repaired)) throw new AssertionError("closed publication was duplicated or changed");
+            try (AswfReader r = AswfReader.open(p.toString())) {
+                if (!r.isComplete() || r.rowCount() != 256 || r.confirmedRowCount() != 256 || r.ambiguousTail())
+                    throw new AssertionError("recovered closed status");
+            }
+        });
+
+        expectOk("append-only-array-overflow", () -> {
+            Path p = dir.resolve("append-array.aswf");
+            String raw = "{\"kind\":\"segment\",\"source\":\"native\",\"original\":{\"nested\":[1e400]}}";
+            try (AswfWriter.WriterSession w = AswfWriter.openRawHeader(p.toString(), raw, 3, 4, 31, 0, null)) {
+                w.complete();
+            }
+            try (AswfReader r = AswfReader.open(p.toString())) {
+                if (!r.metadataJson().contains("\"nested\":[1e400]") ||
+                    r.metadata().getJSONObject("original").getJSONArray("nested").length() != 1)
+                    throw new AssertionError("array metadata lost");
+            }
+        });
+        expectOk("append-only-raw-header-new-record-id", () -> {
+            Path p = dir.resolve("append-raw.aswf");
+            String invalid = "{\"kind\":\"segment\",\"source\":\"native\",\"calibration\":[1e400]}";
+            try (AswfWriter.WriterSession w = AswfWriter.openRawHeader(p.toString(), invalid, 3, 4, 31, 0, null)) {
+                throw new AssertionError("overflowing calibration accepted");
+            } catch (IOException expected) {
+                if (Files.exists(p)) throw new AssertionError("invalid calibration created a file");
+            }
+            String raw = "{\"kind\":\"segment\",\"source\":\"native\",\"large\":9007199254740993,"
+                + "\"nested\":{\"wide\":1e400},\"record_id\":\"00000000000000000000000000000000\"}";
+            try (AswfWriter.WriterSession w = AswfWriter.openRawHeader(p.toString(), raw, 3, 4, 31, 0, null)) {
+                w.complete();
+            }
+            try (AswfReader r = AswfReader.open(p.toString())) {
+                String json = r.metadataJson();
+                if (!json.contains("\"large\":9007199254740993") || !json.contains("\"wide\":1e400"))
+                    throw new AssertionError("unknown JSON number token changed");
+                String id = r.metadata().getString("record_id");
+                if (!id.matches("[0-9a-f]{32}") || id.equals("00000000000000000000000000000000"))
+                    throw new AssertionError("record_id was not replaced");
             }
         });
 

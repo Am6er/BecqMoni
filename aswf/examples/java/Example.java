@@ -16,22 +16,34 @@ import org.json.JSONObject;
 public final class Example {
     public static void main(String[] args) throws Exception {
         if (args.length < 2)
-            throw new IllegalArgumentException("demo|write|read|live|peek|resume|recover PATH | slice PATH START STOP | row PATH I | copy INPUT OUTPUT");
+            throw new IllegalArgumentException("demo|write|read|live|live31|peek|status|recover PATH | resume PATH [CHANNELS] | slice PATH START STOP | row PATH I | copy INPUT OUTPUT");
         switch (args[0]) {
             case "demo":
                 if (args.length != 2) throw new IllegalArgumentException("demo PATH");
                 demo(args[1]);
                 break;
+            case "live31":
             case "live":
             case "resume":
             case "recover":
-                try (AswfWriter.WriterSession writer = args[0].equals("live")
+                int channels = args[0].equals("resume") && args.length == 3 ? Integer.parseInt(args[2]) : 2;
+                if (channels < 1 || channels > 65536) throw new IllegalArgumentException("invalid channels");
+                try (AswfWriter.WriterSession writer = args[0].equals("live31")
+                        ? AswfWriter.createAppendOnly(args[1], channels)
+                        : args[0].equals("live")
                         ? AswfWriter.createLive(args[1], 2)
                         : args[0].equals("resume") ? AswfWriter.resume(args[1]) : AswfWriter.recover(args[1])) {
-                    int n = args[0].equals("live") ? 513 : args[0].equals("resume") ? 1 : 0;
-                    long[] counts = {1, 0};
+                    int n = args[0].equals("live31") ? 256 : args[0].equals("live") ? 513 : args[0].equals("resume") ? 1 : 0;
+                    long[] counts = new long[channels];
+                    counts[0] = 1;
                     for (int i = 0; i < n; ++i) writer.write(counts, 1000000);
                     writer.complete();
+                }
+                break;
+            case "status":
+                try (AswfReader r = AswfReader.openLive(args[1])) {
+                    System.out.println("visible=" + r.rowCount() + " confirmed=" + r.confirmedRowCount()
+                        + " tail=" + r.incompleteTailBytes() + " ambiguous=" + (r.ambiguousTail() ? 1 : 0));
                 }
                 break;
             case "peek":

@@ -48,15 +48,21 @@ namespace Aswf
 
         AswfWriter(string filePath, int channels, string metadataJson, uint[] baseline, bool extended,
                    double[] f64 = null, int? profile = null, bool recording = false,
-                   FileStream reservedStream = null)
+                   FileStream reservedStream = null, bool appendOnly = false)
         {
             if (channels < (extended ? 1 : 2) || channels > (extended ? 65536 : 8192))
                 throw new ArgumentOutOfRangeException("channels");
             if (metadataJson == null)
                 throw new ArgumentNullException("metadataJson");
+            if (appendOnly)
+            {
+                var fields = Json.RawMembers(metadataJson);
+                fields["record_id"] = "\"record_id\":\"" + Guid.NewGuid().ToString("N") + "\"";
+                metadataJson = "{" + string.Join(",", fields.Values) + "}";
+            }
             meta = Json.Object(Json.Parse(metadataJson), "metadata");
             minor = profile ?? (extended ? 1 : 0);
-            Json.CheckHeader(meta, minor > 0);
+            Json.CheckHeader(meta, minor > 0, appendOnly, baseline != null || f64 != null);
             byte[] j = new UTF8Encoding(false, true).GetBytes(metadataJson);
             if (j.Length < 2 || j.Length > 1048576)
                 throw new ArgumentOutOfRangeException("metadataJson");
@@ -65,7 +71,7 @@ namespace Aswf
             if (f64 != null && f64.Length != channels)
                 throw new ArgumentException("Baseline length must equal N0.");
             n0 = channels;
-            mask = recording ? 15U : extended ? 1U : 0U;
+            mask = appendOnly ? 31U : recording ? 15U : extended ? 1U : 0U;
             byte[] baseBytes = baseline == null ? new byte[0] : Format.EncodeRaw(baseline, 4);
             if (f64 != null)
             {
@@ -107,7 +113,7 @@ namespace Aswf
                 dataEnd = stream.Position;
                 if (recording)
                 {
-                    live = LiveLayout.Create(stream, dataEnd, headerCrc);
+                    live = LiveLayout.Create(stream, dataEnd, headerCrc, appendOnly);
                     dataEnd = live.End;
                 }
             }
@@ -139,7 +145,8 @@ namespace Aswf
         public static AswfWriter CreateLike(string path, AswfReader source)
         {
             return new AswfWriter(path, source.Channels, source.MetadataJson, source.Baseline,
-                                  source.Mask != 0, source.BaselineF64, source.Mask >= 3 ? Math.Max(4, source.Minor) : source.Minor, source.Mask >= 3);
+                                  source.Mask != 0, source.BaselineF64, source.Mask >= 3 ? Math.Max(4, source.Minor) : source.Minor, source.Mask >= 3,
+                                  appendOnly: source.Mask == 31);
         }
 
         public static AswfWriter Create(string path, int channels)
@@ -343,6 +350,7 @@ namespace Aswf
                                     !Json.Object(metadata["fields"], "fields")
                                          .ContainsKey(id.ToString(CultureInfo.InvariantCulture))))
                     throw new ArgumentException("Undeclared private field.");
+                if (mask == 31 && id >= 16384) Format.CheckPrivate(id, value, metadata);
                 Format.CheckField(pair.Key, value, row.Counts.Length, row.Fields.ContainsKey(4), metadata,
                                   minor > 0, units);
                 bytes.Add((byte)pair.Key);
@@ -365,7 +373,12 @@ namespace Aswf
                 throw new InvalidOperationException("Writer failed on an I/O error.");
             if (live != null)
             {
-                if (!live.Closed) Publish(true);
+                if (live.AppendOnly && live.PreviousClose && live.DroppedBytes != 0)
+                {
+                    RemoveIncompleteTail();
+                    stream.Flush(true);
+                }
+                else if (!live.Closed) Publish(true);
                 Dispose();
                 completed = true;
                 return;
@@ -466,7 +479,7 @@ namespace Aswf
             : this(new FileStream(path, FileMode.Open, FileAccess.Read,
                                   FileShare.ReadWrite), observe) {}
 
-        internal AswfReader(FileStream source, bool observe, bool recovery = false)
+        internal AswfReader(FileStream source, bool observe, bool recovery = false, Action checkCancellation = null)
         {
             stream = source;
             try
@@ -481,7 +494,7 @@ namespace Aswf
                 int encodedN = Format.R16(h, 12);
                 baselineType = h[14];
                 mask = Format.R32(h, 16);
-                if (h[15] != 0 || (mask > 1 && !(mask == 3 && minor >= 2) && !(mask == 7 && minor >= 3) && !(mask == 15 && minor >= 4)) || (minor == 0 && mask != 0) || Format.R32(h, 20) != 0 ||
+                if (h[15] != 0 || (mask > 1 && !(mask == 3 && minor >= 2) && !(mask == 7 && minor >= 3) && !((mask == 15 || mask == 31) && minor >= 4)) || (minor == 0 && mask != 0) || Format.R32(h, 20) != 0 ||
                     baselineType > 2 || jl < 2 || jl > 1048576)
                     throw new InvalidDataException("Invalid header.");
                 n0 = encodedN == 0 && mask != 0 ? 65536 : encodedN;
@@ -497,7 +510,7 @@ namespace Aswf
                     throw new InvalidDataException("Header CRC.");
                 MetadataJson = new UTF8Encoding(false, true).GetString(j);
                 metadata = Json.Object(Json.Parse(MetadataJson), "metadata");
-                Json.CheckHeader(metadata, minor > 0);
+                Json.CheckHeader(metadata, minor > 0, mask == 31, baselineType != 0);
                 double[] baseCal = Json.Calibration(metadata);
                 grids.Add(0, n0);
                 calibrations.Add(0, baseCal);
@@ -543,6 +556,19 @@ namespace Aswf
                             BaselineF64[i] < 0)
                             throw new InvalidDataException("Invalid f64 baseline.");
                     }
+                }
+                if (mask == 31)
+                {
+                    object value;
+                    string id = metadata.TryGetValue("record_id", out value) ? value as string : null;
+                    if (id == null || id.Length != 32 ||
+                        !System.Linq.Enumerable.All(id, c => c >= '0' && c <= '9' || c >= 'a' && c <= 'f'))
+                        throw new InvalidDataException("Invalid record_id.");
+                    live = LiveLayout.OpenAppendOnly(stream, (long)dataStart, hc.Value, observe, recovery,
+                                                     DecodeRow, metadata, n0, checkCancellation);
+                    indexStart = (ulong)live.End;
+                    rowCount = live.Count;
+                    return;
                 }
                 if (mask == 3 || mask == 7 || mask == 15)
                 {
@@ -719,6 +745,7 @@ namespace Aswf
                 }
                 byte[] value = new byte[len];
                 Buffer.BlockCopy(b, v, value, 0, len);
+                if (mask == 31 && id >= 16384) Format.CheckPrivate(id, value, metadata);
                 r.Fields.Add((ushort)tag, value);
                 if (tag == 0x8009)
                 {
@@ -897,6 +924,14 @@ namespace Aswf
     {
         internal const uint RowMagic = 0x37574f52U; // ROW7
 
+        internal static void CheckPrivate(int id, byte[] value, IDictionary<string, object> meta)
+        {
+            var fields = Json.Object(meta["fields"], "fields");
+            if (Equals(fields[id.ToString(CultureInfo.InvariantCulture)], "org.example.humidity.v1") &&
+                (value.Length != 2 || R16(value, 0) > 10000))
+                throw new InvalidDataException("Invalid humidity.");
+        }
+
         internal static void CheckField(ushort tag, byte[] b, int n, bool hasSat,
                                         IDictionary<string, object> meta, bool extended,
                                         Dictionary<string, string> units = null)
@@ -941,7 +976,8 @@ namespace Aswf
                     if ((entry.Key == "org.example.pressure.v1" && unit != "Pa") ||
                         (units != null && units.TryGetValue(entry.Key, out prev) && prev != unit))
                         throw new InvalidDataException("Sensor unit mismatch.");
-                    if (units is SensorUnits bounded) bounded.Register(entry.Key, unit);
+                    var bounded = units as SensorUnits;
+                    if (bounded != null) bounded.Register(entry.Key, unit);
                     else if (units != null) units[entry.Key] = unit;
                 }
             }
@@ -1466,13 +1502,76 @@ namespace Aswf
                 return whole;
             return v;
         }
-        internal static void CheckHeader(IDictionary<string, object> d, bool extended)
+        static void CheckAppendHeader(IDictionary<string, object> d, bool hasBase)
+        {
+            var culture = CultureInfo.InvariantCulture;
+            object value;
+            ulong duration;
+            long ticks;
+            if (d.TryGetValue("base_us", out value) &&
+                (!ulong.TryParse(value as string, NumberStyles.None, culture, out duration) ||
+                 duration.ToString(culture) != value as string))
+                throw new FormatException("Invalid base_us.");
+            if (d.TryGetValue("start", out value) &&
+                (!long.TryParse(value as string, NumberStyles.AllowLeadingSign, culture, out ticks) ||
+                 ticks == long.MinValue || ticks.ToString(culture) != value as string))
+                throw new FormatException("Invalid start.");
+            if (d.TryGetValue("fields", out value))
+            {
+                var names = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var item in Object(value, "fields"))
+                {
+                    int id;
+                    if (!int.TryParse(item.Key, NumberStyles.None, culture, out id) ||
+                        id < 16384 || id > 32767 || id.ToString(culture) != item.Key ||
+                        string.IsNullOrEmpty(item.Value as string) || !names.Add((string)item.Value))
+                        throw new FormatException("Invalid private field declaration.");
+                }
+            }
+            var original = d.TryGetValue("original", out value) ? Object(value, "original") : null;
+            bool recovered = d.TryGetValue("recovered", out value);
+            object reason;
+            if (recovered != d.TryGetValue("recovery_reason", out reason) ||
+                recovered && (!true.Equals(value) || !Equals(d["kind"], "export") ||
+                              string.IsNullOrEmpty(reason as string)))
+                throw new FormatException("Invalid recovery metadata.");
+            bool v6 = Equals(d["source"], "aswf6");
+            if (v6 && Equals(d["kind"], "segment") && !hasBase)
+                throw new FormatException("ASWF6 segment needs a baseline.");
+            bool required = v6 && !recovered && !Equals(d["kind"], "stitched");
+            if (d.TryGetValue("aswt_hex", out value) != required)
+                throw new FormatException("Invalid ASWT placement.");
+            if (!required && !(v6 && recovered && original != null &&
+                original.TryGetValue("recovered_aswt_hex", out value))) return;
+            string hex = value as string;
+            if (hex == null || hex.Length != 128) throw new FormatException("Invalid ASWT.");
+            var raw = new byte[64];
+            for (int i = 0; i < raw.Length; ++i)
+            {
+                int hi = "0123456789abcdef".IndexOf(hex[2*i]);
+                int lo = "0123456789abcdef".IndexOf(hex[2*i+1]);
+                if (hi < 0 || lo < 0) throw new FormatException("Invalid ASWT hex.");
+                raw[i] = (byte)(hi*16+lo);
+            }
+            if (Format.R32(raw, 0) != 0x54575341 || Format.R32(raw, 4) != 0x00400001 ||
+                Format.R32(raw, 60) != Format.Crc(raw, 0, 60))
+                throw new FormatException("Invalid ASWT.");
+        }
+
+        internal static void CheckHeader(IDictionary<string, object> d, bool extended, bool appendOnly, bool hasBase)
         {
             if (!d.ContainsKey("kind") || !d.ContainsKey("source") ||
                 Array.IndexOf(new[] { "export", "segment", "stitched" }, d["kind"] as string) < 0 ||
                 Array.IndexOf(new[] { "native", "aswf6", "atom3", "rc-ios", "rc-android" },
                               d["source"] as string) < 0)
                 throw new FormatException("Invalid kind/source.");
+            if (appendOnly)
+            {
+                foreach (string key in new[] { "title", "model", "serial" })
+                    if (d.ContainsKey(key) && !(d[key] is string))
+                        throw new FormatException(key + " must be a string.");
+                CheckAppendHeader(d, hasBase);
+            }
             Calibration(d);
             if (extended && d.ContainsKey("grids"))
                 foreach (var pair in Object(d["grids"], "grids"))

@@ -29,6 +29,75 @@ class LiveTest(unittest.TestCase):
             self.assertEqual(self.path.read_bytes(), original)
             self.path.unlink()
 
+    def test_mask31_raw_metadata_and_empty_close(self):
+        raw = (b'{"kind":"segment","source":"native","original":{"record_id":"keep",'
+               b'"v":1.230000000000000001},"record_id":"old"}  ')
+        with AswfWriter.create_append_only(self.path, 2, metadata=raw) as writer:
+            rid = writer.metadata["record_id"]
+        with AswfReader(self.path) as reader:
+            self.assertEqual(reader.metadata_json, raw.replace(b'"old"', b'"'+rid.encode()+b'"'))
+            self.assertEqual(reader.verify(), 0)
+        before = self.path.read_bytes()
+        for action in (AswfWriter.resume, AswfWriter.recover):
+            with self.assertRaises(AswfError):
+                action(self.path)
+            self.assertEqual(self.path.read_bytes(), before)
+
+    def test_mask31_interrupted_sync_and_retry(self):
+        writer = AswfWriter.create_append_only(self.path, 1)
+        with patch("aswf._live.os.fsync", side_effect=OSError("sync")):
+            with self.assertRaises(OSError):
+                writer.write([3])
+        with self.assertRaises(AswfError):
+            writer.complete()
+        writer.abort()
+        with AswfReader.open_live(self.path) as reader:
+            self.assertEqual((reader.count, reader.confirmed_row_count), (1, 0))
+        with AswfWriter.recover(self.path) as writer:
+            writer.write([4])
+        with AswfReader(self.path) as reader:
+            self.assertEqual([row.counts for row in reader], [[3], [4]])
+
+    def test_mask31_recovery_append_after_incomplete_boundary(self):
+        with AswfWriter.create_append_only(self.path, 2) as writer:
+            for _ in range(256):
+                writer.write([1, 0])
+        before = self.path.read_bytes()
+        self.path.write_bytes(before[:-149])
+        with AswfWriter.recover(self.path) as writer:
+            self.assertEqual(writer.incomplete_tail_bytes, 23)
+            with self.assertRaises(AswfError):
+                writer.write([2])
+            self.assertEqual(self.path.read_bytes(), before[:-149])
+            writer.write([2, 0])
+        self.assertTrue(self.path.read_bytes().startswith(before[:-124]+b"BLK7"))
+        with AswfReader(self.path) as reader:
+            self.assertEqual(reader.verify(), 257)
+            self.assertEqual(reader[256].counts, [2, 0])
+
+    def test_mask31_append_only_create_resume_and_snapshot_status(self):
+        with AswfWriter.create_append_only(self.path, 1) as writer:
+            self.assertEqual(writer.mask, 31)
+            self.assertEqual(writer.metadata["kind"], "segment")
+            self.assertEqual(len(writer.metadata["record_id"]), 32)
+            writer.write([10], sequence=0)
+        original = self.path.read_bytes()
+        header_len = unpack_from("<I", original, 8)[0]
+        slots_at = 32 + header_len + 96
+        initial_slots = original[slots_at:slots_at+96]
+        with AswfReader.open_live(self.path) as snapshot:
+            self.assertEqual(snapshot.count, 1)
+            self.assertEqual(snapshot.confirmed_row_count, 1)
+            self.assertFalse(snapshot.has_ambiguous_tail)
+            self.assertEqual(snapshot[0].counts, [10])
+        with AswfWriter.resume(self.path) as writer:
+            writer.write([11], sequence=1)
+        self.assertTrue(self.path.read_bytes().startswith(original[:32]))
+        self.assertEqual(self.path.read_bytes()[slots_at:slots_at+96], initial_slots)
+        with AswfReader(self.path) as reader:
+            self.assertEqual(reader.verify(), 2)
+            self.assertEqual(reader[1].counts, [11])
+
     def test_snapshot_and_closed_reader(self):
         writer = AswfWriter.create_live(self.path, 1)
         writer.write([10], sequence=100)

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Text;
 using Aswf;
@@ -85,6 +86,16 @@ static class Program
         public bool Armed;
         public bool FailFlush;
         public bool FailClose;
+        public bool FailDurableFlush;
+        public override void Flush(bool flushToDisk)
+        {
+            if (flushToDisk && FailDurableFlush)
+            {
+                FailDurableFlush = false;
+                throw new IOException("simulated durable flush error");
+            }
+            base.Flush(flushToDisk);
+        }
         public bool FailTruncate;
         public override void SetLength(long length)
         {
@@ -1210,6 +1221,137 @@ static class Program
             File.WriteAllBytes(p, data);
             using (var reader = AswfReader.Open(p))
                 Expect<InvalidDataException>(() => reader.ReadRow(1));
+        });
+
+        Run("append_only_resume_slices_and_default", () =>
+        {
+            string p = NewPath();
+            using (var w = AswfWriter.CreateLive(p, 4)) { w.Complete(); }
+            using (var f = AswfReader.Open(p)) Check(f.Mask == 15, "changed default");
+            p = NewPath();
+            using (var w = AswfWriter.CreateAppendOnly(p, 4))
+            {
+                w.Write(Row(7, uint.MaxValue - 4));
+                w.Complete();
+            }
+            foreach (int end in new[] { 255, 256, 257, 512, 520, 769 })
+            {
+                var prefix = File.ReadAllBytes(p);
+                using (var w = AswfWriter.Resume(p))
+                {
+                    Expect<IOException>(() => AswfWriter.Resume(p).Dispose());
+                    Expect<InvalidDataException>(() => w.Write(Row(8, 0)));
+                    using (var view = new BinaryReader(File.Open(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)))
+                        Check(view.BaseStream.Length == prefix.Length && prefix.SequenceEqual(view.ReadBytes(prefix.Length)),
+                              "rejected row changed file");
+                    while (w.RowCount < (ulong)end) w.Write(new uint[4], 100);
+                    w.Complete();
+                }
+                Check(prefix.SequenceEqual(File.ReadAllBytes(p).Take(prefix.Length)), "prefix changed");
+                using (var f = AswfReader.Open(p))
+                {
+                    Check(f.Mask == 31 && f.ReadAll().Count() == end && f.ConfirmedRowCount == (ulong)end, "count");
+                    Check(f.ReadSlice(1, (ulong)end).Last().Sequence == (uint)(end-6), "wrong sequence");
+                }
+            }
+            var before = File.ReadAllBytes(p);
+            using (var w = AswfWriter.Resume(p)) w.Complete();
+            Check(before.SequenceEqual(File.ReadAllBytes(p)), "duplicate close");
+            using (var f = AswfReader.Open(p))
+            {
+                string copy = NewPath();
+                using (var w = AswfWriter.CreateLike(copy, f)) w.Complete();
+                using (var empty = AswfReader.Open(copy))
+                    Check(empty.Mask == 31 && !Equals(empty.Metadata["record_id"], f.Metadata["record_id"]), "record id");
+                Expect<InvalidDataException>(() => AswfWriter.Resume(copy).Dispose());
+            }
+        });
+
+        Run("append_only_damage_and_recovery", () =>
+        {
+            string p = NewPath();
+            using (var w = AswfWriter.CreateAppendOnly(p, 4))
+            {
+                for (int i = 0; i < 256; i++) w.Write(new uint[4], 1);
+                using (var f = AswfReader.OpenLive(p))
+                    Check(f.ConfirmedRowCount == 256 && !f.IsComplete, "open publication");
+                w.Complete();
+            }
+            byte[] good = File.ReadAllBytes(p);
+            int open = good.Length - 48 - 76 - 48;
+            int start = 32 + (int)Format.R32(good, 8);
+            foreach (int at in new[] { start, start + 48, start + 96, start + 128, open, open + 48, good.Length - 48 })
+            {
+                var bad = (byte[])good.Clone();
+                bad[at + 8] ^= 1;
+                if (at == open || at == good.Length - 48)
+                    Format.U32(bad, at+44, Format.Crc(bad, at, 44));
+                File.WriteAllBytes(p, bad);
+                Expect<InvalidDataException>(() => AswfWriter.Resume(p).Dispose());
+                Expect<InvalidDataException>(() => AswfWriter.Recover(p).Dispose());
+                Check(bad.SequenceEqual(File.ReadAllBytes(p)), "modified damaged file");
+            }
+            foreach (int cut in new[] { open, open+1, open+47, open+48, open+49, good.Length-48, good.Length-1 })
+            {
+                File.WriteAllBytes(p, good.Take(cut).ToArray());
+                using (var w = AswfWriter.Recover(p)) w.Complete();
+                Check(good.SequenceEqual(File.ReadAllBytes(p)), "noncanonical repair");
+            }
+            File.WriteAllBytes(p, good.Take(open).ToArray());
+            using (var w = AswfWriter.Recover(p)) { w.Write(new uint[4], 1); w.Complete(); }
+            using (var f = AswfReader.Open(p)) Check(f.ReadAll().Count() == 257, "missing checkpoint on append");
+        });
+
+        Run("append_only_sync_failure", () =>
+        {
+            string p = NewPath();
+            using (var w = AswfWriter.CreateAppendOnly(p, 4)) { w.Write(new uint[4], 1); w.Complete(); }
+            byte[] before = File.ReadAllBytes(p);
+            using (var disk = new FlakyStream(p, 0))
+            using (var w = new AswfWriter(disk, false))
+            {
+                disk.FailTruncate = disk.FailDurableFlush = true;
+                Expect<IOException>(() => w.Write(new uint[4], 1));
+                Expect<InvalidOperationException>(() => w.Write(new uint[4], 1));
+                Expect<InvalidOperationException>(() => w.Complete());
+            }
+            Check(before.SequenceEqual(File.ReadAllBytes(p).Take(before.Length)), "sync failure changed prefix");
+            using (var f = AswfReader.OpenLive(p))
+                Check(!f.IsComplete && f.ConfirmedRowCount == 1 && f.RowCount == 2, "published after failed sync");
+        });
+
+        Run("append_only_partial_row", () =>
+        {
+            string p = NewPath();
+            using (var w = AswfWriter.CreateAppendOnly(p, 4)) { w.Write(new uint[4], 1); w.Complete(); }
+            byte[] before = File.ReadAllBytes(p);
+            byte[] row = new byte[44];
+            Format.U32(row, 0, Format.RowMagic);
+            Format.U32(row, 4, 52);
+            Format.U64(row, 8, 1);
+            Format.U32(row, 32, 1);
+            Format.U32(row, 36, 1);
+            row[40] = 1;
+            row[41] = 1;
+            byte[] bad = before.Concat(row).ToArray();
+            File.WriteAllBytes(p, bad);
+            using (var f = AswfReader.OpenLive(p))
+                Check(f.HasAmbiguousTail && f.RowCount == 1 && f.TailOffset == before.Length &&
+                      f.IncompleteTailBytes == 44 && !f.IsComplete, "invalid grid");
+            Expect<InvalidDataException>(() => AswfWriter.Recover(p).Dispose());
+            Check(bad.SequenceEqual(File.ReadAllBytes(p)), "unsafe repair");
+            row[41] = 0;
+            row[40] = 64;
+            Format.U32(row, 4, 58);
+            bad = before.Concat(row).ToArray();
+            File.WriteAllBytes(p, bad);
+            Expect<InvalidDataException>(() => AswfWriter.Recover(p).Dispose());
+            Check(bad.SequenceEqual(File.ReadAllBytes(p)), "unsafe G64 repair");
+            row[40] = 1;
+            Format.U32(row, 4, 52);
+            File.WriteAllBytes(p, before.Concat(row).ToArray());
+            using (var w = AswfWriter.Recover(p)) w.Complete();
+            Check(before.SequenceEqual(File.ReadAllBytes(p)), "lost previous close");
         });
 
         Directory.Delete(dir, true);

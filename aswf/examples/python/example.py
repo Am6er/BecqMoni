@@ -46,9 +46,11 @@ def demo(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    for name in ("demo", "write", "read", "slice", "row", "copy", "live", "resume", "recover", "peek"):
+    for name in ("demo", "write", "read", "slice", "row", "copy", "live", "live31", "resume", "recover", "peek", "status"):
         p = commands.add_parser(name)
         p.add_argument("path")
+        if name == "resume":
+            p.add_argument("channels", type=int, nargs="?", default=2)
         if name == "copy":
             p.add_argument("output")
         if name in ("row", "slice"):
@@ -62,14 +64,24 @@ def main():
     if args.action == "write":
         create(args.path)
         return
-    if args.action in ("live", "resume", "recover"):
+    if args.action in ("live", "live31", "resume", "recover"):
+        channels = args.channels if args.action == "resume" else 2
+        if not 1 <= channels <= 65536:
+            raise ValueError("invalid channels")
         recording = (AswfWriter.create_live(args.path, 2) if args.action == "live"
+                     else AswfWriter.create_append_only(args.path, channels) if args.action == "live31"
                      else AswfWriter.resume(args.path) if args.action == "resume"
                      else AswfWriter.recover(args.path))
         with recording as writer:
-            counts = [1, 0]
-            for _ in range(513 if args.action == "live" else int(args.action == "resume")):
+            counts = [1] + [0]*(channels-1)
+            n = {"live": 513, "live31": 256, "resume": 1, "recover": 0}
+            for _ in range(n[args.action]):
                 writer.write(counts, duration_us=1_000_000)
+        return
+    if args.action == "status":
+        with AswfReader.open_live(args.path) as reader:
+            print(f"visible={len(reader)} confirmed={reader.confirmed_row_count} "
+                  f"tail={reader.incomplete_tail_bytes} ambiguous={int(reader.has_ambiguous_tail)}")
         return
     if args.action == "peek":
         with AswfReader.open_live(args.path) as reader:
@@ -81,7 +93,9 @@ def main():
         if args.action == "copy":
             options = dict(metadata=reader.metadata_json, baseline=reader.baseline,
                            baseline_type=reader.baseline_type)
-            if reader.mask in (3, 7, 15):
+            if reader.mask == 31:
+                target = AswfWriter.create_append_only(args.output, reader.channels, **options)
+            elif reader.mask in (3, 7, 15):
                 target = AswfWriter.create_live(args.output, reader.channels, **options)
             else:
                 target = AswfWriter(args.output, reader.channels, minor=reader.minor,

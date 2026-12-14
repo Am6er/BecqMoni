@@ -81,6 +81,26 @@ public final class AswfWriter {
         return openRawHeader(path, "{\"kind\":\"export\",\"source\":\"native\"}", channels, 4, 15, 0, null);
     }
 
+    /** Creates a live append-only ASWF v7 file (minor 4, mask 31). */
+    public static WriterSession createAppendOnly(String path, int channels) throws IOException {
+        return openRawHeader(path, "{\"kind\":\"segment\",\"source\":\"native\"}", channels, 4, 31, 0, null);
+    }
+
+    /** Creates an append-only live file with metadata and an optional unsigned-u32 baseline. */
+    public static WriterSession createAppendOnly(String path, JSONObject metadata, int channels, long[] baseline)
+        throws IOException {
+        if (metadata == null) throw new NullPointerException("metadata");
+        double[] values = null;
+        if (baseline != null) {
+            values = new double[baseline.length];
+            for (int i = 0; i < baseline.length; i++) {
+                if (baseline[i] < 0 || baseline[i] > 0xffffffffL) throw new IllegalArgumentException("baseline u32");
+                values[i] = baseline[i];
+            }
+        }
+        return openRawHeader(path, metadata.toString(), channels, 4, 31, values == null ? 0 : 1, values);
+    }
+
     /** Creates a live file with metadata and an optional unsigned-u32 baseline. */
     public static WriterSession createLive(String path, JSONObject metadata, int channels, long[] baseline)
         throws IOException {
@@ -103,13 +123,14 @@ public final class AswfWriter {
         if (path == null || metadata == null)
             throw new NullPointerException();
         if (channels < 1 || channels > 65536 || mask != 0 && mask != 1
-            && !(minor >= 2 && mask == 3) && !(minor >= 3 && (mask == 7 || minor >= 4 && mask == 15)))
+            && !(minor >= 2 && mask == 3) && !(minor >= 3 && (mask == 7 || minor >= 4 && (mask == 15 || mask == 31))))
             throw new IllegalArgumentException("invalid channel count or mask");
         if (mask == 0 && (channels < 2 || channels > 8192))
             throw new IllegalArgumentException("basic profile N0");
         if (minor < 0 || minor > 65535 || (minor == 0 && mask != 0) || baseKind < 0 || baseKind > 2
             || (baseline == null) != (baseKind == 0))
             throw new IllegalArgumentException("profile or baseline type");
+        if (mask == 31) metadata = Codec.assignRecordId(metadata);
         // The convenience getBytes overload silently replaces unpaired surrogates.
         ByteBuffer encoded = StandardCharsets.UTF_8.newEncoder().encode(java.nio.CharBuffer.wrap(metadata));
         byte[] json = new byte[encoded.remaining()];
@@ -164,14 +185,20 @@ public final class AswfWriter {
         private boolean finished, closed, faulted;
         private boolean resumeNoChange, dirty, refreshBeforeAppend;
         private final boolean live;
+        private final boolean appendOnly;
         private long generation;
         private long lastBlock;
         private long incompleteTailBytes;
+        private long confirmedRows;
+        private boolean ambiguousTail;
+        private boolean needsCheckpoint;
+        private boolean previousClose;
         private final Codec.RowEncoder rowEncoder = new Codec.RowEncoder();
 
         private WriterSession(File path, byte[] json, byte[] base, Codec.Header header) throws IOException {
             this.header = header;
-            this.live = header.minor >= 2 && (header.mask == 3 || header.mask == 7 || header.mask == 15);
+            this.live = header.minor >= 2 && (header.mask == 3 || header.mask == 7 || header.mask == 15 || header.mask == 31);
+            this.appendOnly = header.mask == 31;
             try {
                 liveFiles = live ? LiveFiles.open(path, true) : null;
                 out = live ? liveFiles.channel : FileChannel.open(path.toPath(),
@@ -225,19 +252,26 @@ public final class AswfWriter {
                     if (!recovery && !reader.isComplete()) throw new IOException("resume requires a closed live file");
                     if (recovery) reader.validateRecoveryTail();
                     Codec.Header h = reader.codecHeader();
-                    if (h.minor < 2 || (h.mask != 3 && h.mask != 7 && h.mask != 15)) throw new IOException("not a live ASWF file");
+                    if (h.minor < 2 || (h.mask != 3 && h.mask != 7 && h.mask != 15 && h.mask != 31)) throw new IOException("not a live ASWF file");
                     this.out = channel;
                     this.header = h;
                     this.headerCrc = h.headerCrc;
                     this.live = true;
+                    this.appendOnly = h.mask == 31;
                     this.dataEnd = reader.liveEnd();
                     this.liveRows = reader.rowCount();
                     this.lastBlock = reader.liveLastBlock();
                     this.generation = reader.liveGeneration();
                     this.slotsStart = h.startRows - 96;
                     this.incompleteTailBytes = reader.incompleteTailBytes();
+                    this.confirmedRows = reader.confirmedRowCount();
+                    this.ambiguousTail = reader.ambiguousTail();
+                    this.needsCheckpoint = reader.needsCheckpoint();
+                    this.previousClose = reader.previousClose();
                     this.finished = false;
                     this.resumeNoChange = reader.isComplete();
+                    if (appendOnly && reader.previousClose() && reader.rowCount() == 0)
+                        throw new IOException("cannot continue an empty closed recording");
                     refreshBeforeAppend = h.mask == 15 && recovery && reader.hasUnconfirmedRows();
                     if (h.mask == 7 && reader.isComplete() && !recovery) {
                         WriterState restored = reader.liveState();
@@ -246,7 +280,7 @@ public final class AswfWriter {
                         state = restored;
                         units.putAll(restored.units);
                         lastSession = restored.lastSession; lastSequence = restored.lastSequence;
-                    } else if (h.mask == 15) {
+                    } else if (h.mask == 15 || h.mask == 31) {
                         WriterState restored = reader.recoveredState();
                         if (restored == null) throw new IOException("inline block state is unavailable");
                         state = restored;
@@ -271,7 +305,7 @@ public final class AswfWriter {
                         state.units.putAll(units);
                     }
                 }
-                if (header.mask == 7 || header.mask == 15) unitBytes = WriterState.unitBytes(units);
+                if (header.mask == 7 || header.mask == 15 || header.mask == 31) unitBytes = WriterState.unitBytes(units);
                 if (channel.position() != dataEnd) channel.position(dataEnd);
             } catch (IOException | RuntimeException | Error failure) {
                 try { liveFiles.close(); } catch (IOException close) { failure.addSuppressed(close); }
@@ -333,8 +367,8 @@ public final class AswfWriter {
             if (live) {
                 int intervals = state.intervalsAfter(row.session, row.sequence);
                 if (intervals > 65536) throw new IOException("live sequence-interval limit exceeded");
-                if (header.mask == 7 || header.mask == 15) {
-                    if (units.size() != nextUnits.size()) nextUnitBytes = WriterState.unitBytes(nextUnits);
+                if (header.mask == 7 || header.mask == 15 || header.mask == 31) {
+                    if (!units.equals(nextUnits)) nextUnitBytes = WriterState.unitBytes(nextUnits);
                     if (64 + intervals * 12 + nextUnitBytes > WriterState.MAX_BYTES)
                         throw new IOException("STA7 size limit");
                 }
@@ -358,23 +392,31 @@ public final class AswfWriter {
             put16(data, 42, tlv.length);
             System.arraycopy(tlv, 0, data, payloadEnd, tlv.length);
             put32(data, size - 4, crc(data, 0, size - 4));
-            byte[] image = live && header.mask == 15 && liveRows != 0 && liveRows % 256 == 0
-                ? Codec.writerImage(out, header, liveRows/256, dataEnd, lastBlock, state) : null;
-            if (live && (dataEnd + size + (liveRows % 256 == 0 ? 32 : 0)
+            long blockStart = dataEnd + (appendOnly && needsCheckpoint ? 48 : 0);
+            byte[] image = live && (header.mask == 15 || appendOnly) && liveRows != 0 && liveRows % 256 == 0
+                ? Codec.writerImage(out, header, liveRows/256, blockStart, lastBlock, state) : null;
+            if (live && (blockStart + size + (liveRows % 256 == 0 ? 32 : 0)
                     + (image == null ? 0 : image.length) >= (1L << 62)
                     || generation == Long.MAX_VALUE))
                 throw new IOException("recording limit reached");
-            long rowStart = dataEnd;
+            long rowStart = blockStart;
             boolean resumePublished = false;
-            if (live && (header.mask == 7 || header.mask == 15) && resumeNoChange) {
+            if (live && appendOnly && resumeNoChange) {
+                resumePublished = true;
+                resumeNoChange = false;
+            } else if (live && (header.mask == 7 || header.mask == 15) && resumeNoChange) {
                 resumePublished = true;
                 publish(false);
                 resumeNoChange = false;
             }
             try {
-                if (live && (incompleteTailBytes != 0 || resumePublished)) {
+                if (live && (incompleteTailBytes != 0 || (!appendOnly && resumePublished))) {
                     out.truncate(dataEnd);
                     incompleteTailBytes = 0;
+                }
+                if (appendOnly && needsCheckpoint) {
+                    publish(false);
+                    needsCheckpoint = false;
                 }
                 if (refreshBeforeAppend) {
                     publish(false);
@@ -392,8 +434,9 @@ public final class AswfWriter {
                 }
                 if (out.position() != rowStart) out.position(rowStart);
                 writeFully(out, ByteBuffer.wrap(data, 0, size));
+                if (appendOnly) out.force(true);
             } catch (IOException | RuntimeException | Error failure) {
-                if (!resumePublished) try {
+                if (!appendOnly && !resumePublished) try {
                     long rollback = live ? dataEnd : rowStart;
                     out.truncate(rollback);
                     out.position(rollback);
@@ -405,11 +448,15 @@ public final class AswfWriter {
                 throw failure;
             }
             dataEnd = rowStart + size;
+            if (appendOnly) previousClose = false;
             if (live) dirty = true;
             try {
                 if (live) {
                     state.add(row.session, row.sequence);
-                    if (units.size() != nextUnits.size()) state.units.putAll(nextUnits);
+                    if (!state.units.equals(nextUnits)) {
+                        state.units.clear();
+                        state.units.putAll(nextUnits);
+                    }
                     unitBytes = nextUnitBytes;
                     liveRows++;
                     lastSession = row.session;
@@ -425,13 +472,21 @@ public final class AswfWriter {
                 faulted = true;
                 throw failure;
             }
-            if (live && liveRows % 256 == 0) publish(false);
+            if (live && liveRows % 256 == 0) {
+                if (appendOnly) needsCheckpoint = true;
+                publish(false);
+                needsCheckpoint = false;
+            }
         }
 
         /** Number of rows accepted by this writer session. */
         public long rowCount() { return live ? liveRows : offsets.size(); }
         /** Bytes excluded from the visible prefix and pending explicit recovery. */
         public long incompleteTailBytes() { return incompleteTailBytes; }
+        /** Number of rows covered by the last successfully synchronized live checkpoint. */
+        public long confirmedRowCount() { return confirmedRows; }
+        /** Whether recovery found a tail whose boundary cannot be proved. */
+        public boolean ambiguousTail() { return ambiguousTail; }
         public long nextPhysicalIndex() { return rowCount(); }
         public long lastSession() { return liveRows == 0 ? -1 : lastSession; }
         public long lastSequence() { return liveRows == 0 ? -1 : lastSequence; }
@@ -442,17 +497,47 @@ public final class AswfWriter {
             if (faulted) throw new IOException("writer cannot complete after rollback failed");
             if (finished) return;
             if (live) {
+                if (appendOnly && previousClose && !dirty) {
+                    try {
+                        if (incompleteTailBytes != 0) {
+                            out.truncate(dataEnd);
+                            out.force(true);
+                            incompleteTailBytes = 0;
+                        }
+                        finished = true;
+                        return;
+                    } catch (IOException | RuntimeException | Error failure) {
+                        faulted = true;
+                        throw failure;
+                    }
+                }
                 if (resumeNoChange && !dirty) { finished = true; return; }
                 try {
-                    byte[] trailer = header.mask == 7 || header.mask == 15
+                    byte[] trailer = header.mask == 7 || header.mask == 15 || header.mask == 31
                         ? state.encode(headerCrc, generation + 1, liveRows, dataEnd, lastBlock) : null;
                     if (incompleteTailBytes != 0) {
                         out.truncate(dataEnd);
                         incompleteTailBytes = 0;
                     }
                     if (trailer != null) {
+                        if (appendOnly && needsCheckpoint) {
+                            publish(false);
+                            trailer = state.encode(headerCrc, generation + 1, liveRows, dataEnd, lastBlock);
+                            needsCheckpoint = false;
+                        }
                         out.position(dataEnd);
                         writeFully(out, ByteBuffer.wrap(trailer));
+                        if (appendOnly) {
+                            out.force(true);
+                            byte[] close = checkpoint(generation + 1, liveRows, dataEnd, lastBlock, headerCrc, true);
+                            writeFully(out, ByteBuffer.wrap(close));
+                            out.force(true);
+                            dataEnd += trailer.length + close.length;
+                            generation++;
+                            confirmedRows = liveRows;
+                            finished = true;
+                            return;
+                        }
                     }
                     publish(true);
                 } catch (IOException | RuntimeException | Error failure) {
@@ -518,9 +603,16 @@ public final class AswfWriter {
                 out.force(true);
                 generation = Math.incrementExact(generation);
                 byte[] slot = checkpoint(generation, liveRows, dataEnd, lastBlock, headerCrc, closedState);
-                long slotOffset = (generation & 1) == 0 ? baseSlotsOffset() : baseSlotsOffset() + 48;
-                writeAt(out, slotOffset, slot);
+                if (appendOnly) {
+                    out.position(dataEnd);
+                    writeFully(out, ByteBuffer.wrap(slot));
+                    dataEnd += slot.length;
+                } else {
+                    long slotOffset = (generation & 1) == 0 ? baseSlotsOffset() : baseSlotsOffset() + 48;
+                    writeAt(out, slotOffset, slot);
+                }
                 out.force(true);
+                confirmedRows = liveRows;
             } catch (IOException | RuntimeException | Error failure) {
                 faulted = true;
                 throw failure;
@@ -566,6 +658,7 @@ public final class AswfWriter {
         }
         return out;
     }
+
     private static boolean same(double[] a, double[] b) {
         if (a == null || b == null)
             return a == b;
@@ -595,7 +688,7 @@ public final class AswfWriter {
         put32(b, p, x);
         put32(b, p + 4, x >>> 32);
     }
-    private static byte[] checkpoint(long generation, long count, long end, long lastBlock,
+    static byte[] checkpoint(long generation, long count, long end, long lastBlock,
         long hcrc, boolean closed) {
         byte[] b = new byte[48];
         System.arraycopy("CKP7".getBytes(StandardCharsets.US_ASCII), 0, b, 0, 4);

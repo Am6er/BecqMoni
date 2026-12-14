@@ -72,6 +72,10 @@ final class Codec {
         private WriterState stateIdentity;
         private WriterState recoveredState;
         private Checkpoint confirmed;
+        private boolean previousClose, needsCheckpoint, ambiguousTail;
+        // Only closing pairs have variable lengths. Store their physical end,
+        // never the row payloads or an offset per spectrum.
+        private Map<Long, Long> closures;
         private long liveLastBlock, liveGeneration, incompleteTailBytes;
         private byte[] liveRowBuffer;
         public final boolean complete;
@@ -94,8 +98,28 @@ final class Codec {
             try {
                 h = readHeader(file, openLive);
                 baseline = h.baseline;
-                live = h.mask == 3 || h.mask == 7 || h.mask == 15;
-                if (live) {
+                live = h.mask == 3 || h.mask == 7 || h.mask == 15 || h.mask == 31;
+                if (h.mask == 31) {
+                    long size = file.length();
+                    liveEnd = h.startRows;
+                    if (size >= (1L << 62) || size < liveEnd ||
+                        !accept(liveEnd - 96, size, AswfWriter.checkpoint(0, 0, liveEnd, 0, h.headerCrc, false)) ||
+                        !accept(liveEnd - 48, size, new byte[48]))
+                        throw new IOException("invalid append-only header");
+                    confirmed = new Checkpoint();
+                    recoveredState = new WriterState();
+                    try {
+                        scanAppendOnly(size);
+                    } catch (IOException | JSONException ex) {
+                        if (!openLive || recovery) throw ex;
+                        ambiguousTail = true;
+                    }
+                    rowCount = h.rowCount;
+                    complete = previousClose && liveEnd == size;
+                    incompleteTailBytes = size - liveEnd;
+                    h.indexStart = liveEnd;
+                    if (!openLive && !complete) throw new IOException("recording is not closed");
+                } else if (live) {
                     long data = h.startRows;
                     Checkpoint cp = liveCheckpoint(file, data, h.headerCrc);
                     confirmed = cp;
@@ -181,6 +205,10 @@ final class Codec {
         WriterState liveState() { return stateIdentity; }
         WriterState recoveredState() { return recoveredState; }
 
+        long confirmedRowCount() { return live ? confirmed.count : rowCount; }
+        boolean ambiguousTail() { return ambiguousTail; }
+        boolean previousClose() { return previousClose; }
+        boolean needsCheckpoint() { return needsCheckpoint; }
         boolean hasUnconfirmedRows() { return rowCount != confirmed.count; }
 
         private WriterState restoreFastState(Checkpoint cp, long visible) throws IOException, JSONException {
@@ -204,25 +232,160 @@ final class Codec {
             throws IOException, JSONException {
             boolean segment = "segment".equals(h.metadata.optString("kind"));
             readLiveRange(first, stop, row -> {
-                if (segment && row.index != 0) {
-                    if (row.session != state.lastSession ||
-                        row.sequence != ((state.lastSequence + 1) & 0xffffffffL))
-                        throw new IOException("non-contiguous segment");
-                    byte[] flags = row.tlvs.get(4);
-                    if (flags == null) flags = row.tlvs.get(0x800a);
-                    if (flags != null && (u16(flags, 0) & 0x00b0) != 0)
-                        throw new IOException("segment flags after first row");
-                }
-                state.add(row.session, row.sequence);
-                try { checkUnits(state.units, row); }
-                catch (JSONException ex) { throw new IOException("invalid fields", ex); }
-                if (state.units.size() > 65536) throw new IOException("live sensor-name limit exceeded");
+                account(state, row, segment);
                 sink.accept(row);
             }, state, firstRow);
             if (stateIdentity != null && (!state.ranges.equals(stateIdentity.ranges)
                 || !state.units.equals(stateIdentity.units) || state.lastSession != stateIdentity.lastSession
                 || state.lastSequence != stateIdentity.lastSequence))
                 throw new IOException("STA7 summary disagrees with rows");
+        }
+
+        private static void checkSegmentRow(WriterState state, Row row) throws IOException {
+            if (row.session != state.lastSession ||
+                row.sequence != ((state.lastSequence + 1) & 0xffffffffL))
+                throw new IOException("non-contiguous segment");
+            byte[] flags = row.tlvs.get(4);
+            if (flags == null) flags = row.tlvs.get(0x800a);
+            if (flags != null && (u16(flags, 0) & 0x00b0) != 0)
+                throw new IOException("segment flags after first row");
+        }
+
+        private static void account(WriterState state, Row row, boolean segment) throws IOException {
+            if (segment && row.index != 0) checkSegmentRow(state, row);
+            state.add(row.session, row.sequence);
+            try { checkUnits(state.units, row); }
+            catch (JSONException ex) { throw new IOException("invalid fields", ex); }
+            if (state.units.size() > 65536) throw new IOException("live sensor-name limit exceeded");
+        }
+
+        // Compare even an interrupted publication with the canonical bytes
+        // generated from the rows before it. Commit the boundary only as a unit.
+        private boolean accept(long at, long limit, byte[] expected) throws IOException {
+            int length = (int)Math.min(expected.length, limit - at);
+            file.seek(at);
+            byte[] part = readBytes(file, length);
+            for (int i = 0; i < length; ++i)
+                if (part[i] != expected[i]) throw new IOException("unexpected recording bytes at " + (at+i));
+            return length == expected.length;
+        }
+
+        private boolean publishBoundary(boolean closed, long size) throws IOException {
+            long pos = liveEnd;
+            if (closed) {
+                byte[] state = recoveredState.encode(h.headerCrc, liveGeneration+1, h.rowCount, pos, liveLastBlock);
+                if (!accept(pos, size, state)) return false;
+                pos += state.length;
+            }
+            byte[] slot = AswfWriter.checkpoint(liveGeneration+1, h.rowCount, liveEnd, liveLastBlock, h.headerCrc, closed);
+            if (!accept(pos, size, slot)) return false;
+            if (closed) {
+                if (closures == null) closures = new java.util.HashMap<>();
+                closures.put(liveEnd, pos+48);
+            }
+            liveEnd = pos+48;
+            liveGeneration++;
+            confirmed.count = h.rowCount;
+            previousClose = closed;
+            needsCheckpoint = false;
+            return true;
+        }
+
+        private void scanAppendOnly(long size) throws IOException, JSONException {
+            boolean segment = "segment".equals(h.metadata.optString("kind"));
+            LiveRowData current = new LiveRowData();
+            byte[] head = new byte[8];
+            int unitBytes = 0;
+            while (liveEnd < size) {
+                if (needsCheckpoint) {
+                    if (!publishBoundary(false, size)) return;
+                    continue;
+                }
+                if (previousClose && h.rowCount == 0) throw new IOException("bytes after empty close");
+                long pos = liveEnd, block = liveLastBlock;
+                long index = h.rowCount;
+                if (file.getFilePointer() != pos) file.seek(pos);
+                readFully(file, head, (int)Math.min(size-pos, 8));
+                if (!previousClose && head[0] == 'S') {
+                    if (!publishBoundary(true, size)) return;
+                    continue;
+                }
+                if (index % 256 == 0) {
+                    long b = index/256;
+                    long skip = b == 0 ? 0 : findLiveBlock(file, liveLastBlock, b-1, b & (b-1), h.startRows, pos);
+                    if (!accept(pos, size, AswfWriter.block(b, liveLastBlock, skip))) return;
+                    block = pos;
+                    pos += 32;
+                    if (b != 0) {
+                        if (pos == size) return;
+                        file.seek(pos);
+                        readFully(file, head, 1);
+                        byte[] image = expectedImage(file, h, b, block, liveLastBlock, recoveredState, head[0]);
+                        if (!accept(pos, size, image)) return;
+                        pos += image.length;
+                    }
+                    file.seek(pos);
+                    readFully(file, head, (int)Math.min(size-pos, 8));
+                }
+                if (size-pos < 8 || u32(head, 4) > size-pos) {
+                    checkPartialRow(pos, size, segment);
+                    return;
+                }
+                readLiveRow(pos, index, size, current);
+                Row row = readAtData(index, current.data, current.size, true);
+                int priorUnits = recoveredState.units.size();
+                int intervals = recoveredState.intervalsAfter(row.session, row.sequence);
+                account(recoveredState, row, segment);
+                if (priorUnits != recoveredState.units.size()) unitBytes = WriterState.unitBytes(recoveredState.units);
+                if (64 + intervals*12 + unitBytes > WriterState.MAX_BYTES)
+                    throw new IOException("live state budget exceeded");
+                previousClose = false;
+                liveLastBlock = block;
+                liveEnd = current.end;
+                h.rowCount++;
+                needsCheckpoint = h.rowCount % 256 == 0;
+            }
+        }
+
+        private void checkPartialRow(long pos, long size, boolean segment) throws IOException, JSONException {
+            if (size-pos > ROW_LIMIT) throw new IOException("invalid partial row length");
+            byte[] tail = readPartialHeader(file, pos, size, h.rowCount);
+            if (tail.length < 7) return;
+            if (tail.length <= 40) {
+                // No codec yet. Require a possible plain row on the default grid.
+                int payload = u16(tail, 4) + ((tail[6] & 255) << 16) - 48;
+                int channels = h.grids.get(0);
+                if (payload != 0 && payload != channels && payload != channels*2 && payload != channels*4)
+                    throw new IOException("unverified partial row size");
+                if (tail.length < 8) return;
+            }
+            int n = (int)u32(tail, 4);
+            if (segment && h.rowCount != 0) {
+                byte[] pair = new byte[8];
+                little(pair).putInt((int)recoveredState.lastSession).putInt((int)(recoveredState.lastSequence + 1));
+                for (int i = 32; i < Math.min(40, tail.length); ++i)
+                    if (tail[i] != pair[i-32]) throw new IOException("invalid partial segment identity");
+            }
+            if (tail.length >= 40 && recoveredState.contains(u32(tail, 32), u32(tail, 36)))
+                throw new IOException("duplicate partial identity");
+            file.seek(pos);
+            tail = readBytes(file, (int)(size-pos));
+            if (tail.length >= n-4) {
+                byte[] full = Arrays.copyOf(tail, n);
+                little(full).putInt(n-4, (int)crc(full, 0, n-4).getValue());
+                for (int i = n-4; i < tail.length; i++)
+                    if (full[i] != tail[i]) throw new IOException("invalid partial CRC");
+                Row row = readAtData(h.rowCount, full, n);
+                if (segment && h.rowCount != 0) checkSegmentRow(recoveredState, row);
+                checkUnits(new java.util.HashMap<>(recoveredState.units), row);
+            } else if (tail.length > 40) {
+                int code = tail[40] & 255;
+                if ((code != 0 && code != 1 && code != 2 && code != 4) || n != 48 + code * h.grids.get(0))
+                    throw new IOException("unverified partial payload");
+                for (int i = 41; i < Math.min(44, tail.length); ++i)
+                    if (tail[i] != 0) throw new IOException("unverified partial grid or fields");
+            }
+            rejectAmbiguousRow(tail, 0);
         }
 
         void validateFastResumeTail() throws IOException, JSONException {
@@ -258,7 +421,8 @@ final class Codec {
         long incompleteTailBytes() { return incompleteTailBytes; }
         Header header() { return h; }
         void validateRecoveryTail() throws IOException, JSONException {
-            if (!live || incompleteTailBytes == 0) return;
+            if (ambiguousTail) throw new IOException("ambiguous tail");
+            if (h.mask == 31 || !live || incompleteTailBytes == 0) return;
             if (incompleteTailBytes > WriterState.MAX_BYTES + 32 + ROW_LIMIT) throw new IOException("recovery tail exceeds STA7 limit");
             byte[] tail = new byte[(int) incompleteTailBytes];
             file.seek(liveEnd);
@@ -290,14 +454,21 @@ final class Codec {
                     if (tail[start+i] != expected[i]) throw new IOException("incorrect partial state");
                 start += bytes;
             }
+            rejectAmbiguousRow(tail, start);
+        }
+
+        private static void rejectAmbiguousRow(byte[] tail, int start) throws IOException {
+            if (tail.length-start < 48) return;
+            int declared = little(tail).getInt(start+4);
             // The damaged row may be followed by just a prefix of the next record.
             for (int end = start + 48; end <= tail.length; ++end) {
                 if (end != tail.length && !prefixAt(tail, end, "ROW7") &&
-                    !prefixAt(tail, end, "BLK7") && !prefixAt(tail, end, "STA7")) continue;
+                    !prefixAt(tail, end, "BLK7") && !prefixAt(tail, end, "STA7") && !prefixAt(tail, end, "CKP7")) continue;
                 little(tail).putInt(start + 4, end - start);
                 if (crc(tail, start, end - start - 4).getValue() == u32(tail, end - 4))
                     throw new IOException("ambiguous final row length");
             }
+            little(tail).putInt(start+4, declared);
             for (int i = start + 1; i <= tail.length - 48; ++i) {
                 if (u32(tail, i) != 0x37574f52L) continue;
                 long n = u32(tail, i + 4);
@@ -396,7 +567,10 @@ final class Codec {
                 }
                 readLiveRow(at, row, liveEnd, current);
                 long end = current.end;
-                if (row + 1 == confirmed.count && (end != confirmed.end || blockAddress != confirmed.lastBlock))
+                if (h.mask == 31) {
+                    if ((row+1) % 256 == 0 && end < liveEnd) end += 48;
+                    if (closures != null) end = closures.getOrDefault(end, end);
+                } else if (row + 1 == confirmed.count && (end != confirmed.end || blockAddress != confirmed.lastBlock))
                     throw new IOException("checkpoint does not match row chain");
                 if (row + 1 == rowCount && (end != liveEnd || liveLastBlock != blockAddress))
                     throw new IOException("live end mismatch");
@@ -522,8 +696,8 @@ final class Codec {
         int n = u16(prefix, 12), kind = prefix[14] & 255;
         int size = (int) u32(prefix, 8);
         if (!Arrays.equals(MAGIC, Arrays.copyOf(prefix, 4)) || u16(prefix, 4) != 7 || prefix[15] != 0
-            || u32(prefix, 20) != 0 || (h.mask != 0 && h.mask != 1 && h.mask != 3 && h.mask != 7 && h.mask != 15)
-            || (h.mask == 3 && h.minor < 2) || (h.mask == 7 && h.minor < 3) || (h.mask == 15 && h.minor < 4)
+            || u32(prefix, 20) != 0 || (h.mask != 0 && h.mask != 1 && h.mask != 3 && h.mask != 7 && h.mask != 15 && h.mask != 31)
+            || (h.mask == 3 && h.minor < 2) || (h.mask == 7 && h.minor < 3) || ((h.mask == 15 || h.mask == 31) && h.minor < 4)
             || size < 2 || size > 1048576 || kind > 2
             || (h.mask == 0 ? n < 2 || n > 8192 : h.minor == 0))
             throw new IOException("invalid header or unsupported capability");
@@ -537,6 +711,11 @@ final class Codec {
         h.baseKind = kind;
         h.headerCrc = hc.getValue();
         loadMetadata(h, n, json);
+        if (h.mask == 31) {
+            Object id = h.metadata.opt("record_id");
+            if (!(id instanceof String) || !((String)id).matches("[0-9a-f]{32}"))
+                throw new IOException("invalid record_id");
+        }
 
         byte[] base = readBytes(f, 4 * n * kind);
         if (crc(base, 0, base.length).getValue() != u32(prefix, 24))
@@ -551,8 +730,8 @@ final class Codec {
             }
         }
         h.startRows = f.getFilePointer();
-        if (live || h.mask == 3 || h.mask == 7 || h.mask == 15) {
-            if (h.minor < 2 || (h.mask != 3 && h.mask != 7 && h.mask != 15) || f.length() < h.startRows + 96)
+        if (live || h.mask == 3 || h.mask == 7 || h.mask == 15 || h.mask == 31) {
+            if (h.minor < 2 || (h.mask != 3 && h.mask != 7 && h.mask != 15 && h.mask != 31) || f.length() < h.startRows + 96)
                 throw new IOException("not a supported live ASWF file");
             h.startRows += 96;
             return h;
@@ -680,13 +859,20 @@ final class Codec {
         return base;
     }
 
+    // A mask-31 device can store a canonical full STA7 even if a DIF7 would save space.
+    private static byte[] expectedImage(Access f, Header h, long number, long at, long previous,
+                                        WriterState state, byte first) throws IOException {
+        return h.mask == 31 && first == 'S' ? state.encode(h.headerCrc, number, number*256, at, previous)
+                                            : encodeImage(f, h, number, at, previous, state);
+    }
+
     private static long blockRowStart(Access f, long at, long number, long end, Header h,
                                       WriterState expected, WriterState[] capture, Long previousOverride) throws IOException {
-        if (number == 0 || h.mask != 15) return at+32;
+        if (number == 0 || (h.mask != 15 && h.mask != 31)) return at+32;
         byte[] image = imageBytes(f, at, end);
         long previous = previousOverride == null ? readBlockPrevious(f, at) : previousOverride;
         if (expected != null) {
-            if (!Arrays.equals(image, encodeImage(f, h, number, at, previous, expected)))
+            if (!Arrays.equals(image, expectedImage(f, h, number, at, previous, expected, image[0])))
                 throw new IOException("block snapshot disagrees with prior rows");
             return at+32+image.length;
         }
@@ -820,6 +1006,17 @@ final class Codec {
             }
             p = blockRowStart(f, at, b, fileSize, h, null, null, previousBlock);
         }
+        byte[] head = readPartialHeader(f, p, fileSize, row);
+        if (head.length < 8) return at;
+        long size = u32(head, 4);
+        long available = fileSize - p;
+        if (available < size) return at;
+        // The writer's provisional extent cannot escape until verifyRows has
+        // checked the CRC, decoded the row and reconciled the checkpoint.
+        return replay ? p + size : finishCheckedRow(f, p, row, head, (int)size);
+    }
+
+    private static byte[] readPartialHeader(Access f, long p, long fileSize, long row) throws IOException {
         long available = fileSize - p;
         byte[] head = new byte[(int)Math.min(44, available)];
         f.seek(p);
@@ -830,7 +1027,7 @@ final class Codec {
                 int low = u16(head, 4) + ((head[6] & 255) << 16);
                 if (low < 48 || low > ROW_LIMIT) throw new IOException("impossible partial row length");
             }
-            return at;
+            return head;
         }
         long size = u32(head, 4);
         if (size < 48 || size > ROW_LIMIT || (head.length == 44 && (size < 48 + u16(head, 42)
@@ -838,10 +1035,7 @@ final class Codec {
             throw new IOException("invalid live row size");
         for (int i = 8; i < Math.min(head.length, 16); i++)
             if (head[i] != (byte)(row >>> (8 * (i - 8)))) throw new IOException("invalid live row index");
-        if (available < size) return at;
-        // The writer's provisional extent cannot escape until verifyRows has
-        // checked the CRC, decoded the row and reconciled the checkpoint.
-        return replay ? p + size : finishCheckedRow(f, p, row, head, (int)size);
+        return head;
     }
 
     private static boolean prefixAt(byte[] b, int at, String magic) {
@@ -865,6 +1059,60 @@ final class Codec {
         }
     }
 
+    private static void checkAppendHeader(Header h) throws IOException, JSONException {
+        JSONObject meta = h.metadata;
+        if (meta.has("base_us")) {
+            String us = meta.getString("base_us");
+            if (!us.matches("0|[1-9][0-9]{0,19}") ||
+                (us.length() == 20 && us.compareTo("18446744073709551615") > 0))
+                throw new IOException("invalid base_us");
+        }
+        if (meta.has("start")) {
+            String start = meta.getString("start");
+            long ticks = Long.parseLong(start);
+            if (ticks == Long.MIN_VALUE || !start.equals(Long.toString(ticks)))
+                throw new IOException("invalid start");
+        }
+        if (meta.has("fields")) {
+            JSONObject fields = meta.getJSONObject("fields");
+            java.util.Set<String> names = new java.util.HashSet<>();
+            java.util.Iterator<String> keys = fields.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                int id = Integer.parseInt(key);
+                Object name = fields.get(key);
+                if (id < 16384 || id > 32767 || !key.equals(Integer.toString(id))
+                    || !(name instanceof String) || ((String)name).isEmpty() || !names.add((String)name))
+                    throw new IOException("invalid private field declaration");
+            }
+        }
+        String kind = meta.getString("kind");
+        boolean recovered = meta.has("recovered");
+        if (recovered != meta.has("recovery_reason") ||
+            (recovered && (!Boolean.TRUE.equals(meta.opt("recovered")) || !"export".equals(kind)
+                || !(meta.opt("recovery_reason") instanceof String) || meta.getString("recovery_reason").isEmpty())))
+            throw new IOException("invalid recovery metadata");
+        boolean v6 = "aswf6".equals(meta.getString("source"));
+        if (v6 && "segment".equals(kind) && h.baseKind == 0)
+            throw new IOException("ASWF6 segment needs a baseline");
+        boolean required = v6 && !recovered && !"stitched".equals(kind);
+        if (meta.has("aswt_hex") != required)
+            throw new IOException("invalid ASWT placement");
+        JSONObject original = meta.optJSONObject("original");
+        if (!required && !(v6 && recovered && original != null && original.has("recovered_aswt_hex")))
+            return;
+        Object trailer = required ? meta.get("aswt_hex") : original.get("recovered_aswt_hex");
+        if (!(trailer instanceof String) || !((String)trailer).matches("[0-9a-f]{128}"))
+            throw new IOException("invalid ASWT hex");
+        String hex = (String)trailer;
+        byte[] raw = new byte[64];
+        for (int i = 0; i < raw.length; ++i)
+            raw[i] = (byte)Integer.parseInt(hex.substring(2*i, 2*i+2), 16);
+        if (u32(raw, 0) != 0x54575341L || u32(raw, 4) != 0x00400001L ||
+            crc(raw, 0, 60).getValue() != u32(raw, 60))
+            throw new IOException("invalid ASWT");
+    }
+
     private static void loadMetadataChecked(Header h, int n, byte[] json) throws IOException, JSONException {
         h.metadata = parseObject(json);
         h.metadataJson = decodeUtf8(json);
@@ -872,6 +1120,14 @@ final class Codec {
             || !Arrays.asList("native", "aswf6", "atom3", "rc-ios", "rc-android")
                 .contains(h.metadata.optString("source")))
             throw new IOException("invalid kind/source");
+        if (h.mask == 31) {
+            for (String key : Arrays.asList("title", "model", "serial", "base_us", "start"))
+                if (h.metadata.has(key) && !(h.metadata.opt(key) instanceof String))
+                    throw new IOException("expected a string for " + key);
+            if (h.metadata.has("original") && !(h.metadata.opt("original") instanceof JSONObject))
+                throw new IOException("invalid original metadata");
+            checkAppendHeader(h);
+        }
         h.grids.put(0, n);
         h.calibrations.put(0, calibration(h.metadata));
         if (h.minor != 0 && h.metadata.has("grids")) {
@@ -1034,7 +1290,23 @@ final class Codec {
         return true;
     }
 
+    // Keep original JSON tokens (including unbounded numbers) on repack.
+    // Replace only the value of the decoded, top-level record_id key.
+    static String assignRecordId(String s) throws IOException {
+        int[] span = {-1, -1};
+        checkStrictJson(s, span);
+        String id = "\"" + java.util.UUID.randomUUID().toString().replace("-", "") + "\"";
+        if (span[0] >= 0) return s.substring(0, span[0]) + id + s.substring(span[1]);
+        int start = jsonWs(s, 0) + 1;
+        String comma = s.charAt(jsonWs(s, start)) == '}' ? "" : ",";
+        return s.substring(0, start) + "\"record_id\":" + id + comma + s.substring(start);
+    }
+
     static void checkStrictJson(String s) throws java.io.IOException {
+        checkStrictJson(s, null);
+    }
+
+    private static void checkStrictJson(String s, int[] recordSpan) throws java.io.IOException {
         java.util.ArrayList<java.util.HashSet<java.lang.String>> frames = new java.util.ArrayList<>();
         int i = jsonWs(s, 0);
         if (i >= s.length() || s.charAt(i) != '{') throw new java.io.IOException("invalid JSON: root must be object");
@@ -1080,8 +1352,12 @@ final class Codec {
                 i = jsonWs(s, i);
                 if (i >= s.length() || s.charAt(i) != ':') throw new java.io.IOException("invalid JSON: expected colon");
                 i = jsonWs(s, i + 1);
+                if (recordSpan != null && frames.size() == 1 && "record_id".equals(k.toString()))
+                    recordSpan[0] = i;
                 phase = 0;
             } else {
+                if (recordSpan != null && frames.size() == 1 && recordSpan[0] >= 0 && recordSpan[1] < 0)
+                    recordSpan[1] = i;
                 i = jsonWs(s, i);
                 if (frames.isEmpty()) {
                     if (i != s.length()) throw new java.io.IOException("invalid JSON: trailing content");
@@ -1223,10 +1499,41 @@ final class Codec {
     private static JSONObject parseObject(byte[] data) throws IOException, JSONException {
         String s = decodeUtf8(data);
         checkStrictJson(s);
+        try {
+            return objectView(s);
+        } catch (JSONException ex) {
+            // Android's JSONObject rejects overflowing doubles even in opaque
+            // fields. Only adapt its convenience view, never the source JSON.
+            // NULL is neither a Number nor a String, so it cannot make an
+            // invalid calibration, grid count, unit or sensor reading valid.
+            StringBuilder view = new StringBuilder();
+            int copied = 0;
+            for (int i = 0; i < s.length();) {
+                char c = s.charAt(i);
+                if (c == '"') i = jsonString(s, i, null);
+                else if (c == '-' || (c >= '0' && c <= '9')) {
+                    int start = i;
+                    i = jsonScalar(s, i);
+                    if (!finite(Double.parseDouble(s.substring(start, i)))) {
+                        view.append(s, copied, start).append("null");
+                        copied = i;
+                    }
+                } else i++;
+            }
+            if (copied == 0) throw ex;
+            return objectView(view.append(s, copied, s.length()).toString());
+        }
+    }
+
+    private static JSONObject objectView(String s) throws IOException, JSONException {
         JSONTokener t = new JSONTokener(s);
         Object o = t.nextValue();
         if (!(o instanceof JSONObject) || ((JSONObject) o).length() == 0 || t.nextClean() != 0)
             throw new IOException("expected a non-empty JSON object");
+        // Some Android releases accept Infinity inside arrays but return null
+        // when converting the containing object back to JSON in metadata().
+        if (s.indexOf('[') >= 0 && o.toString() == null)
+            throw new JSONException("unrepresentable JSON array");
         return (JSONObject) o;
     }
 

@@ -1,4 +1,6 @@
 """Verify installed SDK consumers. Invoked from verify-sdk.ps1."""
+import argparse
+from contextlib import contextmanager
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -7,6 +9,7 @@ from struct import pack, pack_into, unpack_from
 from zlib import crc32
 import sys
 import tempfile
+import uuid
 
 from aswf import AswfReader, AswfWriter
 
@@ -485,6 +488,292 @@ os._exit(0)
     print("PASS live snapshots, writer exclusion, recovery and cross-SDK resume", flush=True)
 
 
+@contextmanager
+def android_consumer(build, serial):
+    """Run the same cases against the D8-compiled AAR on ART, with private files."""
+    adb = [str(Path(os.environ["LOCALAPPDATA"])/"Android/Sdk/platform-tools/adb.exe"), "-s", serial]
+    remote = "/data/local/tmp/aswf31_" + uuid.uuid4().hex
+
+    def transfer(*args):
+        subprocess.run([*adb, *args], check=True, stdout=subprocess.DEVNULL, timeout=60)
+
+    def run(action, path, *args, **kwargs):
+        # Never pass a host path through the device shell.
+        name = remote + "/test.aswf"
+        if action != "live31":
+            transfer("push", path, name)
+        invoke([*adb, "shell", "dalvikvm", "-Xmx64m", "-cp", remote+"/app.jar", "Example"],
+               action, name, *args, **kwargs)
+        if action in ("live31", "resume", "recover"):
+            transfer("pull", name, path)
+        transfer("shell", "rm", "-f", name)
+
+    transfer("shell", "mkdir", remote)
+    try:
+        transfer("push", build/"android/app.jar", remote+"/app.jar")
+        yield run
+    finally:
+        transfer("shell", "rm", "-f", remote+"/test.aswf", remote+"/app.jar")
+        transfer("shell", "rmdir", remote)
+
+
+def metadata_cases():
+    """Independent OPEN records. No closing pair can hide a header validation gap."""
+    def image(extra, kind="segment", source="native"):
+        raw = ('{"kind":"%s","source":"%s","record_id":"%s",%s}' %
+               (kind, source, "a"*32, extra)).encode()
+        head = pack("<4sHHIHBBIII", b"ASW7", 7, 4, len(raw), 2, 0, 0, 31, 0, 0)
+        h = crc32(head+raw)
+        slot = pack("<4sIQQQQI", b"CKP7", 0, 0, 0, 128+len(raw), 0, h)
+        return head+pack("<I", h)+raw+slot+pack("<I", crc32(slot))+bytes(48)
+
+    yield "limits", image('"base_us":"18446744073709551615","start":"-9223372036854775807",'
+                          '"x":' + "["*15 + "0" + "]"*15), True
+    yield "recovered", image('"recovered":true,"recovery_reason":"truncated"', "export"), True
+    for extra in ('"base_us":"-1"', '"base_us":"18446744073709551616"', '"start":"-0"',
+                  '"start":"-9223372036854775808"', '"base_us":"01"', '"start":"+1"',
+                  '"recovered":true,"recovery_reason":"wrong kind"', '"recovery_reason":"x"',
+                  '"aswt_hex":"00"', '"fields":{"16384":"x","32767":"x"}',
+                  '"fields":{"016384":"x"}', '"x":' + "["*16 + "0" + "]"*16):
+        yield extra, image(extra), False
+    yield "empty reason", image('"recovered":true,"recovery_reason":""', "export"), False
+    yield "missing ASWT", image('"title":"x"', "export", "aswf6"), False
+    yield "bad ASWT", image('"aswt_hex":"' + "0"*128 + '"', "export", "aswf6"), False
+
+
+def verify_metadata(name, run, path):
+    for case, raw, valid in metadata_cases():
+        path.write_bytes(raw)
+        run("recover", path, reject=not valid)
+        if valid:
+            check(path.read_bytes().startswith(raw+b"STA7"), name+" valid header: "+case)
+        else:
+            check(path.read_bytes() == raw, name+" changed invalid header: "+case)
+    path.unlink()
+    with AswfWriter.create_append_only(path, 2, metadata={
+            "kind": "segment", "source": "native", "fields": {"32767": "org.example.humidity.v1"}}) as w:
+        w.write([1, 0], fields={32767: pack("<H", 10000)})
+    raw = path.read_bytes()
+    run("resume", path)
+    check(path.read_bytes().startswith(raw+b"ROW7"), name+" humidity limit")
+    at = raw.index(b"ROW7")
+    end = at + unpack_from("<I", raw, at+4)[0]
+    bad = bytearray(raw[:end])
+    pack_into("<H", bad, end-6, 10001)
+    pack_into("<I", bad, end-4, crc32(bad[at:end-4]))
+    path.write_bytes(bad)
+    run("recover", path, reject=True)
+    check(path.read_bytes() == bad, name+" accepted humidity above 100%")
+
+
+def verify_append_only(programs, folder, device_fixture=None):
+    """Verify every ordered producer / appender pair, including self-resume."""
+    for name, create in programs.items():
+        path = folder/(name+".31")
+        create("live31", path)
+        before = path.read_bytes()
+        with AswfReader(path) as reader:
+            check(reader.mask == 31 and reader.minor == 4 and reader.verify() == 256, name+" profile")
+            check(reader.metadata["kind"] == "segment" and reader.metadata["source"] == "native",
+                  name+" default metadata")
+        check(before[-172:-168] == b"CKP7" and before[-124:-120] == b"STA7", name+" close order")
+        for peer, run in programs.items():
+            label = name+" -> "+peer
+            trial = folder/(name+"-"+peer+".31")
+            trial.write_bytes(before)
+            run("read", trial, expected="rows=256 total=256")
+            run("resume", trial)
+            after = trial.read_bytes()
+            check(after.startswith(before+b"BLK7"), label+" changed old bytes or missed BLK7")
+            create("slice", trial, 255, 257, expected="rows=2 total=2")
+            run("resume", trial)
+            check(trial.read_bytes().startswith(after+b"ROW7"), label+" rewrote an internal pair")
+            create("read", trial, expected="rows=258 total=258")
+            create("status", trial, expected="visible=258 confirmed=258 tail=0 ambiguous=0")
+            with AswfReader(trial) as reader:
+                check([(r.session, r.sequence, r.duration_us, list(r.counts)) for r in reader] ==
+                      [(1, i, 1000000, [1, 0]) for i in range(258)], label+" data mismatch")
+        print("PASS mask 31", name, "->", ", ".join(programs), flush=True)
+
+    # A nontrivial snapshot, two identity ranges after wrap, and a double baseline.
+    rich = folder/"rich.31"
+    with AswfWriter.create_append_only(rich, 2, baseline=[0.25, 4], baseline_type=2) as w:
+        w.write([1, 0], session=7, sequence=0xfffffffb,
+                telemetry={"org.example.pressure.v1": {"unit": "Pa", "value": 21}})
+        for _ in range(512):
+            w.write([1, 0], duration_us=1000000)
+    original = rich.read_bytes()
+    check(b"DIF7" in original, "missing compact state fixture")
+    # Keep a valid CRC on a publication with a false generation.
+    closed = (folder/"python.31").read_bytes()
+    bad = bytearray(closed)
+    bad[-40] ^= 1
+    pack_into("<I", bad, len(bad)-4, crc32(bad[-48:-4]))
+    wide = folder/"wide.31"
+    with AswfWriter.create_append_only(wide, 1024) as w:
+        w.write([0]*1024, session=1, sequence=0)
+    prefix = wide.read_bytes()
+    # Make the same overflowing token legal inside original, then put it
+    # directly in known typed fields with consistent header and CKP7 CRCs.
+    meta_path = folder/"json.31"
+    raw = (b'{"kind":"segment","source":"native","serial":"abc",'
+           b'"original":{"nested":[1e400],"id":9007199254740993}}')
+    with AswfWriter.create_append_only(meta_path, 2, metadata=raw) as w:
+        w.write([1, 0])
+    meta = meta_path.read_bytes()
+    slots = 32 + unpack_from("<I", meta, 8)[0]
+    for name, run in programs.items():
+        path = folder/(name+"-tail.31")
+        verify_metadata(name, run, path)
+        path.write_bytes(meta)
+        run("resume", path)
+        check(path.read_bytes().startswith(meta+b"ROW7"), name+" changed original JSON")
+        for value in (b'"abc"', b'{"nested":[1e400],"id":9007199254740993}'):
+            invalid = bytearray(meta[:slots+96])
+            offset = invalid.index(value)
+            invalid[offset:offset+len(value)] = b"1e400".ljust(len(value))
+            h = crc32(invalid[:28]+invalid[32:slots])
+            pack_into("<I", invalid, 28, h)
+            pack_into("<I", invalid, slots+40, h)
+            pack_into("<I", invalid, slots+44, crc32(invalid[slots:slots+44]))
+            path.write_bytes(invalid)
+            run("status", path, reject=True)
+            run("recover", path, reject=True)
+            check(path.read_bytes() == invalid, name+" changed invalid metadata")
+        path.write_bytes(original)
+        run("slice", path, 510, 513, expected="rows=3 total=3")
+        run("resume", path)
+        check(path.read_bytes().startswith(original), name+" rich prefix")
+        with AswfReader(path) as reader:
+            last = reader.read_row(513)
+            check(reader.verify() == 514 and reader.baseline == (0.25, 4) and
+                  (last.session, last.sequence) == (7, 508), name+" lost state")
+        # Losing the first row of a resumed block must preserve its preceding close.
+        path.write_bytes(closed + (folder/"python-python.31").read_bytes()[len(closed):len(closed)+24])
+        run("status", path, expected="visible=256 confirmed=256 tail=24 ambiguous=0")
+        run("recover", path)
+        check(path.read_bytes() == closed, name+" lost or repeated the previous close")
+        for cut, visible, tail in ((-1, 256, 123), (-150, 0, 22), (-172, 0, 0)):
+            path.write_bytes(closed[:cut])
+            run("status", path, expected=f"visible=256 confirmed={visible} tail={tail} ambiguous=0")
+            run("resume", path, reject=True)
+            check(path.read_bytes() == closed[:cut], name+" modified incomplete recording")
+            run("recover", path)
+            check(path.read_bytes() == closed, name+" recovery did not restore exact publications")
+        path.write_bytes(bad)
+        run("status", path, expected="visible=256 confirmed=256 tail=124 ambiguous=1")
+        for action in ("read", "resume", "recover"):
+            run(action, path, reject=True)
+            check(path.read_bytes() == bad, name+" damaged data changed")
+        # At 1024 channels one byte cannot hold RAW, a G64 stream or any TLV.
+        # A plain one-byte-per-channel payload is a positive control.
+        for size in (49, 48+1024):
+            tail = pack("<4sIQqQII", b"ROW7", size, 1, 0, 1000000, 1, 1)
+            path.write_bytes(prefix + tail)
+            run("recover", path, reject=size == 49)
+            check(path.read_bytes() == (prefix+tail if size == 49 else prefix),
+                  name+" unsafe partial header recovery")
+        if device_fixture:
+            source = device_fixture.read_bytes()
+            path.write_bytes(source)
+            run("read", path, expected="rows=520 total=32130")
+            run("slice", path, 511, 513, expected="rows=2 total=16")
+            run("resume", path, 8)
+            check(path.read_bytes().startswith(source+b"ROW7"), name+" C fixture prefix")
+            with AswfReader(path) as reader:
+                last = reader.read_row(520)
+                check(reader.verify() == 521 and (last.session, last.sequence) == (7, 515)
+                      and list(last.counts) == [1]+[0]*7, name+" C fixture wrap")
+    print("PASS mask 31: DIF7, sequence wrap, recovery, corruption" +
+          (", C writer fixture" if device_fixture else ""), flush=True)
+
+
+def verify_c_writer(programs, folder):
+    """Compile the shipped C99 sources and consume fresh files with installed SDKs."""
+    sys.path.insert(0, str(ROOT/"tests"))
+    from test_c_writer import compile_fixture, counts
+    import ckpa
+    fixtures_dir = folder/"c99"
+    fixtures_dir.mkdir()
+    compile_fixture(ROOT/"sdk/c/aswf7_writer.c", fixtures_dir)
+    from test_c_resume import compile_resume
+    cold = [compile_resume(fixtures_dir)]
+    def cold_check(action, path, reject=False):
+        invoke(cold, "seal" if action == "recover" else action, path, reject=reject)
+    verify_metadata("C99", cold_check, fixtures_dir/"metadata.31")
+    for producer in programs:
+        source = (folder/(producer+".31")).read_bytes()
+        path = fixtures_dir/(producer+"-cold.31")
+        for mode, prefix in (("resume", source), ("recover", source[:-150])):
+            path.write_bytes(prefix)
+            invoke(cold, mode, path)
+            # Even the torn open slot must be reproduced byte for byte.
+            retained = source if mode == "resume" else source[:-124]
+            check(path.read_bytes().startswith(retained+b"BLK7"), producer+" cold prefix")
+            invoke(cold, "noop", path)
+            with AswfReader(path) as reader:
+                check(reader.verify() == 257 and
+                      [(r.session, r.sequence, r.duration_us, list(r.counts)) for r in reader] ==
+                      [(1, i, 1000000, [1, 0]) for i in range(257)], producer+" cold data")
+            for run in programs.values():
+                run("read", path, expected="rows=257 total=257")
+        print("PASS", producer, "-> cold C99 resume + recovery ->", ", ".join(programs), flush=True)
+    for name, count in (("rich", 513), ("python-python", 258), ("json", 1)):
+        source = (folder/(name+".31")).read_bytes()
+        path = fixtures_dir/(name+"-rich.31")
+        path.write_bytes(source)
+        invoke(cold, "resume", path)
+        check(path.read_bytes().startswith(source+b"ROW7"), name+" cold internal close")
+        for run in programs.values():
+            run("read", path, expected=f"rows={count+1} total={count+1}")
+    for mask in (15, 31):
+        source = (fixtures_dir/f"mask{mask}.aswf").read_bytes()
+        partial = (fixtures_dir/f"partial{mask}.aswf").read_bytes()
+        data = 32 + unpack_from("<I", source, 8)[0] + 96
+        repaired = None
+        for name, run in programs.items():
+            label = f"C99 mask {mask} -> {name}"
+            path = folder/(name+"-c.aswf")
+            path.write_bytes(source)
+            run("read", path, expected="rows=520 total=32130")
+            run("slice", path, 511, 513, expected="rows=2 total=16")
+            run("resume", path, 8)
+            result = path.read_bytes()
+            if mask == 31:
+                check(result.startswith(source+b"ROW7"), label+" prior close changed")
+                check(ckpa.open_reader(path, strict=True).count == 521, label+" probe")
+            else:
+                # The two slots and closing STA7 may change, the rows may not.
+                check(result[data:len(source)-88] == source[data:-88], label+" row bytes changed")
+                run("read", fixtures_dir/"compact15.aswf",
+                    expected=f"rows=769 total={sum(sum(counts(i)) for i in range(769))}")
+            with AswfReader(path) as reader:
+                check(reader.mask == mask and reader.verify() == 521, label+" profile")
+                for i, row in enumerate(reader):
+                    check((row.session, row.sequence, row.duration_us) ==
+                          (7, (0xfffffffb+i) & 0xffffffff, 1000000), label+" identity")
+                    check(list(row.counts) == (counts(i) if i < 520 else [1]+[0]*7), label+" counts")
+                    if i < 520:
+                        check(row.end_ticks == (i+1)*10000000, label+" timestamp")
+            path.write_bytes(partial)
+            run("status", path, expected="visible=257 confirmed=256 tail=0 ambiguous=0")
+            run("resume", path, 8, reject=True)
+            check(path.read_bytes() == partial, label+" changed incomplete file")
+            run("recover", path)
+            image = path.read_bytes()
+            if repaired is None:
+                repaired = image
+            check(image == repaired, label+" different recovery")
+            if mask == 31:
+                check(image.startswith(partial+b"STA7"), label+" repair rewrote prefix")
+                check(ckpa.open_reader(path, strict=True).count == 257, label+" repaired probe")
+            with AswfReader(path) as reader:
+                check(reader.verify() == 257 and reader.mask == mask, label+" lost rows")
+                check(all(list(row.counts) == counts(i) for i, row in enumerate(reader)),
+                      label+" changed counts during recovery")
+            print("PASS", label, "read, slice, resume, recovery", flush=True)
+
+
 def verify(build, folder):
     programs = {
         "python": [sys.executable, "-I", "-B", ROOT/"examples/python/example.py"],
@@ -549,12 +838,20 @@ def verify(build, folder):
 
 
 if __name__ == "__main__":
-    build_dir = Path(sys.argv[1]).resolve()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("build", type=Path)
+    parser.add_argument("serial", nargs="?")
+    parser.add_argument("--device-fixture", type=Path)
+    parser.add_argument("--c99", action="store_true")
+    args = parser.parse_args()
+    build_dir = args.build.resolve()
     with tempfile.TemporaryDirectory(dir=build_dir) as tmp:
         programs = verify(build_dir, Path(tmp))
-        if len(sys.argv) > 2:
+        consumers = {name: (lambda *a, cmd=cmd, **kw: invoke(cmd, *a, **kw))
+                     for name, cmd in programs.items()}
+        if args.serial:
             subprocess.run(["pwsh", "-NoProfile", "-File", ROOT/"tests/android.ps1",
-                            "-Build", build_dir, "-Serial", sys.argv[2]], check=True)
+                            "-Build", build_dir, "-Serial", args.serial], check=True)
             path = build_dir/"files/android.aswf"
             check_content(path)
             for stem in ("sample", "mixed", "demo"):
@@ -567,4 +864,13 @@ if __name__ == "__main__":
                 invoke(program, "read", build_dir/"files/android.live", expected="rows=513 total=513")
                 invoke(program, "peek", build_dir/"files/android.live", expected="visible=513 closed=1")
             programs["android"] = None
+            with android_consumer(build_dir, args.serial) as run:
+                consumers["android"] = run
+                verify_append_only(consumers, Path(tmp), args.device_fixture)
+                if args.c99:
+                    verify_c_writer(consumers, Path(tmp))
+        else:
+            verify_append_only(consumers, Path(tmp), args.device_fixture)
+            if args.c99:
+                verify_c_writer(consumers, Path(tmp))
     print(f"PASS: {len(programs)} x {len(programs)} SDK consumers (export and live)")

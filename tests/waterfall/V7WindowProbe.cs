@@ -68,6 +68,8 @@ static class V7WindowProbe
                         Check(resume > 0 && file.Mask == 15 && (string)file.Metadata["source"] == "native" &&
                             !Field<bool>(doc, "requiresNativeHistory"), "converted copy not ready for direct resume");
             }
+            if (screen != null && Path.GetFileName(screen) == "device31.png")
+                Check(resume > 0 && !Field<bool>(doc, "requiresNativeHistory"), "device resume unavailable");
             var data = Field<object>(doc, "Selection");
             if (doc.Text == "duplicates-v7.aswf")
                 Check(Field<long>(data, "Total") == 5 && Field<double>(data, "Seconds") == 1, "duplicate counted twice");
@@ -390,6 +392,11 @@ static class V7WindowProbe
         string source = Path.GetFullPath(args[0]);
         string dir = Path.GetFullPath(args[1]);
         Directory.CreateDirectory(dir);
+        if (args.Length == 3 && args[2] == "--device31")
+        {
+            Open(source, null, false, false, Path.Combine(dir, "device31.png"));
+            return;
+        }
         var culture = Thread.CurrentThread.CurrentUICulture;
         try
         {

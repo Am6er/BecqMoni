@@ -47,7 +47,7 @@ internal static class Example
         try
         {
             if (args.Length < 2)
-                throw new ArgumentException("demo|write|read|live|peek|resume|recover PATH | slice PATH START STOP | row PATH I | copy INPUT OUTPUT");
+                throw new ArgumentException("demo|write|read|live|live31|peek|status|recover PATH | resume PATH [CHANNELS] | slice PATH START STOP | row PATH I | copy INPUT OUTPUT");
             if (args[0] == "demo" && args.Length == 2)
             {
                 Demo(args[1]);
@@ -58,16 +58,27 @@ internal static class Example
                 Write(args[1]);
                 return 0;
             }
-            if (args[0] == "live" || args[0] == "resume" || args[0] == "recover")
+            if (args[0] == "live31" || args[0] == "live" || args[0] == "resume" || args[0] == "recover")
             {
-                using (var writer = args[0] == "live" ? AswfWriter.CreateLive(args[1], 2) :
+                int channels = args[0] == "resume" && args.Length == 3 ? int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture) : 2;
+                if (channels < 1 || channels > 65536) throw new ArgumentOutOfRangeException("channels");
+                using (var writer = args[0] == "live31" ? AswfWriter.CreateAppendOnly(args[1], channels) :
+                                    args[0] == "live" ? AswfWriter.CreateLive(args[1], 2) :
                                     args[0] == "resume" ? AswfWriter.Resume(args[1]) : AswfWriter.Recover(args[1]))
                 {
-                    int n = args[0] == "live" ? 513 : args[0] == "resume" ? 1 : 0;
-                    uint[] counts = { 1, 0 };
+                    int n = args[0] == "live31" ? 256 : args[0] == "live" ? 513 : args[0] == "resume" ? 1 : 0;
+                    uint[] counts = new uint[channels];
+                    counts[0] = 1;
                     for (int i = 0; i < n; ++i) writer.Write(counts, 1000000);
                     writer.Complete();
                 }
+                return 0;
+            }
+            if (args[0] == "status")
+            {
+                using (var r = AswfReader.OpenLive(args[1]))
+                    Console.WriteLine("visible={0} confirmed={1} tail={2} ambiguous={3}",
+                        r.RowCount, r.ConfirmedRowCount, r.IncompleteTailBytes, r.HasAmbiguousTail ? 1 : 0);
                 return 0;
             }
             if (args[0] == "peek")

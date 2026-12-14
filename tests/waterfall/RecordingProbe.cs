@@ -604,6 +604,79 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         Console.WriteLine("PASS v7 interrupted recording recovery copy");
     }
 
+    static void CheckAppendOnly(string dir, string fixture)
+    {
+        Directory.CreateDirectory(dir);
+        string path = Path.Combine(dir, "device31.aswf");
+        if (fixture != null) File.Copy(fixture, path);
+        else using (var writer = Aswf.AswfWriter.CreateAppendOnly(path, 1024))
+        {
+            writer.Write(new uint[1024], 1000000);
+            writer.Complete();
+        }
+        var original = File.ReadAllBytes(path);
+        var binding = Reader.Assembly.GetType("BecquerelMonitor.AswfV7Reader", true);
+        int channels;
+        ulong count;
+        using (var file = Aswf.AswfReader.Open(path)) { channels = file.Channels; count = file.RowCount; }
+        var data = Bind(null, channels);
+        var rec = Get<object>(data.MeasurementController, "Waterfall");
+        using (var view = (IDisposable)Activator.CreateInstance(binding, All, null, new object[] { path }, null))
+        {
+            int interval = Get<int>(view, "ResumeInterval");
+            Check(interval > 0 && Get<bool>(view, "Recording"), "device segment not resumable");
+            rec.GetType().GetMethod("BindCompleted", All).Invoke(rec, new object[] {
+                path, Get<long>(view, "Count"), Get<uint>(view, "Header"), interval });
+        }
+        Set(rec, "Append", true);
+        Set(rec, "Enabled", true);
+        var stream = (FileStream)rec.GetType().GetMethod("VerifyContinuation", All)
+            .Invoke(rec, new object[] { path, CancellationToken.None });
+        rec.GetType().GetMethod("StartVerified", All).Invoke(rec, new object[] { stream,
+            (Action)(() => Check(data.MeasurementController.StartRecording(), "device start")) });
+        Feed(data, 105, 11);
+        data.MeasurementController.StopRecording();
+        WaitForClose(rec);
+        Check(Get<string>(rec, "LastError") == null, "device write failed");
+        var copy = Path.Combine(dir, "device-copy.aswf");
+        rec.GetType().GetMethod("SaveCompleted", All).Invoke(rec, new object[] { path, copy });
+        Check(original.SequenceEqual(File.ReadAllBytes(path).Take(original.Length)) &&
+              File.ReadAllBytes(copy).SequenceEqual(File.ReadAllBytes(path)), "prefix or copy changed");
+        using (var file = Aswf.AswfReader.Open(copy))
+        {
+            var last = file.ReadRow(count);
+            Check(file.Mask == 31 && file.RowCount == count + 1 && last.Grid == 255 &&
+                  last.Calibration.SequenceEqual(new double[] { 0.1, 0.5 }) &&
+                  last.Counts[channels-1] == 11 && last.DurationUs == 5000000, "device continuation");
+        }
+        Console.WriteLine("PASS device mask 31, continuation, calibration, unchanged prefix and Save As");
+
+        string partial = Path.Combine(dir, "partial.aswf");
+        string recovered = Path.Combine(dir, "recovered.aswf");
+        var dataBytes = File.ReadAllBytes(copy);
+        var fragment = dataBytes.Take(dataBytes.Length - 1).ToArray();
+        File.WriteAllBytes(partial, fragment);
+        uint header;
+        using (var view = (IDisposable)Activator.CreateInstance(binding, All, null, new object[] { partial }, null))
+        {
+            header = Get<uint>(view, "Header");
+            Check((bool)binding.GetMethod("CanOfferRecovery", All).Invoke(view, null), "missing recovery offer");
+        }
+        var info = new FileInfo(partial);
+        rec.GetType().GetMethod("Recover", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null,
+            new object[] { partial, recovered, info.Length, info.LastWriteTimeUtc.Ticks, (long)header, CancellationToken.None });
+        using (var f = Aswf.AswfReader.Open(recovered))
+            Check(f.ReadAll().Count() == (int)count + 1 && Equals(f.Metadata["kind"], "export") &&
+                  Equals(f.Metadata["recovered"], true), "device recovery");
+        Check(fragment.SequenceEqual(File.ReadAllBytes(partial)), "device source modified");
+        dataBytes[dataBytes.Length - 1] ^= 1;
+        File.WriteAllBytes(partial, dataBytes);
+        using (var view = (IDisposable)Activator.CreateInstance(binding, All, null, new object[] { partial }, null))
+            Check(!(bool)binding.GetMethod("CanOfferRecovery", All).Invoke(view, null) &&
+                  Get<string>(view, "Warning").Contains((count+1).ToString()), "ambiguous tail diagnostics");
+        Console.WriteLine("PASS device recovery export, ambiguous tail warning and refusal");
+    }
+
     [STAThread]
     public static void Main(string[] args)
     {
@@ -612,6 +685,8 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         CheckPulseHistory();
         string dir = Path.GetFullPath(args[0]);
         Directory.CreateDirectory(dir);
+        CheckAppendOnly(Path.Combine(dir, "append-only"), args.Length > 1 ? args[1] : null);
+        if (args.Length > 1) return;
         CheckRowTiming(dir);
         CheckRates(dir);
         CheckV7Recovery(dir);

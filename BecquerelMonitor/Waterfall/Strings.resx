@@ -320,6 +320,9 @@
   <data name="GridLimit" xml:space="preserve"><value>Too many distinct energy grids for the list.</value></data>
   <data name="IdentityLimit" xml:space="preserve"><value>Too many row identifiers. Select a smaller range.</value></data>
   <data name="WaterfallEventOtherGrid" xml:space="preserve"><value>Different energy grid</value></data>
+  <data name="V7Confirmed" xml:space="preserve"><value>Checkpoints confirm {0} of {1} rows.</value></data>
+  <data name="V7Partial" xml:space="preserve"><value>Incomplete tail at offset {0}, {1} bytes.</value></data>
+  <data name="V7Ambiguous" xml:space="preserve"><value>Unverified tail at offset {0}, {1} bytes. Recovery is unsafe.</value></data>
   <data name="V7Open" xml:space="preserve"><value>Recording in progress or not closed. Only complete rows are shown.</value></data>
   <data name="ZeroExcluded" xml:space="preserve"><value>Rows with zero exposure were excluded.</value></data>
   <data name="V7Estimated" xml:space="preserve"><value>The start time is estimated from the end time and duration.</value></data>

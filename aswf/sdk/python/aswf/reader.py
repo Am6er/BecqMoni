@@ -45,7 +45,7 @@ class AswfReader:
         magic, major, minor, j, n, b, z, mask, z2, bc, h = PREFIX.unpack(raw)
         # Mask 3 is the explicitly selected live v7 layout.  Keep the legacy
         # footer reader unchanged for every existing profile.
-        if magic == b"ASW7" and major == 7 and ((minor >= 2 and mask in (3, 7)) or (minor >= 4 and mask == 15)):
+        if magic == b"ASW7" and major == 7 and ((minor >= 2 and mask in (3, 7)) or (minor >= 4 and mask in (15, 31))):
             from ._live import open_snapshot
             open_snapshot(self, strict=True)
             return

@@ -40,6 +40,17 @@ AndroidExample.readSelected(context, uri, 5, 9, 128L * 1024 * 1024, row -> {
 
 Для многократного чтения большого файла стоит сохранить один локальный экземпляр и использовать `AswfReader.open(file.getAbsolutePath())`. Тогда каждый срез требует только доступа к индексу и нужным строкам. Строки с разными калибровками нельзя автоматически объединять по номеру канала.
 
+## Запись без изменения заголовка
+
+Для нового файла в приватном хранилище вызовите `AswfWriter.createAppendOnly(file.getAbsolutePath(), channels)`. Для существующего закрытого файла вызовите `AswfWriter.resume(file.getAbsolutePath())`. Выполняйте обе операции в фоновом потоке. При маске 31 SDK проверяет всю запись, оставляет прежние байты на месте и синхронизирует каждую добавленную строку. Вызов `createLive` по-прежнему создаёт маску 15.
+
+~~~java
+try (AswfWriter.WriterSession writer = AswfWriter.resume(file.getAbsolutePath())) {
+    writer.write(counts, durationUs);
+    writer.complete();
+}
+~~~
+
 ## Как повторить проверку
 
 В Windows из корня комплекта выполните `adb devices`, затем `./verify-sdk.ps1 -AndroidSerial emulator-5554`, подставив серийный номер тестового устройства. Нужны Android SDK Platform 36, Build Tools 36.0.0 и Platform Tools в стандартном каталоге `%LOCALAPPDATA%\Android\Sdk`.

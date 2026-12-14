@@ -63,9 +63,9 @@ namespace Aswf
             }
         }
 
-        internal static LiveLayout Create(FileStream file, long slots, uint crc)
+        internal static LiveLayout Create(FileStream file, long slots, uint crc, bool appendOnly)
         {
-            var layout = new LiveLayout(file, slots, crc, true, true);
+            var layout = new LiveLayout(file, slots, crc, true, true) { AppendOnly = appendOnly };
             byte[] slot = layout.Slot(false, 0);
             file.Write(slot, 0, slot.Length);
             file.Write(new byte[48], 0, 48);
@@ -93,12 +93,200 @@ namespace Aswf
             ulong gen = generation + 1;
             byte[] b = Slot(closed, gen);
             file.Flush(true);
-            file.Position = slots + (long)(gen & 1) * 48;
+            if (!AppendOnly) file.Position = slots + (long)(gen & 1) * 48;
+            else if (!closed) file.Position = End;
             file.Write(b, 0, b.Length);
             file.Flush(true);
-            file.Position = End;
+            if (AppendOnly) End = file.Position;
+            else file.Position = End;
             generation = gen;
             Closed = closed;
+        }
+
+        // Mask 31 keeps both initial slots immutable. End always points past the
+        // verified prefix, including any publications following its last row.
+        internal bool AppendOnly, PreviousClose, AmbiguousTail, AlternateGrid;
+        internal ulong ConfirmedRows { get { return confirmedCount; } }
+        internal bool NeedsCheckpoint;
+        Dictionary<long, long> closures;
+
+        internal long AfterRow(long pos, ulong rows)
+        {
+            if (rows % BlockSize == 0 && pos < End) pos += 48;
+            long next;
+            return closures != null && closures.TryGetValue(pos, out next) ? next : pos;
+        }
+
+        bool Accept(long pos, long limit, byte[] expected)
+        {
+            int length = (int)Math.Min(limit - pos, expected.Length);
+            Match(Read(pos, length), 0, expected);
+            return length == expected.Length;
+        }
+
+        internal static LiveLayout OpenAppendOnly(FileStream file, long slots, uint crc, bool observe,
+            bool recovery, Func<ulong, byte[], int, Spectrum> decode, IDictionary<string, object> meta, int channels,
+            Action checkCancellation)
+        {
+            var layout = new LiveLayout(file, slots, crc, true, true) { AppendOnly = true };
+            long size = file.Length;
+            Require(size >= layout.Start && size < LockByte, "Invalid recording length.");
+            layout.Accept(slots, size, layout.Slot(false, 0));
+            layout.Accept(slots + 48, size, new byte[48]);
+            try
+            {
+                layout.ScanAppendOnly(size, decode, meta, channels, checkCancellation);
+            }
+            catch (Exception ex)
+            {
+                if (!observe || recovery || !(ex is InvalidDataException || ex is FormatException ||
+                    ex is DecoderFallbackException || ex is OverflowException)) throw;
+                layout.AmbiguousTail = true;
+            }
+            layout.DroppedBytes = size - layout.End;
+            layout.Closed = layout.PreviousClose && layout.End == size;
+            Require(observe || layout.Closed, "Recording not completed.");
+            return layout;
+        }
+
+        void ScanAppendOnly(long size, Func<ulong, byte[], int, Spectrum> decode,
+                            IDictionary<string, object> meta, int channels, Action checkCancellation)
+        {
+            bool segment = (string)meta["kind"] == "segment";
+            SavedIds = new LiveIdentities();
+            SavedUnits = new SensorUnits();
+            int sensorBytes = 0;
+            byte[] buffer = new byte[4096];
+            while (End < size)
+            {
+                if (checkCancellation != null) checkCancellation();
+                if (NeedsCheckpoint)
+                {
+                    if (!Accept(End, size, Slot(false, generation + 1))) return;
+                    End += 48;
+                    generation++;
+                    confirmedCount = Count;
+                    NeedsCheckpoint = false;
+                    continue;
+                }
+                Require(!PreviousClose || Count != 0, "Bytes after empty recording.");
+                // Reuse the prefix on the common path. Rewinding a FileStream
+                // for each row would discard its sequential read buffer.
+                int head = (int)Math.Min(16, size - End);
+                if (file.Position != End) file.Position = End;
+                ReadExactly(buffer, 0, head);
+                if (!PreviousClose && buffer[0] == 'S')
+                {
+                    byte[] state = Serialize(generation + 1, SavedIds, SavedUnits);
+                    if (!Accept(End, size, state) ||
+                        !Accept(End + state.Length, size, Slot(true, generation + 1))) return;
+                    long next = End + state.Length + 48;
+                    if (closures == null) closures = new Dictionary<long, long>();
+                    closures.Add(End, next);
+                    End = next;
+                    PreviousClose = true;
+                    generation++;
+                    confirmedCount = Count;
+                    continue;
+                }
+
+                long block = LastBlock, pos = End;
+                if (Count % BlockSize == 0)
+                {
+                    ulong number = Count / BlockSize;
+                    if (!Accept(pos, size, NewBlock(number, LastBlock))) return;
+                    block = pos;
+                    pos += 32;
+                    if (number != 0)
+                    {
+                        byte[] image = ExpectedImage(number, block, LastBlock, SavedIds, SavedUnits,
+                            pos < size && Read(pos, 1)[0] == 'S');
+                        if (!Accept(pos, size, image)) return;
+                        pos += image.Length;
+                    }
+                }
+                if (pos != End)
+                {
+                    head = (int)Math.Min(16, size - pos);
+                    if (file.Position != pos) file.Position = pos;
+                    ReadExactly(buffer, 0, head);
+                }
+                int length = head == 16 ? RowSize(buffer) : 0;
+                if (head < 16 || length > size - pos)
+                {
+                    TailSize(pos, Count, size);
+                    CheckPartialRow(pos, size, segment, channels, decode, meta);
+                    return;
+                }
+                if (length > buffer.Length) Array.Resize(ref buffer, length);
+                ReadExactly(buffer, 16, length);
+                Spectrum row = decode(Count, buffer, length);
+                if (row.Fields.ContainsKey(8))
+                {
+                    int oldCount = SavedUnits.Count;
+                    Format.CheckField(8, row.Fields[8], row.Counts.Length, false, meta, true, SavedUnits);
+                    if (oldCount != SavedUnits.Count) sensorBytes = UnitBytes(SavedUnits);
+                }
+                SavedIds.Add(row, segment, sensorBytes);
+                AlternateGrid |= row.Grid != 0;
+                PreviousClose = false;
+                Count++;
+                LastBlock = block;
+                End = pos + length;
+                NeedsCheckpoint = Count % BlockSize == 0;
+            }
+        }
+
+        void CheckPartialRow(long pos, long size, bool segment, int channels,
+                             Func<ulong, byte[], int, Spectrum> decode, IDictionary<string, object> partialMetadata)
+        {
+            byte[] tail = Read(pos, (int)(size - pos));
+            if (segment && Count != 0 && tail.Length > 32)
+            {
+                byte[] pair = new byte[8];
+                Format.U32(pair, 0, SavedIds.Session);
+                Format.U32(pair, 4, SavedIds.Next);
+                Match(tail, 32, pair);
+            }
+            if (tail.Length >= 40)
+                Require(!SavedIds.Contains((ulong)Format.R32(tail, 32) << 32 | Format.R32(tail, 36)),
+                        "Duplicate partial row identity.");
+            if (tail.Length >= 7 && tail.Length <= 40)
+            {
+                // No codec yet. Require a possible plain row on the default grid.
+                int payload = tail[4] + (tail[5] << 8) + (tail[6] << 16) - 48;
+                Require(payload == 0 || payload == channels || payload == 2 * channels ||
+                        payload == 4 * channels, "Unverified partial row length.");
+            }
+            if (tail.Length > 40)
+            {
+                int code = tail[40];
+                Require(code == 0 || code == 1 || code == 2 || code == 4 || code == 64, "Invalid partial codec.");
+                int length = RowSize(tail);
+                if (tail.Length >= length - 4)
+                {
+                    // Only the CRC is short. Validate the entire body as an ordinary row.
+                    byte[] full = new byte[length];
+                    tail.CopyTo(full, 0);
+                    Format.U32(full, length - 4, Format.Crc(full, 0, length - 4));
+                    Match(tail, 0, full);
+                    Spectrum row = decode(Count, full, length);
+                    if (segment && Count != 0) LiveIdentities.CheckFlags(row);
+                    if (row.Fields.ContainsKey(8))
+                        Format.CheckField(8, row.Fields[8], row.Counts.Length, false, partialMetadata,
+                                          true, new SensorUnits(SavedUnits));
+                }
+                else
+                {
+                    // Do not discard partly available extensions, inline grids or
+                    // compressed payloads whose validity cannot be established.
+                    Require(tail.Length < 42 || tail[41] == 0, "Unverified partial grid.");
+                    Require(code != 64 && length == 48 + code * channels,
+                            "Unverified partial fields or compressed payload.");
+                    if (tail.Length > 42) Match(tail, 42, new byte[2]);
+                }
+            }
+            CheckAmbiguity(tail, 0);
         }
 
         internal static LiveLayout Open(FileStream file, long offset, uint crc, bool observe, bool hasState, bool anchored, bool recovery)
@@ -400,6 +588,15 @@ namespace Aswf
             return Compact(full, basis, reference);
         }
 
+        // The C writer in PR 44 always emits a full state, even when a DIF7
+        // would be shorter after sequence wrap. Compare every byte in either case.
+        byte[] ExpectedImage(ulong number, long address, long previous, LiveIdentities ids,
+                             Dictionary<string, string> units, bool full)
+        {
+            return AppendOnly && full ? Boundary(number, address, previous).Serialize(number, ids, units)
+                        : NewImage(number, address, previous, ids, units);
+        }
+
         // The caller has just validated BLK7 via Find or compared it to NewBlock.
         internal long RowStart(ulong number, long address, long previous,
                                LiveIdentities ids, Dictionary<string, string> units)
@@ -407,7 +604,7 @@ namespace Aswf
             if (!Anchored || number == 0) return address+32;
             byte[] image = ImageAt(address, End);
             if (ids != null)
-                Require(System.Linq.Enumerable.SequenceEqual(image, NewImage(number, address, previous, ids, units)),
+                Require(System.Linq.Enumerable.SequenceEqual(image, ExpectedImage(number, address, previous, ids, units, image[0] == 'S')),
                         "Block state disagrees with row history.");
             else
             {
@@ -501,7 +698,7 @@ namespace Aswf
         static bool PossibleNextRecord(byte[] tail, int at)
         {
             if (at == tail.Length) return true;
-            string magic = tail[at] == 'R' ? "ROW7" : tail[at] == 'B' ? "BLK7" : "STA7";
+            string magic = tail[at] == 'R' ? "ROW7" : tail[at] == 'B' ? "BLK7" : tail[at] == 'C' ? "CKP7" : "STA7";
             for (int i = 0; i < 4 && at+i < tail.Length; ++i)
                 if (tail[at+i] != magic[i]) return false;
             return true;
@@ -509,10 +706,21 @@ namespace Aswf
 
         internal void CheckRepair()
         {
+            if (AppendOnly)
+            {
+                Require(!AmbiguousTail, "Ambiguous recording tail.");
+                return;
+            }
             if (interruptedState != null || DroppedBytes < 48) return;
             byte[] tail = Read(End, checked((int)DroppedBytes));
-            int row = pendingRowOffset;
+            CheckAmbiguity(tail, pendingRowOffset);
+        }
+
+        static void CheckAmbiguity(byte[] tail, int row)
+        {
             // The damaged row may be followed by just a prefix of the next record.
+            if (tail.Length - row < 48) return;
+            uint originalLength = Format.R32(tail, row + 4);
             for (int end = row + 48; end <= tail.Length; ++end)
             {
                 if (!PossibleNextRecord(tail, end)) continue;
@@ -520,6 +728,7 @@ namespace Aswf
                 Require(Format.Crc(tail, row, end - row - 4) != Format.R32(tail, end - 4),
                         "Ambiguous final row length. No data removed.");
             }
+            Format.U32(tail, row + 4, originalLength);
             for (int i = row + 1; i <= tail.Length - 48; ++i)
             {
                 if (Format.R32(tail, i) != Format.RowMagic) continue;
@@ -692,7 +901,7 @@ namespace Aswf
 
         internal void VerifyBoundary(ulong count, long end, long block)
         {
-            if (count == confirmedCount)
+            if (!AppendOnly && count == confirmedCount)
                 Require(end == confirmedEnd && block == confirmedBlock, "Checkpoint chain mismatch.");
             if (count == Count)
                 Require(end == End && block == LastBlock, "Unexpected recording end.");
@@ -762,6 +971,10 @@ namespace Aswf
         public bool IsComplete { get { return live == null || live.Closed; } }
         public long IncompleteTailBytes { get { return live == null ? 0 : live.DroppedBytes; } }
 
+        public ulong ConfirmedRowCount { get { return live == null ? rowCount : live.ConfirmedRows; } }
+        public long TailOffset { get { return live == null ? stream.Length : live.End; } }
+        public bool HasAmbiguousTail { get { return live != null && live.AmbiguousTail; } }
+
         public static AswfReader OpenLive(string path) { return new AswfReader(path, true); }
 
         IEnumerable<Spectrum> ReadLiveRange(ulong first, ulong stop, LiveIdentities ids = null,
@@ -792,6 +1005,7 @@ namespace Aswf
                 byte[] data;
                 int n = live.ReadRow(pos, i, i >= first, out data);
                 long next = pos + n;
+                if (live.AppendOnly) next = live.AfterRow(next, i + 1);
                 live.VerifyBoundary(i + 1, next, block);
                 if (i >= first) yield return DecodeRow(i, data, n);
                 pos = next;
@@ -868,6 +1082,12 @@ namespace Aswf
         public uint NextSequence { get { return live == null ? (uint)offsets.Count : liveIds.Next; } }
         public long IncompleteTailBytes { get { return live == null ? 0 : live.DroppedBytes; } }
 
+        public static AswfWriter CreateAppendOnly(string path, int channels,
+            string metadataJson = "{\"kind\":\"segment\",\"source\":\"native\"}", uint[] baseline = null)
+        {
+            return new AswfWriter(path, channels, metadataJson, baseline, true, null, 4, true, appendOnly: true);
+        }
+
         public static AswfWriter CreateLive(string path, int channels,
                                             string metadataJson = "{\"kind\":\"export\",\"source\":\"native\"}",
                                             uint[] baseline = null)
@@ -892,14 +1112,16 @@ namespace Aswf
         AswfWriter(string path, bool recovery)
             : this(new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read), recovery) {}
 
-        internal AswfWriter(FileStream source, bool recovery)
+        internal AswfWriter(FileStream source, bool recovery, Action<AswfReader> validate = null,
+                            Action checkCancellation = null)
         {
             stream = source;
             try
             {
                 stream.Lock(LiveLayout.LockByte, 1);
                 // Borrow the writer's locked handle for the entire validation pass.
-                var reader = new AswfReader(stream, recovery, recovery);
+                var reader = new AswfReader(stream, recovery, recovery, checkCancellation);
+                if (validate != null) validate(reader);
                 live = reader.live;
                 if (live == null) throw new InvalidDataException("Expected a live recording.");
                 if (recovery) live.CheckRepair();
@@ -907,7 +1129,14 @@ namespace Aswf
                 n0 = reader.Channels;
                 minor = reader.Minor;
                 mask = reader.Mask;
-                if (live.Anchored)
+                if (live.AppendOnly)
+                {
+                    if (live.PreviousClose && live.Count == 0)
+                        throw new InvalidDataException("Cannot continue an empty closed recording.");
+                    liveIds = live.SavedIds;
+                    units = live.SavedUnits;
+                }
+                else if (live.Anchored)
                 {
                     ulong first = live.RestoreBlock(out liveIds, out units);
                     if ((string)meta["kind"] == "segment") AswfReader.CheckSegment(liveIds, first);
@@ -951,17 +1180,18 @@ namespace Aswf
         void AppendLive(Spectrum row, byte[] encoded, int size, Dictionary<string, string> trialUnits)
         {
             if (trialUnits.Count > 65536) throw new InvalidDataException("Sensor budget exceeded.");
+            long blockStart = dataEnd + (live.NeedsCheckpoint ? 48 : 0);
             byte[] block = live.Count % LiveLayout.BlockSize == 0 ?
                 live.NewBlock(live.Count / LiveLayout.BlockSize, live.LastBlock) : null;
             byte[] image = block == null ? null : live.NewImage(live.Count / LiveLayout.BlockSize,
-                dataEnd, live.LastBlock, liveIds, units);
-            long next = checked(dataEnd + size + (block == null ? 0 : block.Length) +
+                blockStart, live.LastBlock, liveIds, units);
+            long next = checked(blockStart + size + (block == null ? 0 : block.Length) +
                                 (image == null ? 0 : image.Length));
             if (next >= LiveLayout.LockByte) throw new IOException("Recording too large.");
             int bytes = live.HasState && trialUnits.Count != units.Count
                 ? LiveLayout.UnitBytes(trialUnits) : unitBytes;
             liveIds.Add(row, (string)meta["kind"] == "segment", bytes);
-            if (live.HasState && live.Closed)
+            if (!live.AppendOnly && live.HasState && live.Closed)
             {
                 // Commit OPEN first. If publication fails the old trailer must survive.
                 Publish(false);
@@ -971,7 +1201,7 @@ namespace Aswf
             try
             {
                 RemoveIncompleteTail();
-                if (live.RefreshBeforeAppend)
+                if (live.NeedsCheckpoint || live.RefreshBeforeAppend)
                 {
                     Publish(false);
                     live.RefreshBeforeAppend = false;
@@ -980,18 +1210,19 @@ namespace Aswf
                 if (block != null) stream.Write(block, 0, block.Length);
                 if (image != null) stream.Write(image, 0, image.Length);
                 stream.Write(encoded, 0, size);
-                stream.Flush();
+                if (live.AppendOnly) stream.Flush(true);
+                else stream.Flush();
             }
             catch
             {
                 faulted = true;
-                Truncate(dataEnd);
+                if (!live.AppendOnly) Truncate(dataEnd);
                 throw;
             }
             if (block != null) live.LastBlock = dataEnd;
             live.Count++;
             live.End = dataEnd = next;
-            live.Closed = false;
+            live.PreviousClose = live.Closed = false;
             units = trialUnits;
             unitBytes = bytes;
             if (live.Count % LiveLayout.BlockSize == 0) Publish(false);
@@ -1002,8 +1233,11 @@ namespace Aswf
             try
             {
                 RemoveIncompleteTail();
+                if (closed && live.NeedsCheckpoint) live.Publish(false);
                 if (closed && live.HasState) live.WriteState(liveIds, units);
                 live.Publish(closed);
+                live.NeedsCheckpoint = false;
+                dataEnd = live.End;
             }
             catch
             {
