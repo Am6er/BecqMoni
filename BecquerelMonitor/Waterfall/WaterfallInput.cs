@@ -151,7 +151,7 @@ namespace BecquerelMonitor
             menu.Items.Add(new ToolStripSeparator());
             Command("FitRows", "FitRowsTip", FitRows, () => fitSelection.Enabled, "DoubleClick");
             Command("MenuFitBand", "BandZoomTip", FitBand, () => fitBand.Enabled);
-            Command("All", "AllTip", FitTime, () => allTime.Enabled);
+            Command("All", "AllTip", allTime.PerformClick, () => allTime.Enabled && !allTime.Checked);
             Command("FitX", "FitXTip", FitChannels, () => fitChannels.Enabled);
             menu.Items.Add(new ToolStripSeparator());
             Command("MenuTimeIn", "ZoomTimeInTip", () => ZoomTime(WheelStep, focusTime), () => zoomTimeIn.Enabled, "WheelUp");
@@ -169,7 +169,13 @@ namespace BecquerelMonitor
             Navigate();
         }
         void FitChannels() { left = 0; right = channels; Navigate(); }
-        void FitTime() { top = 0; bottom = Math.Max(0, count - 1); Navigate(); }
+        void FitTime()
+        {
+            if (!allTime.Checked || count == 0) return;
+            top = 0;
+            bottom = count - 1;
+            Navigate();
+        }
 
         static double Fraction(int pos, int start, int span) =>
             Math.Min(1, Math.Max(0, (double)(pos - start) / span));
@@ -399,6 +405,7 @@ namespace BecquerelMonitor
         {
             if (count == 0) return;
             follow.Checked = false;
+            allTime.Checked = false;
             top = First; bottom = Last;
             Navigate();
         }
@@ -408,6 +415,7 @@ namespace BecquerelMonitor
             if (count == 0) return;
             long old = bottom - top + 1;
             long rows = Math.Max(1, Math.Min(count, (long)Math.Round(old * factor)));
+            if (rows != old) allTime.Checked = false;
             top = Math.Max(0, Math.Min(count - rows, top + (long)Math.Round(focus * (old - rows))));
             bottom = top + rows - 1;
             follow.Checked = false;

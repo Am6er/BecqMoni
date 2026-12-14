@@ -48,7 +48,7 @@ namespace BecquerelMonitor
         readonly ToolStripButton fitBand = new ToolStripButton(Get("Band"), Resources.ZoominSelection);
         readonly ToolStripButton fitChannels = new ToolStripButton(Get("FitX"), Resources.fit2);
         readonly ToolStripButton fitSelection = new ToolStripButton(Get("Select"), Resources.fit1);
-        readonly ToolStripButton allTime = new ToolStripButton(Get("All")), stop = new ToolStripButton(Get("Stop"));
+        readonly ToolStripButton allTime = Toggle("All", true), stop = new ToolStripButton(Get("Stop"));
 
         static Label Caption() => new Label { AutoSize = true, Margin = new Padding(3, 6, 3, 4) };
         static Button ButtonFor(string key) => new Button { AutoSize = true, Text = Get(key), UseVisualStyleBackColor = true };
@@ -558,7 +558,8 @@ namespace BecquerelMonitor
             fitBand.Enabled = ready && bandLow < ChannelLimit &&
                 (left != bandLow || end != Math.Min(ChannelLimit, bandHigh));
             zoomTimeIn.Enabled = ready && top < bottom;
-            zoomTimeOut.Enabled = allTime.Enabled = ready && (top != 0 || bottom < count - 1);
+            allTime.Enabled = ready;
+            zoomTimeOut.Enabled = ready && (top != 0 || bottom < count - 1);
             fitSelection.Enabled = ready && (top != First || bottom != Last);
             stop.Enabled = verifying != null || exporting != null || indexing != null || render != null || sum != null;
         }

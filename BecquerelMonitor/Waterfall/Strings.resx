@@ -86,7 +86,7 @@
   <data name="BandZoomTip" xml:space="preserve"><value>Fit the selected band to the width of the map (Shift + drag to select)</value></data>
   <data name="FitXTip" xml:space="preserve"><value>Show the full horizontal range without changing the time window</value></data>
   <data name="FitRowsTip" xml:space="preserve"><value>Fit the selected time interval to the map height (double-click the map)</value></data>
-  <data name="AllTip" xml:space="preserve"><value>Show the entire recording without changing horizontal zoom</value></data>
+  <data name="AllTip" xml:space="preserve"><value>Show the entire recording as it grows. Turn off to keep the current time scale.</value></data>
   <data name="FollowTip" xml:space="preserve"><value>Follow the latest rows as the file grows. Selecting a time interval stops scrolling.</value></data>
   <data name="SpectrumTip" xml:space="preserve"><value>Show or hide the summed spectrum below the map</value></data>
   <data name="GraphsTip" xml:space="preserve"><value>Show or hide the time graphs to the right of the map</value></data>

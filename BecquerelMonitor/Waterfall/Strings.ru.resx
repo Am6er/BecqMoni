@@ -86,7 +86,7 @@
   <data name="BandZoomTip" xml:space="preserve"><value>Растянуть выбранную полосу на ширину карты (Shift + мышь для выбора)</value></data>
   <data name="FitXTip" xml:space="preserve"><value>Показать всю шкалу по горизонтали, сохранив интервал времени</value></data>
   <data name="FitRowsTip" xml:space="preserve"><value>Растянуть выделенный интервал на высоту карты (двойной щелчок по карте)</value></data>
-  <data name="AllTip" xml:space="preserve"><value>Показать всё время записи, сохранив масштаб по горизонтали</value></data>
+  <data name="AllTip" xml:space="preserve"><value>Показывать всю запись по мере её роста. Выключите, чтобы сохранить текущий масштаб времени.</value></data>
   <data name="FollowTip" xml:space="preserve"><value>Прокручивать карту вслед за новыми строками. Выделение интервала отключает прокрутку.</value></data>
   <data name="SpectrumTip" xml:space="preserve"><value>Показать или скрыть суммарный спектр под картой</value></data>
   <data name="GraphsTip" xml:space="preserve"><value>Показать или скрыть графики справа от карты</value></data>

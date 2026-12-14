@@ -234,6 +234,53 @@ static class V7WindowProbe
             Console.WriteLine("Follow: previews={0} complete={1}", previews, complete);
             Check(previews == 0 && complete == 1, "expected only a full frame on append");
             CheckEventRuns(doc, data, bounds);
+
+            var allTime = Field<ToolStripButton>(doc, "allTime");
+            var follow = Field<ToolStripButton>(doc, "follow");
+            Check(allTime.CheckOnClick && allTime.Enabled && allTime.Checked && !follow.Checked,
+                "selecting rows should pause scrolling but keep all time");
+            void Window(long first, long end)
+            {
+                WaitForFrame();
+                var view = Field<object>(Field<object>(doc, "frame"), "View");
+                Check(Field<long>(view, "Top") == first && Field<long>(view, "End") == end,
+                    "wrong time window, expected [" + first + ", " + end + ")");
+            }
+            void Append()
+            {
+                long before = Field<long>(doc, "count");
+                writer.Write(bins, 1000000);
+                Doc.GetMethod("CheckSource", All).Invoke(doc, null);
+                WaitForFrame();
+                Check(Field<long>(doc, "count") == before + 1, "append not observed");
+            }
+            Append();
+            Window(0, 1002);
+            follow.PerformClick();
+            Window(0, 1002);
+            allTime.PerformClick();
+            Check(!allTime.Checked && follow.Checked, "time scale and scrolling must be independent");
+            Window(0, 1002);
+            Append();
+            Window(1, 1003);
+            follow.PerformClick();
+            Append();
+            Window(1, 1003);
+            allTime.PerformClick();
+            Window(0, 1004);
+            Field<ToolStripButton>(doc, "zoomXIn").PerformClick();
+            Window(0, 1004);
+            Check(allTime.Checked && !follow.Checked, "horizontal zoom changed time controls");
+            Field<ToolStripButton>(doc, "zoomTimeIn").PerformClick();
+            Window(251, 753);
+            Check(!allTime.Checked, "manual time zoom must release all time");
+            canvas.ContextMenuStrip.Items["All"].PerformClick();
+            Window(0, 1004);
+            Check(allTime.Checked && !follow.Checked, "context menu must restore all time only");
+            Field<ToolStripButton>(doc, "fitSelection").PerformClick();
+            Window(0, 1001);
+            Check(!allTime.Checked, "fitting the selection must release all time");
+            Console.WriteLine("PASS all time, fixed scale, scrolling, zoom and context menu");
             doc.Close();
             writer.Complete();
         }

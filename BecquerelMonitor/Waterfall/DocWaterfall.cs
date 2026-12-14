@@ -510,6 +510,7 @@ namespace BecquerelMonitor
                     Tools.Enabled = bar.Enabled = count > 0;
                 }
                 error = null;
+                bool updateTime = allTime.Checked || follow.Checked;
                 if (reset || previous == 0)
                 {
                     render?.Cancel();
@@ -517,6 +518,7 @@ namespace BecquerelMonitor
                     Selection = null;
                     ClearBackground();
                     SetFrame(null);
+                    allTime.Checked = true;
                     top = First = 0;
                     bottom = Math.Max(0, count - 1);
                     Last = Math.Min(255, bottom);
@@ -533,9 +535,9 @@ namespace BecquerelMonitor
                     RefreshLines(false);
                     if (!gridChanged && old != null && previous != 0) quality = Get("Replaced") + " " + quality;
                 }
-                else if (follow.Checked)
+                else if (updateTime)
                 {
-                    top = top == 0 && bottom == previous - 1 ? 0 : Math.Max(0, count - 1 - (bottom - top));
+                    top = allTime.Checked ? 0 : Math.Max(0, count - 1 - (bottom - top));
                     bottom = count - 1;
                 }
                 if (count == 0) { status.Text = Get("Empty"); RefreshTools(); return; }
@@ -545,7 +547,7 @@ namespace BecquerelMonitor
                     SelectRows(First, Last, false);
                 }
                 if (reset || frame == null) RequestFrame();
-                else if (previous != count && follow.Checked) RenderFrame(RenderMode.Follow);
+                else if (previous != count && updateTime) RenderFrame(RenderMode.Follow);
                 RefreshTools();
             }
             catch (Exception ex)
