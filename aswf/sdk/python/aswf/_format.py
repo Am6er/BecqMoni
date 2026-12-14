@@ -126,6 +126,9 @@ def grids(n, metadata, minor, mask):
 
 def read_fields(data, metadata, minor, mask, grid, table):
     """Parse the tail first. A late-bound grid supplies N before spectrum decoding."""
+    if not data and grid in table and metadata["source"] != "aswf6":
+        n, coeff = table[grid]
+        return n, coeff, {}, {}
     fields = {}
     pos = last = 0
     while pos < len(data):

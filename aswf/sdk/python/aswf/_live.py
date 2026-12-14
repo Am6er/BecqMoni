@@ -7,7 +7,7 @@ from zlib import crc32
 from . import _g64
 from ._format import (AswfError, Grid, MAX_JSON, PREFIX, ROW, Spectrum, check_units, finite, grids,
                       parse_json, read_fields, require, shape)
-from .writer import _encode_fields, _header, _write_all
+from .writer import _encode_fields, _encode_row, _header, _simple_row, _write_all
 
 SLOT = Struct("<4sIQQQQII")       # exactly 48 bytes
 BLOCK = Struct("<4sQQQI")         # exactly 32 bytes
@@ -17,11 +17,24 @@ STATE_MAX = 4 * 1024 * 1024
 DIF = Struct("<4sI")
 
 
+def _fill(f, target):
+    pos = 0
+    while pos < len(target):
+        count = f.readinto(target[pos:] if pos else target)
+        require(count, "truncated live data")
+        pos += count
+
+
 def _read_at(f, at, size):
-    f.seek(at)
+    if f.tell() != at:
+        f.seek(at)
     data = f.read(size)
-    require(len(data) == size, "truncated live data")
-    return data
+    if len(data) == size:
+        return data
+    require(data, "truncated live data")
+    tail = bytearray(size-len(data))
+    _fill(f, memoryview(tail))
+    return data + tail
 
 
 def _layout(obj):
@@ -61,14 +74,31 @@ def _slot(f, at, h, slot):
     return generation, state, count, end, last
 
 
-def _parse_row(f, obj, offset, index, stop):
-    head = _read_at(f, offset, ROW.size)
+def _parse_row(f, obj, offset, index, stop, selected=True, prefix=None):
+    # Keep full integrity checks for skipped rows without allocating a public
+    # Spectrum object for them.
+    require(0 <= offset <= stop-48, "live row boundary")
+    head = obj._scratch[:ROW.size]
+    if prefix is None:
+        if f.tell() != offset:
+            f.seek(offset)
+        _fill(f, head)
+    else:
+        head[:] = prefix
+        if f.tell() != offset+ROW.size:
+            f.seek(offset+ROW.size)
     magic, size, number = unpack_from("<4sIQ", head)
     extra = unpack_from("<H", head, 42)[0]
     require(magic == b"ROW7" and number == index and 48+extra <= size <= 327727 and
             offset+size <= stop, "live row boundary")
     obj.index = stop
-    return obj._read(index, offset, offset+size), offset+size
+    if size <= len(obj._scratch):
+        raw = obj._scratch[:size]
+    else:
+        raw = memoryview(bytearray(size))
+        raw[:ROW.size] = head
+    _fill(f, raw[ROW.size:])
+    return obj._decode(index, raw, materialize=selected), offset+size
 
 
 def _block(f, address, number, lower, upper):
@@ -84,7 +114,7 @@ def _block(f, address, number, lower, upper):
     return prev, skip
 
 
-def _find_block(f, address, number, target, lower, upper):
+def _find_block(f, address, number, target, lower, upper, return_previous=False):
     require(0 <= target <= number, "live block number")
     while number > target:
         prev, skip = _block(f, address, number, lower, upper)
@@ -93,8 +123,8 @@ def _find_block(f, address, number, target, lower, upper):
             address, number = skip, skip_number
         else:
             address, number = prev, number-1
-    _block(f, address, number, lower, upper)
-    return address
+    prev, _ = _block(f, address, number, lower, upper)
+    return (address, prev) if return_previous else address
 
 
 def _block_transition(f, address, number, previous, lower, upper):
@@ -109,9 +139,10 @@ def _block_transition(f, address, number, previous, lower, upper):
     return prev, skip
 
 
-def _validate_checkpoint(obj, slot, file_size):
+def _validate_checkpoint(obj, slot, file_size, restore):
     _, state, count, end, last = slot
     require(obj.start <= end <= file_size and count <= (end-obj.start)//48, "checkpoint boundary")
+    identity = _IdentityState(obj.metadata) if restore else None
     blocks = (count + 255)//256
     if count == 0:
         require(last == 0 and end == obj.start, "empty checkpoint")
@@ -121,7 +152,6 @@ def _validate_checkpoint(obj, slot, file_size):
         if blocks == 1:
             require(prev == skip == 0, "first live block links")
         else:
-            _block(obj.file, prev, blocks-2, obj.start, last)
             expected = _find_block(obj.file, prev, blocks-2,
                                    (blocks-1) & (blocks-2), obj.start, last)
             require(skip == expected, "live block skip link")
@@ -132,11 +162,16 @@ def _validate_checkpoint(obj, slot, file_size):
         pos = last+32
         first = (blocks-1)*BLOCK_ROWS
         if obj.mask == 15 and blocks > 1:
-            _, snapshot_len, _ = _inline_state(obj, last, blocks-1, prev, obj.start, end)
+            initial, snapshot_len, _ = _inline_state(obj, last, blocks-1, prev, obj.start, end)
+            if restore:
+                identity = initial
             pos += snapshot_len
         for i in range(first, count):
-            _, pos = _parse_row(obj.file, obj, pos, i, end)
+            row, pos = _parse_row(obj.file, obj, pos, i, end, selected=restore)
+            if restore:
+                identity.add(row.session, row.sequence, row.telemetry, row.fields)
         require(pos == end, "checkpoint end does not match rows")
+    return identity
 
 
 def _encode_state(obj, generation, count, end, last, identity):
@@ -167,7 +202,7 @@ def _read_state(obj, at, slot, raw=None, validate_rows=True):
         head = _read_at(obj.file, at, 8)
         magic, length = unpack("<4sI", head)
         require(magic == b"STA7" and 64 <= length <= STATE_MAX, "missing or invalid STA7")
-        raw = _read_at(obj.file, at, length)
+        raw = head + _read_at(obj.file, at+8, length-8)
     else:
         length = len(raw)
         require(raw[:4] == b"STA7" and 64 <= length <= STATE_MAX,
@@ -251,12 +286,13 @@ def _read_state(obj, at, slot, raw=None, validate_rows=True):
     return identity
 
 
-def _inline_state(obj, block_at, number, previous, lower, upper):
+def _inline_state(obj, block_at, number, previous, lower, upper, *, return_base=False, header=None):
     """Read and validate a block's immutable STA7/DIF7 inline snapshot."""
-    header = _read_at(obj.file, block_at+32, 8)
+    if header is None:
+        header = _read_at(obj.file, block_at+32, 8)
     magic, length = unpack("<4sI", header)
     require(64 <= length <= STATE_MAX and block_at+32+length <= upper, "inline snapshot length")
-    raw = _read_at(obj.file, block_at+32, length)
+    raw = header + _read_at(obj.file, block_at+40, length-8)
     if magic == b"DIF7":
         require(number > 1 and length >= 84 and crc32(raw[:-4]) == unpack_from("<I", raw, length-4)[0],
                 "DIF7 CRC or length")
@@ -280,7 +316,7 @@ def _inline_state(obj, block_at, number, previous, lower, upper):
         base_magic, base_len = unpack("<4sI", base_head)
         require(base_magic == b"STA7" and 64 <= base_len <= STATE_MAX and base_at+32+base_len <= block_at,
                 "DIF7 base must be full STA7")
-        base = _read_at(obj.file, base_at+32, base_len)
+        base = base_head + _read_at(obj.file, base_at+40, base_len-8)
         require(crc32(base[:-4]) == unpack_from("<I", base, base_len-4)[0], "DIF7 base CRC")
         _read_state(obj, base_at+32, (base_number, 0, base_number*BLOCK_ROWS,
                                       base_at, base_prev), base, validate_rows=False)
@@ -314,10 +350,13 @@ def _inline_state(obj, block_at, number, previous, lower, upper):
     identity = _read_state(obj, block_at+32, (number, 0, number*BLOCK_ROWS,
                                                block_at, previous), raw,
                            validate_rows=False)
+    if return_base:
+        return (base_at, base) if magic == b"DIF7" else (block_at, raw)
     return identity, length, raw
 
 
-def open_snapshot(obj, strict=False, recovery=False):
+def open_snapshot(obj, strict=False, recovery=False, *, writer=False):
+    obj._scratch = memoryview(bytearray(4096))
     obj._header_crc = _layout(obj)
     f = obj.file
     base_at = obj.start-96
@@ -327,7 +366,10 @@ def open_snapshot(obj, strict=False, recovery=False):
     # Never hide damage in a CRC-valid publication by falling back to an older one.
     chosen = max((s for s in slots if s), default=None)
     require(chosen, "no valid live checkpoint")
-    _validate_checkpoint(obj, chosen, size)
+    # Under the writer lock, rebuild identity while validating the same rows.
+    # Reader snapshots never need to maintain a second identity table.
+    restore = writer and obj.mask == 15
+    identity = _validate_checkpoint(obj, chosen, size, restore)
     obj._generation, state, count, end, last = chosen
     require(not strict or state == 1, "live file is not strictly closed")
     obj._live_end, obj._live_last = end, last
@@ -387,12 +429,17 @@ def open_snapshot(obj, strict=False, recovery=False):
                 remain = limit-(pos+32)
                 if remain < 8:
                     break
-                smagic, slen = unpack("<4sI", _read_at(f, pos+32, 8))
+                header = _read_at(f, pos+32, 8)
+                smagic, slen = unpack("<4sI", header)
                 require(smagic in (b"STA7", b"DIF7") and 64 <= slen <= STATE_MAX,
                         "invalid inline snapshot header")
                 if remain < slen:
                     break
-                _inline_state(obj, pos, bnum, prev_block, obj.start, limit)
+                _, _, actual = _inline_state(obj, pos, bnum, prev_block, obj.start, limit,
+                                             header=header)
+                if restore:
+                    expected = _encode_state(obj, bnum, visible, pos, prev_block, identity)
+                    require(expected == actual, "tail snapshot does not match recovered rows")
                 pos += 32+slen
             else:
                 pos += 32
@@ -412,7 +459,9 @@ def open_snapshot(obj, strict=False, recovery=False):
             if recovery and limit-pos >= 48:
                 _check_repair(_read_at(f, pos, limit-pos))
             break
-        _, pos = _parse_row(f, obj, pos, visible, limit)
+        row, pos = _parse_row(f, obj, pos, visible, limit, selected=restore, prefix=head)
+        if restore:
+            identity.add(row.session, row.sequence, row.telemetry, row.fields)
         visible += 1
         pending_block_addr = None
     if stale_closed:
@@ -425,6 +474,9 @@ def open_snapshot(obj, strict=False, recovery=False):
     obj.incomplete_tail_bytes = 0 if is_complete else size-obj._snapshot_end
     obj._last_visible_block = scan_last_block if pending_block_addr is None else prev_block
     obj._live_reader = True
+    if restore:
+        _check_recovered_state(obj, identity)
+    return identity
 
 
 def _check_repair(tail):
@@ -485,68 +537,32 @@ def _rows_from(obj, start, stop):
     """Seek by the checkpoint block chain, then scan at most 256 rows."""
     f = obj.file
     block_no = start//BLOCK_ROWS
-    pos = _find_block(f, obj._last_visible_block, (obj.count-1)//BLOCK_ROWS,
-                      block_no, obj.start, obj._snapshot_end)
+    pos, initial_previous = _find_block(
+        f, obj._last_visible_block, (obj.count-1)//BLOCK_ROWS,
+        block_no, obj.start, obj._snapshot_end, return_previous=True)
     index = block_no*BLOCK_ROWS
     while index < stop:
         if index % BLOCK_ROWS == 0:
-            prev, _ = _block(f, pos, index//BLOCK_ROWS, obj.start, obj._snapshot_end)
+            if index == block_no*BLOCK_ROWS:
+                prev = initial_previous
+            else:
+                prev, _ = _block(f, pos, index//BLOCK_ROWS, obj.start, obj._snapshot_end)
             if obj.mask == 15 and index:
                 _, length, _ = _inline_state(obj, pos, index//BLOCK_ROWS, prev,
                                               obj.start, obj._snapshot_end)
                 pos += 32+length
             else:
                 pos += 32
-        row, pos = _parse_row(f, obj, pos, index, obj._snapshot_end)
-        if index >= start:
+        row, pos = _parse_row(f, obj, pos, index, obj._snapshot_end,
+                              selected=index >= start)
+        if row is not None:
             yield row
         index += 1
 
 
-def _recover_identity(obj):
-    """Replay the checkpoint block and all complete rows up to the captured EOF."""
-    count, durable = obj.count, obj._durable_count
-    require(count >= durable, "visible row count precedes checkpoint")
-    if count == 0:
-        return _IdentityState(obj.metadata)
-    first = (((durable-1)//BLOCK_ROWS)*BLOCK_ROWS) if durable else 0
-    block_no = first//BLOCK_ROWS
-    last_no = (count-1)//BLOCK_ROWS
-    address = _find_block(obj.file, obj._last_visible_block, last_no, block_no,
-                          obj.start, obj._snapshot_end)
-    previous, _ = _block(obj.file, address, block_no, obj.start, obj._snapshot_end)
-    if first:
-        identity, _, _ = _inline_state(obj, address, block_no, previous,
-                                       obj.start, obj._snapshot_end)
-    else:
-        identity = _IdentityState(obj.metadata)
-    pos = address
-    index = first
-    prior_block = address
-    while index < count:
-        if index % BLOCK_ROWS == 0:
-            if index != first:
-                previous, _ = _block(obj.file, pos, index//BLOCK_ROWS,
-                                     obj.start, obj._snapshot_end)
-                _, _, actual = _inline_state(obj, pos, index//BLOCK_ROWS,
-                                             prior_block, obj.start,
-                                             obj._snapshot_end)
-                expected = _encode_state(obj, index//BLOCK_ROWS, index, pos,
-                                         prior_block, identity)
-                require(expected == actual, "tail snapshot does not match recovered rows")
-                prior_block = pos
-            pos += 32
-            if obj.mask == 15 and index//BLOCK_ROWS:
-                _, snap_len = unpack("<4sI", _read_at(obj.file, pos, 8))
-                pos += snap_len
-        row, pos = _parse_row(obj.file, obj, pos, index, obj._snapshot_end)
-        identity.add(row.session, row.sequence, row.telemetry, row.fields)
-        index += 1
-        if index == durable:
-            require(pos == obj._live_end and prior_block == obj._live_last,
-                    "recovery checkpoint boundary")
-    require(pos == obj._snapshot_end and prior_block == obj._last_visible_block,
-            "recovery snapshot boundary")
+def _check_recovered_state(obj, identity):
+    """Check the closed summary or prove an unfinished block is a canonical prefix."""
+    count = obj.count
     if obj.is_complete:
         saved = obj._state_identity
         require(identity.intervals == saved.intervals and identity.units == saved.units and
@@ -563,12 +579,12 @@ def _recover_identity(obj):
                     "torn block does not follow checkpoint boundary")
             previous = unpack_from("<Q", prefix, 12)[0]
             available = max(0, size-(at+32))
-            if available:
+            # Block zero starts directly with ROW7. Its prefix was checked in open_snapshot.
+            if number and available:
                 expected, _, _ = _encode_inline(obj, number, at, previous, identity)
                 observed = _read_at(obj.file, at+32, min(available, len(expected)))
                 require(observed == expected[:len(observed)],
                         "torn inline snapshot differs from recovered state")
-    return identity
 
 
 class _IdentityState:
@@ -669,15 +685,8 @@ def _encode_inline(obj, number, block_at, previous, identity):
     if number == 1:
         return full, block_at, full
     prevprev, _ = _block(obj.file, previous, number-1, obj.start, block_at)
-    _, _, prior_full = _inline_state(obj, previous, number-1, prevprev,
-                                      obj.start, block_at)
-    existing_magic = _read_at(obj.file, previous+32, 4)
-    if existing_magic == b"DIF7":
-        base_at = unpack_from("<Q", _read_at(obj.file, previous+32, 68), 60)[0]
-        base_len = unpack_from("<I", _read_at(obj.file, base_at+32, 8), 4)[0]
-        base = _read_at(obj.file, base_at+32, base_len)
-    else:
-        base_at, base = previous, prior_full
+    base_at, base = _inline_state(obj, previous, number-1, prevprev,
+                                  obj.start, block_at, return_base=True)
     require(base_at < block_at and base[:4] == b"STA7", "missing full snapshot base")
     body, base_body = full[60:-4], base[60:-4]
     prefix = 0
@@ -706,6 +715,8 @@ class AswfLiveWriter:
                baseline=None, baseline_type=1):
         self = cls.__new__(cls)
         self.path = os.fspath(path)
+        self._encoder = _g64.Encoder()
+        self._simple_row = Spectrum(())
         raw, self.metadata, self.table = _header(channels, calibration, grids, metadata, 4, 15)
         b = 0 if baseline is None else baseline_type
         if baseline is None:
@@ -802,10 +813,17 @@ class AswfLiveWriter:
         require(not self.closed and not self._broken, "live writer unavailable")
         if isinstance(spectrum, Spectrum):
             require(not kwargs, "pass a Spectrum or counts with keywords")
-        else:
-            if self.last_session is not None:
-                kwargs.setdefault("session", self.last_session)
-            spectrum = Spectrum(spectrum, **kwargs)
+            self._write_spectrum(spectrum)
+            return
+        if self.last_session is not None:
+            kwargs.setdefault("session", self.last_session)
+        spectrum = _simple_row(self._simple_row, spectrum, kwargs)
+        try:
+            self._write_spectrum(spectrum)
+        finally:
+            spectrum.counts = None
+
+    def _write_spectrum(self, spectrum):
         seq = spectrum.sequence
         if seq is None:
             seq = self.next_sequence if spectrum.session == self.last_session else 0
@@ -825,11 +843,6 @@ class AswfLiveWriter:
         if spectrum.calibration:
             require(shape(n, spectrum.calibration)[1] == coeff,
                     "calibration disagrees with grid")
-        code, data = _g64.encode(spectrum.counts)
-        body = ROW.pack(b"ROW7", 48+len(data)+len(extra), self.count, spectrum.end_ticks,
-                        spectrum.duration_us, spectrum.session, seq, code, spectrum.grid,
-                        len(extra)) + data + extra
-        body += pack("<I", crc32(body))
         pos = self._good
         block = b""
         inline = b""
@@ -839,7 +852,8 @@ class AswfLiveWriter:
             if self.mask == 15 and number:
                 inline, _, _ = _encode_inline(
                     self, number, pos, self._last_block, self._identity)
-        require(pos + len(block) + len(inline) + len(body) < 1 << 62, "live recording size")
+        body = _encode_row(self._encoder, self.count, spectrum, seq, extra, block + inline)
+        require(pos + len(body) < 1 << 62, "live recording size")
         if self.mask in (7, 15):
             state_size = 64 + 12*sum(map(len, identity.intervals.values())) + identity.unit_bytes
             require(state_size <= STATE_MAX, "STA7 size limit")
@@ -853,10 +867,11 @@ class AswfLiveWriter:
             if self._refresh_before_append:
                 self._checkpoint(0)
                 self._refresh_before_append = False
-            self._out.seek(pos)
-            _write_all(self._out, block+inline+body)
+            if self._out.tell() != pos:
+                self._out.seek(pos)
+            _write_all(self._out, body)
             self._out.flush()
-            self._good = pos+len(block)+len(inline)+len(body)
+            self._good = pos+len(body)
             if block:
                 self._last_block = pos
             self._identity = identity
@@ -935,10 +950,12 @@ def _restore_writer(cls, path, recover):
         from .reader import AswfReader
         reader = AswfReader.__new__(AswfReader)
         reader.file = f
-        open_snapshot(reader, strict=not recover, recovery=recover)
+        restored = open_snapshot(reader, strict=not recover, recovery=recover, writer=True)
         require(reader._generation < (1 << 63)-1, "checkpoint generation overflow")
         self = cls.__new__(cls)
         self.path, self._out, self.file, self._lock = os.fspath(path), f, f, lock
+        self._encoder = _g64.Encoder()
+        self._simple_row = Spectrum(())
         self.h, self.start, self.channels = reader._header_crc, reader.start, reader.channels
         self.minor, self.mask = reader.minor, reader.mask
         self.metadata, self.table = reader.metadata, reader.table
@@ -950,7 +967,7 @@ def _restore_writer(cls, path, recover):
         if reader.mask == 7 and reader.is_complete and not recover:
             self._identity = reader._state_identity
         elif reader.mask == 15:
-            self._identity = _recover_identity(reader)
+            self._identity = restored
         else:
             self._identity = _IdentityState(self.metadata)
             for _ in _all_rows(reader, self._identity):

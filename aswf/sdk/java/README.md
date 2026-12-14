@@ -73,6 +73,8 @@ try (AswfReader snapshot = AswfReader.openLive("live.aswf")) {
 
 Для обычной, не live-записи используйте `AswfWriter.open(...)` или `openRawHeader(...)`. После некорректной строки можно исправить вход и вызвать `write` повторно на том же `WriterSession`. Ошибка проверки не добавляет строку и не меняет счётчик, уникальность и сведения о единицах датчиков. Вызов `complete()` дописывает общий индекс и `END7`. Закрытие без `complete()` сохраняет заголовок и все полностью записанные строки как незакрытый префикс.
 
+Для строк без дополнительных полей используйте `writer.write(counts, durationUs)`: перегрузка сразу кодирует переданный массив, назначает сессию 1 и следующий номер строки (для live-продолжения — следующий номер последней сессии). Она не копирует массив и не создаёт карту полей. Массив обрабатывается синхронно; после возврата его можно менять.
+
 ```java
 try (AswfWriter.WriterSession writer = AswfWriter.open("live.aswf", 5)) {
     writer.write(Spectrum.of(new long[] {1, 0, 3, 4, 0}, 1000000, 0));
@@ -110,7 +112,7 @@ AswfWriter.write("new.aswf", metadata, 5, 1, new long[] {17, 0, 0, 0, 0}, rows);
 
 `channels()`, `minor()`, `mask()` и `baselineType()` описывают заголовок. Для сохранения исходного написания чисел вызовите `metadataJson()` и передайте полученную строку в `AswfWriter.writeRawHeader`. Для передачи начального спектра f64 при новой записи используйте `writeWithDoubleBaseline`. У `Spectrum` значения каналов представлены типом `long`, длительность `durationUs` содержит разряды беззнакового u64. Для её вывода используйте `Long.toUnsignedString`.
 
-[Пример CLI](../../examples/java/Example.java) принимает команды `write PATH`, `read PATH`, `slice PATH START STOP`, `row PATH I` и `copy INPUT OUTPUT`. Последняя команда загружает весь небольшой тестовый образец в память. В новых записях используйте уникальные пары сессии и номера строки.
+[Пример CLI](../../examples/java/Example.java) принимает команды `write PATH`, `read PATH`, `slice PATH START STOP`, `row PATH I`, `copy INPUT OUTPUT`, `demo PATH`, `live PATH`, `peek PATH`, `resume PATH` и `recover PATH`. `copy` потоково передаёт строки через `readAll(dst::write)`. `demo PATH` воспроизводит `samples/live.aswf`. Команды `live`, `peek`, `resume` и `recover` показывают live-запись, снимок, продолжение и восстановление. В новых записях используйте уникальные пары сессии и номера строки.
 
 ## JSON и лицензия
 

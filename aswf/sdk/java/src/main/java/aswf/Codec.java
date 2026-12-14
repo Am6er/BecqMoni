@@ -17,7 +17,6 @@ import org.json.JSONTokener;
 /** Internal binary decoder, CRC implementation and count codec shared by the public API. */
 final class Codec {
     private static final byte[] MAGIC = ascii("ASW7");
-    private static final byte[] ROW_MAGIC = ascii("ROW7");
     private static final byte[] END_MAGIC = ascii("END7");
     private static final int HEADER_SIZE = 32;
     private static final int ROW_LIMIT = 327727;
@@ -74,6 +73,7 @@ final class Codec {
         private WriterState recoveredState;
         private Checkpoint confirmed;
         private long liveLastBlock, liveGeneration, incompleteTailBytes;
+        private byte[] liveRowBuffer;
         public final boolean complete;
 
         public Reader(String path) throws IOException, JSONException {
@@ -111,7 +111,9 @@ final class Codec {
                             long sl = u32(sh, 4);
                             if (!prefix(sh, 4, "STA7") || sl < 64 || sl > WriterState.MAX_BYTES || sl != size - cp.end)
                                 throw new IOException("closed STA7 boundary mismatch");
-                            byte[] sb = new byte[(int) sl]; file.seek(cp.end); readFully(file, sb);
+                            byte[] sb = new byte[(int) sl];
+                            System.arraycopy(sh, 0, sb, 0, sh.length);
+                            readFully(file, sb, sh.length, sb.length - sh.length);
                             savedState = WriterState.decode(sb, h.headerCrc, cp.generation, cp.count, cp.end, cp.lastBlock);
                         } catch (IOException damaged) {
                             if (!recovery || !cp.staleFallback || cp.end >= size) throw damaged;
@@ -122,7 +124,10 @@ final class Codec {
                         }
                     }
                     stateIdentity = savedState;
-                    liveEnd = checkLiveBoundary(file, data, cp, h);
+                    // Only the locked mask-15 writer replays the checkpoint and tail
+                    // before this constructor returns. Other readers validate immediately.
+                    boolean replay = h.mask == 15 && !owns;
+                    liveEnd = checkLiveBoundary(file, data, cp, h, replay);
                     liveLastBlock = cp.lastBlock;
                     long visible = cp.count;
                     while (liveEnd < size && visible < Long.MAX_VALUE) {
@@ -133,7 +138,7 @@ final class Codec {
                                 break;
                             }
                         }
-                        long next = liveNextEnd(file, liveEnd, size, visible, h, liveLastBlock);
+                        long next = liveNextEnd(file, liveEnd, size, visible, h, liveLastBlock, replay);
                         if (next <= liveEnd) break;
                         if ((visible & 255) == 0) liveLastBlock = liveEnd;
                         liveEnd = next;
@@ -151,7 +156,7 @@ final class Codec {
                     h.indexStart = liveEnd;
                     h.rowCount = visible;
                     h.startRows = data;
-                    if (h.mask == 15 && !owns) recoveredState = restoreFastState(cp, visible);
+                    if (replay) recoveredState = restoreFastState(cp, visible);
                 } else {
                     rowCount = h.rowCount;
                     complete = true;
@@ -181,20 +186,21 @@ final class Codec {
         private WriterState restoreFastState(Checkpoint cp, long visible) throws IOException, JSONException {
             long first = cp.count == 0 ? 0 : (cp.count-1) / 256 * 256;
             WriterState state = new WriterState();
+            long firstRow = 0;
             if (first != 0) {
                 WriterState[] captured = new WriterState[1];
-                blockRowStart(file, cp.lastBlock, first/256, cp.end, h, null, captured);
+                firstRow = blockRowStart(file, cp.lastBlock, first/256, cp.end, h, null, captured, null);
                 state = captured[0];
                 if ("segment".equals(h.metadata.optString("kind"))) state.checkSegment(first);
             }
-            verifyRows(first, visible, state, row -> {});
+            verifyRows(first, visible, state, row -> {}, firstRow);
             state.checkBudget();
             return state;
         }
 
         // Import starts at row zero. Resume starts at the confirmed block,
         // seeded with its immutable snapshot. The same row checks apply to both.
-        private void verifyRows(long first, long stop, WriterState state, Visitor sink)
+        private void verifyRows(long first, long stop, WriterState state, Visitor sink, long firstRow)
             throws IOException, JSONException {
             boolean segment = "segment".equals(h.metadata.optString("kind"));
             readLiveRange(first, stop, row -> {
@@ -212,7 +218,7 @@ final class Codec {
                 catch (JSONException ex) { throw new IOException("invalid fields", ex); }
                 if (state.units.size() > 65536) throw new IOException("live sensor-name limit exceeded");
                 sink.accept(row);
-            }, state);
+            }, state, firstRow);
             if (stateIdentity != null && (!state.ranges.equals(stateIdentity.ranges)
                 || !state.units.equals(stateIdentity.units) || state.lastSession != stateIdentity.lastSession
                 || state.lastSequence != stateIdentity.lastSequence))
@@ -303,7 +309,7 @@ final class Codec {
 
         public void readAll(Visitor sink) throws IOException, JSONException {
             if (live) {
-                verifyRows(0, rowCount, new WriterState(), sink);
+                verifyRows(0, rowCount, new WriterState(), sink, 0);
                 return;
             }
             if (crc(file, h.indexStart, 8 * rowCount).getValue() != h.indexCrc)
@@ -359,40 +365,80 @@ final class Codec {
         }
 
         private void readLiveRange(long first, long stop, Visitor sink) throws IOException, JSONException {
-            readLiveRange(first, stop, sink, null);
+            readLiveRange(first, stop, sink, null, 0);
         }
 
-        private void readLiveRange(long first, long stop, Visitor sink, WriterState progress)
+        private void readLiveRange(long first, long stop, Visitor sink, WriterState progress, long firstRow)
             throws IOException, JSONException {
             if (first == stop) return;
             long blockNo = first / 256;
+            byte[] header = new byte[32];
             long blockAddress = findLiveBlock(file, liveLastBlock, (rowCount - 1) / 256,
-                blockNo, h.startRows, liveEnd);
-            if (blockNo != 0)
-                checkBlockLinks(file, blockAddress, blockNo, liveLastBlock, (rowCount - 1) / 256,
-                    h.startRows, liveEnd);
-            long at = blockRowStart(file, blockAddress, blockNo, liveEnd, h), row = blockNo * 256;
-            while (row < first) { at = liveCheckedRowEnd(file, at, liveEnd, row); row++; }
+                blockNo, h.startRows, liveEnd, header);
+            long previousBlock = checkBlockLinks(file, header, blockAddress, blockNo, h.startRows);
+            if (firstRow != 0 && blockAddress != confirmed.lastBlock)
+                throw new IOException("unrelated recovery block");
+            long at = firstRow != 0 ? firstRow :
+                blockRowStart(file, blockAddress, blockNo, liveEnd, h, null, null, previousBlock);
+            long row = blockNo * 256;
+            LiveRowData current = new LiveRowData();
             for (; row < stop; row++) {
-                if (row != first && (row & 255) == 0) {
+                if (row != blockNo * 256 && (row & 255) == 0) {
                     long number = row / 256;
                     long expectedSkip = number == 0 ? 0 : findLiveBlock(file, blockAddress, number - 1,
                         number & (number - 1), h.startRows, liveEnd);
-                    checkBlock(file, at, number, h.startRows, liveEnd);
-                    byte[] b = new byte[32]; file.seek(at); readFully(file, b);
+                    byte[] b = checkBlock(file, at, number, h.startRows, liveEnd);
                     if (little(b).getLong(12) != blockAddress || little(b).getLong(20) != expectedSkip)
                         throw new IOException("invalid live block links");
+                    long previous = little(b).getLong(12);
                     blockAddress = at;
-                    at = blockRowStart(file, at, number, liveEnd, h, progress, null);
+                    at = blockRowStart(file, at, number, liveEnd, h, progress, null, previous);
                 }
-                long end = liveCheckedRowEnd(file, at, liveEnd, row);
+                readLiveRow(at, row, liveEnd, current);
+                long end = current.end;
                 if (row + 1 == confirmed.count && (end != confirmed.end || blockAddress != confirmed.lastBlock))
                     throw new IOException("checkpoint does not match row chain");
                 if (row + 1 == rowCount && (end != liveEnd || liveLastBlock != blockAddress))
                     throw new IOException("live end mismatch");
-                sink.accept(readAt(row, at, end));
+                if (row >= first) sink.accept(readAtData(row, current.data, current.size, true));
                 at = end;
             }
+        }
+
+        // Reuse a large buffer only for this traversal. A nested callback can
+        // move the file position, but all returned spectra own their data.
+        private static final class LiveRowData {
+            long end;
+            int size;
+            byte[] data, largeBuffer;
+            final CRC32 crc = new CRC32();
+        }
+
+        private void readLiveRow(long at, long index, long limit, LiveRowData result) throws IOException {
+            if (at < h.startRows || at > limit - 48) throw new IOException("short live row header");
+            if (liveRowBuffer == null) liveRowBuffer = new byte[4096];
+            if (file.getFilePointer() != at) file.seek(at);
+            readFully(file, liveRowBuffer, 16);
+            long declared = u32(liveRowBuffer, 4);
+            if (!prefix(liveRowBuffer, 4, "ROW7") || declared < 48 || declared > ROW_LIMIT || declared > limit - at)
+                throw new IOException("invalid live row size or magic");
+            if (little(liveRowBuffer).getLong(8) != index) throw new IOException("invalid live row index");
+            int size = (int) declared;
+            byte[] data = liveRowBuffer;
+            if (size > data.length) {
+                if (result.largeBuffer == null || result.largeBuffer.length < size)
+                    result.largeBuffer = new byte[size];
+                data = result.largeBuffer;
+                System.arraycopy(liveRowBuffer, 0, data, 0, 16);
+            }
+            readFully(file, data, 16, size - 16);
+            // Preserve CRC checks on every traversed row, including those before first.
+            result.crc.reset();
+            result.crc.update(data, 0, size - 4);
+            if (result.crc.getValue() != u32(data, size - 4)) throw new IOException("invalid live row CRC");
+            result.data = data;
+            result.size = size;
+            result.end = at + size;
         }
 
         private long offset(long i) throws IOException {
@@ -406,13 +452,21 @@ final class Codec {
             if (start < h.startRows || end <= start || end > h.indexStart || end - start < 48
                 || end - start > ((h.mask & 1) != 0 ? ROW_LIMIT : 98351))
                 throw new IOException("bad row offsets");
-            file.seek(start);
+            if (file.getFilePointer() != start) file.seek(start);
             byte[] data = readBytes(file, (int) (end - start));
-            int last = data.length - 4;
-            if (crc(data, 0, last).getValue() != u32(data, last))
+            return readAtData(i, data, data.length);
+        }
+
+        private Row readAtData(long i, byte[] data, int length) throws IOException, JSONException {
+            return readAtData(i, data, length, false);
+        }
+
+        private Row readAtData(long i, byte[] data, int length, boolean crcChecked) throws IOException, JSONException {
+            int last = length - 4;
+            if (!crcChecked && crc(data, 0, last).getValue() != u32(data, last))
                 throw new IOException("row CRC mismatch at " + i);
             ByteBuffer b = little(data);
-            if (!Arrays.equals(ROW_MAGIC, Arrays.copyOf(data, 4)) || b.getInt(4) != data.length
+            if (!prefix(data, 4, "ROW7") || b.getInt(4) != length
                 || b.getLong(8) != i)
                 throw new IOException("bad row prefix");
             Row row = new Row();
@@ -434,8 +488,8 @@ final class Codec {
                 row.channels = n;
                 row.calibration = h.calibrations.get(row.grid).clone();
             }
-            parseTlvs(Arrays.copyOfRange(data, tail, last), row, h);
-            row.counts = decode(row.code, Arrays.copyOfRange(data, 44, tail), row.channels);
+            parseTlvs(data, tail, last, row, h);
+            row.counts = decode(row.code, data, 44, tail, row.channels);
             return row;
         }
 
@@ -544,17 +598,18 @@ final class Codec {
         return best;
     }
 
-    private static long checkLiveBoundary(Access f, long data, Checkpoint cp, Header h) throws IOException {
+    private static long checkLiveBoundary(Access f, long data, Checkpoint cp, Header h, boolean replay) throws IOException {
         if (cp.count == 0) {
             if (cp.lastBlock != 0 || cp.end != data) throw new IOException("invalid empty live checkpoint");
             return data;
         }
         long blockNo = (cp.count - 1) / 256;
         long block = cp.lastBlock;
-        checkBlock(f, block, blockNo, data, cp.end);
-        if (blockNo != 0) checkBlockLinks(f, block, blockNo, block, blockNo, data, cp.end);
-        // Header is validated by the owning reader before this checkpoint walk.
-        long at = h.mask == 15 ? blockRowStart(f,block,blockNo,cp.end,h) : block+32, first = blockNo * 256;
+        byte[] header = checkBlock(f, block, blockNo, data, cp.end);
+        long prev = checkBlockLinks(f, header, block, blockNo, data);
+        if (replay) return cp.end; // restoreFastState checks every row and both boundaries.
+        long at = blockRowStart(f, block, blockNo, cp.end, h, null, null, prev);
+        long first = blockNo * 256;
         for (long i = first; i < cp.count; i++) {
             long next = liveCheckedRowEnd(f, at, cp.end, i);
             at = next;
@@ -563,7 +618,7 @@ final class Codec {
         return at;
     }
 
-    private static void checkBlock(Access f, long at, long number, long start, long end) throws IOException {
+    private static byte[] checkBlock(Access f, long at, long number, long start, long end) throws IOException {
         if (at < start || at > end - 32) throw new IOException("block address outside live snapshot");
         byte[] b = new byte[32]; f.seek(at); readFully(f, b);
         if (!prefix(b, 4, "BLK7") || little(b).getLong(4) != number || crc(b, 0, 28).getValue() != u32(b, 28))
@@ -571,6 +626,7 @@ final class Codec {
         long prev = little(b).getLong(12), skip = little(b).getLong(20);
         if (number == 0 ? at != start || prev != 0 || skip != 0 : skip < start || skip > prev || prev >= at)
             throw new IOException("invalid live block links");
+        return b;
     }
 
     static byte[] writerImage(java.nio.channels.FileChannel channel, Header h, long number,
@@ -582,24 +638,29 @@ final class Codec {
                                       long previous, WriterState state) throws IOException {
         byte[] full = state.encode(h.headerCrc, number, number*256, address, previous);
         if (number == 1 || full.length <= 84) return full;
-        checkBlock(f, previous, number-1, h.startRows, address);
+        byte[] header = checkBlock(f, previous, number-1, h.startRows, address);
         byte[] prior = imageBytes(f, previous, address);
-        long ref = prior[0] == 'S' ? previous : little(prior).getLong(60);
-        byte[] base = fullBase(f, h, previous, number-1, ref, address);
-        return compactSnapshot(full, base, ref);
+        if (prior[0] == 'S') {
+            WriterState.decode(prior, h.headerCrc, number-1, (number-1)*256, previous,
+                               little(header).getLong(12));
+            return compactSnapshot(full, prior, previous);
+        }
+        long ref = little(prior).getLong(60);
+        return compactSnapshot(full, fullBase(f, h, previous, number-1, ref, address), ref);
     }
 
     private static byte[] imageBytes(Access f, long at, long end) throws IOException {
         if (at < 0 || at > end-40) throw new IOException("short block state");
-        f.seek(at+32);
+        if (f.getFilePointer() != at+32) f.seek(at+32);
         byte[] head = readBytes(f, 8);
         long n = u32(head, 4);
         boolean diff = prefix(head, 4, "DIF7");
         if ((!prefix(head, 4, "STA7") && !diff) || n < (diff ? 84 : 64)
             || n > WriterState.MAX_BYTES || n > end-at-32)
             throw new IOException("invalid block snapshot length");
-        f.seek(at+32);
-        byte[] image = readBytes(f, (int)n);
+        byte[] image = new byte[(int)n];
+        System.arraycopy(head, 0, image, 0, head.length);
+        readFully(f, image, 8, image.length - 8);
         if (crc(image, 0, image.length-4).getValue() != u32(image, image.length-4))
             throw new IOException("block snapshot CRC");
         return image;
@@ -619,17 +680,11 @@ final class Codec {
         return base;
     }
 
-    private static long blockRowStart(Access f, long at, long number, long end, Header h) throws IOException {
-        return blockRowStart(f, at, number, end, h, null, null);
-    }
-
     private static long blockRowStart(Access f, long at, long number, long end, Header h,
-                                      WriterState expected, WriterState[] capture) throws IOException {
+                                      WriterState expected, WriterState[] capture, Long previousOverride) throws IOException {
         if (number == 0 || h.mask != 15) return at+32;
         byte[] image = imageBytes(f, at, end);
-        f.seek(at);
-        byte[] header = readBytes(f, 32);
-        long previous = little(header).getLong(12);
+        long previous = previousOverride == null ? readBlockPrevious(f, at) : previousOverride;
         if (expected != null) {
             if (!Arrays.equals(image, encodeImage(f, h, number, at, previous, expected)))
                 throw new IOException("block snapshot disagrees with prior rows");
@@ -661,6 +716,11 @@ final class Codec {
         return at+32+image.length;
     }
 
+    private static long readBlockPrevious(Access f, long at) throws IOException {
+        byte[] header = new byte[32]; f.seek(at); readFully(f, header);
+        return little(header).getLong(12);
+    }
+
     private static byte[] compactSnapshot(byte[] full, byte[] base, long reference) {
         int overlap = Math.min(full.length, base.length) - 64, p = 0, s = 0;
         while (p < overlap && full[60+p] == base[60+p]) ++p;
@@ -679,15 +739,15 @@ final class Codec {
         return diff;
     }
 
-    private static void checkBlockLinks(Access f, long at, long number, long last, long lastNo,
-        long start, long end) throws IOException {
-        if (number == 0) { checkBlock(f, at, number, start, end); return; }
-        byte[] b = new byte[32]; f.seek(at); readFully(f, b);
-        long expectedPrev = little(b).getLong(12);
-        checkBlock(f, expectedPrev, number-1, start, at);
-        long expectedSkip = findLiveBlock(f, expectedPrev, number-1, number & (number-1), start, at);
-        if (little(b).getLong(12) != expectedPrev || little(b).getLong(20) != expectedSkip)
+    private static long checkBlockLinks(Access f, byte[] header, long at, long number,
+                                        long start) throws IOException {
+        if (number == 0) return 0;
+        long prev = little(header).getLong(12);
+        // findLiveBlock also validates the first header of the walk (number - 1).
+        long expectedSkip = findLiveBlock(f, prev, number-1, number & (number-1), start, at);
+        if (little(header).getLong(20) != expectedSkip)
             throw new IOException("invalid live block links");
+        return prev;
     }
 
     static long findWriterBlock(java.nio.channels.FileChannel channel, long address,
@@ -697,11 +757,18 @@ final class Codec {
 
     private static long findLiveBlock(Access f, long address, long number, long target, long start, long end)
         throws IOException {
+        return findLiveBlock(f, address, number, target, start, end, null);
+    }
+
+    private static long findLiveBlock(Access f, long address, long number, long target, long start, long end,
+                                      byte[] result) throws IOException {
         if (target > number) throw new IOException("live block index out of bounds");
         while (true) {
-            checkBlock(f, address, number, start, end);
-            if (number == target) return address;
-            byte[] b = new byte[32]; f.seek(address); readFully(f, b);
+            byte[] b = checkBlock(f, address, number, start, end);
+            if (number == target) {
+                if (result != null) System.arraycopy(b, 0, result, 0, b.length);
+                return address;
+            }
             long skipNo = number & (number - 1);
             boolean jump = skipNo >= target;
             address = little(b).getLong(jump ? 20 : 12);
@@ -711,18 +778,25 @@ final class Codec {
 
     private static long liveCheckedRowEnd(Access f, long at, long limit, long index) throws IOException {
         if (at < 0 || at > limit - 8) throw new IOException("short live row header");
-        byte[] p = new byte[8]; f.seek(at); readFully(f, p);
+        if (f.getFilePointer() != at) f.seek(at);
+        byte[] p = readBytes(f, 8);
         long n = u32(p, 4);
         if (!prefix(p, 4, "ROW7") || n < 48 || n > ROW_LIMIT || n > limit - at)
             throw new IOException("invalid live row size or magic");
-        byte[] row = new byte[(int) n]; f.seek(at); readFully(f, row);
+        return finishCheckedRow(f, at, index, p, (int)n);
+    }
+
+    private static long finishCheckedRow(Access f, long at, long index, byte[] head, int n) throws IOException {
+        byte[] row = new byte[n];
+        System.arraycopy(head, 0, row, 0, head.length);
+        readFully(f, row, head.length, n - head.length);
         if (little(row).getLong(8) != index || crc(row, 0, row.length - 4).getValue() != u32(row, row.length - 4))
             throw new IOException("invalid live row index or CRC");
         return at + n;
     }
 
     /** Returns the next complete row end, or at when the tail ends at a confirmed partial record. */
-    private static long liveNextEnd(Access f, long at, long fileSize, long row, Header h, long previousBlock) throws IOException {
+    private static long liveNextEnd(Access f, long at, long fileSize, long row, Header h, long previousBlock, boolean replay) throws IOException {
         long p = at;
         if ((row & 255) == 0) {
             long b = row / 256;
@@ -744,7 +818,7 @@ final class Codec {
                     || length > WriterState.MAX_BYTES) throw new IOException("invalid pending state header");
                 if (length > fileSize-at-32) return at;
             }
-            p = blockRowStart(f, at, b, fileSize, h);
+            p = blockRowStart(f, at, b, fileSize, h, null, null, previousBlock);
         }
         long available = fileSize - p;
         byte[] head = new byte[(int)Math.min(44, available)];
@@ -765,7 +839,9 @@ final class Codec {
         for (int i = 8; i < Math.min(head.length, 16); i++)
             if (head[i] != (byte)(row >>> (8 * (i - 8)))) throw new IOException("invalid live row index");
         if (available < size) return at;
-        return liveCheckedRowEnd(f, p, fileSize, row);
+        // The writer's provisional extent cannot escape until verifyRows has
+        // checked the CRC, decoded the row and reconciled the checkpoint.
+        return replay ? p + size : finishCheckedRow(f, p, row, head, (int)size);
     }
 
     private static boolean prefixAt(byte[] b, int at, String magic) {
@@ -838,14 +914,18 @@ final class Codec {
     private static final int[] FIELD_SIZES = {0, 16, 4, 4, 8, 8, 20, 8};
 
     static void parseTlvs(byte[] bytes, Row row, Header h) throws IOException, JSONException {
-        int p = 0, previous = 0;
+        parseTlvs(bytes, 0, bytes.length, row, h);
+    }
+
+    private static void parseTlvs(byte[] bytes, int p, int end, Row row, Header h) throws IOException, JSONException {
+        int previous = 0;
         boolean inline = false;
-        while (p < bytes.length) {
-            if (bytes.length - p < 4)
+        while (p < end) {
+            if (end - p < 4)
                 throw new IOException("short TLV header");
             int tag = u16(bytes, p), id = tag & 0x7fff, length = u16(bytes, p + 2);
             p += 4;
-            if (id == 0 || id <= previous || length > bytes.length - p)
+            if (id == 0 || id <= previous || length > end - p)
                 throw new IOException("invalid TLV order/length");
             previous = id;
             boolean special = h.minor > 0 && (id == 9 || id == 10);
@@ -1150,37 +1230,35 @@ final class Codec {
         return (JSONObject) o;
     }
 
-    private static long[] decode(int code, byte[] p, int n) throws IOException {
-        if (n < 1 || p.length > 4L * n)
+    private static void readRaw(byte[] data, int p, long[] out, int start, int m, int width) {
+        if (width == 1)
+            for (int j = 0; j < m; ++j) out[start + j] = data[p++] & 255L;
+        else if (width == 2)
+            for (int j = 0; j < m; ++j, p += 2) out[start + j] = u16(data, p);
+        else
+            for (int j = 0; j < m; ++j, p += 4) out[start + j] = u32(data, p);
+    }
+
+    static long[] decode(int code, byte[] p, int pos, int end, int n) throws IOException {
+        if (n < 1 || end - pos > 4L * n)
             throw new IOException("bad spectrum dimensions");
         long[] out = new long[n];
-        int pos = 0;
         if (code == 0) {
-            if (p.length != 0)
+            if (end != pos)
                 throw new IOException("code 0 must be empty");
             return out;
         }
         if (code == 1 || code == 2 || code == 4) {
-            if (p.length != (long) n * code)
+            if (end - pos != (long) n * code)
                 throw new IOException("raw spectrum length mismatch");
-            for (int i = 0; i < n; i++) {
-                if (code == 1)
-                    out[i] = p[pos++] & 255L;
-                else if (code == 2) {
-                    out[i] = take16(p, pos);
-                    pos += 2;
-                } else {
-                    out[i] = take32(p, pos);
-                    pos += 4;
-                }
-            }
+            readRaw(p, pos, out, 0, n, code);
             return out;
         }
         if (code != 64)
             throw new IOException("unknown spectrum code " + code);
         for (int base = 0; base < n; base += 64) {
             int m = Math.min(64, n - base);
-            if (pos >= p.length)
+            if (pos >= end)
                 throw new IOException("missing G64 group");
             int descriptor = p[pos++] & 255;
             if (descriptor == 0)
@@ -1188,15 +1266,16 @@ final class Codec {
             if (descriptor == 1 || descriptor == 2 || descriptor == 4 || descriptor == 8 || descriptor == 16
                 || descriptor == 32) {
                 int len = (m * descriptor + 7) / 8;
-                if (len > p.length - pos)
+                if (len > end - pos)
                     throw new IOException("short G64 bits");
-                for (int j = 0; j < m; j++) {
-                    int bit = j * descriptor;
-                    long value = 0;
-                    for (int b = 0; b < descriptor; b++)
-                        if (((p[pos + ((bit + b) >>> 3)] >>> ((bit + b) & 7)) & 1) != 0)
-                            value |= 1L << b;
-                    out[base + j] = value;
+                if (descriptor >= 8) {
+                    readRaw(p, pos, out, base, m, descriptor / 8);
+                } else {
+                    int mask = (1 << descriptor) - 1;
+                    for (int j = 0; j < m; j++) {
+                        int bit = j * descriptor;
+                        out[base + j] = (p[pos + (bit >>> 3)] >>> (bit & 7)) & mask;
+                    }
                 }
                 int used = m * descriptor;
                 if ((used & 7) != 0 && ((p[pos + len - 1] & 255) >>> (used & 7)) != 0)
@@ -1205,16 +1284,16 @@ final class Codec {
             } else if (descriptor >= 129 && descriptor <= 128 + m) {
                 int k = descriptor - 128, last = -1;
                 for (int q = 0; q < k; q++) {
-                    if (pos >= p.length)
+                    if (pos >= end)
                         throw new IOException("short G64 sparse group");
                     int e = p[pos++] & 255, j = e & 63, v = 1 + (e >>> 6);
                     if (j <= last || j >= m)
                         throw new IOException("invalid G64 sparse index");
                     last = j;
                     if (v == 4) {
-                        if (p.length - pos < 4)
+                        if (end - pos < 4)
                             throw new IOException("short G64 u32");
-                        v = (int) take32(p, pos);
+                        v = (int) u32(p, pos);
                         pos += 4;
                         if (Integer.toUnsignedLong(v) < 4)
                             throw new IOException("invalid sparse value");
@@ -1224,83 +1303,109 @@ final class Codec {
             } else
                 throw new IOException("invalid G64 descriptor");
         }
-        if (pos != p.length)
+        if (pos != end)
             throw new IOException("trailing G64 bytes");
         return out;
     }
 
-    static final class Encoded {
-        final int code;
-        final byte[] data;
-        Encoded(int c, byte[] d) {
-            code = c;
-            data = d;
-        }
-    }
-    static Encoded encodeCanonical(long[] values) throws IOException {
-        long max = 0;
-        for (long v : values) {
-            if (v < 0 || v > 0xffffffffL)
-                throw new IOException("count outside u32");
-            max = Math.max(max, v);
-        }
-        if (max == 0)
-            return new Encoded(0, new byte[0]);
-        int rawCode = max < 256 ? 1 : max < 65536 ? 2 : 4;
-        ByteArrayOutputStreamEx raw = new ByteArrayOutputStreamEx();
-        for (long v : values) {
-            if (rawCode == 1)
-                raw.u8((int) v);
-            else if (rawCode == 2)
-                raw.u16((int) v);
-            else
-                raw.u32(v);
-        }
-        ByteArrayOutputStreamEx g64 = new ByteArrayOutputStreamEx();
-        for (int base = 0; base < values.length; base += 64)
-            encodeGroup(g64, values, base, Math.min(64, values.length - base));
-        byte[] packed = g64.toByteArray();
-        return packed.length < raw.size() ? new Encoded(64, packed) : new Encoded(rawCode, raw.toByteArray());
-    }
+    // One writer owns the plan and the complete row. Only the winning payload is built.
+    static final class RowEncoder {
+        int code;
+        byte[] buffer = new byte[0], descriptors = new byte[0];
+        long[] positions = new long[0];
 
-    private static void encodeGroup(ByteArrayOutputStreamEx out, long[] a, int start, int m) {
-        long max = 0;
-        int k = 0, large = 0;
-        for (int j = 0; j < m; j++) {
-            long v = a[start + j];
-            max = Math.max(max, v);
-            if (v != 0) {
-                k++;
-                if (v >= 4)
-                    large++;
+        int encode(long[] a, int offset, int trailingBytes) throws IOException {
+            int groups = (a.length + 63) / 64;
+            if (descriptors.length < groups) {
+                descriptors = new byte[groups];
+                positions = new long[groups];
             }
-        }
-        if (max == 0) {
-            out.u8(0);
-            return;
-        }
-        int width = max <= 1 ? 1 : max <= 3 ? 2 : max <= 15 ? 4 : max <= 255 ? 8 : max <= 65535 ? 16 : 32;
-        int bitBytes = (m * width + 7) / 8, sparseBytes = k + 4 * large;
-        if (sparseBytes < bitBytes) {
-            out.u8(128 + k);
-            for (int j = 0; j < m; j++) {
-                long v = a[start + j];
-                if (v == 0)
-                    continue;
-                out.u8(j | (int) Math.min(v - 1, 3) << 6);
-                if (v >= 4)
-                    out.u32(v);
-            }
-        } else {
-            out.u8(width);
-            byte[] bits = new byte[bitBytes];
-            for (int j = 0; j < m; j++)
-                for (int b = 0; b < width; b++)
-                    if (((a[start + j] >>> b) & 1) != 0) {
-                        int bit = j * width + b;
-                        bits[bit >>> 3] |= (byte) (1 << (bit & 7));
+            int packed = groups;
+            long all = 0;
+            for (int g = 0; g < groups; ++g) {
+                int start = g * 64, end = Math.min(start + 64, a.length);
+                long bits = 0, indexes = 0;
+                int hits = 0, large = 0;
+                for (int i = start; i < end; i += 4) {
+                    if (i <= end - 4 && (a[i] | a[i+1] | a[i+2] | a[i+3]) == 0) continue;
+                    int stop = Math.min(end, i + 4);
+                    for (int j = i; j < stop; ++j) {
+                        long value = a[j];
+                        if (value == 0) continue;
+                        bits |= value;
+                        indexes = (indexes << 8) | (j - start);
+                        hits++;
+                        if (value >= 4) large++;
                     }
-            out.bytes(bits);
+                }
+                if (bits == 0) {
+                    descriptors[g] = 0;
+                    continue;
+                }
+                all |= bits;
+                positions[g] = indexes;
+                int width = bits < 2 ? 1 : bits < 4 ? 2 : bits < 16 ? 4 :
+                            bits < 256 ? 8 : bits < 65536 ? 16 : 32;
+                int bitBytes = ((end - start) * width + 7) / 8;
+                int sparse = hits + 4 * large;
+                descriptors[g] = (byte) (sparse < bitBytes ? 128 + hits : width);
+                packed += Math.min(sparse, bitBytes);
+            }
+            if ((all >>> 32) != 0) throw new IOException("count outside u32");
+            int raw = all == 0 ? 0 : all < 256 ? 1 : all < 65536 ? 2 : 4;
+            int rawBytes = raw * a.length;
+            int end = offset + Math.min(rawBytes, packed);
+            int size = end + trailingBytes;
+            if (buffer.length < size)
+                buffer = new byte[Math.max(size, Math.min(ROW_LIMIT, buffer.length * 2))];
+            code = packed < rawBytes ? 64 : raw;
+            if (packed < rawBytes) writeGroups(a, groups, offset);
+            else if (raw != 0) writeRaw(a, 0, a.length, raw, offset);
+            return end;
+        }
+
+        private void writeRaw(long[] a, int start, int end, int width, int p) {
+            if (width == 1)
+                for (int i = start; i < end; i++) buffer[p++] = (byte) a[i];
+            else if (width == 2)
+                for (int i = start; i < end; i++, p += 2) put16(buffer, p, (int) a[i]);
+            else
+                for (int i = start; i < end; i++, p += 4) put32(buffer, p, a[i]);
+        }
+
+        private void writeGroups(long[] a, int groups, int p) {
+            for (int g = 0; g < groups; ++g) {
+                int start = g * 64, end = Math.min(start + 64, a.length);
+                int d = descriptors[g] & 255;
+                buffer[p++] = (byte) d;
+                if (d == 0) continue;
+                if (d >= 129) {
+                    int hits = d - 128;
+                    // Up to eight offsets fit in the saved index. Otherwise walk the group.
+                    int limit = hits <= 8 ? hits : end - start;
+                    for (int j = 0; j < limit; ++j) {
+                        int k = hits <= 8 ? (int) (positions[g] >>> (8 * (hits - 1 - j))) & 63 : j;
+                        long v = a[start + k];
+                        if (v == 0) continue;
+                        buffer[p++] = (byte) (k | (int) Math.min(v - 1, 3) << 6);
+                        if (v >= 4) {
+                            put32(buffer, p, v);
+                            p += 4;
+                        }
+                    }
+                } else if (d >= 8) {
+                    writeRaw(a, start, end, d / 8, p);
+                    p += (end - start) * (d / 8);
+                } else {
+                    // Start each byte at zero, including the final partial byte.
+                    for (int i = start; i < end;) {
+                        int value = 0;
+                        for (int shift = 0; shift < 8 && i < end; shift += d)
+                            value |= (int) a[i++] << shift;
+                        buffer[p++] = (byte) value;
+                    }
+                }
+            }
         }
     }
 
@@ -1360,15 +1465,7 @@ final class Codec {
         return b;
     }
     private static void readFully(Access f, byte[] b) throws IOException {
-        int p = 0;
-        while (p < b.length) {
-            int n = f.read(b, p, b.length - p);
-            if (n < 0)
-                throw new EOFException("unexpected EOF");
-            if (n == 0)
-                continue;
-            p += n;
-        }
+        readFully(f, b, 0, b.length);
     }
     private static CRC32 crc(Access f, long at, long length) throws IOException {
         if (at < 0 || length < 0 || at > f.length() - length)
@@ -1386,9 +1483,12 @@ final class Codec {
         return c;
     }
     private static void readFully(Access f, byte[] b, int n) throws IOException {
+        readFully(f, b, 0, n);
+    }
+    private static void readFully(Access f, byte[] b, int offset, int n) throws IOException {
         int p = 0;
         while (p < n) {
-            int r = f.read(b, p, n - p);
+            int r = f.read(b, offset + p, n - p);
             if (r < 0)
                 throw new EOFException("unexpected EOF");
             if (r == 0)
@@ -1411,12 +1511,6 @@ final class Codec {
     private static long u32At(Access f, long at) throws IOException {
         byte[] b = new byte[4]; f.seek(at); readFully(f, b); return u32(b, 0);
     }
-    private static long take32(byte[] b, int p) {
-        return u32(b, p);
-    }
-    private static long take16(byte[] b, int p) {
-        return u16(b, p);
-    }
     private static double f64(byte[] b, int p) {
         long bits = 0;
         for (int i = 7; i >= 0; i--) bits = (bits << 8) | (b[p + i] & 255L);
@@ -1427,67 +1521,13 @@ final class Codec {
         b[p + 1] = (byte) (v >>> 8);
     }
     private static void put32(byte[] b, int p, long v) {
-        for (int i = 0; i < 4; i++) b[p + i] = (byte) (v >>> (8 * i));
+        b[p] = (byte) v;
+        b[p + 1] = (byte) (v >>> 8);
+        b[p + 2] = (byte) (v >>> 16);
+        b[p + 3] = (byte) (v >>> 24);
     }
     private static void put64(byte[] b, int p, long v) {
-        for (int i = 0; i < 8; i++) b[p + i] = (byte) (v >>> (8 * i));
-    }
-    private static byte[] le32(long v) {
-        byte[] b = new byte[4];
-        put32(b, 0, v);
-        return b;
-    }
-    private static byte[] le64(long v) {
-        byte[] b = new byte[8];
-        put64(b, 0, v);
-        return b;
-    }
-
-    private static final class ByteArrayOutputStreamEx {
-        private byte[] data;
-        private int size;
-        ByteArrayOutputStreamEx() {
-            this(128);
-        }
-        ByteArrayOutputStreamEx(int capacity) {
-            data = new byte[Math.max(16, capacity)];
-        }
-        int size() {
-            return size;
-        }
-        void ensure(int n) {
-            if (n > Integer.MAX_VALUE - size)
-                throw new IllegalArgumentException("buffer too large");
-            if (size + n > data.length)
-                data = Arrays.copyOf(data, Math.max(size + n, data.length * 2));
-        }
-        void u8(int v) {
-            ensure(1);
-            data[size++] = (byte) v;
-        }
-        void u16(int v) {
-            u8(v);
-            u8(v >>> 8);
-        }
-        void u32(long v) {
-            for (int i = 0; i < 4; i++) u8((int) (v >>> (8 * i)));
-        }
-        void f64(double v) {
-            long bits = Double.doubleToLongBits(v);
-            for (int i = 0; i < 8; i++) u8((int) (bits >>> (8 * i)));
-        }
-        void bytes(byte[] b) {
-            ensure(b.length);
-            System.arraycopy(b, 0, data, size, b.length);
-            size += b.length;
-        }
-        void tlv(int tag, byte[] value) {
-            u16(tag);
-            u16(value.length);
-            bytes(value);
-        }
-        byte[] toByteArray() {
-            return Arrays.copyOf(data, size);
-        }
+        put32(b, p, v);
+        put32(b, p + 4, v >>> 32);
     }
 }

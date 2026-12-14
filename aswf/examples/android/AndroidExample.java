@@ -31,6 +31,22 @@ public final class AndroidExample {
         return target;
     }
 
+    /** Reuse one input array. Read across a block boundary while recording. */
+    public static void recordLive(File target, AswfReader.Consumer visitor) throws IOException {
+        String path = target.getAbsolutePath();
+        long[] counts = new long[1024];
+        try (AswfWriter.WriterSession writer = AswfWriter.createLive(path, counts.length)) {
+            for (int i = 0; i < 513; i++) {
+                counts[7] = i + 1;
+                writer.write(counts, 1000000);
+            }
+            try (AswfReader snapshot = AswfReader.openLive(path)) {
+                snapshot.readSlice(255, 258, visitor);
+            }
+            writer.complete();
+        }
+    }
+
     /** Direct indexed read of a local file, without copying the complete spectrogram. */
     public static Spectrum readLocal(File file, long index) throws IOException {
         try (AswfReader reader = AswfReader.open(file.getAbsolutePath())) {

@@ -6,6 +6,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,8 +16,12 @@ import org.json.JSONObject;
 public final class Example {
     public static void main(String[] args) throws Exception {
         if (args.length < 2)
-            throw new IllegalArgumentException("write PATH | read PATH | slice PATH START STOP | row PATH I");
+            throw new IllegalArgumentException("demo|write|read|live|peek|resume|recover PATH | slice PATH START STOP | row PATH I | copy INPUT OUTPUT");
         switch (args[0]) {
+            case "demo":
+                if (args.length != 2) throw new IllegalArgumentException("demo PATH");
+                demo(args[1]);
+                break;
             case "live":
             case "resume":
             case "recover":
@@ -24,10 +29,8 @@ public final class Example {
                         ? AswfWriter.createLive(args[1], 2)
                         : args[0].equals("resume") ? AswfWriter.resume(args[1]) : AswfWriter.recover(args[1])) {
                     int n = args[0].equals("live") ? 513 : args[0].equals("resume") ? 1 : 0;
-                    for (int i = 0; i < n; ++i)
-                        writer.write(Spectrum.of(Long.MIN_VALUE, 1000000,
-                            writer.rowCount() == 0 ? 1 : writer.lastSession(),
-                            (writer.lastSequence() + 1) & 0xffffffffL, 0, new long[]{1, 0}, null, null));
+                    long[] counts = {1, 0};
+                    for (int i = 0; i < n; ++i) writer.write(counts, 1000000);
                     writer.complete();
                 }
                 break;
@@ -39,12 +42,11 @@ public final class Example {
                 break;
             case "copy":
                 if (args.length != 3) throw new IllegalArgumentException("copy INPUT OUTPUT");
-                // This copy example is for the small supplied fixtures. The API also accepts a lazy Iterable.
-                try (AswfReader src = AswfReader.open(args[1])) {
-                    List<Spectrum> rows = new ArrayList<>();
-                    src.readAll(rows::add);
-                    AswfWriter.writeRawHeader(args[2], src.metadataJson(), src.channels(), src.minor(),
-                        src.mask(), src.baselineType(), src.baseline(), rows);
+                try (AswfReader src = AswfReader.open(args[1]);
+                     AswfWriter.WriterSession dst = AswfWriter.openRawHeader(args[2], src.metadataJson(),
+                         src.channels(), src.minor(), src.mask(), src.baselineType(), src.baseline())) {
+                    src.readAll(dst::write);
+                    dst.complete();
                 }
                 break;
             case "write":
@@ -71,6 +73,38 @@ public final class Example {
                 throw new IllegalArgumentException("unknown command");
         }
     }
+    // Three live blocks. Reuse counts only after write has returned.
+    private static void demo(String path) throws IOException {
+        long[] counts = new long[1033];
+        try (AswfWriter.WriterSession writer = AswfWriter.createLive(path, counts.length)) {
+            writer.write(counts, 1000000);
+            for (long value : new long[]{255, 65535, 0xffffffffL}) {
+                Arrays.fill(counts, value);
+                writer.write(counts, 1000000);
+            }
+            // All six packed widths, sparse groups of eight and nine hits, partial byte.
+            Arrays.fill(counts, 0);
+            long[] levels = {1, 3, 15, 255, 65535, 0xffffffffL};
+            for (int g = 0; g < levels.length; ++g)
+                Arrays.fill(counts, g * 64, g * 64 + 64, levels[g]);
+            Arrays.fill(counts, 384, 392, 1);
+            Arrays.fill(counts, 448, 457, 1);
+            counts[384] = counts[448] = 0xffffffffL;
+            Arrays.fill(counts, 1024, counts.length, 1);
+            writer.write(counts, 1000000);
+            Arrays.fill(counts, 0);
+            counts[7] = 1;
+            for (int i = 5; i < 513; ++i) writer.write(counts, 1000000);
+            try (AswfReader snapshot = AswfReader.openLive(path)) {
+                long[] sum = {0};
+                snapshot.readSlice(255, 258, row -> sum[0] += row.counts[7]);
+                if (snapshot.rowCount() != 513 || snapshot.isComplete() || sum[0] != 3)
+                    throw new IOException("unexpected live snapshot");
+            }
+            writer.complete();
+        }
+    }
+
     private static void write(String path) throws Exception {
         JSONObject metadata =
             new JSONObject("{\"kind\":\"export\",\"source\":\"native\",\"title\":\"SDK\",\"calibration\":[0,"

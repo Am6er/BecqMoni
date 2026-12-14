@@ -11,6 +11,7 @@ from zlib import crc32
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "python"))
 from aswf7 import Reader, Row, write
+from g64 import Encoder, decode
 
 SAMPLES = ROOT / "samples"
 DEMO = SAMPLES / "demo.aswf"
@@ -31,6 +32,22 @@ def invoke(command, *args, expected=None, reject=False):
     if (p.returncode != 0) != reject or (expected and summary[0] != expected.encode()):
         raise RuntimeError(f"{command[0]} {args} exit={p.returncode} expected={expected!r} "
                            f"reject={reject} got={summary!r} stderr={p.stderr!r}")
+
+
+def verify_codec():
+    encoder = Encoder()
+    # Group ties choose bits. Whole-row ties choose RAW. Never carry old padding into a tail.
+    for values, expected_code, payload in [
+        ([0xffffffff]*1033, 4, b"\xff"*4132),
+        ([1]*8+[0]*56, 64, b"\x01\xff"+bytes(7)),
+        ([1, 1], 1, b"\x01\x01"),
+        ([1]*9, 64, b"\x01\xff\x01"),
+        ([0xffffffff]+[1]*8+[0]*55, 64, b"\x89\xc0"+b"\xff"*4+bytes(range(1, 9))),
+        ([0]*65536, 0, b""),
+    ]:
+        code, data = encoder.encode(values)
+        check(code == expected_code and data == payload, "canonical codec choice")
+        check(decode(code, data, len(values)) == values, "canonical round trip")
 
 
 def fixtures(folder, data):
@@ -72,7 +89,19 @@ def fixtures(folder, data):
         check(row.counts == counts and row.code == 64, "G64 unsigned 32-bit group")
 
 
+    # Exercise short packed tails and invalid sparse data with valid row CRCs.
+    write(folder/"bits.aswf", 9, meta, [Row(1, 1, 1, 0, 0, [1]*9)])
+    for name, payload in (("badpad", b"\x01\xff\x81"), ("duplicate", b"\x82\x00\x00"),
+                          ("escape", b"\x81\xc0\x00"), ("trailing", b"\x00\x00\x00")):
+        bad = bytearray((folder/"bits.aswf").read_bytes())
+        start = unpack_from("<Q", bad, len(bad)-48)[0]
+        bad[start+44:start+47] = payload
+        pack_into("<I", bad, start+47, crc32(bad[start:start+47]))
+        save(name, bad)
+
+
 def verify(build, folder):
+    verify_codec()
     programs = {
         "Python": [sys.executable, "-B", ROOT/"python"/"demo.py"],
         "Java": ["java", "-cp", os.pathsep.join(map(str, [build/"classes", build/"json.jar"])), "AswfDemo"],
@@ -108,6 +137,7 @@ def verify(build, folder):
         for path, result in [(SAMPLES/"sample.aswf", "rows=1 total=8"),
                              (SAMPLES/"mixed.aswf", "rows=10 total=55"),
                              (folder/"empty.aswf", EMPTY), (folder/"optional.aswf", FULL),
+                             (folder/"bits.aswf", "rows=1 total=9"),
                              (folder/"wide.aswf", "rows=1 total=274877906880")]:
             invoke(program, "read", path, expected=result)
         invoke(program, "read", folder/"pages.aswf", expected="rows=8194 total=4097")
@@ -119,7 +149,7 @@ def verify(build, folder):
                      ("slice", DEMO, 15, 17)]:
             invoke(program, *args, reject=True)
         for case in ["header", "baseline", "footer", "short", "index", "index_crc",
-                     "row0", "row6", "required"]:
+                     "row0", "row6", "required", "badpad", "duplicate", "escape", "trailing"]:
             invoke(program, "read", folder/(case+".aswf"), reject=True)
         for case in ["row0", "index", "required"]:
             invoke(program, "slice", folder/(case+".aswf"), 5, 9, expected=MIDDLE)

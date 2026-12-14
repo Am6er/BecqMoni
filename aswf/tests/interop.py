@@ -1,4 +1,5 @@
 """Verify installed SDK consumers. Invoked from verify-sdk.ps1."""
+from hashlib import sha256
 import os
 from pathlib import Path
 import subprocess
@@ -247,6 +248,36 @@ def verify_long_recovery(programs, path):
             invoke(program, "recover", path, reject=True)
             check(path.read_bytes() == bad, "corrupt full row was truncated")
     path.unlink()
+
+
+def verify_demo(programs, files):
+    # All SDKs must reproduce the canonical live recording byte for byte.
+    golden = (SAMPLES/"live.aswf").read_bytes()
+    check(sha256(golden).hexdigest() == "2bf41b9d6f41de26be6f2df75a586a30d9acce080d8c74acb8078e089b140506",
+          "live demo hash")
+    with AswfReader(SAMPLES/"live.aswf") as reader:
+        check(reader.verify() == 513 and reader.is_complete and reader.mask == 15, "live demo")
+        rows = list(reader.iter_slice(0, 5))
+        check([r.code for r in rows] == [0, 1, 2, 4, 64], "live demo codecs")
+        for r, value in zip(rows, (0, 255, 65535, 0xffffffff)):
+            check(list(r.counts) == [value]*1033, "live demo raw counts")
+        expected = [v for v in (1, 3, 15, 255, 65535, 0xffffffff) for _ in range(64)] + [0]*649
+        expected[384:392] = [0xffffffff]+[1]*7
+        expected[448:457] = [0xffffffff]+[1]*8
+        expected[-9:] = [1]*9
+        check(list(rows[4].counts) == expected, "G64 groups, sparse fallback or padding")
+        # A second read must not disturb a suspended traversal or a returned spectrum.
+        it = reader.iter_slice(254, 259)
+        first = next(it)
+        check(reader.read_row(3).counts[-1] == 0xffffffff and first.counts[7] == 1
+              and [r.index for r in it] == [255, 256, 257, 258], "interleaved demo slice")
+    for name, program in programs.items():
+        path = files/(name+".demo")
+        invoke(program, "demo", path)
+        check(path.read_bytes() == golden, name+" changed live demo bytes")
+        invoke(program, "slice", path, 255, 258, expected="rows=3 total=3")
+        invoke(program, "slice", path, 510, 513, expected="rows=3 total=3")
+    print("PASS live demo: 513 rows, all codecs, byte-identical across desktop packages", flush=True)
 
 
 def verify_live(programs, files):
@@ -512,6 +543,7 @@ def verify(build, folder):
             invoke(program, "slice", folder/(case+".aswf"), 5, 9, expected=MIDDLE)
         invoke(program, "slice", folder/"row6.aswf", 5, 9, reject=True)
         print(name, "read, slice, row, edge cases and corruption checks OK", flush=True)
+    verify_demo(programs, files)
     verify_live(programs, files)
     return programs
 

@@ -20,6 +20,7 @@ import org.json.JSONObject;
 /** Writes ASWF 7 files directly at the destination and never replaces an existing file. */
 public final class AswfWriter {
     private AswfWriter() {}
+    private static final byte[] EMPTY_TLVS = new byte[0];
 
     /** Reopens a closed live file without changing its bytes. */
     public static WriterSession resume(String path) throws IOException {
@@ -166,6 +167,7 @@ public final class AswfWriter {
         private long generation;
         private long lastBlock;
         private long incompleteTailBytes;
+        private final Codec.RowEncoder rowEncoder = new Codec.RowEncoder();
 
         private WriterSession(File path, byte[] json, byte[] base, Codec.Header header) throws IOException {
             this.header = header;
@@ -270,11 +272,20 @@ public final class AswfWriter {
                     }
                 }
                 if (header.mask == 7 || header.mask == 15) unitBytes = WriterState.unitBytes(units);
-                channel.position(dataEnd);
+                if (channel.position() != dataEnd) channel.position(dataEnd);
             } catch (IOException | RuntimeException | Error failure) {
                 try { liveFiles.close(); } catch (IOException close) { failure.addSuppressed(close); }
                 throw failure;
             }
+        }
+
+        /** Appends counts using the next automatic identity, without copying the input array. */
+        public void write(long[] counts, long durationUs) throws IOException {
+            if (counts == null) throw new IllegalArgumentException("counts");
+            long session = live && liveRows != 0 ? lastSession : 1;
+            long sequence = live && liveRows != 0
+                ? (lastSequence + 1) & 0xffffffffL : rowCount() & 0xffffffffL;
+            write(Spectrum.writerSimple(counts, durationUs, session, sequence));
         }
 
         /** Validates and appends one row. Validation failures leave the session usable. */
@@ -309,7 +320,8 @@ public final class AswfWriter {
                 checked.channels = n;
                 checked.calibration = header.calibrations.get(row.grid);
             }
-            Map<String, String> nextUnits = new java.util.HashMap<>(units);
+            Map<String, String> nextUnits = row.fields.containsKey(8) || row.fields.containsKey(0x8008)
+                ? new java.util.HashMap<>(units) : units;
             try {
                 Codec.parseTlvs(tlv, checked, header);
                 Codec.checkUnits(nextUnits, checked);
@@ -331,21 +343,20 @@ public final class AswfWriter {
                 throw new IllegalArgumentException("row channel count");
             if (row.calibration != null && !same(row.calibration, checked.calibration))
                 throw new IllegalArgumentException("row calibration disagrees with grid");
-            Codec.Encoded encoded = Codec.encodeCanonical(row.counts);
-            int size = 48 + encoded.data.length + tlv.length;
-            byte[] data = new byte[size];
-            System.arraycopy("ROW7".getBytes(StandardCharsets.US_ASCII), 0, data, 0, 4);
+            int payloadEnd = rowEncoder.encode(row.counts, 44, tlv.length + 4);
+            int size = payloadEnd + tlv.length + 4;
+            byte[] data = rowEncoder.buffer;
+            put32(data, 0, 0x37574f52); // ROW7
             put32(data, 4, size);
             put64(data, 8, live ? liveRows : offsets.size());
             put64(data, 16, row.endTicks);
             put64(data, 24, row.durationUs);
             put32(data, 32, row.session);
             put32(data, 36, row.sequence);
-            data[40] = (byte) encoded.code;
+            data[40] = (byte) rowEncoder.code;
             data[41] = (byte) row.grid;
             put16(data, 42, tlv.length);
-            System.arraycopy(encoded.data, 0, data, 44, encoded.data.length);
-            System.arraycopy(tlv, 0, data, 44 + encoded.data.length, tlv.length);
+            System.arraycopy(tlv, 0, data, payloadEnd, tlv.length);
             put32(data, size - 4, crc(data, 0, size - 4));
             byte[] image = live && header.mask == 15 && liveRows != 0 && liveRows % 256 == 0
                 ? Codec.writerImage(out, header, liveRows/256, dataEnd, lastBlock, state) : null;
@@ -373,14 +384,14 @@ public final class AswfWriter {
                     long blockNo = liveRows / 256;
                     byte[] block = block(blockNo, blockNo == 0 ? 0 : lastBlock,
                         blockNo == 0 ? 0 : findBlockAddress(blockNo & (blockNo - 1)));
-                    out.position(dataEnd);
+                    if (out.position() != dataEnd) out.position(dataEnd);
                     writeFully(out, ByteBuffer.wrap(block));
                     if (image != null) writeFully(out, ByteBuffer.wrap(image));
                     lastBlock = dataEnd;
                     rowStart = out.position();
                 }
-                out.position(rowStart);
-                writeFully(out, ByteBuffer.wrap(data));
+                if (out.position() != rowStart) out.position(rowStart);
+                writeFully(out, ByteBuffer.wrap(data, 0, size));
             } catch (IOException | RuntimeException | Error failure) {
                 if (!resumePublished) try {
                     long rollback = live ? dataEnd : rowStart;
@@ -530,6 +541,7 @@ public final class AswfWriter {
     private static byte[] encodeFields(Map<Integer, byte[]> fields) throws IOException {
         if (fields == null)
             throw new IllegalArgumentException("fields cannot be null");
+        if (fields.isEmpty()) return EMPTY_TLVS;
         List<Integer> tags = new ArrayList<>(fields.keySet());
         tags.sort(Comparator.comparingInt(x -> x & 0x7fff));
         int prior = 0, total = 0;
@@ -574,10 +586,14 @@ public final class AswfWriter {
         b[p + 1] = (byte) (x >>> 8);
     }
     private static void put32(byte[] b, int p, long x) {
-        for (int i = 0; i < 4; i++) b[p + i] = (byte) (x >>> (i * 8));
+        b[p] = (byte) x;
+        b[p + 1] = (byte) (x >>> 8);
+        b[p + 2] = (byte) (x >>> 16);
+        b[p + 3] = (byte) (x >>> 24);
     }
     private static void put64(byte[] b, int p, long x) {
-        for (int i = 0; i < 8; i++) b[p + i] = (byte) (x >>> (i * 8));
+        put32(b, p, x);
+        put32(b, p + 4, x >>> 32);
     }
     private static byte[] checkpoint(long generation, long count, long end, long lastBlock,
         long hcrc, boolean closed) {

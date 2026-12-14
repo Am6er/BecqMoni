@@ -17,6 +17,22 @@ $jar = "$work\aar\classes.jar"
 if ($manifest.manifest.'uses-sdk'.minSdkVersion -ne '26') { throw 'Expected Android API 26 minimum' }
 if (jar.exe tf $jar | Select-String '^org/json/') { throw 'AAR must use Android org.json' }
 javac --release 8 -Xlint:-options -encoding UTF-8 -cp "$jar;$android" -d $classes "$root\examples\java\Example.java" "$root\examples\android\AndroidExample.java" "$root\sdk\java\src\test\java\aswf\ResilienceTest.java"
+# Run the app example on ART without a Context, permissions or a UI.
+@"
+import example.AndroidExample;
+import java.io.File;
+public final class AppLive {
+    public static void main(String[] args) throws Exception {
+        long[] next = {255};
+        AndroidExample.recordLive(new File(args[0]), row -> {
+            if (row.index != next[0] || row.counts[7] != next[0] + 1) throw new AssertionError();
+            next[0]++;
+        });
+        if (next[0] != 258) throw new AssertionError();
+    }
+}
+"@ | Set-Content -LiteralPath "$work\AppLive.java" -Encoding ascii
+javac --release 8 -Xlint:-options -encoding UTF-8 -cp "$classes;$jar;$android" -d $classes "$work\AppLive.java"
 $files = (Get-ChildItem -LiteralPath $classes -Filter '*.class' -Recurse).FullName
 java -cp $d8 com.android.tools.r8.D8 --min-api 26 --lib $android --output "$work\app.jar" $jar $files
 function Test-AndroidSdkOperation([string]$Command, [string]$Expected) {
@@ -34,6 +50,15 @@ try {
     }
     & $adb -s $Serial shell "cd $remote && dalvikvm -Xmx64m -Djava.io.tmpdir=$remote -cp app.jar aswf.ResilienceTest"
     Test-AndroidSdkOperation 'write android.aswf' ''
+    & $adb -s $Serial shell "cd $remote && dalvikvm -Xmx64m -cp app.jar AppLive app.live"
+    Test-AndroidSdkOperation 'row app.live 512' 'rows=1 total=513'
+    Test-AndroidSdkOperation 'demo android.demo' ''
+    Test-AndroidSdkOperation 'slice android.demo 255 258' 'rows=3 total=3'
+    Test-AndroidSdkOperation 'slice android.demo 510 513' 'rows=3 total=3'
+    & $adb -s $Serial pull "$remote/android.demo" "$work\android.demo"
+    if ((Get-FileHash "$work\android.demo").Hash -ne (Get-FileHash "$root\samples\live.aswf").Hash) {
+        throw 'AAR produced different live demo bytes'
+    }
     Test-AndroidSdkOperation 'live android.live' ''
     & $adb -s $Serial pull "$remote/android.live" "$Build\files\android.live"
     foreach ($stem in @('sample','mixed','demo')) {
@@ -55,5 +80,5 @@ try {
     Test-AndroidSdkOperation 'read sample.aswf' 'rows=1 total=8'
     & $adb -s $Serial pull "$remote/android.aswf" "$Build\files\android.aswf"
 } finally {
-    & $adb -s $Serial shell "cd $remote && rm -f python.live java.live csharp.live nuget.live android.live sample.copy mixed.copy demo.copy app.jar demo.aswf sample.aswf mixed.aswf python.aswf java.aswf csharp.aswf nuget.aswf android.aswf && cd .. && rmdir $remote"
+    & $adb -s $Serial shell "cd $remote && rm -f app.live android.demo python.live java.live csharp.live nuget.live android.live sample.copy mixed.copy demo.copy app.jar demo.aswf sample.aswf mixed.aswf python.aswf java.aswf csharp.aswf nuget.aswf android.aswf && cd .. && rmdir $remote"
 }

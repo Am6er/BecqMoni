@@ -27,7 +27,7 @@ using (var dst = AswfWriter.Resume("run.aswf"))
 }
 ~~~
 
-`CreateLive` принимает необязательные JSON и начальный спектр u32. Для начального спектра f64 используйте `CreateLiveWithDoubleBaseline`. Упрощённая перегрузка `Write` продолжает последнюю сессию с `NextSequence`. Для явной смены сессии передайте `Spectrum` с `Session` и `Sequence`. У `segment` сессия одна.
+`CreateLive` принимает необязательные JSON и начальный спектр u32. Для начального спектра f64 используйте `CreateLiveWithDoubleBaseline`. Упрощённая перегрузка `Write` продолжает последнюю сессию с `NextSequence`. При последовательной записи можно повторно заполнять массив отсчётов после возврата из `Write`. Писатель сравнивает размеры RAW и G64 и формирует только выбранный вариант в своём буфере. Для явной смены сессии передайте `Spectrum` с `Session` и `Sequence`. У `segment` сессия одна.
 
 `OpenLive` фиксирует число видимых строк. Старый снимок остаётся пригодным после продолжения записи. Проверяйте `RowCount` перед доступом к последней строке. `IsComplete` относится к моменту открытия. Чтобы получить новые строки, откройте следующий снимок и вызовите `ReadSlice` от прежнего номера. В интерфейсе запускайте чтение в фоне, отменяйте ожидание следующего снимка через `CancellationToken` и завершайте перечисление при отмене. У каждого читателя свой дескриптор.
 
@@ -88,6 +88,6 @@ using (var dst = AswfWriter.Create("two-grids.aswf", 3, metadata))
 
 ## Копирование и сборка
 
-При переносе без изменения схемы используйте `AswfWriter.CreateLike(path, reader)`. Сохраняются исходный JSON и начальный спектр. Для блочного источника создаётся новый блочный файл с маской 15. Пример `examples/csharp/Example.cs` принимает `write PATH`, `read PATH`, `slice PATH START STOP`, `row PATH I`, `copy INPUT OUTPUT`.
+При переносе без изменения схемы используйте `AswfWriter.CreateLike(path, reader)`. Сохраняются исходный JSON и начальный спектр. Для блочного источника создаётся новый блочный файл с маской 15. Пример `examples/csharp/Example.cs` принимает `write PATH`, `read PATH`, `slice PATH START STOP`, `row PATH I`, `copy INPUT OUTPUT`, `live PATH`, `peek PATH`, `resume PATH` и `recover PATH`. Команда `demo PATH` воспроизводит `samples/live.aswf` со всеми кодами и проверяет срез через границу блока при работающем писателе.
 
 Сборка из корня комплекта в PowerShell 7.3+ требует .NET Framework 4.8 с csc.exe и .NET SDK 9. Команда `.\sdk\csharp\build.ps1` обновляет DLL и NuGet. Для проверки с отдельной программой выполните `.\verify-sdk.ps1 -Net9`.

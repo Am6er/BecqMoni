@@ -89,6 +89,8 @@ public final class AswfDemo {
     public static final class Reader implements AutoCloseable {
         private final RandomAccessFile file;
         private final Header h;
+        private final byte[] scratch = new byte[4096];
+        private final CRC32 rowCrc = new CRC32();
         public final long rowCount;
         public final double[] baseline; // null if absent, u32 is exactly representable
 
@@ -152,13 +154,17 @@ public final class AswfDemo {
             if (start < h.startRows || end <= start || end > h.indexStart || end - start < 48
                 || end - start > (h.mask == 1 ? ROW_LIMIT : 98351))
                 throw new IOException("bad row offsets");
-            file.seek(start);
-            byte[] data = readBytes(file, (int) (end - start));
-            int last = data.length - 4;
-            if (crc(data, 0, last).getValue() != u32(data, last))
+            int size = (int) (end - start);
+            if (file.getFilePointer() != start) file.seek(start);
+            byte[] data = size <= scratch.length ? scratch : new byte[size];
+            readFully(file, data, size);
+            int last = size - 4;
+            rowCrc.reset();
+            rowCrc.update(data, 0, last);
+            if (rowCrc.getValue() != u32(data, last))
                 throw new IOException("row CRC mismatch at " + i);
             ByteBuffer b = little(data);
-            if (!Arrays.equals(ROW_MAGIC, Arrays.copyOf(data, 4)) || b.getInt(4) != data.length
+            if (b.getInt(0) != 0x37574f52 || b.getInt(4) != size
                 || b.getLong(8) != i)
                 throw new IOException("bad row prefix");
             Row row = new Row();
@@ -180,8 +186,8 @@ public final class AswfDemo {
                 row.channels = n;
                 row.calibration = h.calibrations.get(row.grid).clone();
             }
-            parseTlvs(Arrays.copyOfRange(data, tail, last), row, h);
-            row.counts = decode(row.code, Arrays.copyOfRange(data, 44, tail), row.channels);
+            parseTlvs(data, tail, last, row, h);
+            row.counts = decode(row.code, data, 44, tail, row.channels);
             return row;
         }
 
@@ -293,15 +299,15 @@ public final class AswfDemo {
 
     private static final int[] FIELD_SIZES = {0, 16, 4, 4, 8, 8, 20, 8};
 
-    private static void parseTlvs(byte[] bytes, Row row, Header h) throws IOException, JSONException {
-        int p = 0, previous = 0;
+    private static void parseTlvs(byte[] bytes, int p, int end, Row row, Header h) throws IOException, JSONException {
+        int previous = 0;
         boolean inline = false;
-        while (p < bytes.length) {
-            if (bytes.length - p < 4)
+        while (p < end) {
+            if (end - p < 4)
                 throw new IOException("short TLV header");
             int tag = u16(bytes, p), id = tag & 0x7fff, length = u16(bytes, p + 2);
             p += 4;
-            if (id == 0 || id <= previous || length > bytes.length - p)
+            if (id == 0 || id <= previous || length > end - p)
                 throw new IOException("invalid TLV order/length");
             previous = id;
             boolean special = h.minor > 0 && (id == 9 || id == 10);
@@ -342,6 +348,7 @@ public final class AswfDemo {
             && (sat != null || wide.length != 10 || row.channels != 65536 || u32(wide, 2) != 65536
                 || "aswf6".equals(h.metadata.optString("source"))))
             throw new IOException("wide sat_ch");
+        if (row.tlvs.isEmpty()) { row.sensors = ""; return; }
         StringBuilder text = new StringBuilder();
         byte[] temp = row.tlvs.get(3);
         if (temp != null)
@@ -370,37 +377,35 @@ public final class AswfDemo {
         return (JSONObject) o;
     }
 
-    private static long[] decode(int code, byte[] p, int n) throws IOException {
-        if (n < 1 || p.length > 4L * n)
+    private static void readRaw(byte[] data, int p, long[] out, int start, int m, int width) {
+        if (width == 1)
+            for (int j = 0; j < m; ++j) out[start + j] = data[p++] & 255L;
+        else if (width == 2)
+            for (int j = 0; j < m; ++j, p += 2) out[start + j] = u16(data, p);
+        else
+            for (int j = 0; j < m; ++j, p += 4) out[start + j] = u32(data, p);
+    }
+
+    private static long[] decode(int code, byte[] p, int pos, int end, int n) throws IOException {
+        if (n < 1 || end - pos > 4L * n)
             throw new IOException("bad spectrum dimensions");
         long[] out = new long[n];
-        int pos = 0;
         if (code == 0) {
-            if (p.length != 0)
+            if (end != pos)
                 throw new IOException("code 0 must be empty");
             return out;
         }
         if (code == 1 || code == 2 || code == 4) {
-            if (p.length != (long) n * code)
+            if (end - pos != (long) n * code)
                 throw new IOException("raw spectrum length mismatch");
-            for (int i = 0; i < n; i++) {
-                if (code == 1)
-                    out[i] = p[pos++] & 255L;
-                else if (code == 2) {
-                    out[i] = take16(p, pos);
-                    pos += 2;
-                } else {
-                    out[i] = take32(p, pos);
-                    pos += 4;
-                }
-            }
+            readRaw(p, pos, out, 0, n, code);
             return out;
         }
         if (code != 64)
             throw new IOException("unknown spectrum code " + code);
         for (int base = 0; base < n; base += 64) {
             int m = Math.min(64, n - base);
-            if (pos >= p.length)
+            if (pos >= end)
                 throw new IOException("missing G64 group");
             int descriptor = p[pos++] & 255;
             if (descriptor == 0)
@@ -408,15 +413,16 @@ public final class AswfDemo {
             if (descriptor == 1 || descriptor == 2 || descriptor == 4 || descriptor == 8 || descriptor == 16
                 || descriptor == 32) {
                 int len = (m * descriptor + 7) / 8;
-                if (len > p.length - pos)
+                if (len > end - pos)
                     throw new IOException("short G64 bits");
-                for (int j = 0; j < m; j++) {
-                    int bit = j * descriptor;
-                    long value = 0;
-                    for (int b = 0; b < descriptor; b++)
-                        if (((p[pos + ((bit + b) >>> 3)] >>> ((bit + b) & 7)) & 1) != 0)
-                            value |= 1L << b;
-                    out[base + j] = value;
+                if (descriptor >= 8) {
+                    readRaw(p, pos, out, base, m, descriptor / 8);
+                } else {
+                    int mask = (1 << descriptor) - 1;
+                    for (int j = 0; j < m; j++) {
+                        int bit = j * descriptor;
+                        out[base + j] = (p[pos + (bit >>> 3)] >>> (bit & 7)) & mask;
+                    }
                 }
                 int used = m * descriptor;
                 if ((used & 7) != 0 && ((p[pos + len - 1] & 255) >>> (used & 7)) != 0)
@@ -425,16 +431,16 @@ public final class AswfDemo {
             } else if (descriptor >= 129 && descriptor <= 128 + m) {
                 int k = descriptor - 128, last = -1;
                 for (int q = 0; q < k; q++) {
-                    if (pos >= p.length)
+                    if (pos >= end)
                         throw new IOException("short G64 sparse group");
                     int e = p[pos++] & 255, j = e & 63, v = 1 + (e >>> 6);
                     if (j <= last || j >= m)
                         throw new IOException("invalid G64 sparse index");
                     last = j;
                     if (v == 4) {
-                        if (p.length - pos < 4)
+                        if (end - pos < 4)
                             throw new IOException("short G64 u32");
-                        v = (int) take32(p, pos);
+                        v = (int) u32(p, pos);
                         pos += 4;
                         if (Integer.toUnsignedLong(v) < 4)
                             throw new IOException("invalid sparse value");
@@ -444,7 +450,7 @@ public final class AswfDemo {
             } else
                 throw new IOException("invalid G64 descriptor");
         }
-        if (pos != p.length)
+        if (pos != end)
             throw new IOException("trailing G64 bytes");
         return out;
     }
@@ -461,10 +467,11 @@ public final class AswfDemo {
                 if (f.length() != 0)
                     throw new IOException("target already exists and is not empty");
                 long headerCrc = writeHeader(f);
+                Encoder encoder = new Encoder();
                 long[] offsets = new long[16];
                 for (int i = 0; i < 16; i++) {
                     offsets[i] = f.getFilePointer();
-                    writeDemoRow(f, i);
+                    writeDemoRow(f, i, encoder);
                 }
                 long index = f.getFilePointer();
                 CRC32 idx = new CRC32();
@@ -517,11 +524,10 @@ public final class AswfDemo {
         return crc.getValue();
     }
 
-    private static void writeDemoRow(RandomAccessFile f, int i) throws IOException {
+    private static void writeDemoRow(RandomAccessFile f, int i, Encoder encoder) throws IOException {
         int k = i % 8, grid = new int[] {0, 1, 1, 1, 0, 2, 255, 0}[k];
         int n = grid == 1 ? 65 : grid == 255 ? 1001 : 1024;
         long[] counts = new long[n];
-        int code;
         if (k == 1 || k == 2 || k == 3)
             for (int j = 0; j < n; j++) counts[j] = (k == 1 ? 128L : k == 2 ? 1000L : 3000000000L) + j;
         else if (k == 4) {
@@ -537,9 +543,8 @@ public final class AswfDemo {
             counts[1000] = i + 1;
         } else if (k == 7)
             for (int j = 0; j < n; j++) counts[j] = (j % 64) % 16;
-        Encoded encoded = encodeCanonical(counts);
-        code = encoded.code;
-        ByteArrayOutputStreamEx tlv = new ByteArrayOutputStreamEx();
+        ByteArrayOutputStreamEx tlv = encoder.fields;
+        tlv.size = 0;
         tlv.tlv(3, le32(Float.floatToIntBits(20.0f + i * 0.25f)));
         if (k == 5 || k == 6)
             tlv.tlv(8, ascii("{\"org.example.pressure.v1\":{\"value\":101325,\"unit\":\"Pa\"}}"));
@@ -554,9 +559,8 @@ public final class AswfDemo {
         ByteArrayOutputStreamEx privateField = new ByteArrayOutputStreamEx();
         privateField.u16(5000 + i);
         tlv.tlv(16384, privateField.toByteArray());
-        byte[] extensions = tlv.toByteArray();
-        int size = 48 + encoded.data.length + extensions.length;
-        byte[] row = new byte[size];
+        int size = encoder.encode(counts, tlv.size);
+        byte[] row = encoder.buffer;
         System.arraycopy(ROW_MAGIC, 0, row, 0, 4);
         put32(row, 4, size);
         put64(row, 8, i);
@@ -564,87 +568,114 @@ public final class AswfDemo {
         put64(row, 24, 1250000L);
         put32(row, 32, 7);
         put32(row, 36, i);
-        row[40] = (byte) code;
         row[41] = (byte) grid;
-        put16(row, 42, extensions.length);
-        System.arraycopy(encoded.data, 0, row, 44, encoded.data.length);
-        System.arraycopy(extensions, 0, row, 44 + encoded.data.length, extensions.length);
-        put32(row, size - 4, crc(row, 0, size - 4).getValue());
-        f.write(row);
+        put16(row, 42, tlv.size);
+        System.arraycopy(tlv.data, 0, row, size - 4 - tlv.size, tlv.size);
+        encoder.crc.reset();
+        encoder.crc.update(row, 0, size - 4);
+        put32(row, size - 4, encoder.crc.getValue());
+        f.write(row, 0, size);
     }
 
-    private static final class Encoded {
-        final int code;
-        final byte[] data;
-        Encoded(int c, byte[] d) {
-            code = c;
-            data = d;
-        }
-    }
-    private static Encoded encodeCanonical(long[] values) throws IOException {
-        long max = 0;
-        for (long v : values) {
-            if (v < 0 || v > 0xffffffffL)
-                throw new IOException("count outside u32");
-            max = Math.max(max, v);
-        }
-        if (max == 0)
-            return new Encoded(0, new byte[0]);
-        int rawCode = max < 256 ? 1 : max < 65536 ? 2 : 4;
-        ByteArrayOutputStreamEx raw = new ByteArrayOutputStreamEx();
-        for (long v : values) {
-            if (rawCode == 1)
-                raw.u8((int) v);
-            else if (rawCode == 2)
-                raw.u16((int) v);
-            else
-                raw.u32(v);
-        }
-        ByteArrayOutputStreamEx g64 = new ByteArrayOutputStreamEx();
-        for (int base = 0; base < values.length; base += 64)
-            encodeGroup(g64, values, base, Math.min(64, values.length - base));
-        byte[] packed = g64.toByteArray();
-        return packed.length < raw.size() ? new Encoded(64, packed) : new Encoded(rawCode, raw.toByteArray());
-    }
+    // One writer owns the plan and the complete row. Only the winning payload is built.
+    private static final class Encoder {
+        final CRC32 crc = new CRC32();
+        final ByteArrayOutputStreamEx fields = new ByteArrayOutputStreamEx();
+        byte[] buffer = new byte[0], descriptors = new byte[0];
+        long[] positions = new long[0];
 
-    private static void encodeGroup(ByteArrayOutputStreamEx out, long[] a, int start, int m) {
-        long max = 0;
-        int k = 0, large = 0;
-        for (int j = 0; j < m; j++) {
-            long v = a[start + j];
-            max = Math.max(max, v);
-            if (v != 0) {
-                k++;
-                if (v >= 4)
-                    large++;
+        int encode(long[] a, int fieldBytes) throws IOException {
+            int groups = (a.length + 63) / 64;
+            if (descriptors.length < groups) {
+                descriptors = new byte[groups];
+                positions = new long[groups];
             }
-        }
-        if (max == 0) {
-            out.u8(0);
-            return;
-        }
-        int width = max <= 1 ? 1 : max <= 3 ? 2 : max <= 15 ? 4 : max <= 255 ? 8 : max <= 65535 ? 16 : 32;
-        int bitBytes = (m * width + 7) / 8, sparseBytes = k + 4 * large;
-        if (sparseBytes < bitBytes) {
-            out.u8(128 + k);
-            for (int j = 0; j < m; j++) {
-                long v = a[start + j];
-                if (v == 0)
-                    continue;
-                out.u8(j | (int) Math.min(v - 1, 3) << 6);
-                if (v >= 4)
-                    out.u32(v);
-            }
-        } else {
-            out.u8(width);
-            byte[] bits = new byte[bitBytes];
-            for (int j = 0; j < m; j++)
-                for (int b = 0; b < width; b++)
-                    if (((a[start + j] >>> b) & 1) != 0) {
-                        int bit = j * width + b;
-                        bits[bit >>> 3] |= (byte) (1 << (bit & 7));
+            int packed = groups;
+            long all = 0;
+            for (int g = 0; g < groups; ++g) {
+                int start = g * 64, end = Math.min(start + 64, a.length);
+                long bits = 0, indexes = 0;
+                int hits = 0, large = 0;
+                for (int i = start; i < end; i += 4) {
+                    if (i <= end - 4 && (a[i] | a[i+1] | a[i+2] | a[i+3]) == 0) continue;
+                    int stop = Math.min(end, i + 4);
+                    for (int j = i; j < stop; ++j) {
+                        long value = a[j];
+                        if (value == 0) continue;
+                        bits |= value;
+                        indexes = (indexes << 8) | (j - start);
+                        hits++;
+                        if (value >= 4) large++;
                     }
-            out.bytes(bits);
+                }
+                if (bits == 0) {
+                    descriptors[g] = 0;
+                    continue;
+                }
+                all |= bits;
+                positions[g] = indexes;
+                int width = bits < 2 ? 1 : bits < 4 ? 2 : bits < 16 ? 4 :
+                            bits < 256 ? 8 : bits < 65536 ? 16 : 32;
+                int bitBytes = ((end - start) * width + 7) / 8;
+                int sparse = hits + 4 * large;
+                descriptors[g] = (byte) (sparse < bitBytes ? 128 + hits : width);
+                packed += Math.min(sparse, bitBytes);
+            }
+            if ((all >>> 32) != 0) throw new IOException("count outside u32");
+            int raw = all == 0 ? 0 : all < 256 ? 1 : all < 65536 ? 2 : 4;
+            int rawBytes = raw * a.length;
+            int size = 48 + Math.min(rawBytes, packed) + fieldBytes;
+            if (buffer.length < size)
+                buffer = new byte[Math.max(size, Math.min(ROW_LIMIT, buffer.length * 2))];
+            buffer[40] = (byte) (packed < rawBytes ? 64 : raw);
+            if (packed < rawBytes) writeGroups(a, groups);
+            else if (raw != 0) writeRaw(a, 0, a.length, raw, 44);
+            return size;
+        }
+
+        private void writeRaw(long[] a, int start, int end, int width, int p) {
+            if (width == 1)
+                for (int i = start; i < end; i++) buffer[p++] = (byte) a[i];
+            else if (width == 2)
+                for (int i = start; i < end; i++, p += 2) put16(buffer, p, (int) a[i]);
+            else
+                for (int i = start; i < end; i++, p += 4) put32(buffer, p, a[i]);
+        }
+
+        private void writeGroups(long[] a, int groups) {
+            int p = 44;
+            for (int g = 0; g < groups; ++g) {
+                int start = g * 64, end = Math.min(start + 64, a.length);
+                int d = descriptors[g] & 255;
+                buffer[p++] = (byte) d;
+                if (d == 0) continue;
+                if (d >= 129) {
+                    int hits = d - 128;
+                    // Up to eight offsets fit in the saved index. Otherwise walk the group.
+                    int limit = hits <= 8 ? hits : end - start;
+                    for (int j = 0; j < limit; ++j) {
+                        int k = hits <= 8 ? (int) (positions[g] >>> (8 * (hits - 1 - j))) & 63 : j;
+                        long v = a[start + k];
+                        if (v == 0) continue;
+                        buffer[p++] = (byte) (k | (int) Math.min(v - 1, 3) << 6);
+                        if (v >= 4) {
+                            put32(buffer, p, v);
+                            p += 4;
+                        }
+                    }
+                } else if (d >= 8) {
+                    writeRaw(a, start, end, d / 8, p);
+                    p += (end - start) * (d / 8);
+                } else {
+                    // Start each byte at zero, including the final partial byte.
+                    for (int i = start; i < end;) {
+                        int value = 0;
+                        for (int shift = 0; shift < 8 && i < end; shift += d)
+                            value |= (int) a[i++] << shift;
+                        buffer[p++] = (byte) value;
+                    }
+                }
+            }
         }
     }
 
@@ -697,15 +728,7 @@ public final class AswfDemo {
         return b;
     }
     private static void readFully(RandomAccessFile f, byte[] b) throws IOException {
-        int p = 0;
-        while (p < b.length) {
-            int n = f.read(b, p, b.length - p);
-            if (n < 0)
-                throw new EOFException("unexpected EOF");
-            if (n == 0)
-                continue;
-            p += n;
-        }
+        readFully(f, b, b.length);
     }
     private static CRC32 crc(RandomAccessFile f, long at, long length) throws IOException {
         if (at < 0 || length < 0 || at > f.length() - length)
@@ -745,12 +768,6 @@ public final class AswfDemo {
         return (b[p] & 255L) | ((b[p + 1] & 255L) << 8) | ((b[p + 2] & 255L) << 16)
             | ((b[p + 3] & 255L) << 24);
     }
-    private static long take32(byte[] b, int p) {
-        return u32(b, p);
-    }
-    private static long take16(byte[] b, int p) {
-        return u16(b, p);
-    }
     private static double f64(byte[] b, int p) {
         long bits = 0;
         for (int i = 7; i >= 0; i--) bits = (bits << 8) | (b[p + i] & 255L);
@@ -761,10 +778,12 @@ public final class AswfDemo {
         b[p + 1] = (byte) (v >>> 8);
     }
     private static void put32(byte[] b, int p, long v) {
-        for (int i = 0; i < 4; i++) b[p + i] = (byte) (v >>> (8 * i));
+        put16(b, p, (int) v);
+        put16(b, p + 2, (int) (v >>> 16));
     }
     private static void put64(byte[] b, int p, long v) {
-        for (int i = 0; i < 8; i++) b[p + i] = (byte) (v >>> (8 * i));
+        put32(b, p, v);
+        put32(b, p + 4, v >>> 32);
     }
     private static byte[] le32(long v) {
         byte[] b = new byte[4];
@@ -785,9 +804,6 @@ public final class AswfDemo {
         }
         ByteArrayOutputStreamEx(int capacity) {
             data = new byte[Math.max(16, capacity)];
-        }
-        int size() {
-            return size;
         }
         void ensure(int n) {
             if (n > Integer.MAX_VALUE - size)

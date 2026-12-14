@@ -7,12 +7,52 @@ internal static class Example
         "{\"kind\":\"export\",\"source\":\"native\",\"title\":\"SDK\",\"calibration\":[0,3],\"grids\":{" +
         "\"1\":{\"channels\":3,\"calibration\":[1,2.5]}},\"fields\":{}}";
 
+    // Three live blocks. Write consumes the current counts synchronously.
+    private static void Demo(string path)
+    {
+        var counts = new uint[1033];
+        using (var writer = AswfWriter.CreateLive(path, counts.Length))
+        {
+            writer.Write(counts, 1000000);
+            foreach (uint value in new uint[] { 255, 65535, uint.MaxValue })
+            {
+                for (int i = 0; i < counts.Length; ++i) counts[i] = value;
+                writer.Write(counts, 1000000);
+            }
+            // Six bit widths, eight and nine sparse hits, partial final byte.
+            Array.Clear(counts, 0, counts.Length);
+            uint[] levels = { 1, 3, 15, 255, 65535, uint.MaxValue };
+            for (int i = 0; i < levels.Length * 64; ++i) counts[i] = levels[i / 64];
+            for (int i = 1; i < 8; ++i) counts[384 + i] = 1;
+            for (int i = 1; i < 9; ++i) counts[448 + i] = 1;
+            counts[384] = counts[448] = uint.MaxValue;
+            for (int i = 1024; i < counts.Length; ++i) counts[i] = 1;
+            writer.Write(counts, 1000000);
+            Array.Clear(counts, 0, counts.Length);
+            counts[7] = 1;
+            for (int i = 5; i < 513; ++i) writer.Write(counts, 1000000);
+            using (var snapshot = AswfReader.OpenLive(path))
+            {
+                ulong sum = 0;
+                foreach (var row in snapshot.ReadSlice(255, 258)) sum += row.Counts[7];
+                if (snapshot.RowCount != 513 || snapshot.IsComplete || sum != 3)
+                    throw new InvalidOperationException("unexpected live snapshot");
+            }
+            writer.Complete();
+        }
+    }
+
     private static int Main(string[] args)
     {
         try
         {
             if (args.Length < 2)
-                throw new ArgumentException("write PATH | read PATH | slice PATH START STOP | row PATH I");
+                throw new ArgumentException("demo|write|read|live|peek|resume|recover PATH | slice PATH START STOP | row PATH I | copy INPUT OUTPUT");
+            if (args[0] == "demo" && args.Length == 2)
+            {
+                Demo(args[1]);
+                return 0;
+            }
             if (args[0] == "write" && args.Length == 2)
             {
                 Write(args[1]);
@@ -24,7 +64,8 @@ internal static class Example
                                     args[0] == "resume" ? AswfWriter.Resume(args[1]) : AswfWriter.Recover(args[1]))
                 {
                     int n = args[0] == "live" ? 513 : args[0] == "resume" ? 1 : 0;
-                    for (int i = 0; i < n; ++i) writer.Write(new uint[] { 1, 0 }, 1000000);
+                    uint[] counts = { 1, 0 };
+                    for (int i = 0; i < n; ++i) writer.Write(counts, 1000000);
                     writer.Complete();
                 }
                 return 0;

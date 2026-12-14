@@ -3,7 +3,7 @@ import json
 import math
 import os
 from dataclasses import dataclass, field
-from struct import Struct, pack, unpack, unpack_from
+from struct import Struct, pack, pack_into, unpack, unpack_from
 from zlib import crc32
 
 import g64
@@ -114,21 +114,24 @@ def write(path, n, metadata, rows, baseline=None, *, minor=1, mask=1, baseline_t
     require(2 <= len(j) <= MAX_JSON, "header size")
     prefix = PREFIX.pack(b"ASW7", 7, minor, len(j), n & 65535, b, 0, mask, 0, crc32(base), 0)
     h = crc32(prefix[:28] + j)
+    encoder = g64.Encoder()
     index = bytearray()
     with open(path, "xb") as out:  # no overwrite
         out.write(prefix[:28] + pack("<I", h) + j + base)
         for i, row in enumerate(rows):
             x = b"".join(pack("<HH", tag, len(val)) + val
-                         for tag, val in sorted(row.fields.items(), key=lambda p: p[0] & 32767))
+                         for tag, val in sorted(row.fields.items(), key=lambda p: p[0] & 32767)) if row.fields else b""
             require(len(x) <= 65535, "TLV area")
             width, _, _ = read_fields(x, metadata, minor, mask, row.grid, table)
             require(len(row.counts) == width, "row size disagrees with grid")
-            code, data = g64.encode(row.counts)
-            prefix = ROW.pack(b"ROW7", 48+len(data)+len(x), i, row.end_ticks, row.duration_us,
-                              row.session, row.sequence, code, row.grid, len(x))
+            code, data = encoder.encode(row.counts, 44, len(x)+4)
+            ROW.pack_into(data, 0, b"ROW7", len(data), i, row.end_ticks, row.duration_us,
+                          row.session, row.sequence, code, row.grid, len(x))
+            if x:
+                data[-4-len(x):-4] = x
+            pack_into("<I", data, len(data)-4, crc32(data[:-4]))
             index.extend(pack("<Q", out.tell()))
-            body = prefix + data + x
-            out.write(body + pack("<I", crc32(body)))
+            out.write(data)
         tail = END.pack(b"END7", 0, len(index)//8, out.tell(), crc32(index), h, 0, 0)
         out.write(index)
         out.write(tail[:36] + pack("<I", crc32(tail[:36])))
@@ -140,6 +143,7 @@ class Reader:
     def __init__(self, path):
         self.file = open(path, "rb")
         try:
+            self._scratch = bytearray(4096)
             self._open()
         except BaseException:
             self.file.close()
@@ -152,7 +156,8 @@ class Reader:
         self.file.close()
 
     def _at(self, offset, size):
-        self.file.seek(offset)
+        if self.file.tell() != offset:
+            self.file.seek(offset)
         b = self.file.read(size)
         require(len(b) == size, "truncated file")
         return b
@@ -192,12 +197,20 @@ class Reader:
 
     def _read(self, i, start, stop):
         require(self.start <= start < stop <= self.index and 48 <= stop-start <= 327727, "offset")
-        raw = self._at(start, stop-start)
+        if self.file.tell() != start:
+            self.file.seek(start)
+        length = stop-start
+        raw = memoryview(self._scratch)[:length] if length <= len(self._scratch) else memoryview(bytearray(length))
+        pos = 0
+        while pos < len(raw):
+            got = self.file.readinto(raw[pos:])
+            require(got, "truncated row")
+            pos += got
         magic, size, number, t, d, session, seq, code, grid, x = ROW.unpack_from(raw)
         require(magic == b"ROW7" and size == len(raw) and number == i and size >= 48+x, "row")
         require(crc32(raw[:-4]) == unpack_from("<I", raw, size-4)[0], "row CRC %d" % i)
         p = size-4-x
-        n, coeff, fields = read_fields(raw[p:-4], self.metadata, self.minor, self.mask, grid, self.table)
+        n, coeff, fields = read_fields(bytes(raw[p:-4]), self.metadata, self.minor, self.mask, grid, self.table)
         counts = g64.decode(code, raw[44:p], n)
         return Row(t, d, session, seq, grid, counts, fields, coeff, code)
 

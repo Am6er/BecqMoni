@@ -87,6 +87,8 @@ internal static class Program
             f.Write(baseBytes, 0, baseBytes.Length);
 
             List<ulong> offsets = new List<ulong>();
+            var encoder = new RowEncoder();
+            var tlv = new List<byte>();
 
             for (int i = 0; i < 16; i++)
             {
@@ -121,18 +123,7 @@ internal static class Program
                     for (int j = 0; j < n; j++)
                         a[j] = (uint)((j % 64) % 16);
 
-                // Select the smallest payload. RAW wins ties against G64.
-                uint maximum = 0;
-                foreach (uint value in a)
-                    maximum = Math.Max(maximum, value);
-                byte code = (byte)(maximum == 0 ? 0 : maximum < 256 ? 1 : maximum < 65536 ? 2 : 4);
-                byte[] packed = code == 0 ? new byte[0] : EncodeG64(a);
-                if (packed.Length < n * code)
-                    code = 64;
-                else if (code != 0)
-                    packed = Raw(a, code);
-
-                List<byte> tlv = new List<byte>();
+                tlv.Clear();
                 AddTlv(tlv, 3, FloatBytes(20f + i * .25f));
                 if (k == 5 || k == 6)
                     AddTlv(tlv, 8,
@@ -151,10 +142,11 @@ internal static class Program
                 Put16(hum, 0, (ushort)(5000 + i));
                 AddTlv(tlv, 16384, hum);
 
-                uint size = (uint)(48 + packed.Length + tlv.Count);
-                byte[] row = new byte[size];
-                Encoding.ASCII.GetBytes("ROW7").CopyTo(row, 0);
-                Put32(row, 4, size);
+                byte code;
+                int size;
+                byte[] row = encoder.Encode(a, tlv.Count, out code, out size);
+                Put32(row, 0, 0x37574f52U); // ROW7
+                Put32(row, 4, (uint)size);
                 Put64(row, 8, (ulong)i);
                 Put64(row, 16, unchecked((ulong)(17000000000000000L + (long)(i + 1) * 12500000)));
                 Put64(row, 24, 1250000);
@@ -163,16 +155,15 @@ internal static class Program
                 row[40] = code;
                 row[41] = grid;
                 Put16(row, 42, (ushort)tlv.Count);
-                packed.CopyTo(row, 44);
-                tlv.CopyTo(row, 44 + packed.Length);
-                Put32(row, row.Length - 4, Crc(row, 0, row.Length - 4));
-                f.Write(row, 0, row.Length);
+                tlv.CopyTo(row, size - 4 - tlv.Count);
+                Put32(row, size - 4, Crc(row, 0, size - 4));
+                f.Write(row, 0, size);
             }
             ulong index = (ulong)f.Position;
             Crc32 ic = new Crc32();
+            byte[] b = new byte[8];
             foreach (ulong off in offsets)
             {
-                byte[] b = new byte[8];
                 Put64(b, 0, off);
                 f.Write(b, 0, 8);
                 ic.Add(b, 0, 8);
@@ -206,92 +197,160 @@ internal static class Program
         return b;
     }
 
-    static byte[] Raw(uint[] a, int w)
+    // One descriptor per group and a complete row buffer, private to this writer.
+    // Plan both sizes first. Only the winning representation is materialized.
+    sealed class RowEncoder
     {
-        byte[] b = new byte[a.Length * w];
-        for (int i = 0; i < a.Length; i++)
-        {
-            uint v = a[i];
-            for (int q = 0; q < w; q++)
-                b[i * w + q] = (byte)(v >> (8 * q));
-        }
-        return b;
-    }
+        byte[] descriptors = new byte[0];
+        ulong[] positions = new ulong[0];
+        byte[] buffer = new byte[0];
 
-    static byte[] EncodeG64(uint[] a)
-    {
-        List<byte> b = new List<byte>();
-        for (int s = 0; s < a.Length; s += 64)
+        internal byte[] Encode(uint[] counts, int fieldBytes, out byte code, out int size)
         {
-            int m = Math.Min(64, a.Length - s), max = 0;
-            bool nz = false;
-            for (int j = 0; j < m; j++)
+            int groups = (counts.Length + 63) / 64;
+            if (descriptors.Length < groups)
             {
-                max = Math.Max(max, BitWidth(a[s + j]));
-                if (a[s + j] != 0)
-                    nz = true;
+                positions = new ulong[groups];
+                descriptors = new byte[groups];
             }
-            if (!nz)
+            int g64Size = groups;
+            uint all = 0;
+            for (int group = 0; group < groups; group++)
             {
-                b.Add(0);
-                continue;
+                int start = group * 64, end = Math.Min(start + 64, counts.Length);
+                int nonzero = 0, large = 0;
+                uint bits = 0;
+                // Keep the last eight nonzero positions in byte lanes. For
+                // sparse groups with at most eight hits this saves a second
+                // scan. Denser groups use the original walk if needed.
+                ulong indexes = 0;
+                int i = start;
+                for (; i <= end - 4; i += 4)
+                {
+                    uint a = counts[i], b = counts[i+1], c = counts[i+2], d = counts[i+3];
+                    uint chunk = a | b | c | d;
+                    if (chunk == 0) continue;
+                    bits |= chunk;
+                    if (a != 0) { indexes = (indexes << 8) | (uint)(i-start); nonzero++; if (a >= 4) large++; }
+                    if (b != 0) { indexes = (indexes << 8) | (uint)(i+1-start); nonzero++; if (b >= 4) large++; }
+                    if (c != 0) { indexes = (indexes << 8) | (uint)(i+2-start); nonzero++; if (c >= 4) large++; }
+                    if (d != 0) { indexes = (indexes << 8) | (uint)(i+3-start); nonzero++; if (d >= 4) large++; }
+                }
+                for (; i < end; i++)
+                {
+                    uint value = counts[i];
+                    if (value == 0) continue;
+                    bits |= value;
+                    indexes = (indexes << 8) | (uint)(i - start);
+                    nonzero++;
+                    if (value >= 4) large++;
+                }
+                if (bits == 0)
+                {
+                    descriptors[group] = 0;
+                    continue;
+                }
+                // OR preserves the highest set bit of the largest count.
+                positions[group] = indexes;
+                all |= bits;
+                int width = bits < 2 ? 1 : bits < 4 ? 2 : bits < 16 ? 4 :
+                            bits < 256 ? 8 : bits < 65536 ? 16 : 32;
+                int packed = ((end - start) * width + 7) / 8;
+                int sparse = nonzero + 4 * large;
+                descriptors[group] = (byte)(sparse < packed ? 128 + nonzero : width);
+                g64Size += Math.Min(sparse, packed);
             }
-            int w = max <= 1    ? 1
-                    : max <= 2  ? 2
-                    : max <= 4  ? 4
-                    : max <= 8  ? 8
-                    : max <= 16 ? 16
-                    : max <= 32 ? 32
-                                : 0;
-            int bitLen = (m * w + 7) / 8;
-            int sparse = 0;
-            for (int j = 0; j < m; j++)
-                if (a[s + j] != 0)
-                    sparse += 1 + (a[s + j] >= 4 ? 4 : 0);
-            if (w == 0 || bitLen > sparse)
+
+            int raw = all == 0 ? 0 : all < 256 ? 1 : all < 65536 ? 2 : 4;
+            int rawSize = counts.Length * raw;
+            code = (byte)(g64Size < rawSize ? 64 : raw);
+            size = 48 + Math.Min(rawSize, g64Size) + fieldBytes;
+            if (buffer.Length < size)
+                buffer = new byte[Math.Max(size, Math.Min(327727, buffer.Length * 2))];
+
+            if (code == 64) WriteGroups(counts, groups);
+            else if (code != 0) WriteRaw(counts, 0, counts.Length, code, buffer, 44);
+            return buffer;
+        }
+
+        void WriteGroups(uint[] counts, int groups)
+        {
+            int p = 44;
+            for (int group = 0; group < groups; group++)
             {
-                int count = 0;
-                for (int j = 0; j < m; j++)
-                    if (a[s + j] != 0)
-                        count++;
-                b.Add((byte)(128 + count));
-                for (int j = 0; j < m; j++)
-                    if (a[s + j] != 0)
+                int start = group * 64, end = Math.Min(start + 64, counts.Length);
+                byte d = descriptors[group];
+                buffer[p++] = d;
+                if (d == 0) continue;
+                if (d >= 128)
+                {
+                    int hits = d - 128;
+                    bool indexed = hits <= 8;
+                    int n = indexed ? hits : end - start;
+                    ulong indexes = indexed ? positions[group] << ((8 - hits) * 8) : 0;
+                    for (int j = 0; j < n; j++)
                     {
-                        uint v = a[s + j];
-                        b.Add((byte)((uint)j | (v < 4 ? (v - 1) << 6 : 3U << 6)));
-                        if (v >= 4)
-                            for (int q = 0; q < 4; q++)
-                                b.Add((byte)(v >> (8 * q)));
-                    }
-            }
-            else
-            {
-                b.Add((byte)w);
-                int begin = b.Count;
-                for (int j = 0; j < bitLen; j++)
-                    b.Add(0);
-                for (int j = 0; j < m; j++)
-                    for (int q = 0; q < w; q++)
-                        if (((a[s + j] >> q) & 1) != 0)
+                        int i = start + (indexed ? (int)(indexes >> 56) : j);
+                        indexes <<= 8;
+                        uint x = counts[i];
+                        if (x == 0) continue;
+                        buffer[p++] = (byte)((uint)(i - start) | (x < 4 ? (x - 1) << 6 : 192U));
+                        if (x >= 4)
                         {
-                            int bit = j * w + q;
-                            b[begin + bit / 8] |= (byte)(1 << (bit % 8));
+                            Put32(buffer, p, x);
+                            p += 4;
                         }
+                    }
+                }
+                else if (d >= 8)
+                {
+                    int bytes = d / 8;
+                    WriteRaw(counts, start, end, bytes, buffer, p);
+                    p += (end - start) * bytes;
+                }
+                else
+                {
+                    // Widths 1, 2 and 4 divide a byte. Build from zero so the
+                    // last byte of a partial group never inherits old padding.
+                    int i = start;
+                    if (d == 1)
+                        for (; i <= end - 8; i += 8)
+                            buffer[p++] = (byte)(counts[i] | counts[i+1] << 1 | counts[i+2] << 2 |
+                                counts[i+3] << 3 | counts[i+4] << 4 | counts[i+5] << 5 |
+                                counts[i+6] << 6 | counts[i+7] << 7);
+                    else if (d == 2)
+                        for (; i <= end - 4; i += 4)
+                            buffer[p++] = (byte)(counts[i] | counts[i+1] << 2 | counts[i+2] << 4 | counts[i+3] << 6);
+                    else
+                        for (; i <= end - 2; i += 2)
+                            buffer[p++] = (byte)(counts[i] | counts[i+1] << 4);
+                    int shift = 0;
+                    uint value = 0;
+                    for (; i < end; i++)
+                    {
+                        value |= counts[i] << shift;
+                        shift += d;
+                    }
+                    if (shift != 0) buffer[p++] = (byte)value;
+                }
             }
         }
-        return b.ToArray();
     }
 
-    static int BitWidth(uint x)
+    static void WriteRaw(uint[] a, int start, int end, int width, byte[] result, int p)
     {
-        int n = 0;
-        while (x != 0)
+        if (width == 1)
         {
-            n++;
-            x >>= 1;
+            for (int i = start; i < end; i++) result[p++] = (byte)a[i];
         }
-        return n;
+        else if (width == 2)
+        {
+            for (int i = start; i < end; i++, p += 2) Put16(result, p, (ushort)a[i]);
+        }
+        else if (BitConverter.IsLittleEndian)
+            Buffer.BlockCopy(a, start * 4, result, p, (end - start) * 4);
+        else
+            for (int i = start; i < end; i++, p += 4) Put32(result, p, a[i]);
     }
 
     public sealed class Reader : IDisposable
@@ -443,12 +502,15 @@ internal static class Program
             if (s > e || e > Count)
                 throw new ArgumentOutOfRangeException("range", "reversed or out-of-bounds range");
         }
-        byte[] ReadAt(ulong pos, int len)
+        readonly byte[] scratch = new byte[4096];
+
+        byte[] ReadAt(ulong pos, int len, byte[] buffer = null)
         {
-            if (pos > (ulong)f.Length || (ulong)len > (ulong)f.Length - pos)
+            ulong limit = (ulong)f.Length;
+            if (pos > limit || (ulong)len > limit - pos)
                 throw new EndOfStreamException();
-            f.Position = checked((long)pos);
-            byte[] b = new byte[len];
+            if ((ulong)f.Position != pos) f.Position = (long)pos;
+            byte[] b = buffer ?? new byte[len];
             int n = 0;
             while (n < len)
             {
@@ -517,18 +579,111 @@ internal static class Program
             }
         }
 
+        static void ReadRaw(byte[] b, int p, uint[] counts, int start, int n, int width)
+        {
+            if (width == 1)
+                for (int i = 0; i < n; i++) counts[start+i] = b[p+i];
+            else if (width == 2)
+                for (int i = 0; i < n; i++) counts[start+i] = (uint)U16(b, p+2*i);
+            else if (BitConverter.IsLittleEndian)
+                Buffer.BlockCopy(b, p, counts, start*4, n*4);
+            else
+                for (int i = 0; i < n; i++) counts[start+i] = U32(b, p+4*i);
+        }
+
+        static uint[] DecodeCounts(byte[] b, int at, int len, int n, byte code)
+        {
+            uint[] a = new uint[n];
+            if (code == 0)
+            {
+                if (len != 0)
+                    throw new InvalidDataException("zero payload");
+                return a;
+            }
+            if (code == 1 || code == 2 || code == 4)
+            {
+                if (len != n * code)
+                    throw new InvalidDataException("raw size");
+                ReadRaw(b, at, a, 0, n, code);
+                return a;
+            }
+            if (code != 64)
+                throw new InvalidDataException("Unknown codec.");
+            int p = at, end = at + len;
+            for (int s = 0; s < n; s += 64)
+            {
+                int m = Math.Min(64, n - s);
+                if (p >= end)
+                    throw new InvalidDataException("Short G64");
+                int d = b[p++];
+                if (d == 0)
+                    continue;
+                if (d == 1 || d == 2 || d == 4 || d == 8 || d == 16 || d == 32)
+                {
+                    int z = (m * d + 7) / 8;
+                    if (z > end - p)
+                        throw new InvalidDataException("Short G64");
+                    if (d >= 8)
+                        ReadRaw(b, p, a, s, m, d / 8);
+                    else
+                    {
+                        uint mask = (1U << d) - 1;
+                        for (int j = 0; j < m; j++)
+                        {
+                            int bit = j * d;
+                            a[s + j] = ((uint)b[p + (bit >> 3)] >> (bit & 7)) & mask;
+                        }
+                    }
+                    if ((m * d & 7) != 0 && ((b[p + z - 1] & 255) >> ((m * d) & 7)) != 0)
+                        throw new InvalidDataException("G64 padding bits must be zero.");
+                    p += z;
+                }
+                else if (d >= 129 && d <= 128 + m)
+                {
+                    int k = d - 128, last = -1;
+                    for (int j = 0; j < k; j++)
+                    {
+                        if (p >= end)
+                            throw new InvalidDataException("Short sparse G64");
+                        int z = b[p++], ix = z & 63, type = z >> 6;
+                        if (ix <= last || ix >= m)
+                            throw new InvalidDataException("Sparse G64");
+                        last = ix;
+                        if (type == 3)
+                        {
+                            if (end - p < 4)
+                                throw new InvalidDataException("Short G64 escape");
+                            uint v = U32(b, p);
+                            p += 4;
+                            if (v < 4)
+                                throw new InvalidDataException("G64 escape value");
+                            a[s + ix] = v;
+                        }
+                        else
+                            a[s + ix] = (uint)(type + 1);
+                    }
+                }
+                else
+                    throw new InvalidDataException("G64 descriptor");
+            }
+            if (p != end)
+                throw new InvalidDataException("G64 trailing bytes");
+            return a;
+        }
+
         Row Decode(ulong i, ulong start, ulong end)
         {
             if (start < dataStart || start >= end || end > index || end - start < 48 ||
                 end - start > (mask == 1 ? 327727UL : 98351UL))
                 throw new InvalidDataException("bad row offsets");
-            byte[] row = ReadAt(start, (int)(end - start));
+            int length = (int)(end - start);
+            byte[] row = ReadAt(start, length, length <= scratch.Length ? scratch : null);
             uint size = U32(row, 4);
             int x = U16(row, 42);
-            if (Encoding.ASCII.GetString(row, 0, 4) != "ROW7" || U64(row, 8) != i || size != row.Length ||
+            if (U32(row, 0) != 0x37574f52U || U64(row, 8) != i || size != length ||
                 size < 48 + x)
                 throw new InvalidDataException("invalid row bounds or index");
-            if (Crc(row, 0, row.Length - 4) != U32(row, row.Length - 4))
+            if (Crc(row, 0, length - 4) != U32(row, length - 4))
                 throw new InvalidDataException("row CRC mismatch");
             int grid = row[41], n;
             if (grid == 0)
@@ -542,21 +697,21 @@ internal static class Program
 
             else
                 throw new InvalidDataException("unknown grid");
-            int p = (int)size - 48 - x, tstart = row.Length - 4 - x, at = tstart;
+            int p = (int)size - 48 - x, tstart = length - 4 - x, at = tstart;
             byte[] tlvs = new byte[x];
             Buffer.BlockCopy(row, tstart, tlvs, 0, x);
             int inlineCount = 0, previous = 0, sat = -1;
             bool wide = false;
-            StringBuilder sensors = new StringBuilder();
+            StringBuilder sensors = x == 0 ? null : new StringBuilder();
             double[] calibration = grid == 0
                                        ? baseCalibration
                                        : (gridCalibrations.ContainsKey(grid) ? gridCalibrations[grid] : null);
-            while (at < row.Length - 4)
+            while (at < length - 4)
             {
-                if (at + 4 > row.Length - 4)
+                if (at + 4 > length - 4)
                     throw new InvalidDataException("short TLV");
                 int tag = U16(row, at), len = U16(row, at + 2);
-                if (at + 4 + len > row.Length - 4)
+                if (at + 4 + len > length - 4)
                     throw new InvalidDataException("TLV bounds");
                 int id = tag & 0x7fff;
                 if (id <= previous)
@@ -623,83 +778,8 @@ internal static class Program
                 throw new InvalidDataException("sat_ch");
             if (n < 1 || n > 65536 || p > 4L * n)
                 throw new InvalidDataException("invalid channel count or payload length");
-            uint[] a = new uint[n];
-            int pos = 44, stop = 44 + p;
             byte code = row[40];
-            if (code == 0)
-            {
-                if (p != 0)
-                    throw new InvalidDataException("zero code length");
-            }
-            else if (code == 1 || code == 2 || code == 4)
-            {
-                if (p != n * code)
-                    throw new InvalidDataException("raw length");
-                for (int j = 0; j < n; j++)
-                    for (int q = 0; q < code; q++)
-                        a[j] |= (uint)row[pos++] << (8 * q);
-            }
-            else if (code == 64)
-            {
-                int ch = 0;
-                while (ch < n)
-                {
-                    int m = Math.Min(64, n - ch);
-                    if (pos >= stop)
-                        throw new InvalidDataException("short G64");
-                    int d = row[pos++];
-                    if (d == 0)
-                    {
-                        ch += m;
-                        continue;
-                    }
-                    if (d == 1 || d == 2 || d == 4 || d == 8 || d == 16 || d == 32)
-                    {
-                        for (int j = 0; j < m; j++)
-                        {
-                            uint v = 0;
-                            for (int q = 0; q < d; q++)
-                            {
-                                int bit = j * d + q;
-                                if (pos + bit / 8 >= stop)
-                                    throw new InvalidDataException("short G64 bits");
-                                v |= (uint)((row[pos + bit / 8] >> (bit % 8)) & 1) << q;
-                            }
-                            a[ch + j] = v;
-                        }
-                        pos += (m * d + 7) / 8;
-                        int used = m * d % 8;
-                        if (used != 0 && (row[pos - 1] >> used) != 0)
-                            throw new InvalidDataException("G64 padding");
-                        ch += m;
-                    }
-                    else if (d >= 129 && d <= 192)
-                    {
-                        int last = -1, k = d - 128;
-                        for (int q = 0; q < k; q++)
-                        {
-                            if (pos >= stop)
-                                throw new InvalidDataException("short sparse G64");
-                            int z = row[pos++], j = z & 63, typ = z >> 6;
-                            if (j <= last || j >= m)
-                                throw new InvalidDataException("bad sparse G64");
-                            last = j;
-                            if (typ == 3 && (stop - pos < 4 || U32(row, pos) < 4))
-                                throw new InvalidDataException("G64 escape");
-                            a[ch + j] = typ < 3 ? (uint)(typ + 1) : U32(row, pos);
-                            if (typ == 3)
-                                pos += 4;
-                        }
-                        ch += m;
-                    }
-                    else
-                        throw new InvalidDataException("bad G64 descriptor");
-                }
-                if (pos != stop)
-                    throw new InvalidDataException("G64 trailing bytes");
-            }
-            else
-                throw new InvalidDataException("unknown spectrum code");
+            uint[] a = DecodeCounts(row, 44, p, n, code);
             ulong sum = 0;
             foreach (uint v in a)
                 sum = checked(sum + v);
@@ -714,7 +794,7 @@ internal static class Program
                              Session = U32(row, 32),
                              Sequence = U32(row, 36),
                              Calibration = calibration == null ? null : (double[])calibration.Clone(),
-                             Sensors = sensors.ToString() };
+                             Sensors = sensors == null ? "" : sensors.ToString() };
         }
 
         public void Print(IEnumerable<Row> rows)
@@ -738,33 +818,57 @@ internal static class Program
         }
     }
 
+    static readonly uint[] CrcTable = CreateCrcTable();
+
+    static uint[] CreateCrcTable()
+    {
+        // Slice-by-8, reflected CRC-32. Each successive table advances
+        // the previous remainder by one zero byte.
+        var table = new uint[8 * 256];
+        for (uint i = 0; i < 256; i++)
+        {
+            uint c = i;
+            for (int bit = 0; bit < 8; bit++)
+                c = (c & 1) != 0 ? (c >> 1) ^ 0xedb88320U : c >> 1;
+            table[i] = c;
+        }
+        for (int i = 256; i < table.Length; i++)
+        {
+            uint c = table[i - 256];
+            table[i] = table[c & 255] ^ (c >> 8);
+        }
+        return table;
+    }
+
+    static uint UpdateCrc(uint c, byte[] bytes, int offset, int count)
+    {
+        uint[] table = CrcTable;
+        int end = offset + count;
+        int i = offset;
+        for (; i <= end - 8; i += 8)
+        {
+            c ^= U32(bytes, i);
+            c = table[1792 + (byte)c] ^ table[1536 + (byte)(c >> 8)] ^
+                table[1280 + (byte)(c >> 16)] ^ table[1024 + (c >> 24)] ^
+                table[768 + bytes[i + 4]] ^ table[512 + bytes[i + 5]] ^
+                table[256 + bytes[i + 6]] ^ table[bytes[i + 7]];
+        }
+        for (; i < end; i++)
+            c = table[(c ^ bytes[i]) & 255] ^ (c >> 8);
+        return c;
+    }
+
     sealed class Crc32
     {
         uint c = 0xffffffff;
-        public void Add(byte[] b, int o, int n)
-        {
-            for (int i = o; i < o + n; i++)
-            {
-                c ^= b[i];
-                for (int k = 0; k < 8; k++)
-                    c = (c & 1) != 0 ? (c >> 1) ^ 0xedb88320 : c >> 1;
-            }
-        }
-        public uint Value
-        {
-            get {
-                return c ^ 0xffffffff;
-            }
-        }
+        public void Add(byte[] b, int o, int n) { c = UpdateCrc(c, b, o, n); }
+        public uint Value { get { return c ^ 0xffffffff; } }
     }
 
     static uint Crc(byte[] b, int o, int n)
     {
-        Crc32 c = new Crc32();
-        c.Add(b, o, n);
-        return c.Value;
+        return UpdateCrc(0xffffffff, b, o, n) ^ 0xffffffff;
     }
-
     static ushort U16(byte[] b, int o)
     {
         return (ushort)(b[o] | b[o + 1] << 8);
@@ -788,13 +892,14 @@ internal static class Program
 
     static void Put32(byte[] b, int o, uint v)
     {
-        for (int i = 0; i < 4; i++)
-            b[o + i] = (byte)(v >> (i * 8));
+        b[o] = (byte)v;
+        b[o + 1] = (byte)(v >> 8);
+        b[o + 2] = (byte)(v >> 16);
+        b[o + 3] = (byte)(v >> 24);
     }
-
     static void Put64(byte[] b, int o, ulong v)
     {
-        for (int i = 0; i < 8; i++)
-            b[o + i] = (byte)(v >> (i * 8));
+        Put32(b, o, (uint)v);
+        Put32(b, o + 4, (uint)(v >> 32));
     }
 }

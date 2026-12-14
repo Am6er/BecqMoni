@@ -24,6 +24,7 @@ try {
     $python = "$build\venv\Scripts\python.exe"
     & $python -I -m pip install --no-index --no-deps "$packages\python\aswf-7.1.0-py3-none-any.whl"
     & $python -I -B "$PSScriptRoot\tests\python_api.py"
+    & $python -I -B "$PSScriptRoot\tests\test_g64.py"
     & $python -I -B "$PSScriptRoot\tests\test_writer_resilience.py"
     & $python -I -B "$PSScriptRoot\tests\test_live.py"
     javac --release 8 -Xlint:-options -encoding UTF-8 -cp "$packages\java\aswf-7.1.0.jar" -d $classes "$PSScriptRoot\examples\java\Example.java"

@@ -34,10 +34,11 @@ class AswfReader:
         self.file.close()
 
     def _at(self, offset, size):
-        self.file.seek(offset)
-        b = self.file.read(size)
-        require(len(b) == size, "truncated file")
-        return b
+        if self.file.tell() != offset:
+            self.file.seek(offset)
+        raw = self.file.read(size)
+        require(len(raw) == size, "truncated file")
+        return raw
 
     def _open(self):
         raw = self._at(0, 32)
@@ -86,15 +87,23 @@ class AswfReader:
     def _read(self, i, start, stop):
         require(self.start <= start < stop <= self.index and 48 <= stop-start <= (327727 if self.mask else 98351), "offset")
         raw = self._at(start, stop-start)
+        return self._decode(i, memoryview(raw) if len(raw) >= 512 else raw)
+
+    def _decode(self, i, raw, materialize=True):
         magic, size, number, t, d, session, seq, code, grid, x = ROW.unpack_from(raw)
         require(magic == b"ROW7" and size == len(raw) and number == i and size >= 48+x, "row")
         require(crc32(raw[:-4]) == unpack_from("<I", raw, size-4)[0], "row CRC %d" % i)
         p = size-4-x
         try:
-            n, coeff, fields, sensors = read_fields(raw[p:-4], self.metadata, self.minor, self.mask, grid, self.table)
-            counts = _g64.decode(code, raw[44:p], n)
+            # A returned spectrum owns its TLV bytes, even after the next live read.
+            extra = bytes(raw[p:-4]) if x else b""
+            n, coeff, fields, sensors = read_fields(extra, self.metadata, self.minor,
+                                                   self.mask, grid, self.table)
+            counts = _g64.decode(code, raw[44:p], n, materialize)
         except ValueError as exc:
             raise AswfError("row %d: %s" % (i, exc)) from exc
+        if not materialize:
+            return None
         return Spectrum(counts=counts, end_ticks=t, duration_us=d, session=session, sequence=seq,
                         grid=grid, fields=fields, calibration=coeff, code=code, index=i,
                         temperature=unpack("<f", fields[3])[0] if 3 in fields else None,

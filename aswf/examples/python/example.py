@@ -16,10 +16,37 @@ def create(path):
                      telemetry={"org.example.pressure.v1": {"value": 101325, "unit": "Pa"}})
 
 
+def demo(path):
+    """Three live blocks. Reuse the same input after each successful write."""
+    counts = [0]*1033
+    with AswfWriter.create_live(path, len(counts)) as writer:
+        writer.write(counts, duration_us=1_000_000)
+        for value in (255, 65535, 0xffffffff):
+            counts[:] = [value]*len(counts)
+            writer.write(counts, duration_us=1_000_000)
+        # All six packed widths, sparse groups of eight and nine hits, partial byte.
+        counts[:] = [0]*len(counts)
+        for g, value in enumerate((1, 3, 15, 255, 65535, 0xffffffff)):
+            counts[g*64:g*64+64] = [value]*64
+        for start, hits in ((384, 8), (448, 9)):
+            counts[start:start+hits] = [1]*hits
+            counts[start] = 0xffffffff
+        counts[-9:] = [1]*9
+        writer.write(counts, duration_us=1_000_000)
+        counts[:] = [0]*len(counts)
+        counts[7] = 1
+        for _ in range(5, 513):
+            writer.write(counts, duration_us=1_000_000)
+        with AswfReader.open_live(path) as snapshot:
+            if len(snapshot) != 513 or snapshot.is_complete or sum(
+                    row.counts[7] for row in snapshot.iter_slice(255, 258)) != 3:
+                raise ValueError("unexpected live snapshot")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    for name in ("write", "read", "slice", "row", "copy", "live", "resume", "recover", "peek"):
+    for name in ("demo", "write", "read", "slice", "row", "copy", "live", "resume", "recover", "peek"):
         p = commands.add_parser(name)
         p.add_argument("path")
         if name == "copy":
@@ -29,6 +56,9 @@ def main():
         if name == "slice":
             p.add_argument("stop", type=int)
     args = parser.parse_args()
+    if args.action == "demo":
+        demo(args.path)
+        return
     if args.action == "write":
         create(args.path)
         return
@@ -37,8 +67,9 @@ def main():
                      else AswfWriter.resume(args.path) if args.action == "resume"
                      else AswfWriter.recover(args.path))
         with recording as writer:
+            counts = [1, 0]
             for _ in range(513 if args.action == "live" else int(args.action == "resume")):
-                writer.write([1, 0], duration_us=1_000_000)
+                writer.write(counts, duration_us=1_000_000)
         return
     if args.action == "peek":
         with AswfReader.open_live(args.path) as reader:

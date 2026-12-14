@@ -1,8 +1,6 @@
 package aswf;
 
 import java.io.IOException;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.List;
 import java.util.ArrayList;
 import org.json.JSONException;
@@ -127,10 +125,7 @@ public final class AswfReader implements AutoCloseable {
         }
     }
     private static Spectrum convert(Codec.Row r) {
-        Map<Integer, byte[]> fields = new LinkedHashMap<>();
-        for (Map.Entry<Integer, byte[]> e : r.tlvs.entrySet()) fields.put(e.getKey(), e.getValue().clone());
-        return new Spectrum(r.index, r.timestamp100ns, r.durationUs, r.session, r.sequence, r.grid, r.code,
-            r.counts, r.calibration, fields, r.sensors);
+        return Spectrum.decoded(r);
     }
     @Override
     public void close() throws IOException {

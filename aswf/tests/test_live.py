@@ -1,5 +1,6 @@
 """Focused checks for the ASWF v7 live API."""
 from pathlib import Path
+import io
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -7,6 +8,7 @@ from struct import pack, pack_into, unpack_from
 from zlib import crc32
 
 from aswf import AswfError, AswfReader, AswfWriter
+from aswf._live import _read_at
 
 
 class LiveTest(unittest.TestCase):
@@ -40,6 +42,73 @@ class LiveTest(unittest.TestCase):
         with AswfReader(self.path) as closed:
             self.assertTrue(closed.is_complete)
             self.assertEqual(closed.read_row(1).sequence, 101)
+
+    def test_selected_live_slice_skips_payload_decode_before_range(self):
+        with AswfWriter.create_live(self.path, 1024) as writer:
+            for i in range(260):
+                writer.write([i] * 1024, sequence=i)
+        with AswfReader.open_live(self.path) as reader:
+            decoded = []
+            decode = reader._decode
+            def tracked(index, raw, materialize=True):
+                decoded.append((index, materialize))
+                return decode(index, raw, materialize=materialize)
+            reader._decode = tracked
+            rows = reader.read_slice(250, 254)
+            self.assertEqual([row.sequence for row in rows], [250, 251, 252, 253])
+            self.assertEqual(decoded, [(i, i >= 250) for i in range(254)])
+
+    def test_live_slice_still_checks_crc_of_skipped_rows(self):
+        with AswfWriter.create_live(self.path, 1) as writer:
+            for i in range(260):
+                writer.write([i+1], sequence=i)
+        data = bytearray(self.path.read_bytes())
+        row_at = 32 + unpack_from("<I", data, 8)[0] + 96 + 32
+        data[row_at+44] ^= 1
+        self.path.write_bytes(data)
+        with AswfReader.open_live(self.path) as reader:
+            with self.assertRaises(AswfError):
+                reader.read_slice(1, 2)
+
+    def test_live_exact_read_handles_short_reads(self):
+        class ShortReads(io.BytesIO):
+            def read(self, size):
+                return super().read(min(7, size))
+            def readinto(self, target):
+                return super().readinto(target[:7])
+        stream = ShortReads(b"0123456789abcdef")
+        self.assertEqual(_read_at(stream, 0, 16), b"0123456789abcdef")
+        self.assertEqual(stream.tell(), 16)
+
+        with self.assertRaises(AswfError):
+            _read_at(stream, 0, 17)
+
+    def test_live_scratch_does_not_escape_to_caller(self):
+        with AswfWriter.create_live(self.path, 1033) as writer:
+            for i in range(260):
+                writer.write([0xffffffff if i == 2 else i]*1033, temperature=float(i))
+        with AswfReader.open_live(self.path) as reader:
+            it = reader.iter_slice(1, 4)
+            first = next(it)
+            second = reader.read_row(259)
+            self.assertEqual(next(it).counts[0], 0xffffffff)
+            self.assertEqual(next(it).counts[0], 3)
+            self.assertEqual(first.counts[0], 1)
+            self.assertEqual(first.fields[3], pack("<f", 1.0))
+            self.assertEqual(second.fields[3], pack("<f", 259.0))
+            self.assertIsInstance(first.fields[3], bytes)
+
+    def test_resume_replays_checkpoint_rows_once(self):
+        from aswf import _live
+        with AswfWriter.create_live(self.path, 2) as writer:
+            for i in range(520):
+                writer.write([1, 0], sequence=i)
+        original = self.path.read_bytes()
+        with patch.object(_live, "_parse_row", wraps=_live._parse_row) as parse:
+            with AswfWriter.resume(self.path) as resumed:
+                self.assertEqual(resumed.count, 520)
+            self.assertEqual([call.args[3] for call in parse.call_args_list], list(range(512, 520)))
+        self.assertEqual(self.path.read_bytes(), original)
 
     def test_mask15_dif7_snapshots_and_strict_derived_state(self):
         with AswfWriter.create_live(self.path, 1) as writer:

@@ -41,6 +41,11 @@ public final class Spectrum {
     }
     public Spectrum(long index, long endTicks, long durationUs, long session, long sequence, int grid,
         int code, long[] counts, double[] calibration, Map<Integer, byte[]> fields, String sensors) {
+        this(index, endTicks, durationUs, session, sequence, grid, code, counts, calibration, fields, sensors, true);
+    }
+    private Spectrum(long index, long endTicks, long durationUs, long session, long sequence, int grid,
+        int code, long[] counts, double[] calibration, Map<Integer, byte[]> fields, String sensors,
+        boolean copyCounts) {
         this.index = index;
         this.endTicks = endTicks;
         this.durationUs = durationUs;
@@ -48,9 +53,23 @@ public final class Spectrum {
         this.sequence = sequence;
         this.grid = grid;
         this.code = code;
-        this.counts = counts.clone();
+        this.counts = copyCounts ? counts.clone() : counts;
         this.calibration = calibration == null ? null : calibration.clone();
-        this.fields = Collections.unmodifiableMap(new LinkedHashMap<>(fields));
+        this.fields = fields.isEmpty() ? Collections.<Integer, byte[]>emptyMap()
+            : Collections.unmodifiableMap(new LinkedHashMap<>(fields));
         this.sensors = sensors;
+    }
+
+    // Row decoding allocates fresh counts and TLV arrays. The codec retains
+    // neither after delivery, so no additional channel copy is needed.
+    static Spectrum decoded(Codec.Row row) {
+        return new Spectrum(row.index, row.timestamp100ns, row.durationUs, row.session, row.sequence,
+            row.grid, row.code, row.counts, row.calibration, row.tlvs, row.sensors, false);
+    }
+
+    /** Internal transient row: the writer consumes counts synchronously and never exposes this object. */
+    static Spectrum writerSimple(long[] counts, long durationUs, long session, long sequence) {
+        return new Spectrum(-1, Long.MIN_VALUE, durationUs, session, sequence, 0, 0,
+            counts, null, Collections.<Integer, byte[]>emptyMap(), "", false);
     }
 }

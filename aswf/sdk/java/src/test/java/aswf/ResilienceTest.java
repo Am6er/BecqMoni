@@ -557,6 +557,72 @@ public final class ResilienceTest {
             check("long-tail-bad-length-unchanged", java.util.Arrays.equals(ambiguous, Files.readAllBytes(p)));
         }
 
+        expectOk("g64-optimized-roundtrip-all-tail-sizes", () -> {
+            long[] maxima = {1, 3, 15, 255, 65535, 0xffffffffL};
+            Codec.RowEncoder encoder = new Codec.RowEncoder();
+            for (int tail = 1; tail <= 64; tail++) for (long max : maxima) {
+                long[] counts = new long[256 + tail];
+                for (int j = 0; j < 8; j++) counts[j * 9] = j + 1;
+                for (int j = 0; j < 9; j++) counts[64 + j * 7] = 65536 + j;
+                for (int j = 0; j < tail; j++) counts[256 + j] = max - (j % 2);
+                int end = encoder.encode(counts, 44, 4);
+                long[] decoded = Codec.decode(encoder.code, encoder.buffer, 44, end, counts.length);
+                if (!java.util.Arrays.equals(counts, decoded)) throw new AssertionError("G64 mismatch tail=" + tail + " max=" + max);
+            }
+        });
+
+        expectOk("live-nested-read-and-reused-buffers", () -> {
+            Path p = dir.resolve("nested.aswf");
+            try (AswfWriter.WriterSession w = AswfWriter.createLive(p.toString(), 1033)) {
+                long[] counts = new long[1033];
+                for (int i = 0; i < 260; ++i) {
+                    java.util.Arrays.fill(counts, i == 2 ? 0xffffffffL : i);
+                    w.write(counts, 1000000);
+                }
+                w.complete();
+            }
+            try (AswfReader r = AswfReader.openLive(p.toString())) {
+                Spectrum[] rows = new Spectrum[3];
+                r.readSlice(1, 4, row -> {
+                    rows[(int) row.index - 1] = row;
+                    if (r.readRow(259).counts[7] != 259) throw new AssertionError("nested read");
+                });
+                if (rows[0].counts[0] != 1 || rows[1].counts[0] != 0xffffffffL || rows[2].counts[0] != 3)
+                    throw new AssertionError("reused row data");
+            }
+        });
+
+        expectOk("writer-simple-overload-auto-identities", () -> {
+            Path p = dir.resolve("c" + (counter++) + ".aswf");
+            try (AswfWriter.WriterSession w = AswfWriter.open(p.toString(), 3)) {
+                long[] counts = {2, 0, 4};
+                w.write(counts, 1000);
+                counts[0] = 9;
+                w.write(new long[] {3, 5, 7}, 2000);
+                w.complete();
+            }
+            try (AswfReader r = AswfReader.open(p.toString())) {
+                check("writer-simple-overload-data", r.readRow(0).counts[0] == 2 && r.readRow(1).counts[0] == 3);
+                check("writer-simple-overload-identities", r.readRow(0).session == 1 && r.readRow(0).sequence == 0
+                    && r.readRow(1).session == 1 && r.readRow(1).sequence == 1
+                    && r.readRow(0).endTicks == Long.MIN_VALUE);
+            }
+            Path livePath = dir.resolve("c" + (counter++) + ".aswf");
+            try (AswfWriter.WriterSession w = AswfWriter.createLive(livePath.toString(), 3)) {
+                w.write(new long[] {1, 2, 3}, 1000);
+                w.complete();
+            }
+            try (AswfWriter.WriterSession w = AswfWriter.resume(livePath.toString())) {
+                w.write(new long[] {4, 5, 6}, 1000);
+                w.complete();
+            }
+            try (AswfReader r = AswfReader.openLive(livePath.toString())) {
+                check("writer-simple-overload-resume-identity", r.rowCount() == 2
+                    && r.readRow(0).session == 1 && r.readRow(0).sequence == 0
+                    && r.readRow(1).session == 1 && r.readRow(1).sequence == 1);
+            }
+        });
+
         System.out.println("dir=" + dir);
         System.out.println("checks=" + checks + " failures=" + failures);
         if (failures != 0) throw new AssertionError("resilience tests failed: " + failures);
