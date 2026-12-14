@@ -24,6 +24,7 @@ namespace BecquerelMonitor
         readonly Button resetDisplay = ButtonFor("ResetDisplay");
         readonly ComboBox preview = Options("Overlay", "Subtract", "NoPreview");
         readonly ComboBox aggregate = Options("Maximum", "Mean"), palette = Options("Ocean", "Heat", "Gray");
+        readonly ComboBox displayChannels = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         readonly Canvas paletteScale = new Canvas { TabStop = false, Margin = new Padding(3, 0, 3, 2) };
         readonly CheckBox[] tracks = { Check("Band", true), Check("Total", true), Check("Temp", true), Check("Dose") };
         readonly CheckBox common = Check("Common"), graphsFromZero = Check("GraphsFromZero");
@@ -140,8 +141,23 @@ namespace BecquerelMonitor
             tracks[3].Checked = dose && settings.DoseRate;
         }
 
+        void SetDisplayChannels(int preferred)
+        {
+            if (displayChannels.Items.Count == 0 || (int)displayChannels.Items[0] != channels)
+            {
+                displayChannels.Items.Clear();
+                displayChannels.Items.Add(channels);
+                int step = channels == 1024 ? 512 : 1024;
+                for (int n = (channels - 1) / step * step; n > 0; n -= step)
+                    displayChannels.Items.Add(n);
+                displayChannels.Enabled = displayChannels.Items.Count > 1;
+            }
+            displayChannels.SelectedIndex = Math.Max(0, displayChannels.Items.IndexOf(preferred));
+        }
+
         void ApplyDisplay(SpectrogramSettings settings)
         {
+            SetDisplayChannels(settings.DisplayChannels);
             palette.SelectedIndex = settings.Palette >= 0 && settings.Palette < palette.Items.Count ? settings.Palette : 0;
             aggregate.SelectedIndex = settings.Aggregation >= 0 && settings.Aggregation < aggregate.Items.Count ? settings.Aggregation : 0;
             gain.Value = Math.Max(gain.Minimum, Math.Min(gain.Maximum, settings.Gain));
@@ -281,6 +297,7 @@ namespace BecquerelMonitor
             paletteScale.Paint += PaintPaletteScale;
             Line(page, paletteScale);
             UpdatePaletteScale();
+            Line(page, LabelFor("DisplayChannels"), displayChannels);
             Line(page, LabelFor("Aggregate"), aggregate);
             Line(page, LabelFor("Gain"), gain);
             Line(page, gainSlider);
@@ -309,6 +326,14 @@ namespace BecquerelMonitor
             };
             palette.SelectedIndexChanged += colorsChanged;
             palette.SelectedIndexChanged += (s, e) => { if (frame == null) UpdatePaletteScale(); };
+            displayChannels.SelectedIndexChanged += (s, e) =>
+            {
+                if (restoring) return;
+                // A fallback on a smaller grid must not overwrite the saved choice.
+                SpectrogramSettings.Current.DisplayChannels = displayChannels.SelectedIndex > 0
+                    ? (int)displayChannels.SelectedItem : 0;
+                displayChanged(s, e);
+            };
             aggregate.SelectedIndexChanged += displayChanged;
             foreach (var control in new[] { gain, gamma, clip })
                 control.ValueChanged += colorsChanged;
@@ -336,6 +361,7 @@ namespace BecquerelMonitor
                 restoring = true;
                 try
                 {
+                    SpectrogramSettings.Current.DisplayChannels = 0;
                     ApplyDisplay(new SpectrogramSettings());
                     // Several slider positions round to 1.0 at the low end.
                     gainSlider.Value = 100;

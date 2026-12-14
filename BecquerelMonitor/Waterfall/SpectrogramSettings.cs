@@ -25,6 +25,8 @@ namespace BecquerelMonitor
         public bool GraphsFromZero { get; set; }
 
         public int Palette { get; set; }
+        // Zero follows the native channel count of each document.
+        public int DisplayChannels { get; set; }
         public int Aggregation { get; set; }
         public decimal Gain { get; set; } = 1m;
         public decimal Gamma { get; set; } = 1m;

@@ -527,7 +527,11 @@ namespace BecquerelMonitor
                     hideLast.Text = Format("HideLast", channels - 1);
                     hideLast.Enabled = channels > 1;
                     restoring = true;
-                    try { SetSensorAvailability(info.Temperature, info.Dose); }
+                    try
+                    {
+                        SetDisplayChannels(SpectrogramSettings.Current.DisplayChannels);
+                        SetSensorAvailability(info.Temperature, info.Dose);
+                    }
                     finally { restoring = false; }
                     kev.Checked = calibration != null && SpectrogramSettings.Current.UseEnergy;
                     kev.Enabled = calibration != null;

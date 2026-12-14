@@ -62,6 +62,8 @@
   <data name="CSV" xml:space="preserve"><value>Visible graphs as CSV…</value></data>
   <data name="Display" xml:space="preserve"><value>Display</value></data>
   <data name="Palette" xml:space="preserve"><value>Palette</value></data>
+  <data name="DisplayChannels" xml:space="preserve"><value>Channel compression</value></data>
+  <data name="DisplayChannelsTip" xml:space="preserve"><value>Number of channels on the map and in the spectrum for the selected time range. The highest value keeps the original resolution. Recording, graphs and extracted spectra keep all channels.</value></data>
   <data name="Aggregate" xml:space="preserve"><value>Aggregation</value></data>
   <data name="Gain" xml:space="preserve"><value>Gain</value></data>
   <data name="Gamma" xml:space="preserve"><value>Gamma</value></data>
@@ -69,7 +71,7 @@
   <data name="Smooth" xml:space="preserve"><value>Smoothing ±</value></data>
   <data name="ResetDisplay" xml:space="preserve"><value>Reset settings</value></data>
   <data name="ResetDisplayTip" xml:space="preserve"><value>Reset Display settings for all spectrograms. Keep graph choices, recording interval, zoom, selected rows, band and background.</value></data>
-  <data name="DisplayNote" xml:space="preserve"><value>Display settings do not affect the spectrum. Smoothing uses adjacent time bins within a continuous section.</value></data>
+  <data name="DisplayNote" xml:space="preserve"><value>Display settings do not change the recorded data. Smoothing uses adjacent time bins within a continuous section.</value></data>
   <data name="Events" xml:space="preserve"><value>Events</value></data>
   <data name="EventHint" xml:space="preserve"><value>Consecutive events of the same type share a marker to the left of the map. Select an event to highlight its rows.</value></data>
   <data name="FitRows" xml:space="preserve"><value>Zoom to selection</value></data>

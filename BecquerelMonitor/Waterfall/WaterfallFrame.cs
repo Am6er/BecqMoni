@@ -28,7 +28,11 @@ namespace BecquerelMonitor
             internal long Top, End;
             internal Rectangle Map;
 
-            internal bool SameData(View other) =>
+            internal WaterfallDisplayGrid Grid;
+            internal bool SameGrid(View other) => Grid?.Count == other.Grid?.Count &&
+                Grid?.Channels == other.Grid?.Channels && Grid?.Limit == other.Grid?.Limit;
+
+            internal bool SameData(View other) => SameGrid(other) &&
                 Top == other.Top && End == other.End && Left == other.Left && Right == other.Right &&
                 Width == other.Width && Height == other.Height && Mean == other.Mean &&
                 BandLow == other.BandLow && BandHigh == other.BandHigh;
@@ -153,7 +157,7 @@ namespace BecquerelMonitor
             UpdateEvents();
             // The summed spectrum uses the selection, independent of the visible time window.
             var view = next?.View;
-            if (previous != null && view != null && HasPlot && previous.Map == view.Map &&
+            if (previous != null && view != null && HasPlot && previous.Map == view.Map && previous.SameGrid(view) &&
                 previous.Left == view.Left && previous.Right == view.Right && previous.Scale == view.Scale &&
                 previous.BandLow == view.BandLow && previous.BandHigh == view.BandHigh)
                 canvas.Invalidate(new Rectangle(0, 0, canvas.Width, view.Map.Bottom + LineHeight + 2));
@@ -208,6 +212,15 @@ namespace BecquerelMonitor
                 Radius = smoothing.Value, Palette = palette.SelectedIndex, Gain = (double)gain.Value,
                 Gamma = (double)gamma.Value, Clip = (double)clip.Value, Scale = scale.Text
             };
+            int displayCount = (int)displayChannels.SelectedItem;
+            if (displayCount < channels)
+            {
+                // A zoomed viewport can cut through a bin. Sample it at screen
+                // resolution so its edges still line up with the original axis.
+                view.Width = Math.Min(1920, map.Width);
+                if (left == 0 && end == channels) view.Width = Math.Min(view.Width, displayCount);
+                view.Grid = new WaterfallDisplayGrid(channels, displayCount, ChannelLimit, left, end, view.Width);
+            }
             // Keep the entire displayed frame (including its coordinate system) until
             // the next one is ready. Equal pixel dimensions alone do not imply equal data.
             var reusable = frame != null && !frame.Data.Sampled && view.SameData(frame.View) ? frame.Data : null;
@@ -234,9 +247,9 @@ namespace BecquerelMonitor
                             {
                                 if (file.Count < view.End)
                                     throw new IOException(Get("Replaced"));
-                                var data = WaterfallOverview.Build(file, view.Top, view.End - 1,
+                                var data = WaterfallOverview.BuildDisplay(file, view.Top, view.End - 1,
                                     view.Left, view.Right, view.Width, view.Height, view.BandLow, view.BandHigh,
-                                    view.Mean, quick, token, navigating && quick);
+                                    view.Mean, quick, token, navigating && quick, view.Grid);
                                 token.ThrowIfCancellationRequested();
                                 return Raster(view, data, token);
                             }

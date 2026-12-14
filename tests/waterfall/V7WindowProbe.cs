@@ -186,6 +186,102 @@ static class V7WindowProbe
         Console.WriteLine("PASS event grouping, selection and gap context");
     }
 
+    static void CheckCompression(string dir, string language)
+    {
+        Thread.CurrentThread.CurrentUICulture = new System.Globalization.CultureInfo(language);
+        string path = Path.Combine(dir, "display-" + language + ".aswf");
+        using (var writer = Aswf.AswfWriter.CreateLive(path, 1024, "{\"kind\":\"export\",\"source\":\"native\",\"calibration\":[0,3]}"))
+        {
+            var bins = new uint[1024];
+            bins[100] = 8;
+            bins[101] = 3;
+            bins[500] = 9;
+            bins[1023] = 1;
+            writer.Write(bins, 1000000);
+            bins[100] = 0;
+            bins[101] = 10;
+            writer.Write(bins, 1000000);
+            writer.Complete();
+        }
+        using (var doc = (Form)Activator.CreateInstance(Doc, All, null, new object[] { path }, null))
+        using (var panel = new Form())
+        {
+            var tools = Field<TabControl>(doc, "Tools");
+            panel.Controls.Add(tools);
+            panel.ClientSize = new Size(305, 710);
+            doc.ClientSize = new Size(1200, 780);
+            foreach (var form in new[] { panel, doc })
+            {
+                form.ShowInTaskbar = false;
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new Point(-16000, -16000);
+                form.Show();
+            }
+            var box = Field<ComboBox>(doc, "displayChannels");
+            tools.SelectedTab = (TabPage)box.Parent.Parent;
+            object Frame()
+            {
+                Pump(() => Field<object>(doc, "Selection") != null && Field<object>(doc, "frame") != null &&
+                    Field<object>(doc, "render") == null);
+                return Field<object>(doc, "frame");
+            }
+            var original = Frame();
+            var data = Field<object>(original, "Data");
+            var selection = Field<object>(doc, "Selection");
+            var counts = (long[])Field<long[]>(selection, "Counts").Clone();
+            Check(box.Visible && box.Items.Cast<int>().SequenceEqual(new[] { 1024, 512 }) &&
+                (int)box.SelectedItem == 1024, "1024 default and choices");
+            var canvas = Field<Control>(doc, "canvas");
+            var map = (Rectangle)Doc.GetMethod("MapBounds", All).Invoke(doc, null);
+            var plot = (Rectangle)Doc.GetMethod("SpectrumBounds", All).Invoke(doc, new object[] { map });
+            int[] Spectrum()
+            {
+                using (var bitmap = new Bitmap(canvas.Width, canvas.Height))
+                {
+                    canvas.DrawToBitmap(bitmap, canvas.ClientRectangle);
+                    return Enumerable.Range(plot.Left, plot.Width)
+                        .Select(x => bitmap.GetPixel(x, plot.Top + plot.Height / 2).ToArgb()).ToArray();
+                }
+            }
+            var before = Spectrum();
+            box.SelectedItem = 512;
+            var compressed = Frame();
+            var view = Field<object>(compressed, "View");
+            var result = Field<object>(compressed, "Data");
+            Check(Field<int>(view, "Width") == 512 && Field<float[]>(result, "Values")[50] == 11 &&
+                Field<float[]>(result, "Values")[512 + 50] == 10, "compressed row sums");
+            Check(!before.SequenceEqual(Spectrum()), "unchanged spectrum plot");
+            foreach (string key in new[] { "Rate", "Band" })
+                Check(Field<double[]>(data, key).SequenceEqual(Field<double[]>(result, key)), "changed " + key);
+            var extracted = (EnergySpectrum)Doc.GetMethod("ToSpectrum", All).Invoke(doc, new[] { selection });
+            Check(selection == Field<object>(doc, "Selection") && counts.SequenceEqual(extracted.Spectrum.Select(n => (long)n)),
+                "extracted spectrum must keep the original channels");
+            using (var bitmap = new Bitmap(tools.Width, tools.Height))
+            {
+                tools.DrawToBitmap(bitmap, tools.ClientRectangle);
+                bitmap.Save(Path.Combine(dir, language + "-display.png"));
+            }
+            var grid = Field<object>(view, "Grid");
+            using (var file = (IDisposable)Field<object>(doc, "stamp").GetType().GetMethod("Open", All)
+                .Invoke(Field<object>(doc, "stamp"), new object[] { CancellationToken.None }))
+            {
+                var build = result.GetType().GetMethod("BuildDisplay", All);
+                foreach (bool mean in new[] { false, true })
+                {
+                    var merged = build.Invoke(null, new object[] { file, 0L, 1L, 0, 1024, 512, 1, 100, 101,
+                        mean, false, CancellationToken.None, false, grid });
+                    Check(Field<float[]>(merged, "Values")[50] == (mean ? 10.5f : 11f) &&
+                        Field<double[]>(merged, "Band")[0] == 4, "time aggregation and original band");
+                }
+            }
+            Field<Button>(doc, "resetDisplay").PerformClick();
+            Check(Field<object>(Field<object>(Frame(), "View"), "Grid") == null && before.SequenceEqual(Spectrum()),
+                "display reset failed");
+            doc.Close();
+        }
+        Console.WriteLine("PASS {0} channel compression, plots, time aggregation, extraction and reset", language);
+    }
+
     static void CheckFollow(string path)
     {
         using (var writer = Aswf.AswfWriter.CreateLive(path, 1024))
@@ -294,6 +390,12 @@ static class V7WindowProbe
         string source = Path.GetFullPath(args[0]);
         string dir = Path.GetFullPath(args[1]);
         Directory.CreateDirectory(dir);
+        var culture = Thread.CurrentThread.CurrentUICulture;
+        try
+        {
+            foreach (string language in new[] { "en-US", "ru-RU" }) CheckCompression(dir, language);
+        }
+        finally { Thread.CurrentThread.CurrentUICulture = culture; }
         CheckFollow(Path.Combine(dir, "follow.aswf"));
         string destination = Path.Combine(dir, "converted.aswf");
         byte[] before = File.ReadAllBytes(source);

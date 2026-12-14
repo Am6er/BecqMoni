@@ -89,6 +89,35 @@ class WaterfallProbe
         }
     }
 
+    static void CheckCompressedGrid()
+    {
+        var gridType = Reader.Assembly.GetType("BecquerelMonitor.WaterfallDisplayGrid", true);
+        using (var file = Open("segment-good.aswf"))
+        {
+            float[] Project(int left, int right, int width, int limit, bool mean)
+            {
+                var grid = Activator.CreateInstance(gridType, All, null,
+                    new object[] { 8192, 5120, limit, left, right, width }, null);
+                var view = Charts.GetMethod("BuildDisplay", All).Invoke(null, new object[] {
+                    file, 0L, 0L, left, right, width, 1, 100, 101, mean, false, CancellationToken.None, false, grid });
+                Check(Field<double[]>(view, "Band")[0] == 3 && Field<double[]>(view, "Rate")[0] == 5,
+                    "compression changed CPS");
+                return Field<float[]>(view, "Values");
+            }
+            foreach (bool mean in new[] { false, true })
+            {
+                var values = Project(0, 8192, 5120, 8192, mean);
+                Check(Math.Abs(values.Sum() - 5) < 1e-5 && Math.Abs(values[62] - 2.4) < 1e-5 &&
+                    Math.Abs(values[63] - 0.6) < 1e-5 && values.Last() == 2, "fractional bin boundaries");
+                var zoom = Project(100, 101, 100, 8192, mean);
+                Check(zoom.Take(80).All(v => v == values[62]) && zoom.Skip(80).All(v => v == values[63]),
+                    "zoom moved fractional boundaries");
+                Check(Project(8190, 8191, 100, 8191, mean).All(v => v == 0), "hidden channel leaked into view");
+            }
+        }
+        Console.WriteLine("PASS fractional channel compression, zoom and hidden last channel");
+    }
+
     static void CheckLegacy()
     {
         Reject<InvalidDataException>(() => Open("wrong-stride.aswf"));
@@ -347,7 +376,7 @@ class WaterfallProbe
 
     static void CheckDisplayReset(Form doc)
     {
-        var modes = new[] { "palette", "aggregate" }.Select(k => Field<ComboBox>(doc, k)).ToArray();
+        var modes = new[] { "palette", "aggregate", "displayChannels" }.Select(k => Field<ComboBox>(doc, k)).ToArray();
         var values = new[] { "gain", "gamma", "clip" }
             .Select(k => Field<NumericUpDown>(doc, k)).ToArray();
         var flags = new[] { "relative", "hideLast" }.Select(k => Field<CheckBox>(doc, k)).ToArray();
@@ -564,6 +593,10 @@ class WaterfallProbe
                 zero.Checked = true;
                 Field<ComboBox>(doc, "palette").SelectedIndex = 2;
                 Field<ComboBox>(doc, "aggregate").SelectedIndex = 1;
+                var compression = Field<ComboBox>(doc, "displayChannels");
+                Check(compression.Items.Cast<int>().SequenceEqual(Enumerable.Range(1, 8).Reverse().Select(i => i * 1024)) &&
+                    (int)compression.SelectedItem == 8192, "native resolution and all steps");
+                compression.SelectedItem = 3072;
                 Field<NumericUpDown>(doc, "gain").Value = 37.6m;
                 Field<NumericUpDown>(doc, "gamma").Value = 1.8m;
                 Field<NumericUpDown>(doc, "clip").Value = 0.123m;
@@ -588,6 +621,7 @@ class WaterfallProbe
                 Check(Field<CheckBox[]>(doc, "tracks").Select(c => c.Checked).SequenceEqual(
                     new[] { false, false, false, true }) && Field<CheckBox>(doc, "common").Checked &&
                     Field<CheckBox>(doc, "graphsFromZero").Checked, "saved graph choices");
+                Check((int)Field<ComboBox>(doc, "displayChannels").SelectedItem == 3072, "saved channel count");
                 Check(Field<ComboBox>(doc, "palette").SelectedIndex == 2 && Field<ComboBox>(doc, "aggregate").SelectedIndex == 1 &&
                     Field<NumericUpDown>(doc, "gain").Value == 37.6m && Field<NumericUpDown>(doc, "gamma").Value == 1.8m &&
                     Field<NumericUpDown>(doc, "clip").Value == 0.123m && Field<TrackBar>(doc, "smoothing").Value == 4 &&
@@ -603,6 +637,8 @@ class WaterfallProbe
                 }
                 typeof(Button).GetMethod("OnClick", All).Invoke(Field<Button>(doc, "resetDisplay"), new object[] { EventArgs.Empty });
                 var saved = config.Spectrogram;
+                Check(saved.DisplayChannels == 0 && (int)Field<ComboBox>(doc, "displayChannels").SelectedItem == 8192,
+                    "reset to native resolution");
                 Check(showTips.Checked && saved.ShowCanvasToolTips, "display reset enables canvas tips");
                 Check(!Field<ToolStripButton>(doc, "cps").Checked && !Field<ToolStripButton>(doc, "follow").Checked &&
                     !Field<ToolStripButton>(doc, "spectrum").Checked && !Field<ToolStripButton>(doc, "graphs").Checked &&
@@ -717,6 +753,7 @@ class WaterfallProbe
         }
         finally { config.Spectrogram = previous; }
         Directory.SetCurrentDirectory(args[0]);
+        CheckCompressedGrid();
         CheckLegacy();
         CheckRadiaCode();
         CheckAtomSpectra();

@@ -62,6 +62,8 @@
   <data name="CSV" xml:space="preserve"><value>Видимые графики в CSV…</value></data>
   <data name="Display" xml:space="preserve"><value>Отображение</value></data>
   <data name="Palette" xml:space="preserve"><value>Палитра</value></data>
+  <data name="DisplayChannels" xml:space="preserve"><value>Сжатие каналов</value></data>
+  <data name="DisplayChannelsTip" xml:space="preserve"><value>Число каналов на карте и в спектре за выделенное время. Максимум сохраняет исходное разрешение. Запись, графики и создаваемый спектр используют исходные каналы.</value></data>
   <data name="Aggregate" xml:space="preserve"><value>Объединение</value></data>
   <data name="Gain" xml:space="preserve"><value>Усиление</value></data>
   <data name="Gamma" xml:space="preserve"><value>Гамма</value></data>
@@ -69,7 +71,7 @@
   <data name="Smooth" xml:space="preserve"><value>Сглаживание ±</value></data>
   <data name="ResetDisplay" xml:space="preserve"><value>Сбросить настройки</value></data>
   <data name="ResetDisplayTip" xml:space="preserve"><value>Сбросить настройки вкладки «Отображение» для всех спектрограмм. Выбор графиков, интервал записи, масштаб, выделение, полоса и фон сохранятся.</value></data>
-  <data name="DisplayNote" xml:space="preserve"><value>Настройки карты не меняют спектр. Сглаживание учитывает соседние интервалы до границы события.</value></data>
+  <data name="DisplayNote" xml:space="preserve"><value>Настройки отображения не меняют записанные данные. Сглаживание учитывает соседние интервалы до границы события.</value></data>
   <data name="Events" xml:space="preserve"><value>События</value></data>
   <data name="EventHint" xml:space="preserve"><value>Соседние события одного типа отмечены одной меткой слева от карты. Выберите событие, чтобы выделить его строки.</value></data>
   <data name="FitRows" xml:space="preserve"><value>Приблизить выделение</value></data>

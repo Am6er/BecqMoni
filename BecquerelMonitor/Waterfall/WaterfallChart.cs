@@ -329,7 +329,8 @@ namespace BecquerelMonitor
         {
             if (Selection == null) return;
             var v = frame.View;
-            int bins = Math.Min(plot.Width, v.Right - v.Left);
+            var displayGrid = v.Grid;
+            int bins = displayGrid == null ? Math.Min(plot.Width, v.Right - v.Left) : v.Width;
             bool subtract = Subtract, overlay = Background != null && preview.SelectedIndex == 0;
             double norm = cps.Checked ? 1.0 / Selection.Seconds : 1;
             var sample = new double[bins];
@@ -337,12 +338,13 @@ namespace BecquerelMonitor
             double max = 0;
             for (int i = 0; i < bins; i++)
             {
-                int a = v.Left + i * (v.Right - v.Left) / bins;
-                int b = v.Left + (i + 1) * (v.Right - v.Left) / bins;
+                int a = displayGrid == null ? v.Left + i * (v.Right - v.Left) / bins : displayGrid.First[i];
+                int b = displayGrid == null ? v.Left + (i + 1) * (v.Right - v.Left) / bins : displayGrid.End[i];
                 for (int c = a; c < b; c++)
                 {
-                    double n = Selection.Counts[c] * norm;
-                    double back = Background == null ? 0 : Background.Counts[c] * norm * Selection.Seconds / BackgroundTime;
+                    double n = (displayGrid?.Sum(c, Selection.Counts) ?? Selection.Counts[c]) * norm;
+                    double back = Background == null ? 0 :
+                        (displayGrid?.Sum(c, Background.Counts) ?? Background.Counts[c]) * norm * Selection.Seconds / BackgroundTime;
                     if (subtract) sample[i] += (n - back) / (b - a);
                     else sample[i] = Math.Max(sample[i], n);
                     if (overlay) bg[i] = Math.Max(bg[i], back);

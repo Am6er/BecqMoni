@@ -58,6 +58,7 @@ namespace BecquerelMonitor
 
             Tip(palette, "PaletteTip");
             Tip(paletteScale, "PaletteScaleTip");
+            Tip(displayChannels, "DisplayChannelsTip");
             Tip(aggregate, "AggregateTip");
             Tip(gain, "GainTip");
             Tip(gamma, "GammaTip");
