@@ -201,6 +201,8 @@ namespace BecquerelMonitor
             channelFace = new WaterfallScrollFace(channelScroll);
             timeFace = new WaterfallScrollFace(timeScroll);
             RefreshScrollColors();
+            plot.Controls.Add(timeFace);
+            plot.Controls.Add(channelFace);
             plot.Controls.Add(timeScroll);
             plot.Controls.Add(channelScroll);
             plot.Controls.Add(canvas);

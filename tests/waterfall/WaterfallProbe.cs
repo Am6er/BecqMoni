@@ -394,6 +394,9 @@ class WaterfallProbe
         Console.WriteLine("PASS display sliders and reset");
     }
 
+    static Control ScrollFace(Form doc, ScrollBar bar) =>
+        Field<Control>(doc, bar is VScrollBar ? "timeFace" : "channelFace");
+
     static void CheckScrollColors(Form doc, params ScrollBar[] bars)
     {
         var config = GlobalConfigManager.GetInstance().GlobalConfig;
@@ -407,9 +410,7 @@ class WaterfallProbe
             Apply();
             foreach (var bar in bars)
             {
-                var face = bar.Controls[0];
-                Check(!face.Enabled && face.Bounds == bar.ClientRectangle, "native scroll input retained");
-                var palette = Field<object>(face, "palette");
+                var palette = Field<object>(ScrollFace(doc, bar), "palette");
                 Color Read(string name) => (Color)palette.GetType().GetProperty(name).GetValue(palette);
                 Check(Read("Track").ToArgb() == Color.AliceBlue.ToArgb() &&
                     Read("Thumb").ToArgb() == Color.MediumBlue.ToArgb(), "user scroll palette");
@@ -418,7 +419,7 @@ class WaterfallProbe
             Apply();
             foreach (var bar in bars)
             {
-                var palette = Field<object>(bar.Controls[0], "palette");
+                var palette = Field<object>(ScrollFace(doc, bar), "palette");
                 foreach (string key in new[] { "Thumb", "Hover", "Drag", "Arrow" })
                 {
                     Color value = (Color)palette.GetType().GetProperty(key).GetValue(palette);
@@ -455,6 +456,14 @@ class WaterfallProbe
             {
                 Sync();
                 Check(x.Visible == horizontal && time.Visible == vertical, "independent auto-hide");
+                foreach (var bar in new ScrollBar[] { x, time })
+                {
+                    var face = ScrollFace(doc, bar);
+                    Check(face.Parent == plot && plot.Controls.GetChildIndex(face) < plot.Controls.GetChildIndex(bar),
+                        "native tracking cannot paint over the scroll face");
+                    Check(!face.Enabled && face.Visible == bar.Visible && face.Bounds == bar.Bounds,
+                        "scroll face follows the bar and leaves native input enabled");
+                }
                 Check(canvas.Bounds == plot.ClientRectangle, "scroll bars leave canvas bounds unchanged");
                 var map = (System.Drawing.Rectangle)type.GetMethod("MapBounds", All).Invoke(doc, null);
                 int tracksLeft = (int)type.GetMethod("TracksLeft", All).Invoke(doc, new object[] { map });

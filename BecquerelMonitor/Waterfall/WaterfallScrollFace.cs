@@ -23,11 +23,23 @@ namespace BecquerelMonitor
             SetStyle(ControlStyles.Opaque | ControlStyles.ResizeRedraw, true);
             DoubleBuffered = true;
             Enabled = TabStop = false;
-            Dock = DockStyle.Fill;
-            // The native hover animation paints over this child after OnPaint.
-            // Disable visual styles only for the two underlying scroll bars.
-            bar.HandleCreated += (s, e) => SetWindowTheme(bar.Handle, "", "");
-            bar.Controls.Add(this);
+            // Windows draws directly over child windows during native thumb tracking.
+            // A disabled sibling above the bar clips that drawing but passes input through.
+            Visible = bar.Visible;
+            Bounds = bar.Bounds;
+            bar.VisibleChanged += (s, e) =>
+            {
+                Visible = bar.Visible;
+                if (Visible) BringToFront();
+            };
+            bar.LocationChanged += (s, e) => Bounds = bar.Bounds;
+            bar.SizeChanged += (s, e) =>
+            {
+                Bounds = bar.Bounds;
+                // Update the native thumb extents before the face reads them.
+                bar.Refresh();
+            };
+            bar.Invalidated += (s, e) => Invalidate();
             bar.ValueChanged += (s, e) => Invalidate();
             bar.MouseMove += (s, e) => SetPointer(vertical ? e.Y : e.X);
             bar.MouseLeave += (s, e) => SetPointer(-1);
@@ -66,9 +78,6 @@ namespace BecquerelMonitor
             public int Button, ThumbStart, ThumbEnd, Reserved;
             public int State, Previous, PageBefore, Thumb, PageAfter, Next;
         }
-
-        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-        static extern int SetWindowTheme(IntPtr handle, string subAppName, string subIdList);
 
         [DllImport("user32.dll")]
         static extern bool GetScrollBarInfo(IntPtr handle, int objectId, ref ScrollBarInfo info);
