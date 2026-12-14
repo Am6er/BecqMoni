@@ -89,9 +89,9 @@ namespace BecquerelMonitor
         int interval;
         int[] previous, latest;
         double[] calibration;
-        double origin, lastLive;
-        long writtenUs;
-        long elapsed, rows, lost;
+        double measurementOrigin, liveOrigin, lastLive;
+        long measuredSeconds, roundedLiveSeconds, writtenUs;
+        long rows, lost;
         bool awaitPacket, fromZero, haveRows;
         BlockingCollection<Sample> queue;
         TaskCompletionSource<bool> completed;
@@ -143,7 +143,7 @@ namespace BecquerelMonitor
                 }
                 filePath = path;
                 lost = 0;
-                elapsed = writtenUs = 0;
+                measuredSeconds = roundedLiveSeconds = writtenUs = 0;
                 haveRows = Append;
                 failure = null;
                 return true;
@@ -284,7 +284,8 @@ namespace BecquerelMonitor
         {
             if (spectrum?.Spectrum?.Length != previous.Length || spectrum.Spectrum.Any(v => v < 0))
                 throw new InvalidDataException(Get("RecordChannels"));
-            origin = lastLive = Live(spectrum);
+            measurementOrigin = spectrum.MeasurementTime;
+            liveOrigin = lastLive = Live(spectrum);
             Array.Copy(spectrum.Spectrum, previous, previous.Length);
             Array.Copy(previous, latest, previous.Length);
         }
@@ -324,7 +325,7 @@ namespace BecquerelMonitor
                 // this packet, then count the first fresh interval in full.
                 Array.Clear(previous, 0, previous.Length);
                 Array.Clear(latest, 0, latest.Length);
-                origin = lastLive = 0;
+                measurementOrigin = liveOrigin = lastLive = 0;
                 awaitPacket = false;
                 Tick(spectrum);
             }
@@ -352,6 +353,7 @@ namespace BecquerelMonitor
             return new EnergySpectrum
             {
                 Spectrum = (int[])spectrum.Spectrum.Clone(),
+                MeasurementTime = spectrum.MeasurementTime,
                 LiveTime = spectrum.LiveTime,
                 EnergyCalibration = spectrum.EnergyCalibration?.Clone()
             };
@@ -386,15 +388,21 @@ namespace BecquerelMonitor
             var coeff = Coefficients(spectrum);
             if (haveRows && !(calibration ?? Array.Empty<double>()).SequenceEqual(coeff ?? Array.Empty<double>()))
                 throw new InvalidDataException(Get("RecordScaleChanged"));
-            // Quantise the accumulated exposure once, never round every interval
-            // independently. A delayed packet forms one actual, longer row.
-            double total = live - origin;
-            if (!final && total + 0.000001 < elapsed + interval) return;
-            long seconds = checked((long)(Math.Round(total, MidpointRounding.AwayFromZero) - elapsed));
-            if (legacyFormat && seconds > ushort.MaxValue) throw new InvalidDataException(Get("RecordTooLong"));
-            // Keep the v6 schedule, but carry the actual exposure independently of whole seconds.
+            // Schedule by elapsed measurement time. Even a small dead time makes a
+            // one-second snapshot fall short of one live second. A delayed snapshot
+            // closes just one row and advances the schedule past the missed ticks.
+            double measured = spectrum.MeasurementTime - measurementOrigin;
+            if (!final && measured + 0.000001 < measuredSeconds + interval) return;
+
+            // Difference cumulative microseconds so fractional rounding never accumulates.
+            double total = live - liveOrigin;
             long totalUs = checked((long)Math.Round(total * 1000000, MidpointRounding.AwayFromZero));
             long durationUs = totalUs - writtenUs;
+            if (!final && durationUs <= 0) return;
+            // The legacy integer field must be positive even for a short live exposure.
+            long rounded = checked((long)Math.Round(total, MidpointRounding.AwayFromZero));
+            long seconds = Math.Max(1, rounded - roundedLiveSeconds);
+            if (legacyFormat && seconds > ushort.MaxValue) throw new InvalidDataException(Get("RecordTooLong"));
             var delta = new int[latest.Length];
             bool counts = false;
             for (int i = 0; i < latest.Length; i++)
@@ -406,7 +414,6 @@ namespace BecquerelMonitor
             {
                 if (durationUs <= 0 && !counts) return;
                 if (durationUs <= 0) throw new InvalidDataException(Get("RecordClock"));
-                if (seconds <= 0) seconds = 1;
             }
             calibration = coeff;
             if (!queue.TryAdd(new Sample { Delta = delta, Seconds = seconds, DurationUs = durationUs,
@@ -415,7 +422,8 @@ namespace BecquerelMonitor
                 throw new InvalidDataException(Get("RecordQueue"));
             haveRows = true;
             writtenUs = totalUs;
-            elapsed += seconds;
+            roundedLiveSeconds = rounded;
+            measuredSeconds = (long)Math.Floor(measured + 0.000001);
             Array.Copy(latest, previous, latest.Length);
         }
 

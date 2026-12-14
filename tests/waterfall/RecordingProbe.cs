@@ -80,12 +80,12 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         return rec;
     }
 
-    static void Feed(ResultData d, double live, int add)
+    static void Feed(ResultData d, double live, int add, double? measured = null)
     {
         var sp = d.EnergySpectrum;
         sp.LiveTime = live;
         sp.Spectrum[sp.Spectrum.Length - 1] += add;
-        d.ResultDataStatus.ElapsedTime = TimeSpan.FromSeconds(live);
+        d.ResultDataStatus.ElapsedTime = TimeSpan.FromSeconds(measured ?? live);
         d.MeasurementController.OnTimer(null, EventArgs.Empty);
     }
 
@@ -309,6 +309,36 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         WaitForClose(rec);
         Verify(path, channels, 6, 22, 38, true);
         Console.WriteLine("PASS resume, lock, refusal, empty, original rows and repeated continuation");
+    }
+
+    static void CheckRowTiming(string dir)
+    {
+        var data = Bind(null, 8192);
+        data.EnergySpectrum.LiveTime = 90;
+        var path = Path.Combine(dir, "timing.aswf");
+        var rec = Arm(data, path);
+        Set(rec, "IntervalSeconds", 1);
+        Check(data.MeasurementController.StartRecording(), "timing start");
+        Feed(data, 90.999741, 201, 101);
+        Feed(data, 90.999741, 0, 101); // repeat of the same snapshot
+        Feed(data, 91.999486, 178, 102);
+        Feed(data, 92.999187, 219, 103);
+        Feed(data, 94.998590, 440, 105); // no snapshot at 104
+        Feed(data, 95.998300, 225, 106);
+        Feed(data, 96.248255, 54, 106.25);
+        data.MeasurementController.StopRecording();
+        WaitForClose(rec);
+        Check(Get<string>(rec, "LastError") == null, "timing stop");
+        using (var file = Aswf.AswfReader.Open(path))
+        {
+            var rows = file.ReadAll().ToArray();
+            Check(rows.Select(r => r.DurationUs).SequenceEqual(new ulong[] {
+                999741, 999745, 999701, 1999403, 999710, 249955 }),
+                "row exposure (us): " + string.Join(", ", rows.Select(r => r.DurationUs)));
+            Check(rows.Select(r => r.Counts[8191]).SequenceEqual(new uint[] { 201, 178, 219, 440, 225, 54 }),
+                "counts must stay with their snapshots");
+        }
+        Console.WriteLine("PASS one-second cadence, exact live microseconds, delayed packet and partial stop");
     }
 
     static void CheckRates(string dir)
@@ -582,6 +612,7 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         CheckPulseHistory();
         string dir = Path.GetFullPath(args[0]);
         Directory.CreateDirectory(dir);
+        CheckRowTiming(dir);
         CheckRates(dir);
         CheckV7Recovery(dir);
         CheckV6Compatibility(dir);
@@ -738,7 +769,7 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         Check((bool)type.GetMethod("Prepare", All).Invoke(recording, new object[] { source }), "prepare reset");
         type.GetMethod("Begin", All).Invoke(recording, new[] { sp, Enum.Parse(reference, "Reset") });
         type.GetMethod("Tick", All).Invoke(recording, new object[] { sp });
-        sp.LiveTime = 6;
+        sp.MeasurementTime = sp.LiveTime = 6;
         sp.Spectrum[1023] = 13;
         type.GetMethod("FirstPacket", All).Invoke(recording, new object[] { sp });
         type.GetMethod("Stop", All).Invoke(recording, new object[] { sp, null });
