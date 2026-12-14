@@ -71,6 +71,15 @@ static class Program
         return Encoding.UTF8.GetBytes(s);
     }
 
+    sealed class ShortReads : FileStream
+    {
+        public ShortReads(string path) : base(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite) {}
+        public override int Read(byte[] data, int offset, int count)
+        {
+            return base.Read(data, offset, Math.Min(7, count));
+        }
+    }
+
     class FlakyStream : FileStream
     {
         public bool Armed;
@@ -1108,6 +1117,99 @@ static class Program
                     Check(i == 259, "row count");
                 }
             }
+        });
+
+        Run("C4_crc_unaligned_slices_and_tails", () =>
+        {
+            var bytes = new byte[1032];
+            new Random(17).NextBytes(bytes);
+            for (int start = 0; start < 8; ++start)
+            {
+                uint c = uint.MaxValue;
+                for (int i = 0; i < 1024; ++i)
+                {
+                    c ^= bytes[start+i];
+                    for (int bit = 0; bit < 8; ++bit)
+                        c = (c >> 1) ^ ((c & 1) == 0 ? 0 : 0xedb88320U);
+                    if (i > 33 && i < 1016) continue;
+                    int split = i / 2;
+                    var crc = new Format.Crc32();
+                    crc.Add(bytes, start, split);
+                    crc.Add(bytes, start + split, i + 1 - split);
+                    Check(crc.Value == ~c && Format.Crc(bytes, start, i + 1) == ~c, "CRC slice");
+                }
+            }
+        });
+
+        Run("C5_sparse_positions_and_partial_packed_groups", () =>
+        {
+            string p = NewPath();
+            var expected = new List<uint[]>();
+            using (var w = AswfWriter.CreateLive(p, 1))
+            {
+                for (int tail = 1; tail <= 64; ++tail)
+                {
+                    foreach (uint max in new uint[] { 1, 3, 15, 255, 65535, uint.MaxValue })
+                    {
+                        var a = new uint[256 + tail];
+                        for (int j = 0; j < 8; ++j) a[j*9] = (uint)j + 1;
+                        for (int j = 0; j < 9; ++j) a[64 + j*7] = 65536U + (uint)j;
+                        for (int j = 0; j < tail; ++j) a[256+j] = max - (uint)(j % 2);
+                        expected.Add(a);
+                        var row = new Spectrum { Grid = 255, Calibration = new double[0],
+                            Sequence = w.NextSequence, Session = 1, Counts = a };
+                        w.Write(row);
+                        Check(row.Code == 64, "expected G64");
+                    }
+                }
+                w.Complete();
+            }
+            using (var reader = AswfReader.Open(p))
+            {
+                int i = 0;
+                foreach (var r in reader.ReadAll())
+                    Check(System.Linq.Enumerable.SequenceEqual(expected[i++], r.Counts), "group mismatch");
+                Check(i == expected.Count, "missing row");
+            }
+        });
+
+        Run("C6_short_reads_interleaved_slices_and_writer_retry", () =>
+        {
+            string p = NewPath();
+            using (var w = AswfWriter.CreateLive(p, 1024, "{\"kind\":\"export\",\"source\":\"native\",\"calibration\":[0,3]}"))
+            {
+                var a = new uint[1024];
+                for (int i = 0; i < 260; ++i)
+                {
+                    if (i == 255) Expect<ArgumentException>(() => w.Write(new uint[1], 1000));
+                    for (int j = 0; j < a.Length; ++j) a[j] = i % 2 == 0 ? uint.MaxValue : 0;
+                    a[0] = (uint)i;
+                    w.Write(a, (ulong)i + 1, i);
+                }
+                w.Complete();
+            }
+            using (var reader = new AswfReader(new ShortReads(p), false))
+            using (var it = reader.ReadSlice(253, 260).GetEnumerator())
+            {
+                var old = reader.ReadRow(2);
+                for (uint i = 253; i < 260; ++i)
+                {
+                    Check(it.MoveNext(), "short slice");
+                    var r = it.Current;
+                    Check(reader.ReadRow(1).Counts[0] == 1, "interleaved read");
+                    Check(r.Sequence == i && r.EndTicks == i && r.DurationUs == i + 1 &&
+                          r.Counts[0] == i && r.Counts[1023] == (i % 2 == 0 ? uint.MaxValue : 0) &&
+                          r.Calibration[1] == 3, "overwritten row");
+                    r.Calibration[1] = 99;
+                }
+                Check(!it.MoveNext() && old.Counts[0] == 2 && old.Calibration[1] == 3, "aliased row");
+            }
+            byte[] data = File.ReadAllBytes(p);
+            int first = 32 + (int)Format.R32(data, 8) + 96 + 32;
+            data[first + 8] ^= 1;
+            File.WriteAllBytes(p, data);
+            using (var reader = AswfReader.Open(p))
+                Expect<InvalidDataException>(() => reader.ReadRow(1));
         });
 
         Directory.Delete(dir, true);

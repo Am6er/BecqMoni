@@ -11,6 +11,7 @@ namespace Aswf
     {
         internal const long LockByte = 1L << 62;
         internal const int BlockSize = 256;
+        const uint BlockMagic = 0x374b4c42U; // BLK7
         readonly FileStream file;
         readonly long slots;
         readonly uint headerCrc;
@@ -48,13 +49,18 @@ namespace Aswf
             if (pos < 0 || size < 0) throw new InvalidDataException("Invalid address.");
             file.Position = pos;
             byte[] data = new byte[size];
-            for (int i = 0; i < size;)
-            {
-                int n = file.Read(data, i, size - i);
-                if (n == 0) throw new EndOfStreamException();
-                i += n;
-            }
+            ReadExactly(data, 0, size);
             return data;
+        }
+
+        void ReadExactly(byte[] data, int offset, int end)
+        {
+            while (offset < end)
+            {
+                int n = file.Read(data, offset, end - offset);
+                if (n == 0) throw new EndOfStreamException();
+                offset += n;
+            }
         }
 
         internal static LiveLayout Create(FileStream file, long slots, uint crc)
@@ -161,7 +167,7 @@ namespace Aswf
         {
             Require(at >= Start && at <= End - 32, "Block address.");
             byte[] b = Read(at, 32);
-            Require(Encoding.ASCII.GetString(b, 0, 4) == "BLK7" && Format.R64(b, 4) == number &&
+            Require(Format.R32(b, 0) == BlockMagic && Format.R64(b, 4) == number &&
                     Format.Crc(b, 0, 28) == Format.R32(b, 28), "Invalid block header.");
             long prev = (long)Format.R64(b, 12), skip = (long)Format.R64(b, 20);
             Require(number == 0 ? at == Start && prev == 0 && skip == 0 :
@@ -169,13 +175,23 @@ namespace Aswf
             return b;
         }
 
-        internal long Find(ulong target, ulong block, long address)
+        long Find(ulong target, ulong block, long address)
+        {
+            long previous;
+            return Find(target, block, address, out previous);
+        }
+
+        internal long Find(ulong target, ulong block, long address, out long previous)
         {
             Require(target <= block, "Block range.");
             for (;;)
             {
                 byte[] b = Block(address, block);
-                if (block == target) return address;
+                if (block == target)
+                {
+                    previous = (long)Format.R64(b, 12);
+                    return address;
+                }
                 bool jump = Skip(block) >= target;
                 address = (long)Format.R64(b, jump ? 20 : 12);
                 block = jump ? Skip(block) : block - 1;
@@ -185,7 +201,7 @@ namespace Aswf
         internal byte[] NewBlock(ulong number, long previous)
         {
             byte[] b = new byte[32];
-            Encoding.ASCII.GetBytes("BLK7").CopyTo(b, 0);
+            Format.U32(b, 0, BlockMagic);
             Format.U64(b, 4, number);
             Format.U64(b, 12, (ulong)previous);
             if (number != 0)
@@ -200,7 +216,41 @@ namespace Aswf
                 Require(data[at + i] == expected[i], "Unexpected bytes in recording.");
         }
 
-        internal int Size(long pos, ulong index, long limit, bool allowShort)
+        // The stream already buffers sequential reads. Seeking to the current
+        // position discards that buffer on .NET Framework. Recheck after each
+        // yield because the caller may have read another slice in between.
+        byte[] rowBuffer;
+
+        internal int ReadRow(long pos, ulong index, bool selected, out byte[] data)
+        {
+            Require(pos >= Start && pos <= End - 48, "Row position.");
+            if (rowBuffer == null) rowBuffer = new byte[4096];
+            if (file.Position != pos) file.Position = pos;
+            ReadExactly(rowBuffer, 0, 16);
+            Require(Format.R32(rowBuffer, 0) == Format.RowMagic && Format.R64(rowBuffer, 8) == index,
+                    "Unexpected row prefix.");
+            int size = RowSize(rowBuffer);
+            Require(size <= End - pos, "Truncated row.");
+            data = rowBuffer;
+            if (size > data.Length)
+            {
+                // Seek past large unselected payloads. Never retain a large row.
+                if (!selected) return size;
+                data = new byte[size];
+                Buffer.BlockCopy(rowBuffer, 0, data, 0, 16);
+            }
+            ReadExactly(data, 16, size);
+            return size;
+        }
+
+        static int RowSize(byte[] header)
+        {
+            uint n = Format.R32(header, 4);
+            Require(n >= 48 && n <= 327727, "Invalid row length.");
+            return (int)n;
+        }
+
+        int TailSize(long pos, ulong index, long limit)
         {
             Require(pos >= Start && pos <= limit, "Row position.");
             long left = limit - pos;
@@ -209,7 +259,7 @@ namespace Aswf
             byte[] number = new byte[8];
             Format.U64(number, 0, index);
             Match(header, 8, number);
-            if (header.Length < 8 && allowShort)
+            if (header.Length < 8)
             {
                 if (header.Length == 7)
                 {
@@ -218,10 +268,8 @@ namespace Aswf
                 }
                 return 0;
             }
-            Require(header.Length >= 8, "Short row header.");
-            uint n = Format.R32(header, 4);
-            Require(n >= 48 && n <= 327727, "Invalid row length.");
-            if (left < n && allowShort)
+            int n = RowSize(header);
+            if (left < n)
             {
                 if (left >= 44)
                 {
@@ -230,8 +278,7 @@ namespace Aswf
                 }
                 return 0;
             }
-            Require(left >= n, "Truncated row.");
-            return (int)n;
+            return n;
         }
 
         // Each nonzero block starts with the state immediately before its
@@ -261,9 +308,14 @@ namespace Aswf
         byte[] ImageAt(long block, long limit)
         {
             Require(block >= Start && block <= limit - 40, "Short block state.");
-            int length = ImageLength(Read(block + 32, 8));
+            byte[] head = new byte[8];
+            if (file.Position != block + 32) file.Position = block + 32;
+            ReadExactly(head, 0, 8);
+            int length = ImageLength(head);
             Require(length <= limit - block - 32, "Truncated block state.");
-            byte[] image = Read(block + 32, length);
+            byte[] image = new byte[length];
+            Buffer.BlockCopy(head, 0, image, 0, 8);
+            ReadExactly(image, 8, length);
             Require(Format.Crc(image, 0, length-4) == Format.R32(image, length-4), "Block state CRC.");
             return image;
         }
@@ -348,10 +400,11 @@ namespace Aswf
             return Compact(full, basis, reference);
         }
 
-        internal long RowStart(ulong number, long address, LiveIdentities ids, Dictionary<string, string> units)
+        // The caller has just validated BLK7 via Find or compared it to NewBlock.
+        internal long RowStart(ulong number, long address, long previous,
+                               LiveIdentities ids, Dictionary<string, string> units)
         {
             if (!Anchored || number == 0) return address+32;
-            long previous = (long)Format.R64(Block(address, number), 12);
             byte[] image = ImageAt(address, End);
             if (ids != null)
                 Require(System.Linq.Enumerable.SequenceEqual(image, NewImage(number, address, previous, ids, units)),
@@ -428,7 +481,7 @@ namespace Aswf
                         row += length;
                     }
                 }
-                int n = Size(row, Count, size, true);
+                int n = TailSize(row, Count, size);
                 if (n == 0) break;
                 byte[] data = Read(row, n);
                 Require(Format.Crc(data, 0, n - 4) == Format.R32(data, n - 4), "Uncommitted row CRC.");
@@ -469,7 +522,7 @@ namespace Aswf
             }
             for (int i = row + 1; i <= tail.Length - 48; ++i)
             {
-                if (Format.R32(tail, i) != 0x37574f52U) continue;
+                if (Format.R32(tail, i) != Format.RowMagic) continue;
                 uint size = Format.R32(tail, i + 4);
                 if (size >= 48 && size <= tail.Length - i &&
                     Format.Crc(tail, i, (int)size - 4) == Format.R32(tail, i + (int)size - 4))
@@ -716,8 +769,13 @@ namespace Aswf
         {
             if (first == stop) yield break;
             ulong group = first / LiveLayout.BlockSize;
-            long block = first == 0 ? 0 : live.Find(group, (rowCount - 1) / LiveLayout.BlockSize, live.LastBlock);
-            long pos = first == 0 ? live.Start : live.RowStart(group, block, null, null);
+            long block = 0, pos = live.Start;
+            if (first != 0)
+            {
+                long previous;
+                block = live.Find(group, (rowCount - 1) / LiveLayout.BlockSize, live.LastBlock, out previous);
+                pos = live.RowStart(group, block, previous, null, null);
+            }
             ulong i = group * LiveLayout.BlockSize;
             if (first == 0) live.VerifyBoundary(0, pos, 0);
             for (; i < stop; ++i)
@@ -727,13 +785,15 @@ namespace Aswf
                     if (pos > live.End - 32 || !System.Linq.Enumerable.SequenceEqual(
                             At(pos, 32), live.NewBlock(i / LiveLayout.BlockSize, block)))
                         throw new InvalidDataException("Incorrect block chain.");
+                    long previous = block;
                     block = pos;
-                    pos = live.RowStart(i / LiveLayout.BlockSize, block, ids, units);
+                    pos = live.RowStart(i / LiveLayout.BlockSize, block, previous, ids, units);
                 }
-                int n = live.Size(pos, i, live.End, false);
+                byte[] data;
+                int n = live.ReadRow(pos, i, i >= first, out data);
                 long next = pos + n;
                 live.VerifyBoundary(i + 1, next, block);
-                if (i >= first) yield return Decode(i, (ulong)pos, (ulong)next);
+                if (i >= first) yield return DecodeRow(i, data, n);
                 pos = next;
             }
         }
@@ -910,7 +970,7 @@ namespace Aswf
                     Publish(false);
                     live.RefreshBeforeAppend = false;
                 }
-                stream.Position = dataEnd;
+                if (stream.Position != dataEnd) stream.Position = dataEnd;
                 if (block != null) stream.Write(block, 0, block.Length);
                 if (image != null) stream.Write(image, 0, image.Length);
                 stream.Write(encoded, 0, size);

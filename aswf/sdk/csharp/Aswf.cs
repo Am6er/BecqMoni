@@ -19,11 +19,13 @@ namespace Aswf
         public double[] Calibration { get; set; }
         public byte Code { get; internal set; }
 
+        static readonly uint[] EmptyCounts = new uint[0];
+
         public Spectrum()
         {
             EndTicks = long.MinValue;
             Fields = new SortedDictionary<ushort, byte[]>();
-            Counts = new uint[0];
+            Counts = EmptyCounts;
         }
     }
 
@@ -142,10 +144,20 @@ namespace Aswf
             return Create(path, channels, "{\"kind\":\"export\",\"source\":\"native\"}");
         }
 
+        // This overload never exposes its Spectrum or changes grids. Keep the
+        // validated calibration private and release the caller's array on exit.
+        Spectrum simpleRow;
+
         public void Write(uint[] counts, ulong durationUs, long endTicks = long.MinValue)
         {
-            Write(new Spectrum { Counts = counts, DurationUs = durationUs, EndTicks = endTicks, Session = NextSession,
-                                 Sequence = NextSequence });
+            if (simpleRow == null) simpleRow = new Spectrum();
+            simpleRow.Session = NextSession;
+            simpleRow.Sequence = NextSequence;
+            simpleRow.DurationUs = durationUs;
+            simpleRow.EndTicks = endTicks;
+            simpleRow.Counts = counts;
+            try { Write(simpleRow); }
+            finally { simpleRow.Counts = null; }
         }
 
         public void Write(Spectrum row)
@@ -181,7 +193,8 @@ namespace Aswf
             {
                 if (n != n0)
                     throw new ArgumentException("Grid 0 row must have N0 channels.");
-                calibration = Json.Calibration(meta);
+                calibration = row == simpleRow && row.Calibration != null
+                    ? row.Calibration : Json.Calibration(meta);
             }
             else
             {
@@ -196,7 +209,7 @@ namespace Aswf
             }
             if (n < 1 || n > ((mask & 1) != 0 ? 65536 : 8192))
                 throw new ArgumentOutOfRangeException("row.Counts");
-            if (row.Calibration != null &&
+            if (row.Calibration != null && row != simpleRow &&
                 !System.Linq.Enumerable.SequenceEqual(row.Calibration, calibration))
                 throw new ArgumentException("Calibration differs from declared grid.");
             var trialUnits = minor > 0 && row.Fields.ContainsKey(8)
@@ -205,7 +218,7 @@ namespace Aswf
             byte code;
             int size;
             byte[] b = encoder.Encode(row.Counts, extensions.Length, out code, out size);
-            Format.U32(b, 0, 0x37574f52U); // ROW7
+            Format.U32(b, 0, Format.RowMagic);
             Format.U32(b, 4, (uint)size);
             Format.U64(b, 8, RowCount);
             Format.U64(b, 16, unchecked((ulong)row.EndTicks));
@@ -643,11 +656,16 @@ namespace Aswf
             if (start < dataStart || start >= stop || stop > indexStart || stop - start < 48UL ||
                 stop - start > (mask != 0 ? 327727UL : 98351UL))
                 throw new InvalidDataException("Row offsets.");
-            byte[] b = At((long)start, (int)(stop - start));
-            int x = Format.R16(b, 42), p = b.Length - 4 - x;
-            if (Encoding.ASCII.GetString(b, 0, 4) != "ROW7" || Format.R32(b, 4) != b.Length ||
+            int size = (int)(stop - start);
+            return DecodeRow(i, At((long)start, size), size);
+        }
+
+        Spectrum DecodeRow(ulong i, byte[] b, int size)
+        {
+            int x = Format.R16(b, 42), p = size - 4 - x;
+            if (Format.R32(b, 0) != Format.RowMagic || Format.R32(b, 4) != size ||
                 Format.R64(b, 8) != i || p < 44 ||
-                Format.Crc(b, 0, b.Length - 4) != Format.R32(b, b.Length - 4))
+                Format.Crc(b, 0, size - 4) != Format.R32(b, size - 4))
                 throw new InvalidDataException("Row CRC/prefix.");
             int grid = b[41];
             int n = grid == 0 ? n0 : grid == 255 ? 0 : grids.ContainsKey(grid) ? grids[grid] : 0;
@@ -660,13 +678,13 @@ namespace Aswf
                                         Sequence = Format.R32(b, 36),
                                         Grid = (byte)grid };
             int t = p, last = 0, inline = 0;
-            while (t < b.Length - 4)
+            while (t < size - 4)
             {
-                if (t + 4 > b.Length - 4)
+                if (t + 4 > size - 4)
                     throw new InvalidDataException("Short TLV.");
                 int tag = Format.R16(b, t);
                 int id = tag & 0x7fff, len = Format.R16(b, t + 2), v = t + 4;
-                if (id == 0 || id <= last || len > b.Length - 4 - v)
+                if (id == 0 || id <= last || len > size - 4 - v)
                     throw new InvalidDataException("TLV bounds/order.");
                 last = id;
                 bool known = id == 9 || id == 10;
@@ -712,8 +730,9 @@ namespace Aswf
             foreach (double a in r.Calibration)
                 if (double.IsNaN(a) || double.IsInfinity(a))
                     throw new InvalidDataException("Calibration.");
-            foreach (var pair in r.Fields)
-                Format.CheckField(pair.Key, pair.Value, n, r.Fields.ContainsKey(4), metadata, minor > 0);
+            if (r.Fields.Count != 0)
+                foreach (var pair in r.Fields)
+                    Format.CheckField(pair.Key, pair.Value, n, r.Fields.ContainsKey(4), metadata, minor > 0);
             Format.CheckFieldSet(r.Fields.Keys, metadata);
             if (p - 44 > 4 * n)
                 throw new InvalidDataException("Spectrum payload too large.");
@@ -721,6 +740,18 @@ namespace Aswf
             r.Code = b[40];
             return r;
         }
+        static void ReadRaw(byte[] b, int p, uint[] counts, int start, int n, int width)
+        {
+            if (width == 1)
+                for (int i = 0; i < n; i++) counts[start+i] = b[p+i];
+            else if (width == 2)
+                for (int i = 0; i < n; i++) counts[start+i] = (uint)Format.R16(b, p+2*i);
+            else if (BitConverter.IsLittleEndian)
+                Buffer.BlockCopy(b, p, counts, start*4, n*4);
+            else
+                for (int i = 0; i < n; i++) counts[start+i] = Format.R32(b, p+4*i);
+        }
+
         static uint[] DecodeCounts(byte[] b, int at, int len, int n, byte code)
         {
             uint[] a = new uint[n];
@@ -734,10 +765,7 @@ namespace Aswf
             {
                 if (len != n * code)
                     throw new InvalidDataException("raw size");
-                for (int i = 0; i < n; i++)
-                    a[i] = code == 1   ? (uint)b[at + i]
-                           : code == 2 ? (uint)Format.R16(b, at + 2 * i)
-                                       : Format.R32(b, at + 4 * i);
+                ReadRaw(b, at, a, 0, n, code);
                 return a;
             }
             if (code != 64)
@@ -756,16 +784,16 @@ namespace Aswf
                     int z = (m * d + 7) / 8;
                     if (z > end - p)
                         throw new InvalidDataException("Short G64");
-                    for (int j = 0; j < m; j++)
+                    if (d >= 8)
+                        ReadRaw(b, p, a, s, m, d / 8);
+                    else
                     {
-                        uint v = 0;
-                        for (int q = 0; q < d; q++)
+                        uint mask = (1U << d) - 1;
+                        for (int j = 0; j < m; j++)
                         {
-                            int bit = j * d + q;
-                            if ((b[p + bit / 8] & (1 << (bit % 8))) != 0)
-                                v |= 1U << q;
+                            int bit = j * d;
+                            a[s + j] = ((uint)b[p + (bit >> 3)] >> (bit & 7)) & mask;
                         }
-                        a[s + j] = v;
                     }
                     if ((m * d & 7) != 0 && ((b[p + z - 1] & 255) >> ((m * d) & 7)) != 0)
                         throw new InvalidDataException("G64 padding bits must be zero.");
@@ -807,7 +835,7 @@ namespace Aswf
         {
             if (pos < 0 || len < 0 || pos > stream.Length - len)
                 throw new EndOfStreamException();
-            stream.Position = pos;
+            if (stream.Position != pos) stream.Position = pos;
             byte[] b = new byte[len];
             int n = 0;
             while (n < len)
@@ -827,6 +855,8 @@ namespace Aswf
 
     internal static class Format
     {
+        internal const uint RowMagic = 0x37574f52U; // ROW7
+
         internal static void CheckField(ushort tag, byte[] b, int n, bool hasSat,
                                         IDictionary<string, object> meta, bool extended,
                                         Dictionary<string, string> units = null)
@@ -894,12 +924,17 @@ namespace Aswf
         internal sealed class RowEncoder
         {
             byte[] descriptors = new byte[0];
+            ulong[] positions = new ulong[0];
             byte[] buffer = new byte[0];
 
             internal byte[] Encode(uint[] counts, int fieldBytes, out byte code, out int size)
             {
                 int groups = (counts.Length + 63) / 64;
-                if (descriptors.Length < groups) descriptors = new byte[groups];
+                if (descriptors.Length < groups)
+                {
+                    positions = new ulong[groups];
+                    descriptors = new byte[groups];
+                }
                 int g64Size = groups;
                 uint all = 0;
                 for (int group = 0; group < groups; group++)
@@ -907,11 +942,28 @@ namespace Aswf
                     int start = group * 64, end = Math.Min(start + 64, counts.Length);
                     int nonzero = 0, large = 0;
                     uint bits = 0;
-                    for (int i = start; i < end; i++)
+                    // Keep the last eight nonzero positions in byte lanes. For
+                    // sparse groups with at most eight hits this saves a second
+                    // scan. Denser groups use the original walk if needed.
+                    ulong indexes = 0;
+                    int i = start;
+                    for (; i <= end - 4; i += 4)
+                    {
+                        uint a = counts[i], b = counts[i+1], c = counts[i+2], d = counts[i+3];
+                        uint chunk = a | b | c | d;
+                        if (chunk == 0) continue;
+                        bits |= chunk;
+                        if (a != 0) { indexes = (indexes << 8) | (uint)(i-start); nonzero++; if (a >= 4) large++; }
+                        if (b != 0) { indexes = (indexes << 8) | (uint)(i+1-start); nonzero++; if (b >= 4) large++; }
+                        if (c != 0) { indexes = (indexes << 8) | (uint)(i+2-start); nonzero++; if (c >= 4) large++; }
+                        if (d != 0) { indexes = (indexes << 8) | (uint)(i+3-start); nonzero++; if (d >= 4) large++; }
+                    }
+                    for (; i < end; i++)
                     {
                         uint value = counts[i];
                         if (value == 0) continue;
                         bits |= value;
+                        indexes = (indexes << 8) | (uint)(i - start);
                         nonzero++;
                         if (value >= 4) large++;
                     }
@@ -921,6 +973,7 @@ namespace Aswf
                         continue;
                     }
                     // OR preserves the highest set bit of the largest count.
+                    positions[group] = indexes;
                     all |= bits;
                     int width = bits < 2 ? 1 : bits < 4 ? 2 : bits < 16 ? 4 :
                                 bits < 256 ? 8 : bits < 65536 ? 16 : 32;
@@ -953,8 +1006,14 @@ namespace Aswf
                     if (d == 0) continue;
                     if (d >= 128)
                     {
-                        for (int i = start; i < end; i++)
+                        int hits = d - 128;
+                        bool indexed = hits <= 8;
+                        int n = indexed ? hits : end - start;
+                        ulong indexes = indexed ? positions[group] << ((8 - hits) * 8) : 0;
+                        for (int j = 0; j < n; j++)
                         {
+                            int i = start + (indexed ? (int)(indexes >> 56) : j);
+                            indexes <<= 8;
                             uint x = counts[i];
                             if (x == 0) continue;
                             buffer[p++] = (byte)((uint)(i - start) | (x < 4 ? (x - 1) << 6 : 192U));
@@ -975,16 +1034,24 @@ namespace Aswf
                     {
                         // Widths 1, 2 and 4 divide a byte. Build from zero so the
                         // last byte of a partial group never inherits old padding.
+                        int i = start;
+                        if (d == 1)
+                            for (; i <= end - 8; i += 8)
+                                buffer[p++] = (byte)(counts[i] | counts[i+1] << 1 | counts[i+2] << 2 |
+                                    counts[i+3] << 3 | counts[i+4] << 4 | counts[i+5] << 5 |
+                                    counts[i+6] << 6 | counts[i+7] << 7);
+                        else if (d == 2)
+                            for (; i <= end - 4; i += 4)
+                                buffer[p++] = (byte)(counts[i] | counts[i+1] << 2 | counts[i+2] << 4 | counts[i+3] << 6);
+                        else
+                            for (; i <= end - 2; i += 2)
+                                buffer[p++] = (byte)(counts[i] | counts[i+1] << 4);
                         int shift = 0;
                         uint value = 0;
-                        for (int i = start; i < end; i++)
+                        for (; i < end; i++)
                         {
                             value |= counts[i] << shift;
                             shift += d;
-                            if (shift != 8) continue;
-                            buffer[p++] = (byte)value;
-                            shift = 0;
-                            value = 0;
                         }
                         if (shift != 0) buffer[p++] = (byte)value;
                     }
@@ -1019,21 +1086,39 @@ namespace Aswf
 
         static uint[] CreateCrcTable()
         {
-            var table = new uint[256];
-            for (uint i = 0; i < table.Length; i++)
+            // Slice-by-8, reflected CRC-32. Each successive table advances
+            // the previous remainder by one zero byte.
+            var table = new uint[8 * 256];
+            for (uint i = 0; i < 256; i++)
             {
                 uint c = i;
                 for (int bit = 0; bit < 8; bit++)
                     c = (c & 1) != 0 ? (c >> 1) ^ 0xedb88320U : c >> 1;
                 table[i] = c;
             }
+            for (int i = 256; i < table.Length; i++)
+            {
+                uint c = table[i - 256];
+                table[i] = table[c & 255] ^ (c >> 8);
+            }
             return table;
         }
 
         static uint UpdateCrc(uint c, byte[] bytes, int offset, int count)
         {
-            for (int i = offset; i < offset + count; i++)
-                c = CrcTable[(c ^ bytes[i]) & 255] ^ (c >> 8);
+            uint[] table = CrcTable;
+            int end = offset + count;
+            int i = offset;
+            for (; i <= end - 8; i += 8)
+            {
+                c ^= R32(bytes, i);
+                c = table[1792 + (byte)c] ^ table[1536 + (byte)(c >> 8)] ^
+                    table[1280 + (byte)(c >> 16)] ^ table[1024 + (c >> 24)] ^
+                    table[768 + bytes[i + 4]] ^ table[512 + bytes[i + 5]] ^
+                    table[256 + bytes[i + 6]] ^ table[bytes[i + 7]];
+            }
+            for (; i < end; i++)
+                c = table[(c ^ bytes[i]) & 255] ^ (c >> 8);
             return c;
         }
 
@@ -1059,13 +1144,15 @@ namespace Aswf
         }
         internal static void U32(byte[] b, int o, uint v)
         {
-            for (int i = 0; i < 4; i++)
-                b[o + i] = (byte)(v >> (i * 8));
+            b[o] = (byte)v;
+            b[o + 1] = (byte)(v >> 8);
+            b[o + 2] = (byte)(v >> 16);
+            b[o + 3] = (byte)(v >> 24);
         }
         internal static void U64(byte[] b, int o, ulong v)
         {
-            for (int i = 0; i < 8; i++)
-                b[o + i] = (byte)(v >> (i * 8));
+            U32(b, o, (uint)v);
+            U32(b, o + 4, (uint)(v >> 32));
         }
         internal static int R16(byte[] b, int o)
         {
