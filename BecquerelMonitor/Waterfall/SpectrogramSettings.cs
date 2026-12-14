@@ -32,6 +32,7 @@ namespace BecquerelMonitor
         public int Smoothing { get; set; }
         public bool HideLastChannel { get; set; }
         public bool RelativeTime { get; set; }
+        public bool ShowCanvasToolTips { get; set; } = true;
 
         int intervalSeconds = 60;
         public int IntervalSeconds

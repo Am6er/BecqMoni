@@ -9,7 +9,7 @@ namespace BecquerelMonitor
     internal sealed partial class DocWaterfall
     {
         readonly ToolTip tips = new ToolTip { AutoPopDelay = 12000 };
-        readonly ToolTip canvasTips = new ToolTip { InitialDelay = 1200, AutoPopDelay = 5500 };
+        readonly ToolTip canvasTips = new ToolTip { Active = false, InitialDelay = 1200, AutoPopDelay = 5500 };
         string canvasTipKey;
         Keys hintKeys;
 
@@ -68,6 +68,7 @@ namespace BecquerelMonitor
             Tip(smoothing, "SmoothTip");
             Tip(hideLast, "HideLastTip");
             Tip(relative, "RelativeTip");
+            Tip(showCanvasTips, "ShowCanvasTipsTip");
             Tip(resetDisplay, "ResetDisplayTip");
             Tip(eventInfo, "EventInfoTip");
             Tip(events, "EventHint");
@@ -262,7 +263,7 @@ namespace BecquerelMonitor
         {
             // A menu or another window can receive the corresponding key-up.
             ShowModifiers(ModifierKeys);
-            if (drag != Drag.None || hintKeys != Keys.None || canvas.ContextMenuStrip.Visible) return;
+            if (!showCanvasTips.Checked || drag != Drag.None || hintKeys != Keys.None || canvas.ContextMenuStrip.Visible) return;
             string key = cursorInfo.Visible && cursorInfo.Bounds.Contains(point) ? "CursorTip" :
                 OnTimeEdge ? "EdgeTip" : OnBandEdge ? "BandEdgeTip" :
                 point.Y > map.Bottom ? "PlotTip" : point.X >= map.Right ? "TrackTip" : "MapTip";

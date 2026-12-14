@@ -33,6 +33,7 @@
   <data name="Dose" xml:space="preserve"><value>Dose rate</value></data>
   <data name="Common" xml:space="preserve"><value>Shared count rate scale</value></data>
   <data name="Relative" xml:space="preserve"><value>Time since first visible row</value></data>
+  <data name="ShowCanvasTips" xml:space="preserve"><value>Show tooltips on the spectrogram</value></data>
   <data name="HideLast" xml:space="preserve"><value>Hide channel {0} on map</value></data>
   <data name="Follow" xml:space="preserve"><value>Follow</value></data>
   <data name="keV" xml:space="preserve"><value>keV</value></data>
@@ -202,6 +203,7 @@
   <data name="SmoothTip" xml:space="preserve"><value>Average up to 5 neighbouring display rows on each side, stopping at event boundaries. Set to 0 for no smoothing.</value></data>
   <data name="HideLastTip" xml:space="preserve"><value>Hide the last channel on the map. It remains in the spectrum and count totals.</value></data>
   <data name="RelativeTip" xml:space="preserve"><value>Switch between local time and seconds from the first visible row.</value></data>
+  <data name="ShowCanvasTipsTip" xml:space="preserve"><value>Show tooltips over the map, graphs and summed spectrum. The gesture bar above the map stays visible.</value></data>
   <data name="EventInfoTip" xml:space="preserve"><value>The marker count refers to the current view. Zoom in to separate nearby events.</value></data>
   <data name="LINTip" xml:space="preserve"><value>Linear scale. Brightness grows in proportion to count rate.</value></data>
   <data name="LOGTip" xml:space="preserve"><value>Logarithmic scale for weak signals near intense peaks.</value></data>

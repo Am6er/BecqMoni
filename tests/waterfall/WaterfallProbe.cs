@@ -569,6 +569,11 @@ class WaterfallProbe
                 Field<NumericUpDown>(doc, "clip").Value = 0.123m;
                 Field<TrackBar>(doc, "smoothing").Value = 4;
                 Field<CheckBox>(doc, "hideLast").Checked = Field<CheckBox>(doc, "relative").Checked = true;
+                var showTips = Field<CheckBox>(doc, "showCanvasTips");
+                Check(showTips.Checked, "canvas tips enabled by default");
+                Field<ToolTip>(doc, "canvasTips").Active = true;
+                showTips.Checked = false;
+                Check(!Field<ToolTip>(doc, "canvasTips").Active, "hide active canvas tip");
             }
             var serializer = new System.Xml.Serialization.XmlSerializer(typeof(GlobalConfigInfo));
             using (var buffer = new MemoryStream())
@@ -587,8 +592,18 @@ class WaterfallProbe
                     Field<NumericUpDown>(doc, "gain").Value == 37.6m && Field<NumericUpDown>(doc, "gamma").Value == 1.8m &&
                     Field<NumericUpDown>(doc, "clip").Value == 0.123m && Field<TrackBar>(doc, "smoothing").Value == 4 &&
                     Field<CheckBox>(doc, "hideLast").Checked && Field<CheckBox>(doc, "relative").Checked, "saved display settings");
+                var showTips = Field<CheckBox>(doc, "showCanvasTips");
+                var canvasTips = Field<ToolTip>(doc, "canvasTips");
+                Check(!showTips.Checked && !canvasTips.Active, "saved canvas tips disabled");
+                var hover = type.GetMethod("UpdateCanvasTip", All);
+                foreach (var point in new[] { new Point(50, 50), new Point(110, 50), new Point(50, 110) })
+                {
+                    hover.Invoke(doc, new object[] { point, new Rectangle(0, 0, 100, 100) });
+                    Check(!canvasTips.Active, "hover must not reactivate disabled canvas tips");
+                }
                 typeof(Button).GetMethod("OnClick", All).Invoke(Field<Button>(doc, "resetDisplay"), new object[] { EventArgs.Empty });
                 var saved = config.Spectrogram;
+                Check(showTips.Checked && saved.ShowCanvasToolTips, "display reset enables canvas tips");
                 Check(!Field<ToolStripButton>(doc, "cps").Checked && !Field<ToolStripButton>(doc, "follow").Checked &&
                     !Field<ToolStripButton>(doc, "spectrum").Checked && !Field<ToolStripButton>(doc, "graphs").Checked &&
                     !saved.UseEnergy && Field<ToolStripDropDownButton>(doc, "scale").Text == "POW",

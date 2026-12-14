@@ -28,6 +28,7 @@ namespace BecquerelMonitor
         readonly CheckBox[] tracks = { Check("Band", true), Check("Total", true), Check("Temp", true), Check("Dose") };
         readonly CheckBox common = Check("Common"), graphsFromZero = Check("GraphsFromZero");
         readonly CheckBox relative = Check("Relative"), hideLast = Check("HideLast");
+        readonly CheckBox showCanvasTips = Check("ShowCanvasTips");
         readonly NumericUpDown gain = Adjust(1, 0.1m, 100), gamma = Adjust(1, 0.1m, 5);
         readonly NumericUpDown clip = Adjust(0, 0, 10000000, 3);
         readonly TrackBar gainSlider = Slider("Gain", 0, 300, 100, 10);
@@ -149,6 +150,7 @@ namespace BecquerelMonitor
             smoothing.Value = Math.Max(smoothing.Minimum, Math.Min(smoothing.Maximum, settings.Smoothing));
             hideLast.Checked = settings.HideLastChannel;
             relative.Checked = settings.RelativeTime;
+            showCanvasTips.Checked = settings.ShowCanvasToolTips;
         }
 
         void ApplyPreferences()
@@ -184,6 +186,7 @@ namespace BecquerelMonitor
             settings.Smoothing = smoothing.Value;
             settings.HideLastChannel = hideLast.Checked;
             settings.RelativeTime = relative.Checked;
+            settings.ShowCanvasToolTips = showCanvasTips.Checked;
 
             // Update existing tabs without retaining them in the global config.
             // Hidden tabs render on activation, visible split views refresh now.
@@ -293,6 +296,7 @@ namespace BecquerelMonitor
             LinkSlider(gammaSlider, gamma, p => p / 10m, x => (int)Math.Round(x * 10));
             Line(page, hideLast);
             Line(page, relative);
+            Line(page, showCanvasTips);
             Line(page, resetDisplay);
             Line(page, LabelFor("DisplayNote"));
 
@@ -321,6 +325,11 @@ namespace BecquerelMonitor
                 UpdateEvents();
                 UpdateCursorInfo(MapBounds());
                 canvas.Invalidate();
+            };
+            showCanvasTips.CheckedChanged += (s, e) =>
+            {
+                if (!showCanvasTips.Checked) canvasTips.Active = false;
+                if (!restoring) RememberPreferences();
             };
             resetDisplay.Click += (s, e) =>
             {

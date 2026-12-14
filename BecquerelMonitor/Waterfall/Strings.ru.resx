@@ -33,6 +33,7 @@
   <data name="Dose" xml:space="preserve"><value>Мощн. дозы</value></data>
   <data name="Common" xml:space="preserve"><value>Общая шкала имп/с</value></data>
   <data name="Relative" xml:space="preserve"><value>Время от первой видимой строки</value></data>
+  <data name="ShowCanvasTips" xml:space="preserve"><value>Показывать всплывающие подсказки</value></data>
   <data name="HideLast" xml:space="preserve"><value>Скрыть канал {0} на карте</value></data>
   <data name="Follow" xml:space="preserve"><value>Следить</value></data>
   <data name="keV" xml:space="preserve"><value>кэВ</value></data>
@@ -202,6 +203,7 @@
   <data name="SmoothTip" xml:space="preserve"><value>От 0 до 5 соседних строк карты с каждой стороны до границы события. При 0 сглаживание выключено.</value></data>
   <data name="HideLastTip" xml:space="preserve"><value>Скрыть последний канал на карте. Он останется в спектре и сумме импульсов.</value></data>
   <data name="RelativeTip" xml:space="preserve"><value>Переключить местное время и секунды от первой видимой строки.</value></data>
+  <data name="ShowCanvasTipsTip" xml:space="preserve"><value>Показывать подсказки при наведении на карту, графики и суммарный спектр. Полоса жестов над картой остаётся видимой.</value></data>
   <data name="EventInfoTip" xml:space="preserve"><value>Число меток относится к текущему виду. Приблизьте участок, чтобы разделить близкие события.</value></data>
   <data name="LINTip" xml:space="preserve"><value>Линейная шкала. Яркость растёт пропорционально скорости счёта.</value></data>
   <data name="LOGTip" xml:space="preserve"><value>Логарифмическая шкала для слабых сигналов рядом с сильными пиками.</value></data>
