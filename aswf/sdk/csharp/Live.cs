@@ -978,7 +978,7 @@ namespace Aswf
         public static AswfReader OpenLive(string path) { return new AswfReader(path, true); }
 
         IEnumerable<Spectrum> ReadLiveRange(ulong first, ulong stop, LiveIdentities ids = null,
-                                            Dictionary<string, string> units = null, uint[] buffer = null)
+                                            Dictionary<string, string> units = null, uint[] buffer = null, G64Sum sum = null)
         {
             if (first == stop) yield break;
             ulong group = first / LiveLayout.BlockSize;
@@ -1007,7 +1007,7 @@ namespace Aswf
                 long next = pos + n;
                 if (live.AppendOnly) next = live.AfterRow(next, i + 1);
                 live.VerifyBoundary(i + 1, next, block);
-                if (i >= first) yield return DecodeRow(i, data, n, buffer);
+                if (i >= first) yield return DecodeRow(i, data, n, buffer, sum);
                 pos = next;
             }
         }

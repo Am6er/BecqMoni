@@ -620,13 +620,13 @@ namespace Aswf
 
         // A non-null buffer is for synchronous consumers only. Counts may be
         // overwritten on the next MoveNext. Public readers always own their arrays.
-        internal IEnumerable<Spectrum> ReadSliceCore(ulong first, ulong stop, uint[] buffer)
+        internal IEnumerable<Spectrum> ReadSliceCore(ulong first, ulong stop, uint[] buffer, G64Sum sum = null)
         {
             if (first > stop || stop > rowCount)
                 throw new ArgumentOutOfRangeException("range");
             if (live != null)
             {
-                foreach (Spectrum row in ReadLiveRange(first, stop, buffer: buffer))
+                foreach (Spectrum row in ReadLiveRange(first, stop, buffer: buffer, sum: sum))
                     yield return row;
                 yield break;
             }
@@ -715,7 +715,16 @@ namespace Aswf
             return DecodeRow(i, b, size, null);
         }
 
-        Spectrum DecodeRow(ulong i, byte[] b, int size, uint[] buffer)
+        // Only a private sequential live iterator may consume a row into a sum.
+        // Added describes the current MoveNext. Public reads always return full counts.
+        internal sealed class G64Sum
+        {
+            internal readonly long[] Counts;
+            internal bool Added;
+            internal G64Sum(long[] counts) { Counts = counts; }
+        }
+
+        Spectrum DecodeRow(ulong i, byte[] b, int size, uint[] buffer, G64Sum sum = null)
         {
             int x = Format.R16(b, 42), p = size - 4 - x;
             if (Format.R32(b, 0) != Format.RowMagic || Format.R32(b, 4) != size ||
@@ -792,7 +801,14 @@ namespace Aswf
             Format.CheckFieldSet(r.Fields.Keys, metadata);
             if (p - 44 > 4 * n)
                 throw new InvalidDataException("Spectrum payload too large.");
-            r.Counts = DecodeCounts(b, 44, p - 44, n, b[40], buffer);
+            if (sum != null)
+            {
+                sum.Added = grid == 0 && n == sum.Counts.Length && (n & 63) == 0 &&
+                    b[40] == 64 && r.DurationUs != 0;
+                if (sum.Added) DecodeGroups(b, 44, p, n, null, sum.Counts);
+            }
+            if (sum == null || !sum.Added)
+                r.Counts = DecodeCounts(b, 44, p - 44, n, b[40], buffer);
             r.Code = b[40];
             return r;
         }
@@ -828,7 +844,13 @@ namespace Aswf
             }
             if (code != 64)
                 throw new InvalidDataException("Unknown codec.");
-            int p = at, end = at + len;
+            DecodeGroups(b, at, at + len, n, a, null);
+            return a;
+        }
+
+        // Both destinations use the same bounds, padding and sparse ordering checks.
+        static void DecodeGroups(byte[] b, int p, int end, int n, uint[] a, long[] sums)
+        {
             for (int s = 0; s < n; s += 64)
             {
                 int m = Math.Min(64, n - s);
@@ -842,7 +864,9 @@ namespace Aswf
                     int z = (m * d + 7) / 8;
                     if (z > end - p)
                         throw new InvalidDataException("Short G64");
-                    if (d >= 8)
+                    if (sums != null)
+                        AddGroup(b, p, sums, s, d);
+                    else if (d >= 8)
                         ReadRaw(b, p, a, s, m, d / 8);
                     else
                     {
@@ -868,6 +892,7 @@ namespace Aswf
                         if (ix <= last || ix >= m)
                             throw new InvalidDataException("Sparse G64");
                         last = ix;
+                        uint value = (uint)(type + 1);
                         if (type == 3)
                         {
                             if (end - p < 4)
@@ -876,10 +901,10 @@ namespace Aswf
                             p += 4;
                             if (v < 4)
                                 throw new InvalidDataException("G64 escape value");
-                            a[s + ix] = v;
+                            value = v;
                         }
-                        else
-                            a[s + ix] = (uint)(type + 1);
+                        if (sums == null) a[s + ix] = value;
+                        else sums[s + ix] = checked(sums[s + ix] + value);
                     }
                 }
                 else
@@ -887,7 +912,41 @@ namespace Aswf
             }
             if (p != end)
                 throw new InvalidDataException("G64 trailing bytes");
-            return a;
+        }
+
+        // The sum path is selected only for whole groups of 64 channels.
+        static void AddGroup(byte[] b, int p, long[] sums, int start, int bits)
+        {
+            int stop = start + 64;
+            checked
+            {
+                if (bits >= 8)
+                {
+                    for (int i = start; i < stop; i++, p += bits / 8)
+                        sums[i] += bits == 8 ? b[p] : bits == 16 ? (uint)Format.R16(b, p) : Format.R32(b, p);
+                    return;
+                }
+                for (int i = start; i < stop; )
+                {
+                    int v = b[p++];
+                    if (bits == 2)
+                    {
+                        sums[i++] += v & 3;
+                        sums[i++] += (v >> 2) & 3;
+                        sums[i++] += (v >> 4) & 3;
+                        sums[i++] += v >> 6;
+                    }
+                    else if (bits == 1)
+                    {
+                        for (int j = 0; j < 8; j++) sums[i++] += (v >> j) & 1;
+                    }
+                    else
+                    {
+                        sums[i++] += v & 15;
+                        sums[i++] += v >> 4;
+                    }
+                }
+            }
         }
         byte[] At(long pos, int len)
         {

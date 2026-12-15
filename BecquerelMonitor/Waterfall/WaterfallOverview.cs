@@ -62,6 +62,7 @@ namespace BecquerelMonitor
         internal readonly string[] Events;
         internal readonly bool Sampled;
         internal bool Cached;
+        internal int Workers { get; private set; } = 1;
 
         // Only full renders under completeScan may extend the row cache. The
         // displayed pixels, aggregates and boundary state remain immutable.
@@ -181,6 +182,30 @@ namespace BecquerelMonitor
                     result.rows = prior?.rows ?? new LiveRows(first, reader.ChannelCount);
                     result.rows.Trim(first);
                     cursor.History = result.rows;
+                }
+            }
+            if (!quick && !navigating && mean && prior == null && result.session == null &&
+                n >= 8192 && reader is AswfV7Reader source && source.CanPartition)
+            {
+                int workers = WaterfallWorkers.Count(WaterfallWorkers.AvailableCores(), n, height);
+                if (workers > 1 && WaterfallWorkers.TryRun(source, workers, token, (part, index, stopToken) =>
+                {
+                    int from = height * index / workers, until = height * (index + 1) / workers;
+                    var scan = new Cursor(part, null, false);
+                    var sums = new Block(part.ChannelCount);
+                    // Include the predecessor only as event context. Fill clears
+                    // the sums before each new line. Each output has one writer.
+                    if (from != 0)
+                        scan.Fill(sums, result.Bounds[from] - 1, result.Bounds[from], stopToken);
+                    for (int y = from; y < until; y++)
+                    {
+                        scan.Fill(sums, result.Bounds[y], result.Bounds[y + 1], stopToken);
+                        result.Project(y, sums, low, high, width, bandLow, bandHigh, true, grid, null);
+                    }
+                }))
+                {
+                    result.Workers = workers;
+                    return result;
                 }
             }
             int old = 0;
@@ -420,6 +445,7 @@ namespace BecquerelMonitor
             {
                 b.Clear();
                 if (Peaks != null) Array.Clear(Peaks, 0, Peaks.Length);
+                var totals = !single && History == null && !channelPeaks && peakGrid == null ? b.Counts : null;
                 bool aggregate = end - start > 1 && reader is AswfV7Reader source && source.Indexed;
                 if (aggregate)
                 {
@@ -449,7 +475,16 @@ namespace BecquerelMonitor
                     }
                     if (reader is AswfV7Reader v7)
                     {
-                        wide = v7.OverviewRow(i, out row, out bool duplicate, single, aggregate ? identities : null);
+                        wide = v7.OverviewRow(i, out row, out bool duplicate, out bool added, single,
+                            aggregate ? identities : null, totals);
+                        if (added)
+                        {
+                            b.Mark(Event(row, i == previous + 1));
+                            b.AddTime(row);
+                            previous = i;
+                            prior = row;
+                            continue;
+                        }
                         History?.Remember(i, row, wide);
                         if (wide == null)
                         {

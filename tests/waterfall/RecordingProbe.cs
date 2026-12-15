@@ -341,6 +341,94 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         Console.WriteLine("PASS one-second cadence, exact live microseconds, delayed packet and partial stop");
     }
 
+    static void CheckParallelOverview(string dir)
+    {
+        const int channels = 128, rows = 8192;
+        const BindingFlags stat = BindingFlags.Static | BindingFlags.NonPublic;
+        var type = Reader.Assembly.GetType("BecquerelMonitor.WaterfallWorkers", true);
+        int Workers(int cores, long size, int lines) =>
+            (int)type.GetMethod("Count", stat).Invoke(null, new object[] { cores, size, lines });
+        Check(Workers(1, 100000, 20) == 1 && Workers(6, 100000, 20) == 6 &&
+            Workers(32, 100000, 20) == 16 && Workers(8, 100000, 3) == 3 &&
+            Workers(8, 4096, 32) == 1, "worker limits");
+        int available = (int)type.GetMethod("AvailableCores", stat).Invoke(null, null);
+        Check(available >= 1 && available <= Environment.ProcessorCount, "core count");
+        string path = Path.Combine(dir, "partitions.aswf");
+        const string metadata = "{\"kind\":\"export\",\"source\":\"native\"," +
+            "\"original\":{\"becqmoni_recording\":true,\"interval_sec\":1}}";
+        using (var writer = Aswf.AswfWriter.CreateLive(path, channels, metadata))
+        {
+            var a = new uint[channels];
+            for (int i = 0; i < rows; i++)
+            {
+                a[5] = i % 2 == 0 ? uint.MaxValue : 1;
+                writer.Write(new Aswf.Spectrum {
+                    Counts = a, Session = i < rows / 2 ? 1U : 2U, Sequence = (uint)i,
+                    DurationUs = 1000000, EndTicks = (1800000000L + i) * TimeSpan.TicksPerSecond
+                });
+            }
+            writer.Complete();
+        }
+        var source = Reader.Assembly.GetType("BecquerelMonitor.AswfV7Reader", true);
+        var build = Reader.Assembly.GetType("BecquerelMonitor.WaterfallOverview", true).GetMethod("Build", stat);
+        using (var file = (IDisposable)Activator.CreateInstance(source, All, null, new object[] { path }, null))
+        {
+            object Frame(bool navigating, CancellationToken token) => build.Invoke(null, new object[] {
+                file, 0L, (long)rows - 1, 0, channels, channels, 16, 5, 6, true, false, token, navigating });
+            var control = Frame(true, CancellationToken.None);
+            var map = Frame(false, CancellationToken.None);
+            Check(Get<int>(control, "Workers") == 1 && Get<int>(map, "Workers") == Math.Min(2, available),
+                "parallel scan was not exercised");
+            foreach (var key in new[] { "Bounds", "Values", "Rate", "Band", "Times", "Temperature", "Dose", "Events" })
+                Check(Field<Array>(map, key).Cast<object>().SequenceEqual(Field<Array>(control, key).Cast<object>()),
+                    "parallel frame changed " + key);
+            Check(Field<string[]>(map, "Events")[8] == "WaterfallEventSession" &&
+                Field<double[]>(map, "Band").All(rate => rate == 2147483648d), "partition boundary");
+            try { Frame(false, new CancellationToken(true)); throw new Exception("ignored cancellation"); }
+            catch (TargetInvocationException ex) when (ex.InnerException is OperationCanceledException) { }
+
+            // Reproduce an opener seeing CLOSED with the replaceable STA7
+            // trailer already gone. A reader holding the old prefix can finish.
+            var bytes = File.ReadAllBytes(path);
+            int state = bytes.Length - 64 - 2 * 12; // two identity runs, no sensor units
+            Check(BitConverter.ToUInt32(bytes, state) == 0x37415453U, "expected STA7");
+            using (var change = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read))
+            {
+                try
+                {
+                    change.SetLength(state);
+                    change.Flush();
+                    var fallback = Frame(false, CancellationToken.None);
+                    Check(Get<int>(fallback, "Workers") == 1 &&
+                        Field<float[]>(fallback, "Values").SequenceEqual(Field<float[]>(control, "Values")),
+                        "lost snapshot on resume");
+                }
+                finally
+                {
+                    change.Position = state;
+                    change.Write(bytes, state, bytes.Length - state);
+                }
+                // Restore CLOSED and damage only the CRC of the very last row,
+                // in the second worker's range. This failure must reach the caller.
+                try
+                {
+                    change.Position = state - 1;
+                    change.WriteByte((byte)(bytes[state - 1] ^ 1));
+                    change.Flush();
+                    try { Frame(false, CancellationToken.None); throw new Exception("ignored row CRC"); }
+                    catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException &&
+                        ex.InnerException.Message.Contains("CRC")) { }
+                }
+                finally
+                {
+                    change.Position = state - 1;
+                    change.WriteByte(bytes[state - 1]);
+                }
+            }
+        }
+        Console.WriteLine("PASS parallel overview, core limits, 64-bit totals, session boundary, cancellation, resume and CRC");
+    }
+
     static void CheckLiveOverview(string dir)
     {
         const int channels = 1024;
@@ -771,6 +859,7 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         CheckRowTiming(dir);
         CheckRates(dir);
         CheckLiveOverview(dir);
+        CheckParallelOverview(dir);
         CheckV7Recovery(dir);
         CheckV6Compatibility(dir);
         foreach (int n in new[] { 1024, 2048, 4096, 8192 })

@@ -258,15 +258,18 @@ namespace BecquerelMonitor
             return code;
         }
 
-        Row7 Read(long index)
+        Aswf.AswfReader.G64Sum overviewSum;
+
+        Row7 Read(long index, long[] totals)
         {
-            if (next != index || iterator == null)
+            if (next != index || iterator == null || overviewSum?.Counts != totals)
             {
                 iterator?.Dispose();
                 // OverviewRow consumes each spectrum before advancing. Never lend
                 // this array to sums, exports, duplicate checks or public SDK callers.
                 if (overviewBuffer == null) overviewBuffer = new uint[ChannelCount];
-                iterator = file.ReadSliceCore(checked((ulong)index), file.RowCount, overviewBuffer).GetEnumerator();
+                overviewSum = totals == null ? null : new Aswf.AswfReader.G64Sum(totals);
+                iterator = file.ReadSliceCore(checked((ulong)index), file.RowCount, overviewBuffer, overviewSum).GetEnumerator();
             }
             if (!iterator.MoveNext()) throw new EndOfStreamException();
             next = index + 1;
@@ -337,6 +340,23 @@ namespace BecquerelMonitor
         }
 
         internal bool Indexed => !live;
+        internal bool CanPartition => file.Mask == 15 && IsComplete && grid.Id == 0 && WriterSession == null;
+
+        internal AswfV7Reader TryOpenPartition()
+        {
+            // The original handle denies replacement. While a writer resumes, a new
+            // reader may see the old CLOSED slot but no longer find its state trailer.
+            // Only opening an extra handle is optional. Never swallow a scan failure.
+            AswfV7Reader part;
+            try { part = new AswfV7Reader(path, grid); }
+            catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException)
+            {
+                return null;
+            }
+            if (part.Header == Header && part.Count >= Count) return part;
+            part.Dispose();
+            throw new IOException(Get("Replaced"));
+        }
 
         internal bool Duplicate(Dictionary<ulong, ulong> ids, Row7 value)
         {
@@ -352,13 +372,16 @@ namespace BecquerelMonitor
             return false;
         }
 
-        internal uint[] OverviewRow(long index, out AswfRow row, out bool duplicate, bool single = false,
-            Dictionary<ulong, ulong> ids = null)
+        internal uint[] OverviewRow(long index, out AswfRow row, out bool duplicate, out bool added,
+            bool single = false, Dictionary<ulong, ulong> ids = null, long[] totals = null)
         {
-            var value = single ? file.ReadRow((ulong)index) : Read(index);
+            // Inline grids, duplicate checking and public ReadRow require the original channels.
+            var value = single ? file.ReadRow((ulong)index) :
+                Read(index, live && grid.Id == 0 && ids == null ? totals : null);
+            added = !single && overviewSum != null && overviewSum.Added;
             row = Decode(value, history);
             duplicate = ids != null && Duplicate(ids, value);
-            if (duplicate) return null;
+            if (duplicate || added) return null;
             if (grid.Matches(value)) return value.Counts;
             row.Warning = Get("GridSkipped");
             return null;
@@ -367,7 +390,7 @@ namespace BecquerelMonitor
         // RCSPG has one grid and signed 32-bit channels. Never narrow silently.
         public bool ReadRow(long index, int[] bins, out AswfRow row)
         {
-            var values = OverviewRow(index, out row, out _);
+            var values = OverviewRow(index, out row, out _, out _);
             if (values == null) throw new InvalidDataException(Get("GridSkipped"));
             if (row.ExposureUs / 1000000 > int.MaxValue) throw new InvalidDataException(Format("RcOverflow", index + 1));
             for (int c = 0; c < values.Length; c++) bins[c] = checked((int)values[c]);

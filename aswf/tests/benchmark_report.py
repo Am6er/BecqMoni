@@ -1,6 +1,7 @@
 """Validate benchmark coverage and produce Markdown tables from Windows process counters."""
 import argparse
 import csv
+import math
 from pathlib import Path
 
 NAMES = {"v6": "ASWF v6", "txt": "AtomSpectra TXT", "ios": "RCSPG iOS",
@@ -18,9 +19,15 @@ def load(path):
             if key in data:
                 raise ValueError(f"duplicate {key}")
             v = {k: float(x) for k, x in r.items() if k not in ("format", "operation") and x}
+            if not all(map(math.isfinite, v.values())):
+                raise ValueError(f"non-finite metric {key}")
             if min(v[k] for k in ("ms", "peak_ws", "file_bytes", "repetitions")) <= 0:
                 raise ValueError(f"invalid {key}")
-            if abs(v["iops"] * v["ms"] / 1000 - v["reads"] - v["writes"]) > 0.1:
+            # Both producers round IOPS and each operation count to 3 decimals,
+            # and milliseconds to 6. The IOPS error grows with the trial duration.
+            ms, iops = v["ms"], v["iops"]
+            rounding = 0.001 + (ms * 0.0005 + (iops + 0.0005) * 0.0000005) / 1000
+            if abs(iops * ms / 1000 - v["reads"] - v["writes"]) > rounding:
                 raise ValueError(f"inconsistent counters {key}")
             data[key] = v
     return data

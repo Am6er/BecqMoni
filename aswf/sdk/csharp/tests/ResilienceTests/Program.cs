@@ -1093,6 +1093,45 @@ static class Program
             Check(code == 0 && size == 48, "empty payload");
         });
 
+        Run("C3_direct_G64_overview", () =>
+        {
+            // Different patterns in each lane catch a swapped bit order, even
+            // when the sum of an entire group would remain unchanged.
+            const int n = 1024;
+            var counts = new uint[n];
+            uint[] masks = { 1, 3, 15, 255, 65535, uint.MaxValue };
+            for (int group = 0; group < masks.Length; group++)
+                for (int j = 0; j < 64; j++)
+                    counts[group * 64 + j] = masks[group] - (uint)j % (masks[group] / 2 + 1);
+            for (int j = 0; j < 64; j++) counts[j] = (uint)((j * 17 + j / 3) & 1);
+            counts[384] = 1; counts[387] = 2; counts[391] = 3; counts[447] = uint.MaxValue;
+            string p = NewPath();
+            using (var w = AswfWriter.CreateLive(p, n))
+            {
+                w.Write(counts, 1000000);
+                w.Write(counts, 0);
+                w.Write(Enumerable.Repeat(uint.MaxValue, n).ToArray(), 1000000);
+                w.Write(new uint[n], 1000000);
+                w.Write(counts, 1000000);
+                w.Complete();
+            }
+            using (var reader = AswfReader.OpenLive(p))
+            {
+                var totals = new AswfReader.G64Sum(new long[n]);
+                foreach (var row in reader.ReadSliceCore(0, 5, new uint[n], totals))
+                {
+                    bool direct = row.Index == 0 || row.Index == 4;
+                    Check(totals.Added == direct, "wrong accumulation mode");
+                    if (direct) Check(row.Code == 64 && row.Counts.Length == 0, "expanded G64");
+                    else Check(row.Counts.SequenceEqual(reader.ReadRow(row.Index).Counts), "fallback counts");
+                }
+                Check(totals.Counts.SequenceEqual(counts.Select(v => 2L * v)), "direct G64 sums");
+                Check(reader.ReadRow(4).Counts.SequenceEqual(counts), "public G64 counts");
+                totals.Counts[447] = long.MaxValue;
+                Expect<OverflowException>(() => reader.ReadSliceCore(0, 1, new uint[n], totals).First());
+            }
+        });
+
         Run("C3_alternating_payloads_and_fields", () =>
         {
             foreach (bool live in new[] { false, true })

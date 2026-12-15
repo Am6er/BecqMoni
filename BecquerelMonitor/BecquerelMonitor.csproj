@@ -523,6 +523,7 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Waterfall\WaterfallOverview.cs" />
+    <Compile Include="Waterfall\WaterfallWorkers.cs" />
     <Compile Include="Waterfall\WaterfallShell.cs" />
     <Compile Include="Waterfall\SpectrogramSettings.cs" />
     <Compile Include="Waterfall\WaterfallScrollFace.cs" />
