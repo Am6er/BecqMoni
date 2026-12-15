@@ -40,6 +40,7 @@ namespace BecquerelMonitor
         }
 
         string kind;
+        static uint V7Mask(string format) => format == "v7" ? 15U : format == "v7-31" ? 31U : 0U;
         string Extension => kind == "txt" ? ".txt" : kind == "ios" || kind == "android" ? ".rcspg" : ".aswf";
         void Write(string path, int rows, bool recording = false)
         {
@@ -50,10 +51,12 @@ namespace BecquerelMonitor
                 new RcspgWriter(this, kind == "android").Save(this, rows, path, Token, null);
                 return;
             }
-            if (kind == "v7")
+            if (V7Mask(kind) != 0)
             {
-                using (var w = Aswf.AswfWriter.CreateLive(path, Channels,
-                    "{\"kind\":\"export\",\"source\":\"native\",\"serial\":\"TEST\",\"calibration\":[0,3]}"))
+                const string metadata = "{\"kind\":\"export\",\"source\":\"native\",\"serial\":\"TEST\",\"calibration\":[0,3]}";
+                using (var w = V7Mask(kind) == 31
+                    ? Aswf.AswfWriter.CreateAppendOnly(path, Channels, metadata)
+                    : Aswf.AswfWriter.CreateLive(path, Channels, metadata))
                 {
                     var values = new uint[Channels];
                     for (int i = 0; i < rows; i++)
@@ -89,7 +92,7 @@ namespace BecquerelMonitor
         {
             var bins = new int[Channels];
             Fill(rows, bins);
-            if (kind == "v7")
+            if (V7Mask(kind) != 0)
             {
                 using (var w = Aswf.AswfWriter.Resume(path))
                 {
@@ -125,10 +128,13 @@ namespace BecquerelMonitor
             {
                 try
                 {
-                    if (format == "v7")
+                    if (V7Mask(format) != 0)
                     {
                         live = Aswf.AswfReader.Open(path);
-                        if (live.RowCount != (ulong)n) throw new InvalidDataException("count");
+                        if (live.Mask != V7Mask(format) || live.Minor != 4)
+                            throw new InvalidDataException("Unexpected ASWF profile for " + format);
+                        if (live.RowCount != (ulong)n || live.Channels != Channels)
+                            throw new InvalidDataException("v7 shape");
                     }
                     else
                     {
@@ -277,7 +283,8 @@ namespace BecquerelMonitor
             else if (mode == "append")
             {
                 bench.Append(warm, 60);
-                int repeat = n == 60 || bench.kind == "v7" ? 64 : 1;
+                // Resume scans the whole history for mask 31, as does opening it below.
+                int repeat = n == 60 || V7Mask(bench.kind) == 15 ? 64 : 1;
                 // Reopen for each append. Small trials have separate identical-length inputs.
                 result = Measure(mode, bench.kind, n, n, repeat, k =>
                     bench.Append(n == 60 && k > 0 ? Path.Combine(root, k.ToString("D4") + ext) : path,
@@ -289,7 +296,7 @@ namespace BecquerelMonitor
             {
                 using (var view = new View(warm, bench.kind, 60)) view.Slice(25, true);
                 // Keep one view for repeated slices, including the actual import index.
-                int repeat = n == 60 ? 256 : bench.kind == "v6" || bench.kind == "v7" ? 128 : 1;
+                int repeat = n == 60 ? 256 : bench.kind == "v6" || V7Mask(bench.kind) == 15 ? 128 : 1;
                 View current = null;
                 try
                 {
@@ -304,7 +311,7 @@ namespace BecquerelMonitor
                     long bytes = new FileInfo(path).Length;
                     string suffix = "," + bytes + "," + temp;
                     string ready = Measure("ready", bench.kind, n, first,
-                        bench.kind == "v6" || bench.kind == "v7" ? 1024 : 65536, k => current.Slice(first));
+                        bench.kind == "v6" || V7Mask(bench.kind) != 0 ? 1024 : 65536, k => current.Slice(first));
                     current.Slice(first, true);
                     Console.WriteLine(result + suffix);
                     Console.WriteLine(ready + suffix);

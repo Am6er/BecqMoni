@@ -4,7 +4,8 @@ import csv
 from pathlib import Path
 
 NAMES = {"v6": "ASWF v6", "txt": "AtomSpectra TXT", "ios": "RCSPG iOS",
-         "android": "RCSPG Android", "v7": "ASWF v7"}
+         "android": "RCSPG Android", "v7": "ASWF v7 (маска 15)",
+         "v7-31": "ASWF v7 (маска 31)"}
 SPAN = {60: "Час", 525600: "Год"}
 POSITION = ("Начало", "Середина", "Конец")
 
@@ -31,7 +32,7 @@ def keys(formats, sizes):
             yield f, n, "write", -1
             if (n, f) == (60, "v6"):
                 yield f, n, "record", -1
-            if f in ("v6", "txt", "v7"):
+            if f in ("v6", "txt", "v7", "v7-31"):
                 yield f, n, "append", n
             for i in (0, (n-10)//2, n-10):
                 for op in ("first", "ready"):
@@ -116,12 +117,21 @@ def main():
     (out/"report.md").write_text(report(data, args.formats, sizes), encoding="utf-8")
     if args.baseline:
         base = load(args.baseline)
-        if expected - set(base):
-            raise ValueError("baseline does not cover this run")
+        missing = expected - set(base)
+        if missing:
+            # Only a complete pre-mask-31 run can establish the old profiles' baseline.
+            legacy = [f for f in NAMES if f != "v7-31"]
+            if (not expected.intersection(base) or missing != set(keys(["v7-31"], sizes))
+                    or set(base) not in (set(keys(legacy, sizes)), set(keys(legacy, SPAN)))):
+                raise ValueError("baseline does not cover this run")
+            print(f"Legacy baseline: {len(expected)-len(missing)} trials compared, "
+                  f"{len(missing)} new v7-31 trials without baseline.")
         with (out/"changes.csv").open("w", newline="", encoding="utf-8") as dst:
             csvout = csv.writer(dst)
             csvout.writerow(["format", "rows", "operation", "first", "metric", "before", "after", "change_percent"])
             for k, v in data.items():
+                if k in missing:
+                    continue
                 for field in ("file_bytes", "ms", "p95_ms", "cpu_ms", "cpu_percent", "reads", "writes",
                               "iops", "read_bytes", "write_bytes", "peak_ws", "temp_bytes"):
                     if field in v and field in base[k]:
