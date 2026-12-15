@@ -118,6 +118,7 @@ namespace BecquerelMonitor
                 {
                     copy.Size = stamp.Size;
                     copy.V7 = stamp.V7;
+                    copy.Incomplete = stamp.Incomplete;
                     copy.Grid = stamp.Grid;
                     copy.Header = stamp.Header;
                     copy.Rows = stamp.Rows;
@@ -162,7 +163,7 @@ namespace BecquerelMonitor
         EnergySpectrum externalSpectrum;
 
         readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer { Interval = 1800 };
-        CancellationTokenSource render, sum, indexing;
+        CancellationTokenSource render, sum, indexing, creatingSpectrum;
         readonly Canvas canvas = new Canvas { Dock = DockStyle.Fill, BackColor = Color.FromArgb(41, 56, 83) };
         readonly Label status = new Label { Dock = DockStyle.Bottom, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
         readonly ToolStrip bar = new ToolStrip { Dock = DockStyle.Bottom, GripStyle = ToolStripGripStyle.Hidden };
@@ -249,6 +250,7 @@ namespace BecquerelMonitor
                 canvasTips.Dispose();
                 verifying?.Cancel();
                 exporting?.Cancel();
+                creatingSpectrum?.Cancel();
                 indexing?.Cancel();
                 stamp?.Imported?.Dispose();
                 render?.Cancel();
@@ -267,7 +269,7 @@ namespace BecquerelMonitor
             internal long Size, Modified, Created, Journal, Header, Rows, Checkpoints;
             internal WaterfallImportStore Imported;
             internal AswfReader.TimeIndex Times;
-            internal bool V7;
+            internal bool V7, Incomplete;
             internal AswfV7Reader.Grid Grid;
 
             internal bool Matches(IWaterfallReader source)
@@ -294,11 +296,26 @@ namespace BecquerelMonitor
                 throw new IOException(Get("Replaced"));
             }
 
+            internal AswfSlice Sum(long first, long last, CancellationToken token)
+            {
+                using (var file = Open(token))
+                {
+                    if (last >= file.Count) throw new IOException(Get("Replaced"));
+                    var data = file.Sum(first, last, token);
+                    if (!CanReadPrefix(Read(Source))) throw new IOException(Get("Replaced"));
+                    data.SourceSize = Size;
+                    data.WriterSession = (file as AswfV7Reader)?.WriterSession;
+                    return data;
+                }
+            }
+
+            internal bool CanReadPrefix(SourceStamp now) => Imported != null ? Same(now) :
+                now.Source == Source && now.Created == Created &&
+                (now.Size > Size || (now.Size == Size && now.Modified == Modified));
+
             internal IWaterfallReader OpenForExport(CancellationToken token)
             {
-                var now = Read(Source);
-                if (now.Created != Created || now.Size < Size ||
-                    (now.Size == Size && now.Modified != Modified) || (Imported != null && !Same(now)))
+                if (!CanReadPrefix(Read(Source)))
                     throw new IOException(Get("Replaced"));
                 var source = Open(token);
                 try
@@ -427,6 +444,7 @@ namespace BecquerelMonitor
                         var v7 = file as AswfV7Reader;
                         if (v7 != null)
                         {
+                            current.Incomplete = !v7.IsComplete;
                             current.Header = v7.Header;
                             current.Checkpoints = v7.Checkpoints(file.Count);
                             replaced = old != null && (!old.V7 || !old.Matches(file));
@@ -604,6 +622,7 @@ namespace BecquerelMonitor
             Last = Math.Min(count - 1, Math.Max(a, b));
             if (First > Last) { First = Last = count - 1; }
             long start = First, end = Last;
+            creatingSpectrum?.Cancel();
             sum?.Cancel();
             var job = sum = new CancellationTokenSource();
             var token = job.Token;
@@ -614,20 +633,7 @@ namespace BecquerelMonitor
             canvas.Invalidate();
             try
             {
-                var result = await Task.Run(() =>
-                {
-                    using (var source = snapshot.Open(token))
-                    {
-                        if (end >= source.Count)
-                            throw new IOException(Get("Replaced"));
-                        var data = source.Sum(start, end, token);
-                        var now = SourceStamp.Read(snapshot.Source);
-                        if (now.Created != snapshot.Created || now.Size < snapshot.Size ||
-                            (now.Size == snapshot.Size && now.Modified != snapshot.Modified))
-                            throw new IOException(Get("Replaced"));
-                        return data;
-                    }
-                }, token);
+                var result = await Task.Run(() => snapshot.Sum(start, end, token), token);
                 if (!token.IsCancellationRequested)
                 {
                     Selection = result;
@@ -668,34 +674,77 @@ namespace BecquerelMonitor
 
         bool Overlap => Background != null && BackgroundPath == null && First <= bgLast && Last >= bgFirst;
 
-        string Warnings() => string.Join(Environment.NewLine, new[] { quality, Selection?.Warning,
-            calibration == null ? Get("NoScale") : null, Background?.Warning,
+        // The open tail and an estimated start time do not affect counts or live time.
+        // Keep both notices in the panel and provenance, without asking for confirmation.
+        string Warnings(bool confirm = false) => string.Join(Environment.NewLine, new[] {
+            !confirm && stamp?.Incomplete == true ? Get("V7Open") : null,
+            quality, Selection?.Warning, calibration == null ? Get("NoScale") : null, Background?.Warning,
+            !confirm && (Selection?.EstimatedStart == true || Background?.EstimatedStart == true) ? Get("V7Estimated") : null,
             Overlap ? Get("Overlap") : null }.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct());
+
+        internal BackgroundMode SpectrumBackgroundMode => preview.SelectedIndex == 1 ? BackgroundMode.Substract :
+            preview.SelectedIndex == 2 ? BackgroundMode.Invisible : BackgroundMode.Visible;
+
+        // An external writer can also rewrite rows between the sampled checkpoints.
+        // Only the same exclusive BecqMoni writer can guarantee append-only growth.
+        static void VerifySlice(IWaterfallReader file, long size, AswfSlice data, long first, long last, CancellationToken token)
+        {
+            if (size == data.SourceSize || (data.WriterSession != null &&
+                data.WriterSession == (file as AswfV7Reader)?.WriterSession)) return;
+            var current = file.Sum(first, last, token);
+            if (current.Rows != data.Rows || current.Seconds != data.Seconds || current.Start != data.Start ||
+                current.End != data.End || current.EstimatedStart != data.EstimatedStart ||
+                current.RowWarnings != data.RowWarnings || !current.Counts.SequenceEqual(data.Counts))
+                throw new IOException(Get("Replaced"));
+        }
 
         async void ExportSelection()
         {
-            if (Selection == null || Overlap || closed || calibration == null) return;
+            if (creatingSpectrum != null || Selection == null || Overlap || closed || calibration == null) return;
             var selected = Selection;
             var background = Background;
             var version = stamp;
+            long first = First, last = Last, backgroundFirst = bgFirst, backgroundLast = bgLast;
+            bool pinned = background != null && BackgroundPath == null;
+            var job = creatingSpectrum = new CancellationTokenSource();
+            var token = job.Token;
             create.Enabled = false;
             try
             {
-                var now = await Task.Run(() =>
-                {
-                    using (var file = version.Open())
-                        if (!version.Matches(file)) throw new IOException(Get("Replaced"));
-                    return SourceStamp.Read(version.Source);
-                });
-                if (closed || selected != Selection || background != Background) return;
-                if (!now.Same(version)) { CheckSource(); throw new IOException(Get("Retry")); }
-                string warnings = Warnings();
+                string warnings = Warnings(confirm: true);
                 if (warnings.Length != 0 && !AppUi.AskYesNo(this, warnings + Environment.NewLine + Get("Proceed"),
                     Get("Title"), MessageBoxIcon.Warning, true)) return;
-                if (selected == Selection && background == Background && version == stamp && !closed) CreateSpectrum();
+
+                // Polling can advance the stamp even while the dialog is open. A reset
+                // invalidates the sums, whereas an append leaves both objects intact.
+                bool Current() => !closed && selected == Selection && background == Background && version.Source == SourcePath;
+                if (!Current()) return;
+                var now = await Task.Run(() =>
+                {
+                    using (var file = version.OpenForExport(token))
+                    {
+                        long size = SourceStamp.Read(version.Source).Size;
+                        VerifySlice(file, size, selected, first, last, token);
+                        if (pinned) VerifySlice(file, size, background, backgroundFirst, backgroundLast, token);
+                        return SourceStamp.Read(version.Source);
+                    }
+                }, token);
+                if (!Current()) return;
+                if (!version.CanReadPrefix(now) || now.Journal != version.Journal)
+                {
+                    CheckSource();
+                    throw new IOException(Get("Retry"));
+                }
+                CreateSpectrum();
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) { if (!closed && version.Source == SourcePath) ShowError(ex); }
-            finally { if (!closed) RefreshTools(); }
+            finally
+            {
+                creatingSpectrum = null;
+                job.Dispose();
+                if (!closed) RefreshTools();
+            }
         }
 
         void ClearBackground()
@@ -715,11 +764,7 @@ namespace BecquerelMonitor
             var version = stamp;
             try
             {
-                var checkedBg = await Task.Run(() =>
-                {
-                    using (var file = version.Open())
-                        return file.Sum(a, b, CancellationToken.None);
-                });
+                var checkedBg = await Task.Run(() => version.Sum(a, b, CancellationToken.None));
                 if (closed || Background != old || stamp != version) return;
                 Background = checkedBg;
                 RefreshTools();

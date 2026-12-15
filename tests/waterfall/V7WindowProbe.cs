@@ -284,6 +284,138 @@ static class V7WindowProbe
         Console.WriteLine("PASS {0} channel compression, plots, time aggregation, extraction and reset", language);
     }
 
+    static void CheckCreateSpectrum(string dir, string language)
+    {
+        Thread.CurrentThread.CurrentUICulture = new System.Globalization.CultureInfo(language);
+        string path = Path.Combine(dir, "selection-" + language + ".aswf");
+        var manager = DocumentManager.GetInstance();
+        var config = GlobalConfigManager.GetInstance().GlobalConfig.ChartViewConfig;
+        bool fsa = config.FsaModeEnabled;
+        var peaks = config.DefaultPeakMode;
+        var probe = AppUi.Probe;
+        try
+        {
+            config.FsaModeEnabled = true;
+            config.DefaultPeakMode = PeakMode.Visible;
+            const string metadata = "{\"kind\":\"export\",\"source\":\"native\",\"calibration\":[0,3]}";
+            var bins = new uint[1024];
+            void WriteRows(Aswf.AswfWriter output, int changed = -1)
+            {
+                for (int i = 0; i < 9; i++)
+                {
+                    bins[100] = i == changed ? 999U : i == 1 ? 7U : 23U;
+                    output.Write(bins, i == 1 ? 1500000UL : 2250000UL, 17970000000000000 + i * 22500000L);
+                }
+                bins[100] = 10000;
+            }
+            using (var doc = (Form)Activator.CreateInstance(Doc, All, null, new object[] { path }, null))
+            using (var panel = new Form())
+            using (var writer = Aswf.AswfWriter.CreateLive(path, 1024, metadata))
+            {
+                WriteRows(writer);
+                panel.Controls.Add(Field<TabControl>(doc, "Tools"));
+                foreach (var form in new[] { panel, doc })
+                {
+                    form.ShowInTaskbar = false;
+                    form.StartPosition = FormStartPosition.Manual;
+                    form.Location = new Point(-16000, -16000);
+                    form.Show();
+                }
+                Field<System.Windows.Forms.Timer>(doc, "poll").Stop();
+                Pump(() => Field<object>(doc, "Selection") != null && Field<object>(doc, "frame") != null);
+                void Select(long row)
+                {
+                    Doc.GetMethod("SelectRows", All).Invoke(doc, new object[] { row, row, true });
+                    Pump(() => Field<object>(doc, "Selection") != null);
+                }
+                Select(1);
+                var create = Field<Button>(doc, "create");
+                Field<Button>(doc, "pin").PerformClick();
+                Check(!create.Enabled, "overlap allowed");
+                Select(3);
+                int questions = 0, created = 0;
+                AppUi.Probe = (kind, message, title) => { questions++; return false; };
+                var preview = Field<ComboBox>(doc, "preview");
+                var modes = new[] { BackgroundMode.Visible, BackgroundMode.Substract, BackgroundMode.Invisible };
+                Doc.GetField("CreateSpectrum", All).SetValue(doc, new Action(() =>
+                {
+                    using (var spectrum = (DocEnergySpectrum)typeof(DocumentManager).GetMethod("CreateFromWaterfall", All)
+                        .Invoke(manager, new object[] { doc }))
+                    {
+                        manager.DocumentList.Remove(spectrum);
+                        var data = spectrum.ActiveResultData;
+                        Check(spectrum.EnergySpectrumView.BackgroundMode == modes[preview.SelectedIndex] &&
+                            config.FsaModeEnabled, "wrong background mode or global FSA changed");
+                        Check(data.EnergySpectrum.Spectrum[100] == 23 && data.EnergySpectrum.LiveTime == 2.25 &&
+                            data.BackgroundEnergySpectrum.Spectrum[100] == 7 && data.BackgroundEnergySpectrum.LiveTime == 1.5 &&
+                            data.BackgroundSpectrumFile == Field<string>(doc, "BackgroundName"), "sample or background changed");
+                        Check(((string)data.SampleInfo.Note).Split('\n').Length >= 3, "missing provenance");
+                        created++;
+                    }
+                }));
+                void Click()
+                {
+                    Check(create.CanSelect, "create unavailable");
+                    create.PerformClick();
+                    Pump(() => Field<object>(doc, "creatingSpectrum") == null);
+                }
+                // Append before the timer can see the new row. It must not enter either sum.
+                writer.Write(bins, 1000000);
+                for (int i = 0; i < modes.Length; i++)
+                {
+                    preview.SelectedIndex = i;
+                    Click();
+                    Check(questions == 0 && created == i + 1, "live selection refused: " + Field<string>(doc, "error"));
+                }
+
+                // A genuine quality warning still needs consent. Poll while the question is open.
+                Doc.GetField("quality", All).SetValue(doc, "warning");
+                Click();
+                Check(questions == 1 && created == 3, "ignored refusal");
+                AppUi.Probe = (kind, message, title) =>
+                {
+                    questions++;
+                    writer.Write(bins, 1000000);
+                    Doc.GetMethod("CheckSource", All).Invoke(doc, null);
+                    Pump(() => !Field<bool>(doc, "reading"));
+                    return true;
+                };
+                Click();
+                Check(questions == 2 && created == 4 && Field<long>(doc, "count") == 11, "poll cancelled selection");
+                writer.Complete();
+
+                // The five checkpoints for 11 rows skip both row indices 1 and 3.
+                // Rewrite in place with a longer, valid file. First keep both sums as a control.
+                foreach (int changed in new[] { -1, 1, 3 })
+                {
+                    string other = path + "." + changed;
+                    using (var replacement = Aswf.AswfWriter.CreateLive(other, 1024, metadata))
+                    {
+                        WriteRows(replacement, changed);
+                        for (int i = 0; i < 3; i++) replacement.Write(bins, 1000000);
+                        replacement.Complete();
+                    }
+                    File.WriteAllBytes(path, File.ReadAllBytes(other));
+                    Doc.GetField("error", All).SetValue(doc, null);
+                    Click();
+                    Check(created == 5 && (Field<string>(doc, "error") != null) == (changed >= 0),
+                        "wrong result for rewrite at " + changed + ": " + Field<string>(doc, "error"));
+                }
+                using (var stream = File.OpenWrite(path)) stream.SetLength(0);
+                Doc.GetField("error", All).SetValue(doc, null);
+                Click();
+                Check(created == 5 && Field<string>(doc, "error") != null, "truncated source accepted");
+            }
+        }
+        finally
+        {
+            AppUi.Probe = probe;
+            config.FsaModeEnabled = fsa;
+            config.DefaultPeakMode = peaks;
+        }
+        Console.WriteLine("PASS {0} live selection, background, confirmation and truncation", language);
+    }
+
     static void CheckFollow(string path)
     {
         using (var writer = Aswf.AswfWriter.CreateLive(path, 1024))
@@ -388,6 +520,7 @@ static class V7WindowProbe
     static void Main(string[] args)
     {
         Application.EnableVisualStyles();
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         GlobalConfigManager.GetInstance().GlobalConfig.Spectrogram = new SpectrogramSettings();
         string source = Path.GetFullPath(args[0]);
         string dir = Path.GetFullPath(args[1]);
@@ -400,7 +533,21 @@ static class V7WindowProbe
         var culture = Thread.CurrentThread.CurrentUICulture;
         try
         {
-            foreach (string language in new[] { "en-US", "ru-RU" }) CheckCompression(dir, language);
+            foreach (string language in new[] { "en-US", "ru-RU" })
+            {
+                CheckCompression(dir, language);
+                // Keep the asynchronous button handler and its document on the UI thread.
+                using (var dispatcher = new Control())
+                {
+                    dispatcher.CreateControl();
+                    dispatcher.BeginInvoke((Action)(() =>
+                    {
+                        try { CheckCreateSpectrum(dir, language); }
+                        finally { Application.ExitThread(); }
+                    }));
+                    Application.Run();
+                }
+            }
         }
         finally { Thread.CurrentThread.CurrentUICulture = culture; }
         CheckFollow(Path.Combine(dir, "follow.aswf"));

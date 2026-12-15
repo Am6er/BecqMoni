@@ -606,7 +606,7 @@ namespace BecquerelMonitor
             var data = Selection;
             SelectionChanged?.Invoke();
             pin.Enabled = data != null;
-            create.Enabled = data != null && !Overlap && calibration != null;
+            create.Enabled = creatingSpectrum == null && data != null && !Overlap && calibration != null;
             refresh.Enabled = BackgroundPath != null;
             preview.Enabled = Background != null;
             bgStatus.Text = Background == null ? "" : BackgroundName + Environment.NewLine +

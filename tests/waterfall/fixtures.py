@@ -132,6 +132,7 @@ if __name__ == "__main__":
     start = header()
     for arg in sys.argv[1:] or ["1000", "8192"]:
         write(arg, (row(i, peak=97 if i == 17 else 3) for i in range(int(arg))), start)
+    write("changed-flags", [row(0, flags=4), row(1)], start)
     damaged = row(2)
     damaged[1] ^= 1
     write("issues", [row(0), row(1, 0, flags=8), damaged, row(3), row(3, flags=32), row(4)[:300]], start)

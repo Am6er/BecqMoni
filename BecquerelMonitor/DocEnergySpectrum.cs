@@ -980,6 +980,12 @@ namespace BecquerelMonitor
         }
 
         // Token: 0x06000333 RID: 819 RVA: 0x0001015C File Offset: 0x0000E35C
+        internal void SetInitialBackgroundMode(BackgroundMode mode)
+        {
+            this.view.BackgroundMode = mode;
+            this.toolStripSplitButtonBgMode.Image = BackgroundModeImage(mode);
+        }
+
         void showBackgroundToolStripMenuItem_Click(object sender, EventArgs e)
         {
             this.view.BackgroundMode = BackgroundMode.Visible;

@@ -404,6 +404,8 @@ namespace BecquerelMonitor
                 doc.ActiveResultDataIndex = 0;
                 doc.IsNamed = false;
                 doc.Dirty = true;
+                if (result.BackgroundEnergySpectrum != null)
+                    doc.SetInitialBackgroundMode(source.SpectrumBackgroundMode);
                 doc.UpdateEnergySpectrum();
                 DocumentList.Add(doc);
                 return doc;

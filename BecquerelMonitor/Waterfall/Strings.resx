@@ -177,7 +177,7 @@
   <data name="PinTip" xml:space="preserve"><value>Use the selected rows as background, then select a separate sample interval.</value></data>
   <data name="ClearTip" xml:space="preserve"><value>Remove the background while keeping the current selection.</value></data>
   <data name="ExternalTip" xml:space="preserve"><value>Load one XML spectrum with the same channel count and calibration.</value></data>
-  <data name="PreviewTip" xml:space="preserve"><value>Show the background over the spectrum, subtract it or hide it in the preview.</value></data>
+  <data name="PreviewTip" xml:space="preserve"><value>Overlay, subtract or hide the background in the preview and the new spectrum. The background is stored separately in all three modes.</value></data>
   <data name="BackgroundTip" xml:space="preserve"><value>The background is normalized to the live time of the selection.</value></data>
   <data name="QualityTip" xml:space="preserve"><value>Check warnings about the file and selected rows before creating a spectrum.</value></data>
   <data name="BandTip" xml:space="preserve"><value>Show count rate in the selected energy or channel range over time.</value></data>

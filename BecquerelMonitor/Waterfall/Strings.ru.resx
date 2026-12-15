@@ -177,7 +177,7 @@
   <data name="PinTip" xml:space="preserve"><value>Взять выделенные строки за фон. Затем выделите отдельный интервал пробы.</value></data>
   <data name="ClearTip" xml:space="preserve"><value>Убрать фон и сохранить текущее выделение.</value></data>
   <data name="ExternalTip" xml:space="preserve"><value>Загрузить один спектр из XML с таким же числом каналов и калибровкой.</value></data>
-  <data name="PreviewTip" xml:space="preserve"><value>Наложить фон, вычесть его или скрыть в предпросмотре.</value></data>
+  <data name="PreviewTip" xml:space="preserve"><value>Наложить фон, вычесть его или скрыть в предпросмотре и в новом спектре. Во всех трёх режимах фон хранится отдельно.</value></data>
   <data name="BackgroundTip" xml:space="preserve"><value>Фон приводится к живому времени выделенного интервала.</value></data>
   <data name="QualityTip" xml:space="preserve"><value>Перед созданием спектра проверьте предупреждения о файле и выделенных строках.</value></data>
   <data name="BandTip" xml:space="preserve"><value>Показать изменение скорости счёта в выбранной полосе энергии или каналов.</value></data>

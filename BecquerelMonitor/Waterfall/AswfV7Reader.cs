@@ -198,16 +198,12 @@ namespace BecquerelMonitor
                     var first = file.ReadRow(0);
                     if (first.Grid != 0) grid = new Grid(first.Grid, first.Counts.Length, first.Calibration);
                 }
-                if (!IsComplete)
+                if (!IsComplete && file.Mask == 31)
                 {
-                    Warning = Join(Warning, Get("V7Open"));
-                    if (file.Mask == 31)
-                    {
-                        Warning = Join(Warning, Format("V7Confirmed", file.ConfirmedRowCount, file.RowCount));
-                        if (file.IncompleteTailBytes > 0)
-                            Warning = Join(Warning, Format(file.HasAmbiguousTail ? "V7Ambiguous" : "V7Partial",
-                                file.TailOffset, file.IncompleteTailBytes));
-                    }
+                    Warning = Join(Warning, Format("V7Confirmed", file.ConfirmedRowCount, file.RowCount));
+                    if (file.IncompleteTailBytes > 0)
+                        Warning = Join(Warning, Format(file.HasAmbiguousTail ? "V7Ambiguous" : "V7Partial",
+                            file.TailOffset, file.IncompleteTailBytes));
                 }
                 if (meta.TryGetValue("recovery_reason", out var reason)) Warning = Join(Warning, (string)reason);
                 if (meta.TryGetValue("org.becqmoni.unverified_segments", out var unverified) && true.Equals(unverified))
@@ -431,7 +427,7 @@ namespace BecquerelMonitor
                         if (duration <= (ulong)row.UtcTicks / 10)
                         {
                             start = row.UtcTicks - (long)duration * 10;
-                            warnings.Add(Get("V7Estimated"));
+                            result.EstimatedStart = true;
                         }
                     }
                     if (row.HasDate && start > row.UtcTicks) warnings.Add(AswfMessages.Get("Clock"));
@@ -448,7 +444,7 @@ namespace BecquerelMonitor
             }
             result.Seconds = us / 1000000.0;
             result.Total = result.Counts.Sum();
-            result.Warning = string.Join(" ", warnings.Take(16));
+            result.Warning = result.RowWarnings = string.Join(" ", warnings.Take(16));
             return result;
         }
 

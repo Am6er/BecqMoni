@@ -758,6 +758,18 @@ class WaterfallProbe
         CheckRadiaCode();
         CheckAtomSpectra();
         CheckRcspgExport();
+        // Compare equal counts with and without a newly reported loss in a v6 row.
+        using (var original = Open("live.aswf"))
+        using (var flagged = Open("changed-flags.aswf"))
+        {
+            var sample = Sum(original, 0, 0);
+            Check(Field<long[]>(sample, "Counts").SequenceEqual(Field<long[]>(Sum(flagged, 0, 0), "Counts")),
+                "flag fixture changed counts");
+            var verify = Reader.Assembly.GetType("BecquerelMonitor.DocWaterfall", true).GetMethod("VerifySlice", All);
+            void Verify(object file) => verify.Invoke(null, new object[] { file, 1L, sample, 0L, 0L, CancellationToken.None });
+            Verify(original);
+            Reject<IOException>(() => Verify(flagged));
+        }
         // The inverse mix of 1 and zero hash to the same bucket. Exercise both
         // ends of the disk-backed chain, including update of the older value.
         var index = Reader.Assembly.GetType("BecquerelMonitor.AswfIndex", true);

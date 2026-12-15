@@ -30,6 +30,10 @@ namespace BecquerelMonitor
         public long Total, Rows;
         public string Warning;
         public DateTime Start, End;
+        public bool EstimatedStart;
+        internal string RowWarnings;
+        internal long SourceSize;
+        internal object WriterSession;
     }
 
     /// <summary>Random-access, read-only reader for supported uncompressed ASWF layouts.</summary>
@@ -338,7 +342,8 @@ namespace BecquerelMonitor
             if (result.Rows == 0) throw Invalid(AswfMessages.Get("NoRows"));
             if (result.Seconds <= 0) throw Invalid(AswfMessages.Get("NoTime"));
             if (result.Start != DateTime.MinValue && result.End < result.Start) result.Start = DateTime.MinValue;
-            result.Warning = warnings.Length == 0 ? Warning : Join(Warning, warnings.ToString());
+            result.RowWarnings = warnings.ToString();
+            result.Warning = Join(Warning, result.RowWarnings);
             return result;
         }
 
