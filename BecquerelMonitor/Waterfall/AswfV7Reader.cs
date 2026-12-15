@@ -46,6 +46,10 @@ namespace BecquerelMonitor
         readonly bool segment;
         readonly Grid grid;
         IEnumerator<Row7> iterator;
+        uint[] overviewBuffer;
+        readonly object session;
+        internal object WriterSession => live && session != null && WaterfallRecording.WriterSession(path) == session
+            ? session : null;
         long next = -1;
         public int ChannelCount => grid.Channels;
         public long Count => checked((long)file.RowCount);
@@ -164,6 +168,7 @@ namespace BecquerelMonitor
         internal AswfV7Reader(string path, Grid selection)
         {
             this.path = path;
+            session = WaterfallRecording.WriterSession(path);
             var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             try
             {
@@ -262,7 +267,10 @@ namespace BecquerelMonitor
             if (next != index || iterator == null)
             {
                 iterator?.Dispose();
-                iterator = file.ReadSlice(checked((ulong)index), file.RowCount).GetEnumerator();
+                // OverviewRow consumes each spectrum before advancing. Never lend
+                // this array to sums, exports, duplicate checks or public SDK callers.
+                if (overviewBuffer == null) overviewBuffer = new uint[ChannelCount];
+                iterator = file.ReadSliceCore(checked((ulong)index), file.RowCount, overviewBuffer).GetEnumerator();
             }
             if (!iterator.MoveNext()) throw new EndOfStreamException();
             next = index + 1;

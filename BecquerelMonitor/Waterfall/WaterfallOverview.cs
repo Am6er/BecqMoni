@@ -63,6 +63,12 @@ namespace BecquerelMonitor
         internal readonly bool Sampled;
         internal bool Cached;
 
+        // Only full renders under completeScan may extend the row cache. The
+        // displayed pixels, aggregates and boundary state remain immutable.
+        object session;
+        LiveRows rows;
+        AswfRow?[] tails;
+
         WaterfallOverview(int width, int height, bool sampled)
         {
             Values = new float[checked(width * height)];
@@ -84,7 +90,14 @@ namespace BecquerelMonitor
 
         internal static WaterfallOverview BuildDisplay(IWaterfallReader reader, long first, long last,
             int low, int high, int width, int height, int bandLow, int bandHigh,
-            bool mean, bool quick, CancellationToken token, bool navigating, WaterfallDisplayGrid grid)
+            bool mean, bool quick, CancellationToken token, bool navigating, WaterfallDisplayGrid grid) =>
+            BuildFrame(reader, first, last, low, high, width, height, bandLow, bandHigh, mean, quick, token,
+                navigating, grid, null);
+
+        internal static WaterfallOverview BuildFrame(IWaterfallReader reader, long first, long last,
+            int low, int high, int width, int height, int bandLow, int bandHigh,
+            bool mean, bool quick, CancellationToken token, bool navigating, WaterfallDisplayGrid grid,
+            WaterfallOverview prior)
         {
             if (first < 0 || last < first || last >= reader.Count || low < 0 || high <= low || high > reader.ChannelCount ||
                 bandLow < 0 || bandHigh <= bandLow || bandHigh > reader.ChannelCount || width < 1 || height < 1 ||
@@ -97,7 +110,7 @@ namespace BecquerelMonitor
             // The cache has per-channel peaks, which may come from different rows.
             // Compressed maxima must be taken after summing each individual row.
             var peakGrid = mean ? null : grid;
-            var cursor = new Cursor(reader, peakGrid);
+            var cursor = new Cursor(reader, peakGrid, !mean && grid == null);
             var block = new Block(reader.ChannelCount);
             if (peakGrid == null && !navigating && reader is AswfReader aswf && reader.Count >= 4096 && coarse)
             {
@@ -146,7 +159,7 @@ namespace BecquerelMonitor
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException)
                 {
                     // Failure of the optional cache must not prevent a direct source read.
-                    cursor = new Cursor(reader);
+                    cursor = new Cursor(reader, null, !mean);
                 }
             }
 
@@ -156,17 +169,56 @@ namespace BecquerelMonitor
             if (sampled) height = Math.Min(budget, height);
             var result = new WaterfallOverview(width, height, sampled);
             result.Partition(first, end, sampled ? 1 : alignment);
+            // The recording handle denies competing writers. Checkpoints alone
+            // cannot prove that arbitrary external edits preserved every row.
+            if (!quick && reader is AswfV7Reader live) result.session = live.WriterSession;
+            if (result.session == null || prior?.session != result.session) prior = null;
+            if (result.session != null)
+            {
+                result.tails = new AswfRow?[height];
+                if (!coarse)
+                {
+                    result.rows = prior?.rows ?? new LiveRows(first, reader.ChannelCount);
+                    result.rows.Trim(first);
+                    cursor.History = result.rows;
+                }
+            }
+            int old = 0;
             for (int y = 0; y < height; y++)
             {
+                token.ThrowIfCancellationRequested();
                 long start = result.Bounds[y], stop = result.Bounds[y + 1];
+                if (prior != null)
+                {
+                    while (old < prior.Rate.Length && prior.Bounds[old] < start) old++;
+                    // The first visible row has no predecessor. Do not copy its
+                    // session/gap marker to or from the interior of a window.
+                    if (old < prior.Rate.Length && (old == 0) == (y == 0) &&
+                        prior.Bounds[old] == start && prior.Bounds[old + 1] == stop)
+                    {
+                        Array.Copy(prior.Values, old * width, result.Values, y * width, width);
+                        result.Rate[y] = prior.Rate[old];
+                        result.Band[y] = prior.Band[old];
+                        result.Temperature[y] = prior.Temperature[old];
+                        result.Dose[y] = prior.Dose[old];
+                        result.Times[y] = prior.Times[old];
+                        result.Events[y] = prior.Events[old];
+                        result.tails[y] = prior.tails[old];
+                        cursor.Resume(stop, result.tails[y]);
+                        result.Cached = true;
+                        continue;
+                    }
+                }
                 if (sampled)
                 {
                     long pos = y == 0 ? first : y == height - 1 ? last : (start + stop - 1) / 2;
                     cursor.Fill(block, pos, pos + 1, token, true);
                 }
                 else cursor.Fill(block, start, stop, token);
+                if (result.tails != null) result.tails[y] = cursor.Tail;
                 result.Project(y, block, low, high, width, bandLow, bandHigh, mean, grid, cursor.Peaks);
             }
+            result.Cached |= cursor.Reused;
             return result;
         }
 
@@ -219,6 +271,120 @@ namespace BecquerelMonitor
             }
         }
 
+        // A bounded, contiguous prefix of the visible rows. Repartition using
+        // source channels (not display pixels), so fractional bins, full-band
+        // counts and the order of floating point additions stay identical.
+        internal sealed class LiveRows
+        {
+            sealed class Entry
+            {
+                internal AswfRow Row;
+                internal uint[] Pairs;
+                internal int Cost => 256 + (Pairs?.Length ?? 0) * sizeof(uint);
+            }
+
+            const int Budget = 64 * 1024 * 1024;
+            readonly System.Collections.Generic.Dictionary<long, Entry> entries =
+                new System.Collections.Generic.Dictionary<long, Entry>();
+            readonly uint[] scratch;
+            int bytes;
+            long first;
+
+            internal LiveRows(long start, int channels)
+            {
+                first = start;
+                scratch = new uint[2 * channels];
+            }
+
+            internal void Trim(long start)
+            {
+                while (first < start && entries.Count > 0)
+                {
+                    bytes -= entries[first].Cost;
+                    entries.Remove(first++);
+                }
+                if (entries.Count == 0) first = start;
+            }
+
+            internal bool TryRead(long index, out AswfRow row, out uint[] pairs)
+            {
+                if (entries.TryGetValue(index, out var entry))
+                {
+                    row = entry.Row;
+                    pairs = entry.Pairs;
+                    return true;
+                }
+                row = default;
+                pairs = null;
+                return false;
+            }
+
+            internal void Remember(long index, AswfRow row, uint[] counts)
+            {
+                if (index != first + entries.Count || bytes >= Budget) return;
+                int used = 0;
+                // Low 16 bits hold a zero-based channel. High zero escapes to
+                // a full UInt32 count in the next word. Zero counts are absent.
+                if (counts != null && row.LiveSeconds > 0)
+                    for (int c = 0; c < counts.Length; c++)
+                    {
+                        uint n = counts[c];
+                        if (n == 0) continue;
+                        if (n <= ushort.MaxValue) scratch[used++] = (n << 16) | (uint)c;
+                        else { scratch[used++] = (uint)c; scratch[used++] = n; }
+                    }
+                if (bytes + 256 + used * sizeof(uint) > Budget) return;
+                if (row.Warning != null) row.Warning = string.Empty; // Only presence is needed for event markers.
+                var entry = new Entry { Row = row };
+                if (counts != null)
+                {
+                    entry.Pairs = new uint[used];
+                    Array.Copy(scratch, entry.Pairs, used);
+                }
+                entries.Add(index, entry);
+                bytes += entry.Cost;
+            }
+
+            internal void Accumulate(uint[] pairs, Block block, double live, bool channelPeaks,
+                WaterfallDisplayGrid grid, float[] peaks)
+            {
+                if (grid != null) Array.Clear(scratch, 0, block.Counts.Length);
+                for (int j = 0; j < pairs.Length; j++)
+                {
+                    uint pair = pairs[j];
+                    int c = (int)(pair & 65535);
+                    uint n = pair >> 16;
+                    if (n == 0) n = pairs[++j];
+                    block.Counts[c] = checked(block.Counts[c] + n);
+                    if (channelPeaks)
+                    {
+                        float rate = (float)(n / live);
+                        if (rate > block.Peak[c]) block.Peak[c] = rate;
+                    }
+                    if (grid != null) scratch[c] = n;
+                }
+                if (grid == null) return;
+                // A compressed peak is a sum within ONE row, not a sum of
+                // channel maxima. Only bins touched by nonzero counts can win.
+                int next = grid.First[0], end = grid.End[grid.End.Length - 1];
+                for (int j = 0; j < pairs.Length; j++)
+                {
+                    uint pair = pairs[j];
+                    if ((pair >> 16) == 0) j++;
+                    int c = (int)(pair & 65535);
+                    if (c >= grid.Limit) break;
+                    int firstBin = (int)((long)c * grid.Count / grid.Channels);
+                    int lastBin = (int)(((long)(c + 1) * grid.Count - 1) / grid.Channels);
+                    for (int bin = Math.Max(firstBin, next); bin <= lastBin && bin < end; bin++)
+                    {
+                        float rate = (float)(grid.Sum(bin, null, null, scratch) / live);
+                        if (rate > peaks[bin]) peaks[bin] = rate;
+                    }
+                    next = Math.Max(next, lastBin + 1);
+                }
+            }
+        }
+
         internal sealed class Cursor
         {
             readonly IWaterfallReader reader;
@@ -227,11 +393,22 @@ namespace BecquerelMonitor
             long previous = -2;
             System.Collections.Generic.Dictionary<ulong, ulong> identities;
 
+            readonly bool channelPeaks;
+            internal LiveRows History;
+            internal bool Reused;
+            internal AswfRow? Tail => previous < 0 ? (AswfRow?)null : prior;
+            internal void Resume(long end, AswfRow? tail)
+            {
+                previous = tail.HasValue ? end - 1 : -2;
+                prior = tail.GetValueOrDefault();
+            }
+
             readonly WaterfallDisplayGrid peakGrid;
             internal readonly float[] Peaks;
 
-            internal Cursor(IWaterfallReader reader, WaterfallDisplayGrid peakGrid = null)
+            internal Cursor(IWaterfallReader reader, WaterfallDisplayGrid peakGrid = null, bool channelPeaks = true)
             {
+                this.channelPeaks = channelPeaks;
                 this.peakGrid = peakGrid;
                 if (peakGrid != null) Peaks = new float[peakGrid.Count];
                 this.reader = reader;
@@ -254,9 +431,26 @@ namespace BecquerelMonitor
                     token.ThrowIfCancellationRequested();
                     AswfRow row;
                     uint[] wide = null;
+                    if (History != null && History.TryRead(i, out row, out var packed))
+                    {
+                        Reused = true;
+                        if (packed == null)
+                        {
+                            b.Mark("WaterfallEventOtherGrid");
+                            previous = -2;
+                            continue;
+                        }
+                        b.Mark(Event(row, i == previous + 1));
+                        double live = b.AddTime(row);
+                        if (live > 0) History.Accumulate(packed, b, live, channelPeaks, peakGrid, Peaks);
+                        previous = i;
+                        prior = row;
+                        continue;
+                    }
                     if (reader is AswfV7Reader v7)
                     {
                         wide = v7.OverviewRow(i, out row, out bool duplicate, single, aggregate ? identities : null);
+                        History?.Remember(i, row, wide);
                         if (wide == null)
                         {
                             if (duplicate)
@@ -277,7 +471,7 @@ namespace BecquerelMonitor
                         continue;
                     }
                     b.Mark(Event(row, i == previous + 1));
-                    b.Add(row, bins, wide);
+                    b.Add(row, bins, wide, channelPeaks);
                     if (peakGrid != null && row.LiveSeconds > 0)
                     {
                         int endBin = peakGrid.End[peakGrid.End.Length - 1];

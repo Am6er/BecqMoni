@@ -341,6 +341,87 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         Console.WriteLine("PASS one-second cadence, exact live microseconds, delayed packet and partial stop");
     }
 
+    static void CheckLiveOverview(string dir)
+    {
+        const int channels = 1024;
+        string path = Path.Combine(dir, "live-overview.aswf");
+        string metadata = "{\"kind\":\"export\",\"source\":\"native\",\"calibration\":[0.1,0.5]," +
+            "\"original\":{\"becqmoni_recording\":true,\"interval_sec\":5}}";
+        using (var writer = Aswf.AswfWriter.CreateLive(path, channels, metadata))
+        {
+            for (int i = 0; i < 521; i++)
+            {
+                var counts = new uint[channels];
+                if (i % 7 != 1)
+                {
+                    counts[0] = (uint)(i + 1);
+                    counts[(i * 13 + 1) % channels] = i % 9 == 0 ? uint.MaxValue : (uint)(i + 20);
+                    counts[1023] = 65535;
+                }
+                writer.Write(counts, (ulong)(4999000 - i),
+                    i % 17 == 0 ? long.MinValue : (1800000000L + i * 5) * TimeSpan.TicksPerSecond);
+            }
+            writer.Complete();
+        }
+        using (var file = Aswf.AswfReader.Open(path))
+        {
+            var a = file.ReadSlice(0, 3).ToArray();
+            Check(a[0].Counts[1] == uint.MaxValue && a[1].Counts.All(c => c == 0) &&
+                a[2].Counts[0] == 3 && a[0].Counts != a[2].Counts, "public SDK reused a counts buffer");
+        }
+        var source = Reader.Assembly.GetType("BecquerelMonitor.AswfV7Reader", true);
+        var overview = Reader.Assembly.GetType("BecquerelMonitor.WaterfallOverview", true);
+        var gridType = Reader.Assembly.GetType("BecquerelMonitor.WaterfallDisplayGrid", true);
+        var build = overview.GetMethod("BuildFrame", BindingFlags.Static | BindingFlags.NonPublic);
+        var data = Bind(null, channels);
+        var rec = Get<object>(data.MeasurementController, "Waterfall");
+        IDisposable Open() => (IDisposable)Activator.CreateInstance(source, All, null, new object[] { path }, null);
+        using (var file = Open())
+            rec.GetType().GetMethod("BindCompleted", All).Invoke(rec, new object[] {
+                path, Get<long>(file, "Count"), Get<uint>(file, "Header"), 5 });
+        Set(rec, "Append", true);
+        Set(rec, "Enabled", true);
+        object Frame(long start, long end, int height, bool mean, object grid, object prior)
+        {
+            using (var file = Open())
+                return build.Invoke(null, new object[] { file, start, end - 1, 0, 1023, 301, height, 37, 974,
+                    mean, false, CancellationToken.None, false, grid, prior });
+        }
+        void Equal(object warm, object full)
+        {
+            Check(Field<bool>(warm, "Cached") && !Field<bool>(full, "Cached"), "expected a cache hit and a cold control");
+            foreach (var key in new[] { "Bounds", "Values", "Rate", "Band", "Times", "Temperature", "Dose", "Events" })
+                Check(Field<Array>(warm, key).Cast<object>().SequenceEqual(Field<Array>(full, key).Cast<object>()),
+                    "incremental frame changed " + key);
+        }
+        Check(data.MeasurementController.StartRecording(), "start live overview");
+        object saved = null;
+        try
+        {
+            var initial = Frame(0, 521, 31, true, null, null);
+            Feed(data, 105, 73717);
+            Check(SpinWait.SpinUntil(() => Get<long>(rec, "Rows") == 522, 5000), "live overview flush");
+            saved = Frame(0, 522, 31, true, null, initial);
+            Equal(saved, Frame(0, 522, 31, true, null, null));
+            var fractional = Activator.CreateInstance(gridType, All, null,
+                new object[] { channels, 768, 1023, 0, 1023, 301 }, null);
+            foreach (var grid in new[] { null, fractional })
+            foreach (bool mean in new[] { true, false })
+            foreach (int height in new[] { 3, 31, 521 })
+            {
+                var prior = Frame(0, 521, height, mean, grid, null);
+                Equal(Frame(1, 522, height, mean, grid, prior), Frame(1, 522, height, mean, grid, null));
+            }
+        }
+        finally { data.MeasurementController.StopRecording(); WaitForClose(rec); }
+        Check(!Field<bool>(Frame(0, 522, 31, true, null, saved), "Cached"), "cache survived writer close");
+        Set(rec, "Enabled", true);
+        Check(data.MeasurementController.StartRecording(), "restart live overview");
+        try { Check(!Field<bool>(Frame(0, 522, 31, true, null, saved), "Cached"), "stale recording session"); }
+        finally { data.MeasurementController.StopRecording(); WaitForClose(rec); }
+        Console.WriteLine("PASS incremental live overview, moving boundaries, peaks, mean, fractional grid, SDK ownership and restart");
+    }
+
     static void CheckRates(string dir)
     {
         var data = Bind(null, 1024);
@@ -689,6 +770,7 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         if (args.Length > 1) return;
         CheckRowTiming(dir);
         CheckRates(dir);
+        CheckLiveOverview(dir);
         CheckV7Recovery(dir);
         CheckV6Compatibility(dir);
         foreach (int n in new[] { 1024, 2048, 4096, 8192 })

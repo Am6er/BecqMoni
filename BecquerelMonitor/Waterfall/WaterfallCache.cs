@@ -53,11 +53,11 @@ namespace BecquerelMonitor
                 if (Event == null || code == "WaterfallEventCrcError") Event = code;
             }
 
-            internal void Add(AswfRow row, int[] bins, uint[] wide = null)
+            internal double AddTime(AswfRow row)
             {
                 Time = row.HasDate ? row.Timestamp : 0;
                 double duration = row.LiveSeconds;
-                if (duration <= 0) return;
+                if (duration <= 0) return 0;
                 Live += duration;
                 if (!double.IsNaN(row.Temperature) && !double.IsInfinity(row.Temperature))
                 {
@@ -68,6 +68,21 @@ namespace BecquerelMonitor
                 {
                     Dose += row.Dose * duration;
                     DoseTime += duration;
+                }
+                return duration;
+            }
+
+            internal void Add(AswfRow row, int[] bins, uint[] wide, bool peaks)
+            {
+                double duration = AddTime(row);
+                if (duration <= 0) return;
+                if (!peaks)
+                {
+                    if (wide != null)
+                        for (int c = 0; c < Counts.Length; c++) Counts[c] = checked(Counts[c] + wide[c]);
+                    else
+                        for (int c = 0; c < Counts.Length; c++) Counts[c] = checked(Counts[c] + bins[c]);
+                    return;
                 }
                 for (int c = 0; c < Counts.Length; c++)
                 {

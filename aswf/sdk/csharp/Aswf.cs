@@ -615,11 +615,18 @@ namespace Aswf
         }
         public IEnumerable<Spectrum> ReadSlice(ulong first, ulong stop)
         {
+            return ReadSliceCore(first, stop, null);
+        }
+
+        // A non-null buffer is for synchronous consumers only. Counts may be
+        // overwritten on the next MoveNext. Public readers always own their arrays.
+        internal IEnumerable<Spectrum> ReadSliceCore(ulong first, ulong stop, uint[] buffer)
+        {
             if (first > stop || stop > rowCount)
                 throw new ArgumentOutOfRangeException("range");
             if (live != null)
             {
-                foreach (Spectrum row in ReadLiveRange(first, stop))
+                foreach (Spectrum row in ReadLiveRange(first, stop, buffer: buffer))
                     yield return row;
                 yield break;
             }
@@ -632,7 +639,7 @@ namespace Aswf
                 {
                     ulong left = Format.R64(page, j * 8),
                           right = j + 1 < entries ? Format.R64(page, (j + 1) * 8) : indexStart;
-                    yield return Decode(first + (ulong)j, left, right);
+                    yield return Decode(first + (ulong)j, left, right, buffer);
                 }
                 first += (ulong)count;
             }
@@ -694,16 +701,21 @@ namespace Aswf
                 return indexStart;
             return Format.R64(At(checked((long)(indexStart + i * 8)), 8), 0);
         }
-        Spectrum Decode(ulong i, ulong start, ulong stop)
+        Spectrum Decode(ulong i, ulong start, ulong stop, uint[] buffer = null)
         {
             if (start < dataStart || start >= stop || stop > indexStart || stop - start < 48UL ||
                 stop - start > (mask != 0 ? 327727UL : 98351UL))
                 throw new InvalidDataException("Row offsets.");
             int size = (int)(stop - start);
-            return DecodeRow(i, At((long)start, size), size);
+            return DecodeRow(i, At((long)start, size), size, buffer);
         }
 
         Spectrum DecodeRow(ulong i, byte[] b, int size)
+        {
+            return DecodeRow(i, b, size, null);
+        }
+
+        Spectrum DecodeRow(ulong i, byte[] b, int size, uint[] buffer)
         {
             int x = Format.R16(b, 42), p = size - 4 - x;
             if (Format.R32(b, 0) != Format.RowMagic || Format.R32(b, 4) != size ||
@@ -780,7 +792,7 @@ namespace Aswf
             Format.CheckFieldSet(r.Fields.Keys, metadata);
             if (p - 44 > 4 * n)
                 throw new InvalidDataException("Spectrum payload too large.");
-            r.Counts = DecodeCounts(b, 44, p - 44, n, b[40]);
+            r.Counts = DecodeCounts(b, 44, p - 44, n, b[40], buffer);
             r.Code = b[40];
             return r;
         }
@@ -796,9 +808,11 @@ namespace Aswf
                 for (int i = 0; i < n; i++) counts[start+i] = Format.R32(b, p+4*i);
         }
 
-        static uint[] DecodeCounts(byte[] b, int at, int len, int n, byte code)
+        static uint[] DecodeCounts(byte[] b, int at, int len, int n, byte code, uint[] buffer)
         {
-            uint[] a = new uint[n];
+            uint[] a = buffer;
+            if (a == null || a.Length != n) a = new uint[n];
+            else if (code == 0 || code == 64) Array.Clear(a, 0, n);
             if (code == 0)
             {
                 if (len != 0)

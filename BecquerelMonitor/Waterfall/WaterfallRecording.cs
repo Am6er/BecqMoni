@@ -19,8 +19,14 @@ namespace BecquerelMonitor
     internal sealed class WaterfallRecording
     {
         const long UnixEpochTicks = 621355968000000000L;
-        static readonly HashSet<string> active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        internal static bool IsWriting(string path) { lock (active) return active.Contains(path); }
+        // A fresh identity for each interval of exclusive write ownership. Even a
+        // resume of the same path by the same controller starts a new interval.
+        static readonly Dictionary<string, object> active = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+        internal static object WriterSession(string path)
+        {
+            lock (active) return active.TryGetValue(path, out var session) ? session : null;
+        }
+        internal static bool IsWriting(string path) => WriterSession(path) != null;
 
         internal bool Standalone { get; set; }
         internal bool Enabled { get; set; }
@@ -309,7 +315,7 @@ namespace BecquerelMonitor
             if (serial == null) serial = spectrum?.SerialNumber?.ToString();
             if (continuation == null) calibration = Coefficients(spectrum);
             queue = new BlockingCollection<Sample>(8);
-            lock (active) active.Add(path);
+            lock (active) active.Add(path, new object());
             completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             // Keep the process alive for the final flush even if the last window
             // closes while a slow disk is still draining the bounded queue.
@@ -485,9 +491,9 @@ namespace BecquerelMonitor
             catch (Exception ex) { failure = ex; }
             finally
             {
+                lock (active) active.Remove(path);
                 try { output.Dispose(); }
                 catch (Exception ex) { failure = failure ?? ex; }
-                lock (active) active.Remove(path);
                 completed.TrySetResult(true);
             }
         }

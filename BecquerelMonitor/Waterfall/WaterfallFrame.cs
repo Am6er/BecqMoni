@@ -32,9 +32,10 @@ namespace BecquerelMonitor
             internal bool SameGrid(View other) => Grid?.Count == other.Grid?.Count &&
                 Grid?.Channels == other.Grid?.Channels && Grid?.Limit == other.Grid?.Limit;
 
-            internal bool SameData(View other) => SameGrid(other) &&
-                Top == other.Top && End == other.End && Left == other.Left && Right == other.Right &&
-                Width == other.Width && Height == other.Height && Mean == other.Mean &&
+            internal bool SameData(View other) => SameProjection(other) &&
+                Top == other.Top && End == other.End && Height == other.Height;
+            internal bool SameProjection(View other) => SameGrid(other) &&
+                Left == other.Left && Right == other.Right && Width == other.Width && Mean == other.Mean &&
                 BandLow == other.BandLow && BandHigh == other.BandHigh;
             internal int Left, Right, Width, Height, BandLow, BandHigh, Palette, Radius;
             internal bool Mean;
@@ -224,6 +225,8 @@ namespace BecquerelMonitor
             // Keep the entire displayed frame (including its coordinate system) until
             // the next one is ready. Equal pixel dimensions alone do not imply equal data.
             var reusable = frame != null && !frame.Data.Sampled && view.SameData(frame.View) ? frame.Data : null;
+            var prior = mode == RenderMode.Follow && frame != null && !frame.Data.Sampled &&
+                view.SameProjection(frame.View) ? frame.Data : null;
             try
             {
                 if (reusable == null && mode == RenderMode.Normal)
@@ -247,9 +250,9 @@ namespace BecquerelMonitor
                             {
                                 if (file.Count < view.End)
                                     throw new IOException(Get("Replaced"));
-                                var data = WaterfallOverview.BuildDisplay(file, view.Top, view.End - 1,
+                                var data = WaterfallOverview.BuildFrame(file, view.Top, view.End - 1,
                                     view.Left, view.Right, view.Width, view.Height, view.BandLow, view.BandHigh,
-                                    view.Mean, quick, token, navigating && quick, view.Grid);
+                                    view.Mean, quick, token, navigating && quick, view.Grid, prior);
                                 token.ThrowIfCancellationRequested();
                                 return Raster(view, data, token);
                             }
