@@ -513,6 +513,19 @@
     <Compile Include="Waterfall\WaterfallChart.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Waterfall\BoardWaterfallBoard.cs" />
+    <Compile Include="Waterfall\BoardWaterfallFile.cs" />
+    <Compile Include="Waterfall\BoardWaterfallForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Waterfall\BoardWaterfallLink.cs" />
+    <Compile Include="Waterfall\BoardWaterfallPanel.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Waterfall\BoardWaterfallShell.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Waterfall\BoardWaterfallSync.cs" />
     <Compile Include="Waterfall\WaterfallFrame.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -707,6 +720,10 @@
     <Compile Include="AtomSpectraRestPolicy.cs" />
     <Compile Include="AtomSpectraFirmware.cs" />
     <Compile Include="AtomSpectraRestClient.cs" />
+    <Compile Include="AtomSpectraWaterfallClient.cs" />
+    <Compile Include="AtomSpectraBoardMac.cs" />
+    <Compile Include="AtomSpectraBoardLocator.cs" />
+    <Compile Include="AtomSpectraTcpDeviceController.BoardPlace.cs" />
     <Compile Include="AtomSpectraRestAcquisition.cs" />
     <Compile Include="AtomSpectraRestSession.cs" />
     <Compile Include="AtomSpectraRestCalibration.cs" />

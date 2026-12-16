@@ -143,7 +143,8 @@ namespace BecquerelMonitor
                         TakeBoardSpectrum(r, rest, profileChannels);
                         int before = r.ResultDataStatus.PresetTime;
                         // the preset must not stop the board before its own limit (MeasurementController.cs:749)
-                        r.ResultDataStatus.PresetTime = rest.PresetAfterStart(before);
+                        // a spectrogram counts its own time, the board's is not added to its preset
+                        if (r.MeasurementController?.Waterfall.Standalone != true) r.ResultDataStatus.PresetTime = rest.PresetAfterStart(before);
                         AtomSpectraTcpLog.Info("Session", AtomSpectraTcpLog.Format("preset {0} s -> {1} s (board time {2} s)", before, r.ResultDataStatus.PresetTime, boardSeconds));
                         AtomSpectraTcpLog.SetStatus("REST", rest.Endpoint, rest.ObserveOnly ? Resources.AtomSpectraRestStatusObserving
                             : (rest.JoinedRunning ? Resources.AtomSpectraRestStatusJoined : Resources.AtomSpectraRestStatusMeasuring));
@@ -219,6 +220,9 @@ namespace BecquerelMonitor
             {
                 return DeviceController.AskClearDocument();
             }
+
+            if (!ClearIsOurs(r, config)) return false;
+            boardCheckedFor = r;
 
             if (config.Transport != AtomSpectraTransport.Rest)
             {

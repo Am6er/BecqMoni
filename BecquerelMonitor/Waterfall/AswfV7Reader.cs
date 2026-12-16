@@ -237,6 +237,18 @@ namespace BecquerelMonitor
             return result;
         }
 
+        // Live time of the rows from first on, in microseconds.
+        internal long SumRowUs(long first, CancellationToken token)
+        {
+            ulong total = 0;
+            foreach (var row in file.ReadSliceCore((ulong)Math.Min(first, Count), file.RowCount, null))
+            {
+                token.ThrowIfCancellationRequested();
+                total = checked(total + row.DurationUs);
+            }
+            return checked((long)total);
+        }
+
         internal long Checkpoints(long rows)
         {
             if (rows < 0 || rows > Count) throw new IOException(Get("Replaced"));

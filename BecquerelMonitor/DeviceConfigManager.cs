@@ -14,7 +14,7 @@ using WinMM;
 namespace BecquerelMonitor
 {
     // Token: 0x02000075 RID: 117
-    public class DeviceConfigManager
+    public partial class DeviceConfigManager
     {
         // Token: 0x14000015 RID: 21
         // (add) Token: 0x060005F3 RID: 1523 RVA: 0x000256C0 File Offset: 0x000238C0

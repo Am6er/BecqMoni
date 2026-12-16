@@ -245,7 +245,7 @@
   <data name="RecordNoRows" xml:space="preserve"><value>No live interval was received. The spectrogram is empty.&#10;{0}</value></data>
   <data name="RecordClear" xml:space="preserve"><value>The accumulated spectrum is being cleared. Start a new recording for the next measurement.</value></data>
   <data name="NewSpectrogram" xml:space="preserve"><value>New Spectrogram</value></data>
-  <data name="StartHint" xml:space="preserve"><value>Choose a device and row interval in Measurement Control, then click Start.</value></data>
+  <data name="StartHint" xml:space="preserve"><value>Choose a device in Measurement Control. Start records on this PC; “Download and open…” gets the recording of the board.</value></data>
   <data name="NoRecordedRows" xml:space="preserve"><value>Recording ended without any complete rows.</value></data>
   <data name="RestartRecording" xml:space="preserve"><value>For the next recording, choose File → New Spectrogram.</value></data>
   <data name="RecordSaveAs" xml:space="preserve"><value>Save spectrogram as</value></data>
@@ -262,6 +262,54 @@
   <data name="RecordSaved" xml:space="preserve"><value>Spectrogram saved to {0}</value></data>
   <data name="RecordSaveError" xml:space="preserve"><value>Could not save the spectrogram. {0}</value></data>
   <data name="RecordPartialSaved" xml:space="preserve"><value>The recording ended early. Recorded intervals saved to {0}</value></data>
+  <data name="BoardSource" xml:space="preserve"><value>Recorded by</value></data>
+  <data name="BoardSourceBoard" xml:space="preserve"><value>Board</value></data>
+  <data name="BoardSourcePc" xml:space="preserve"><value>This PC</value></data>
+  <data name="BoardTitle" xml:space="preserve"><value>Spectrogram on the board: {0}</value></data>
+  <data name="BoardState" xml:space="preserve"><value>{0}. Interval: {1} s. Lost rows: {2}.</value></data>
+  <data name="BoardOn" xml:space="preserve"><value>The board is recording</value></data>
+  <data name="BoardOff" xml:space="preserve"><value>The board is not recording</value></data>
+  <data name="BoardOther" xml:space="preserve"><value>Another board answers at this address, and the board of this device configuration was not found in the network.</value></data>
+  <data name="BoardUnsupported" xml:space="preserve"><value>The firmware of the board does not support this window. Update the firmware.</value></data>
+  <data name="BoardNoAnswer" xml:space="preserve"><value>No answer from the board. {0}</value></data>
+  <data name="BoardInterval" xml:space="preserve"><value>Row interval on the board, s:</value></data>
+  <data name="BoardIntervalSet" xml:space="preserve"><value>Set</value></data>
+  <data name="BoardStart" xml:space="preserve"><value>Start new</value></data>
+  <data name="BoardStop" xml:space="preserve"><value>Stop</value></data>
+  <data name="BoardStartAsk" xml:space="preserve"><value>Start a new spectrogram on the board? The board also starts the spectrum measurement. Older recordings stay until the board needs their space.</value></data>
+  <data name="BoardStopAsk" xml:space="preserve"><value>Stop the spectrogram on the board? The spectrum measurement goes on.</value></data>
+  <data name="BoardStored" xml:space="preserve"><value>Stored on the board: {0} segments, {1} rows, {2} MB.</value></data>
+  <data name="BoardLatest" xml:space="preserve"><value>Latest recording</value></data>
+  <data name="BoardAll" xml:space="preserve"><value>Everything</value></data>
+  <data name="BoardFetch" xml:space="preserve"><value>Download and open…</value></data>
+  <data name="BoardRefresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="BoardAddressChanged" xml:space="preserve"><value>The address of the board in the device profile has changed. Nothing was sent. Check the board shown in the panel and try again.</value></data>
+  <data name="BoardNoRows" xml:space="preserve"><value>This recording on the board has no rows yet. Wait for the first row or choose “Everything” to get the older recordings.</value></data>
+  <data name="BoardFileBusy" xml:space="preserve"><value>A download from the board into this file is in progress. Wait for it to finish or choose another file.</value></data>
+  <data name="BoardAuto" xml:space="preserve"><value>Refresh every</value></data>
+  <data name="BoardMinutes" xml:space="preserve"><value>min</value></data>
+  <data name="BoardNoPersist" xml:space="preserve"><value>Storing on flash is switched off on the board: there will be nothing to download.</value></data>
+  <data name="BoardFlashFull" xml:space="preserve"><value>The flash of the board is full.</value></data>
+  <data name="BoardEvicted" xml:space="preserve"><value>The board has already removed old segments: {0}.</value></data>
+  <data name="BoardNoClock" xml:space="preserve"><value>The clock of the board is not set: the times of the rows may be missing.</value></data>
+  <data name="BoardPcRecording" xml:space="preserve"><value>The PC is measuring with this device now. Commands to the board affect that measurement.</value></data>
+  <data name="BoardObserve" xml:space="preserve"><value>The device configuration only observes the board: commands are not available.</value></data>
+  <data name="BoardNotSent" xml:space="preserve"><value>The command was not sent. {0}</value></data>
+  <data name="BoardRefused" xml:space="preserve"><value>The board did not carry out the command. {0}</value></data>
+  <data name="BoardUnknown" xml:space="preserve"><value>It is not known whether the board carried out the command. Refresh the state before repeating it. {0}</value></data>
+  <data name="BoardForeignFile" xml:space="preserve"><value>{0} was not downloaded from a board by this window. Choose another name.</value></data>
+  <data name="BoardCalibrationAsk" xml:space="preserve"><value>The present energy calibration of the board is:&#10;{0}&#10;&#10;Older rows may have been recorded with another one. Write it into the file? "No" leaves channels.</value></data>
+  <data name="BoardCalibrationChanged" xml:space="preserve"><value>The energy calibration of the board has changed. The file is not continued: download into a new one.</value></data>
+  <data name="BoardPcLimited" xml:space="preserve"><value>The PC gave the board a time limit for the current acquisition: a new recording would remove it. Stop the acquisition on the PC first.</value></data>
+  <data name="BoardOtherDevice" xml:space="preserve"><value>The file came from another board or another spectrometer and is not continued: get the data into a new one.</value></data>
+  <data name="BoardNotProved" xml:space="preserve"><value>The board did not confirm that it is the one of this device configuration.</value></data>
+  <data name="BoardProgress" xml:space="preserve"><value>Reading segment {0} of {1}…</value></data>
+  <data name="BoardDone" xml:space="preserve"><value>Refreshed at {0}. New rows: {1}, rows in the file: {2}.</value></data>
+  <data name="BoardGone" xml:space="preserve"><value>Segments removed by the board before they were read: {0}.</value></data>
+  <data name="BoardRejected" xml:space="preserve"><value>Damaged or old-format segments, saved beside the file: {0}.</value></data>
+  <data name="BoardOpenSkipped" xml:space="preserve"><value>The segment that is being recorded cannot be added to the file yet: {0}.</value></data>
+  <data name="BoardBusy" xml:space="preserve"><value>The board is busy. The rest will be read at the next refresh.</value></data>
+  <data name="BoardFailed" xml:space="preserve"><value>The download was interrupted. {0}</value></data>
   <data name="Resume" xml:space="preserve"><value>Resume</value></data>
   <data name="ResumeTip" xml:space="preserve"><value>Append new intervals to this ASWF recording using the original interval and calibration.</value></data>
   <data name="ResumeChannels" xml:space="preserve"><value>The file has {0} channels and the device has {1}. Choose a compatible device or start a new spectrogram.</value></data>

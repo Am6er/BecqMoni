@@ -44498,6 +44498,12 @@ Close the window and discard it?</value>
   <data name="AtomSpectraTcpTestNoData" xml:space="preserve">
     <value>Connected to {0}:{1}, but no data in {2} s: the analyzer is not collecting or not connected to the board.</value>
   </data>
+  <data name="MSGAtomSpectraOtherBoardAsk" xml:space="preserve">
+    <value>AtomSpectra: another board answers at the address of this device configuration. Use it in this configuration from now on?</value>
+  </data>
+  <data name="ERRAtomSpectraOtherBoard" xml:space="preserve">
+    <value>AtomSpectra: another board answers at the address of this device configuration, and the board of the configuration was not found in the network. Turn that board on, or enter the address of the new one in the configuration.</value>
+  </data>
   <data name="ERRAtomSpectraTcpNoHost" xml:space="preserve">
     <value>AtomSpectra: the board address is not set. Enter it (host[:port]) in the device configuration, or press "Refresh" there.</value>
   </data>

@@ -37,7 +37,7 @@ SRC_FILES = ["AtomSpectraRestPolicy.cs", "AtomSpectraRestClient.cs", "AtomSpectr
              "AtomSpectraTcpDeviceConfig.cs", "AtomSpectraTcpDeviceConfig.Rest.cs", "InputDeviceConfig.cs", "Hash/Crc32.cs",
              "AtomSpectraDeviceConsole.cs", "AtomSpectraDevlog.cs", "AtomSpectraRestBootConfig.cs",
              "AtomSpectraRestSession.JoinedAndObserve.cs", "AtomSpectraTcpSession.JoinedStop.cs",
-             "AtomSpectraDnsSd.cs", "AtomSpectraDnsSd.Adapters.cs", "AtomSpectraDnsSd.Schedule.cs",
+             "AtomSpectraDnsSd.cs", "AtomSpectraBoardMac.cs", "AtomSpectraDnsSd.Adapters.cs", "AtomSpectraDnsSd.Schedule.cs",
              "AtomSpectraFirmware.cs"]   # #BM-21: the board firmware version check
 STUBS = """namespace BecquerelMonitor.Properties { public static class Resources {
   public static string ERRAtomSpectraTcpCalBusy = "busy {0}:{1}"; public static string ERRAtomSpectraTcpConnect = "connect {0}:{1} {2}";

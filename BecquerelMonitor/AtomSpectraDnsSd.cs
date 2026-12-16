@@ -24,6 +24,7 @@ namespace BecquerelMonitor
         public string HostName;
         public string Instance;
         public string Serial;
+        public string Mac;   // TXT mac (fw >= 1.2.43), null: not announced
         public int HttpPort;
         public int BridgePort;
         public string Source;
@@ -703,7 +704,7 @@ namespace BecquerelMonitor
                     }
 
                     string host = srv.Target;
-                    string serial = null;
+                    string serial = null, mac = null;
                     int httpPort = 0;   // no TXT rest: the REST port of the form, not a guess
 
                     if (cache.Txt.ContainsKey(key))
@@ -717,6 +718,8 @@ namespace BecquerelMonitor
                                 serial = sn;
                             }
                         }
+                        string txtMac;
+                        if (txt.TryGetValue("mac", out txtMac)) mac = AtomSpectraBoardMac.Normalize(txtMac);
                         if (txt.ContainsKey("rest"))
                         {
                             string rest = txt["rest"];
@@ -734,6 +737,7 @@ namespace BecquerelMonitor
                         HostName = host,
                         Instance = inst,
                         Serial = serial,
+                        Mac = mac,
                         HttpPort = httpPort,
                         BridgePort = srv.Port,
                         Source = "atomspectra"

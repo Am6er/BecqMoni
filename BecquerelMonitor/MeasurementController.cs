@@ -1097,7 +1097,7 @@ namespace BecquerelMonitor
                 bool testing = resultDataStatus.Testing;
             }
             // Preset time elapsed
-            if (resultDataStatus.Recording && resultDataStatus.ElapsedTime.TotalSeconds >= (double)resultDataStatus.PresetTime)
+            if (resultDataStatus.Recording && Waterfall.LimitSeconds(resultDataStatus) >= (double)resultDataStatus.PresetTime)
             {
                 if (this.deviceController != null && this.deviceController.StopInProgress)
                 {

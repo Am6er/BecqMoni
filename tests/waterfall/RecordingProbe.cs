@@ -36,7 +36,8 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
 
     static void WaitForClose(object rec)
     {
-        Check(SpinWait.SpinUntil(() => !Get<bool>(rec, "Busy"), 5000), "worker not closed");
+        // a document installs the UI context: a slow close completes through the message queue
+        Check(SpinWait.SpinUntil(() => { System.Windows.Forms.Application.DoEvents(); return !Get<bool>(rec, "Busy"); }, 5000), "worker not closed");
     }
 
     public bool Refuse;
@@ -846,6 +847,49 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         Console.WriteLine("PASS device recovery export, ambiguous tail warning and refusal");
     }
 
+    static void CheckOwnLimit(string dir)
+    {
+        const double board = 4000000;
+        var data = Bind(new DocEnergySpectrum("limit.xml"), 1024);
+        data.EnergySpectrum.LiveTime = board;
+        data.EnergySpectrum.MeasurementTime = board;
+        data.ResultDataStatus.ElapsedTime = TimeSpan.FromSeconds(board);
+        data.ResultDataStatus.PresetTime = 30;
+        var rec = Arm(data, Path.Combine(dir, "own-limit.aswf"));
+        Set(rec, "Standalone", true);
+        Check(data.MeasurementController.StartRecording(), "limit start");
+        Feed(data, board + 10, 5);
+        Check(data.ResultDataStatus.Recording, "board time reached the preset");
+        Check(Math.Abs(Get<double>(rec, "RecordedSeconds") - 10) < 0.001, "own time while recording");
+        Feed(data, board + 29.9, 5);
+        Check(data.ResultDataStatus.Recording, "stopped before the preset");
+        Feed(data, board + 30, 5);
+        Check(!data.ResultDataStatus.Recording, "not stopped at the preset");
+        WaitForClose(rec);
+        Check(Math.Abs(Get<double>(rec, "RecordedSeconds") - 30) < 0.001, "own time after stop");
+        data.EnergySpectrum.LiveTime = board + 1030;
+        data.EnergySpectrum.MeasurementTime = board + 1030;
+        data.ResultDataStatus.ElapsedTime = TimeSpan.FromSeconds(board + 1030);
+        data.ResultDataStatus.PresetTime = 50;
+        Set(rec, "Append", true);
+        Set(rec, "Enabled", true);
+        Check(data.MeasurementController.StartRecording(), "limit resume");
+        Check(Math.Abs(Get<double>(rec, "RecordedSeconds") - 30) < 0.001, "own time restored on resume");
+        Feed(data, board + 1049.9, 5);
+        Check(data.ResultDataStatus.Recording, "resume stopped early");
+        Feed(data, board + 1050, 5);
+        Check(!data.ResultDataStatus.Recording, "resume not stopped at the preset");
+        WaitForClose(rec);
+        var plain = Bind(new DocEnergySpectrum("plain.xml"), 1024);
+        plain.ResultDataStatus.PresetTime = 110;
+        Check(plain.MeasurementController.StartRecording(), "spectrum start");
+        Feed(plain, 109, 1);
+        Check(plain.ResultDataStatus.Recording, "spectrum stopped early");
+        Feed(plain, 110, 1);
+        Check(!plain.ResultDataStatus.Recording, "spectrum not stopped at its elapsed time");
+        Console.WriteLine("PASS the preset counts the spectrogram's own time");
+    }
+
     [STAThread]
     public static void Main(string[] args)
     {
@@ -858,6 +902,7 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         if (args.Length > 1) return;
         CheckRowTiming(dir);
         CheckRates(dir);
+        CheckOwnLimit(dir);
         CheckLiveOverview(dir);
         CheckParallelOverview(dir);
         CheckV7Recovery(dir);

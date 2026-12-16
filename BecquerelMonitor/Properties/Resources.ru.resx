@@ -3234,6 +3234,12 @@ http://xptable.sourceforge.net/</value>
   <data name="AtomSpectraTcpTestNoData" xml:space="preserve">
     <value>Связь с {0}:{1} есть, но за {2} с данных нет: анализатор не набирает спектр или не подключён к плате.</value>
   </data>
+  <data name="MSGAtomSpectraOtherBoardAsk" xml:space="preserve">
+    <value>AtomSpectra: по адресу из конфигурации устройства отвечает другая плата. Использовать в этой конфигурации её?</value>
+  </data>
+  <data name="ERRAtomSpectraOtherBoard" xml:space="preserve">
+    <value>AtomSpectra: по адресу из конфигурации устройства отвечает другая плата, а плата этой конфигурации в сети не найдена. Включите её или укажите в конфигурации адрес новой.</value>
+  </data>
   <data name="ERRAtomSpectraTcpNoHost" xml:space="preserve">
     <value>AtomSpectra: не задан адрес платы. Укажите его (host[:port]) в конфигурации устройства или нажмите там «Обновить».</value>
   </data>

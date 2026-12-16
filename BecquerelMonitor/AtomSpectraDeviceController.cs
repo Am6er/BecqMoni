@@ -461,7 +461,7 @@ namespace BecquerelMonitor
         private static bool PresetReached(ResultData data)
         {
             ResultDataStatus status = data.ResultDataStatus;
-            return status.ElapsedTime.TotalSeconds >= status.PresetTime;
+            return (data.MeasurementController?.Waterfall.LimitSeconds(status) ?? status.ElapsedTime.TotalSeconds) >= status.PresetTime;
         }
 
         private bool StopBoard(AtomSpectraVCPIn device, bool presetReached)

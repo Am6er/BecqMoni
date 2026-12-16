@@ -102,6 +102,7 @@ namespace BecquerelMonitor
             // no ERRInvalidInputForm of its own, and the configuration is not written to disk.
             string host = textHost.Text.Trim();
             int port = (int)numericPort.Value;
+            var before = (AtomSpectraTcpDeviceConfig)config.Clone();
             SaveRest(config);   // throws DeviceSaveRefusedException on an invalid board URL, after its own message
             // an EMPTY address is not an error while editing (a new configuration starts empty);
             // it is refused at Start and by "Test connection" (ERRAtomSpectraTcpNoHost). A non-empty wrong address is refused here.
@@ -118,6 +119,8 @@ namespace BecquerelMonitor
                 config.TcpPort = (int)numericPort.Value;
                 config.DeadTimeValue = deadTime;
                 SaveConsole(config);
+                // an address typed by hand may be another board: its MAC is read at the next connection
+                if (!config.SameAddress(before)) config.BoardMac = "";
             }
             catch (Exception)
             {

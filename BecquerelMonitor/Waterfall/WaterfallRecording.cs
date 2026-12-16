@@ -39,7 +39,7 @@ namespace BecquerelMonitor
                 if (Busy || string.Equals(value, filePath, StringComparison.OrdinalIgnoreCase)) return;
                 filePath = value;
                 LastError = null;
-                rows = lost = 0;
+                rows = lost = savedUs = 0;
             }
         }
         internal int IntervalSeconds { get; set; } = 60;
@@ -60,9 +60,11 @@ namespace BecquerelMonitor
 
         // A second view can observe another writer's completed intervals.
         // Never silently adopt a replacement or a truncated recording.
-        internal void ObserveCompleted(long count, uint crc)
+        internal void ObserveCompleted(long count, uint crc, long known, long addedUs)
         {
-            if (!Busy && crc == headerCrc && count > Rows) rows = count;
+            if (Busy || crc != headerCrc || count <= Rows || known != Rows) return;
+            rows = count;
+            savedUs = checked(savedUs + addedUs);
         }
 
         internal void UseCopy(string destination)
@@ -78,6 +80,13 @@ namespace BecquerelMonitor
         internal bool HasSavedRows => !Busy && failure == null && Rows > 0;
         internal long Rows => Interlocked.Read(ref rows);
         internal long LostCounts => Interlocked.Read(ref lost);
+        // The spectrogram's own live time: the saved rows, plus the current run
+        // while recording. Never the board's accumulation since its last reset.
+        internal double RecordedSeconds => Busy ? priorUs / 1e6 + Math.Max(0, lastLive - liveOrigin)
+            : Interlocked.Read(ref savedUs) / 1e6;
+        // The time the preset is compared with: a spectrogram's own, a spectrum's elapsed.
+        internal double LimitSeconds(ResultDataStatus status) => Standalone ? RecordedSeconds : status.ElapsedTime.TotalSeconds;
+        internal void RestoreTime(long us) { if (!Busy) savedUs = us; }
         internal string LastError { get; private set; }
 
         sealed class Sample
@@ -97,7 +106,7 @@ namespace BecquerelMonitor
         double[] calibration;
         double measurementOrigin, liveOrigin, lastLive;
         long measuredSeconds, roundedLiveSeconds, writtenUs;
-        long rows, lost;
+        long rows, lost, savedUs, priorUs;
         bool awaitPacket, fromZero, haveRows;
         BlockingCollection<Sample> queue;
         TaskCompletionSource<bool> completed;
@@ -151,6 +160,7 @@ namespace BecquerelMonitor
                 filePath = path;
                 lost = 0;
                 measuredSeconds = roundedLiveSeconds = writtenUs = 0;
+                priorUs = Append ? savedUs : (savedUs = 0);
                 haveRows = Append;
                 failure = null;
                 return true;
@@ -210,6 +220,7 @@ namespace BecquerelMonitor
                     if (file.Count != Rows || file.HdrCrc != headerCrc || file.Length != stream.Length)
                         throw new InvalidDataException(Get("RecordIncomplete"));
                     file.CheckCompletedRecording(null, token);
+                    Interlocked.Exchange(ref savedUs, file.SumRowUs(0, token));
                 }
                 return stream;
             }
@@ -470,6 +481,7 @@ namespace BecquerelMonitor
                         else v7Writer.Write(counts, checked((ulong)sample.DurationUs), sample.End);
                         Interlocked.Exchange(ref rows, checked((long)v7Writer.RowCount));
                     }
+                    Interlocked.Add(ref savedUs, sample.DurationUs);
                 }
                 if (legacyFormat)
                 {

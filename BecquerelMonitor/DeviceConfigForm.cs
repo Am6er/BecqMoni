@@ -424,6 +424,16 @@ namespace BecquerelMonitor
                 }
             }
 
+            // Плата AtomSpectra: адрес и MAC запоминаются при подключении.
+            if (clone.InputDeviceConfig is AtomSpectraTcpDeviceConfig boardClone
+                && baseline.InputDeviceConfig is AtomSpectraTcpDeviceConfig boardBase
+                && record.InputDeviceConfig is AtomSpectraTcpDeviceConfig boardRecord
+                && boardClone.SamePlace(boardBase) && !boardRecord.SamePlace(boardBase))
+            {
+                boardClone.TakeBoardPlace(boardRecord);
+                adopted = true;
+            }
+
             // Калибровка энергии (панель калибровки энергии) — вместе с копией
             // калибровки прибора RadiaCode / Obsidian, которую пишет та же кнопка.
             if (SameEnergyCalibration(clone.EnergyCalibration, baseline.EnergyCalibration)

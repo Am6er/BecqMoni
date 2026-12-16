@@ -24,6 +24,8 @@ namespace BecquerelMonitor
 
         // REST: the whole board URL (scheme, host, port, path prefix); empty = http://Host[:RestPort]/.
         public string RestUrl { get; set; } = "";
+        // The MAC of the board this profile belongs to, kept at the first connection; empty = not known yet. The address may change, the MAC does not.
+        public string BoardMac { get; set; } = "";
         // Never send a POST (several observers of one board).
         public bool RestObserveOnly { get; set; }
         // Board-side limit for OUR new acquisition (-sta N), s; 0 = none. Never sent when joining.
@@ -96,6 +98,7 @@ namespace BecquerelMonitor
             restPollSeconds = other.restPollSeconds;
             restLimitSeconds = other.restLimitSeconds;
             RestUrl = other.RestUrl;
+            BoardMac = other.BoardMac;
             RestObserveOnly = other.RestObserveOnly;
             RestNoProxy = other.RestNoProxy;
             RestAuthKind = other.RestAuthKind;

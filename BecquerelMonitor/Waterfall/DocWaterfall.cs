@@ -20,6 +20,7 @@ namespace BecquerelMonitor
         internal Func<string, string> ChooseRecoveryFile, ChooseConversionFile, ChooseHistoryFile;
         bool requiresNativeHistory;
         AswfV7Reader.Grid selectedGrid;
+        internal long OpenedUs { get; private set; }
         internal bool CanStartRecording
         {
             get
@@ -461,7 +462,12 @@ namespace BecquerelMonitor
                             ? candidate.Length - candidate.Offset - candidate.Count * candidate.RowStride : -1;
                         if (old == null && ChooseRecoveryFile != null && v7 != null && v7.CanOfferRecovery())
                             recoveryTail = v7.IncompleteTailBytes;
-                        return new { current, replaced, recoveryTail, file.Count, file.Warning, file.Serial, file.ChannelCount,
+                        // Only rows whose live time the recording does not know yet:
+                        // all of them on opening, another writer's rows afterwards.
+                        long known = Acquisition == null ? 0 : recording?.Busy == false ? recording.Rows : file.Count;
+                        long addedUs = v7 != null && v7.ResumeInterval != 0 ? v7.SumRowUs(known, token) :
+                            file is AswfReader saved && saved.RecordingTrailer != null ? saved.SumRowUs(known, token) : 0;
+                        return new { current, replaced, recoveryTail, known, addedUs, file.Count, file.Warning, file.Serial, file.ChannelCount,
                             RequiresNativeHistory = v7?.RequiresNativeHistory == true,
                             Legacy = (file as AswfReader)?.Version ?? 0,
                             Grid = v7?.SelectedGrid, CanChangeGrid = v7?.CanChangeGrid == true,
@@ -518,13 +524,14 @@ namespace BecquerelMonitor
                 {
                     var opened = RecordingOpened;
                     RecordingOpened = null;
+                    OpenedUs = info.addedUs;
                     opened(count, (uint)current.Header, info.ResumeInterval);
                     if (closed) return;
                 }
                 if (Acquisition != null)
                 {
                     if (info.ResumeInterval != 0 && !reset)
-                        recording?.ObserveCompleted(count, (uint)current.Header);
+                        recording?.ObserveCompleted(count, (uint)current.Header, info.known, info.addedUs);
                     Tools.Enabled = bar.Enabled = count > 0;
                 }
                 error = null;
