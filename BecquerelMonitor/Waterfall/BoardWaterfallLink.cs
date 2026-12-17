@@ -36,6 +36,7 @@ namespace BecquerelMonitor
         private BoardWaterfallSync _sync;
         private string _workFolder;
         private System.Windows.Forms.Timer _timer;
+        private volatile bool _manual;
         private int _periodMinutes;
         private bool _disposed;
         private bool _refreshing;
@@ -106,12 +107,15 @@ namespace BecquerelMonitor
             return 0;
         }
 
-        internal async Task RefreshAsync()
+        internal Task RefreshAsync() => RefreshAsync(false);
+
+        internal async Task RefreshAsync(bool manual)
         {
             if (_disposed || _refreshing)
                 return;
 
             _refreshing = true;
+            _manual = manual;
             State = BoardWaterfallLinkState.Refreshing;
             Done = 0;
             Total = 0;
@@ -265,6 +269,7 @@ namespace BecquerelMonitor
             // Step 3: hand the current client to the sync and run.
             Directory.CreateDirectory(_workFolder);
             _sync.Client = _board.Client;
+            _sync.Recheck = _manual;
             BoardWaterfallSyncResult result = _sync.Run(token);
             return new WorkOutcome { Result = result };
         }

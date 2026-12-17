@@ -35,6 +35,8 @@ namespace BecquerelMonitor
         internal int BusyTries = 3;
         internal int BusyPauseMs = 3000;
         internal int PauseMs = 500;
+        // a refresh asked for by the user: finished segments without a start time are read again
+        internal bool Recheck;
         internal Action<int, int> Progress;
 
         public BoardWaterfallSync(AtomSpectraWaterfallClient client, BoardWaterfallFile file, string workFolder)
@@ -91,7 +93,9 @@ namespace BecquerelMonitor
             {
                 if (seg.StartedAt > 0 && seg.StartedAt < _file.Since) continue;   // by time: the numbers start again after an erase
                 if (seg.Rows <= 0) continue;
-                if (seg.Finalized && _taken.Contains(Key(seg))) continue;
+                // without a start time or a record id the name and size do not tell a new segment from an old one after an erase:
+                // the rows are compared again, but only at a refresh asked for by the user, not at every timer tick
+                if (seg.Finalized && _taken.Contains(Key(seg)) && (seg.StartedAt > 0 || seg.RecordId != null || !Recheck)) continue;
                 work.Add(seg);
             }
 
@@ -253,7 +257,8 @@ namespace BecquerelMonitor
         {
             return seg.Name + "/"
                 + seg.Bytes.ToString(CultureInfo.InvariantCulture) + "/"
-                + seg.StartedAt.ToString(CultureInfo.InvariantCulture);
+                + seg.StartedAt.ToString(CultureInfo.InvariantCulture) + "/"
+                + (seg.RecordId ?? "");
         }
     }
 }

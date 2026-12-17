@@ -37,6 +37,8 @@ static partial class BoardProbe
         Console.WriteLine("PASS CheckCommands");
         CheckWindow();
         Console.WriteLine("PASS CheckWindow");
+        CheckReview45();
+        Console.WriteLine("PASS CheckReview45");
     }
 
     static Type T(string name)
@@ -144,7 +146,7 @@ static partial class BoardProbe
         }
     }
 
-    static byte[] Segment(uint session, uint first, int rows, bool closed = true, int channels = 1024, uint extra = 0, string cal = "1.5,0.25")
+    static byte[] Segment(uint session, uint first, int rows, bool closed = true, int channels = 1024, uint extra = 0, string cal = "1.5,0.25", long endShift = 0)
     {
         int n = Interlocked.Increment(ref _segCounter);
         string path = Path.Combine(Dir, "seg" + n + ".aswf");
@@ -159,7 +161,7 @@ static partial class BoardProbe
                 Session = session,
                 Sequence = first + (uint)i,
                 DurationUs = 5000000,
-                EndTicks = (long)(first + (uint)i + 1u) * 50000000L,
+                EndTicks = (long)(first + (uint)i + 1u) * 50000000L + endShift,
                 Counts = counts
             };
             writer.Write(row);

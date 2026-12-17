@@ -216,7 +216,7 @@ namespace BecquerelMonitor
                 board.Refresh();
                 return null;
             });
-            if (!IsDisposed && (text != null || link == null)) // the result of the last download stays
+            if (!IsDisposed && text != null) // the result of the last download, also a failed one, stays
                 resultLabel.Text = text ?? "";
         }
 
@@ -415,7 +415,8 @@ namespace BecquerelMonitor
             string text = await Run(() =>
             {
                 if (PlaceKey() != place) return WaterfallText.Get("BoardAddressChanged");
-                if (!board.Refresh() || board.Status == null) return WaterfallText.Format("BoardNoAnswer", board.Error);
+                board.Refresh();   // a failed list of segments does not stop a command: only the status is needed
+                if (board.Status == null) return WaterfallText.Format("BoardNoAnswer", board.Error);
                 // compared with a fresh status: the interval may have been changed on the board
                 BoardWaterfallOutcome outcome = typed == null || typed.Value == board.Status.IntervalSeconds ? BoardWaterfallOutcome.Done : board.SetInterval(typed.Value);
                 if (outcome == BoardWaterfallOutcome.Done) outcome = board.Start();
@@ -430,7 +431,7 @@ namespace BecquerelMonitor
 
         private string placeShown;   // the address of the profile at the last request the panel has shown
 
-        private string PlaceKey() => board.Config.Host + "|" + board.Config.RestUrl;
+        private string PlaceKey() => board.Config.Host + "|" + (string.IsNullOrWhiteSpace(board.Config.RestUrl) ? board.Config.RestPort.ToString(CultureInfo.InvariantCulture) : board.Config.RestUrl);
 
         // null: the address in the profile has changed since the panel was read, a command must not go
         private string AskedPlace()
@@ -466,7 +467,7 @@ namespace BecquerelMonitor
         {
             if (link != null)
             {
-                await link.RefreshAsync();
+                await link.RefreshAsync(true);
             }
             else
             {
@@ -520,7 +521,7 @@ namespace BecquerelMonitor
             }
             else
             {
-                double[] calibration = null;
+                double[] calibration = null, boardScale = null;
                 string serial = null;
                 string text = await Run(() =>
                 {
@@ -540,6 +541,7 @@ namespace BecquerelMonitor
                     for (int i = 0; i < calibration.Length; i++)
                         parts[i] = calibration[i].ToString("G6", CultureInfo.InvariantCulture);
                     string coeffs = string.Join("; ", parts);
+                    boardScale = calibration;   // kept even when the user does not want it as the calibration
                     if (!AppUi.AskYesNo(this, WaterfallText.Format("BoardCalibrationAsk", coeffs), WaterfallText.Get("Title"), MessageBoxIcon.Question, false))
                         calibration = null;
                 }
@@ -549,6 +551,7 @@ namespace BecquerelMonitor
                 {
                     double[] cal = calibration ?? new double[0];
                     file = BoardWaterfallFile.New(path, cal, serial, board.Config.BoardMac, since);
+                    file.KeepScale(boardScale);
                 }
                 catch (Exception ex)
                 {
@@ -630,7 +633,7 @@ namespace BecquerelMonitor
                         link.LastTime.Value.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
                         link.Last.Rows,
                         link.File.Rows);
-                    if (link.File.Rows == 0 && (link.Last.Rejected == null || link.Last.Rejected.Count == 0)) text = WaterfallText.Get("BoardNoRows");
+                    if (link.File.Rows == 0 && link.Last.Gone == 0 && (link.Last.Rejected == null || link.Last.Rejected.Count == 0)) text = WaterfallText.Get("BoardNoRows");
                     if (link.Last.Gone > 0)
                         text += "\n" + WaterfallText.Format("BoardGone", link.Last.Gone);
                     if (link.Last.Rejected != null && link.Last.Rejected.Count > 0)

@@ -306,7 +306,7 @@
   <data name="BoardProgress" xml:space="preserve"><value>Reading segment {0} of {1}…</value></data>
   <data name="BoardDone" xml:space="preserve"><value>Refreshed at {0}. New rows: {1}, rows in the file: {2}.</value></data>
   <data name="BoardGone" xml:space="preserve"><value>Segments removed by the board before they were read: {0}.</value></data>
-  <data name="BoardRejected" xml:space="preserve"><value>Damaged or old-format segments, saved beside the file: {0}.</value></data>
+  <data name="BoardRejected" xml:space="preserve"><value>These segments cannot be added to the file (damaged, of an old format, recorded with another calibration or another spectrometer). They are saved beside the file, do not delete them: {0}.</value></data>
   <data name="BoardOpenSkipped" xml:space="preserve"><value>The segment that is being recorded cannot be added to the file yet: {0}.</value></data>
   <data name="BoardBusy" xml:space="preserve"><value>The board is busy. The rest will be read at the next refresh.</value></data>
   <data name="BoardFailed" xml:space="preserve"><value>The download was interrupted. {0}</value></data>

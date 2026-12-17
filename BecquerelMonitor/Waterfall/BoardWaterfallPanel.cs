@@ -299,7 +299,10 @@ namespace BecquerelMonitor
             if (boardEmbedded == null)
                 return false;
             if (!formUpdating)
+            {
                 boardEmbedded.WantedInterval = Math.Max(BoardWaterfallBoard.MinInterval, Math.Min(BoardWaterfallBoard.MaxInterval, decimal.ToInt32(waterfallRecordInterval.Value)));
+                ShowBoardInterval();   // the field shows what the board will be sent
+            }
             return true;
         }
     }

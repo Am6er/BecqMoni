@@ -177,6 +177,7 @@ static partial class BoardProbe
             public int Rows;
             public int Status = 200;
             public long Started = 1700000000;
+            public string RecordId;
         }
 
         private Board board;
@@ -226,6 +227,11 @@ static partial class BoardProbe
         {
             Entry e = entries.First(x => x.Index == index);
             e.Status = status;
+        }
+
+        public void SetRecordId(int index, string id)
+        {
+            entries.First(x => x.Index == index).RecordId = id;
         }
 
         public void SetStarted(int index, long started)
@@ -282,7 +288,8 @@ static partial class BoardProbe
                     sb.Append(e.Rows.ToString());
                     sb.Append(",\"finalized\":");
                     sb.Append(e.Finalized ? "true" : "false");
-                    sb.Append(",\"clean\":true,\"started_at\":" + e.Started + "}");
+                    sb.Append(",\"clean\":true,\"started_at\":" + e.Started);
+                    sb.Append((e.RecordId == null ? "" : ",\"record_id\":\"" + e.RecordId + "\"") + "}");
                 }
                 sb.Append(']');
                 return Json(sb.ToString());

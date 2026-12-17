@@ -27,14 +27,18 @@ namespace BecquerelMonitor
         internal int Channels { get; private set; }
         internal long Rows { get; private set; }
         internal double[] Calibration { get; }
+        // the scale of the board when the user refused to keep it as the calibration: still checked on every segment
+        internal double[] Scale { get; private set; }
+        internal void KeepScale(double[] scale) { if (Channels == 0 && scale != null) Scale = scale; }
         internal string Serial { get; }
         internal string Mac { get; }
         internal long Since { get; }
         // grows when the rows on the disk were found to differ from the known ones: what was taken from the board must be compared again
         internal int Generation { get; private set; }
 
-        private BoardWaterfallFile(string path, int channels, double[] calibration, string serial, string mac, long since, string id)
+        private BoardWaterfallFile(string path, int channels, double[] calibration, string serial, string mac, long since, string id, double[] scale = null)
         {
+            Scale = scale ?? new double[0];
             Path = path;
             Channels = channels;
             Rows = 0;
@@ -97,6 +101,8 @@ namespace BecquerelMonitor
             catch (BoardWaterfallRejected e) { throw Damaged(e); }
             catch (InvalidDataException e) { throw Damaged(e); }
             catch (FormatException e) { throw Damaged(e); }
+            catch (InvalidCastException e) { throw Damaged(e); }   // a value of another JSON type in the metadata
+            catch (OverflowException e) { throw Damaged(e); }
         }
 
         internal int Append(string segmentFile, CancellationToken token, out long read)
@@ -170,6 +176,12 @@ namespace BecquerelMonitor
                     bool isComplete;
                     using (var check = global::Aswf.AswfReader.OpenLive(Path))
                     {
+                        // a file replaced by another of the same size and time passes Check: the identity is read again before the first write
+                        string now;
+                        try { now = Describe(check, Path).id; }
+                        catch (Exception e) when (e is BoardWaterfallRejected || e is FormatException || e is InvalidCastException || e is OverflowException) { now = null; }
+                        if (now != id || check.Channels != Channels)
+                            throw new IOException("The file has been replaced: " + Path);
                         isComplete = check.IsComplete;
                     }
                     writer = isComplete
@@ -266,7 +278,12 @@ namespace BecquerelMonitor
             if (calibration == null) calibration = new double[0];
             string serial = GetMetaString(metadata, "serial");
 
-            return new BoardWaterfallFile(path, channels, calibration, serial, mac, since, id);
+            double[] scale = new double[0];
+            string scaleText = GetMetaString(boardDict, "scale");
+            if (!string.IsNullOrEmpty(scaleText))
+                scale = scaleText.Split(';').Select(x => double.Parse(x, CultureInfo.InvariantCulture)).ToArray();
+
+            return new BoardWaterfallFile(path, channels, calibration, serial, mac, since, id, scale);
         }
 
         private void Remember()
@@ -337,7 +354,7 @@ namespace BecquerelMonitor
             }
             if (!string.IsNullOrEmpty(serial) && !string.IsNullOrEmpty(Serial) && serial != Serial)
                 throw new BoardWaterfallRejected("Serial");
-            double[] own = Calibration, its = global::Aswf.Json.Calibration(metadata);
+            double[] own = Calibration.Length > 0 ? Calibration : Scale, its = global::Aswf.Json.Calibration(metadata);
             if (own == null || own.Length == 0 || its == null || its.Length == 0) return;
             for (int i = 0; i < Math.Max(own.Length, its.Length); i++)
             {
@@ -353,6 +370,16 @@ namespace BecquerelMonitor
             {
                 ulong h = 14695981039346656037UL;
                 h = (h ^ (ulong)row.DurationUs) * 1099511628211UL;
+                h = (h ^ (ulong)row.EndTicks) * 1099511628211UL;
+                // the sensor fields are sorted by number: the same rows give the same hash
+                foreach (var field in row.Fields)
+                {
+                    h = (h ^ field.Key) * 1099511628211UL;
+                    if (field.Value == null) continue;
+                    // as the SDK compares repeats: the two bytes of row_flags in field 4 and in tag 0x800A are not part of the row
+                    for (int j = field.Key == 4 || field.Key == 0x800a ? 2 : 0; j < field.Value.Length; j++)
+                        h = (h ^ field.Value[j]) * 1099511628211UL;
+                }
                 if (row.Counts != null)
                 {
                     for (int i = 0; i < row.Counts.Length; i++)
@@ -390,6 +417,8 @@ namespace BecquerelMonitor
             sb.Append(id);
             sb.Append("\",\"since\":");
             sb.Append(Since.ToString(CultureInfo.InvariantCulture));
+            if (Scale.Length > 0)
+                sb.Append(",\"scale\":\"").Append(string.Join(";", Scale.Select(x => x.ToString("G17", CultureInfo.InvariantCulture)))).Append('"');
             if (Mac != null && Mac.Length > 0)
             {
                 sb.Append(",\"mac\":\"");

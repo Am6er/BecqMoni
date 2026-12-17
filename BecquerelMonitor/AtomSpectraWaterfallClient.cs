@@ -68,6 +68,7 @@ namespace BecquerelMonitor
         public bool Finalized;
         public bool? Clean;
         public long StartedAt;
+        public string RecordId;   // from the header of the segment; null on firmware that does not list it
 
         internal static List<BoardWaterfallSegment> ParseList(string json)
         {
@@ -113,6 +114,10 @@ namespace BecquerelMonitor
                     Finalized = AtomSpectraJson.GetBool(o, "finalized", false),
                     Clean = clean,
                     StartedAt = (long)AtomSpectraJson.GetNumber(o, "started_at", 0),
+                    RecordId = !o.TryGetValue("record_id", out object rid) || rid == null ? null
+                        : rid is string rs ? (string.IsNullOrWhiteSpace(rs) ? null : rs)
+                        : rid is double rd ? rd.ToString("R", System.Globalization.CultureInfo.InvariantCulture)
+                        : Convert.ToString(rid, System.Globalization.CultureInfo.InvariantCulture),
                 });
             }
 

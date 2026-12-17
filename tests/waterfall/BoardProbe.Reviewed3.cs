@@ -7,7 +7,7 @@ using System.Threading;
 static partial class BoardProbe
 {
     // Builds a small ASWF file in memory and returns its raw bytes.
-    static byte[] SensorSegment(uint session, uint first, int rows, string unit)
+    static byte[] SensorSegment(uint session, uint first, int rows, string unit, ushort? flags = null)
     {
         string path = Path.Combine(Dir, Guid.NewGuid().ToString("N") + ".aswf");
         global::Aswf.AswfWriter writer = global::Aswf.AswfWriter.CreateAppendOnly(path, 1024);
@@ -24,6 +24,7 @@ static partial class BoardProbe
             row.Counts[7] = first + (uint)i + 1;
             row.Fields[8] = Encoding.UTF8.GetBytes(
                 "{\"org.example.t\":{\"value\":20,\"unit\":\"" + unit + "\"}}");
+            if (flags != null) row.Fields[4] = new byte[] { (byte)flags.Value, (byte)(flags.Value >> 8), 0, 0, 0, 0, 0, 0 };
             writer.Write(row);
         }
         writer.Complete();
