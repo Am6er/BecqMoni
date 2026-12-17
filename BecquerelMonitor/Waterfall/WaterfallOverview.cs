@@ -59,9 +59,24 @@ namespace BecquerelMonitor
         internal readonly float[] Values;
         internal readonly double[] Rate, Band, Temperature, Dose;
         internal readonly long[] Times, Bounds;
+        readonly long[] recordedUs;
+
+        // A preview or a zoom must never supply a partial preset baseline.
+        internal long RecordingTime(long rows)
+        {
+            if (Sampled || Bounds[0] != 0 || Bounds[Bounds.Length - 1] != rows) return -1;
+            long total = 0;
+            foreach (long us in recordedUs)
+            {
+                if (us < 0 || us > long.MaxValue - total) return -1;
+                total += us;
+            }
+            return total;
+        }
         internal readonly string[] Events;
         internal readonly bool Sampled;
         internal bool Cached;
+        internal long SummaryHits, SummaryReads;
         internal int Workers { get; private set; } = 1;
 
         // Only full renders under completeScan may extend the row cache. The
@@ -78,6 +93,7 @@ namespace BecquerelMonitor
             Temperature = new double[height];
             Dose = new double[height];
             Times = new long[height];
+            recordedUs = new long[height];
             Bounds = new long[height + 1];
             Events = new string[height];
             Sampled = sampled;
@@ -98,7 +114,14 @@ namespace BecquerelMonitor
         internal static WaterfallOverview BuildFrame(IWaterfallReader reader, long first, long last,
             int low, int high, int width, int height, int bandLow, int bandHigh,
             bool mean, bool quick, CancellationToken token, bool navigating, WaterfallDisplayGrid grid,
-            WaterfallOverview prior)
+            WaterfallOverview prior) =>
+            BuildWithTree(reader, first, last, low, high, width, height, bandLow, bandHigh, mean,
+                quick, token, navigating, grid, prior, null);
+
+        internal static WaterfallOverview BuildWithTree(IWaterfallReader reader, long first, long last,
+            int low, int high, int width, int height, int bandLow, int bandHigh,
+            bool mean, bool quick, CancellationToken token, bool navigating, WaterfallDisplayGrid grid,
+            WaterfallOverview prior, WaterfallSummaryTree tree)
         {
             if (first < 0 || last < first || last >= reader.Count || low < 0 || high <= low || high > reader.ChannelCount ||
                 bandLow < 0 || bandHigh <= bandLow || bandHigh > reader.ChannelCount || width < 1 || height < 1 ||
@@ -111,7 +134,8 @@ namespace BecquerelMonitor
             // The cache has per-channel peaks, which may come from different rows.
             // Compressed maxima must be taken after summing each individual row.
             var peakGrid = mean ? null : grid;
-            var cursor = new Cursor(reader, peakGrid, !mean && grid == null);
+            Cursor CreateCursor(IWaterfallReader input) => new Cursor(input, peakGrid, !mean && grid == null);
+            var cursor = CreateCursor(reader);
             var block = new Block(reader.ChannelCount);
             if (peakGrid == null && !navigating && reader is AswfReader aswf && reader.Count >= 4096 && coarse)
             {
@@ -160,7 +184,7 @@ namespace BecquerelMonitor
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException)
                 {
                     // Failure of the optional cache must not prevent a direct source read.
-                    cursor = new Cursor(reader, null, !mean);
+                    cursor = CreateCursor(reader);
                 }
             }
 
@@ -184,30 +208,47 @@ namespace BecquerelMonitor
                     cursor.History = result.rows;
                 }
             }
-            if (!quick && !navigating && mean && prior == null && result.session == null &&
+            if (quick || navigating || peakGrid != null || prior != null || result.session != null ||
+                !(reader is AswfV7Reader eligible) || !eligible.CanPartition || eligible.Indexed)
+                tree = null;
+            WaterfallSummaryTree.Scan CreateScan(Cursor input) => tree == null ? null :
+                new WaterfallSummaryTree.Scan(tree, input, reader.ChannelCount, !mean, first, end, height);
+            void Finish(WaterfallSummaryTree.Scan scan)
+            {
+                if (scan == null) return;
+                Interlocked.Add(ref result.SummaryHits, scan.Hits);
+                Interlocked.Add(ref result.SummaryReads, scan.Reads);
+            }
+            if (!quick && !navigating && prior == null && result.session == null &&
                 n >= 8192 && reader is AswfV7Reader source && source.CanPartition)
             {
                 int workers = WaterfallWorkers.Count(WaterfallWorkers.AvailableCores(), n, height);
                 if (workers > 1 && WaterfallWorkers.TryRun(source, workers, token, (part, index, stopToken) =>
                 {
                     int from = height * index / workers, until = height * (index + 1) / workers;
-                    var scan = new Cursor(part, null, false);
+                    // Each worker owns its peak buffers. Only the display grid is shared.
+                    var scan = CreateCursor(part);
                     var sums = new Block(part.ChannelCount);
+                    var summary = CreateScan(scan);
                     // Include the predecessor only as event context. Fill clears
                     // the sums before each new line. Each output has one writer.
                     if (from != 0)
                         scan.Fill(sums, result.Bounds[from] - 1, result.Bounds[from], stopToken);
                     for (int y = from; y < until; y++)
                     {
-                        scan.Fill(sums, result.Bounds[y], result.Bounds[y + 1], stopToken);
-                        result.Project(y, sums, low, high, width, bandLow, bandHigh, true, grid, null);
+                        if (summary != null) summary.Fill(sums, result.Bounds[y], result.Bounds[y + 1], stopToken);
+                        else scan.Fill(sums, result.Bounds[y], result.Bounds[y + 1], stopToken);
+                        result.Project(y, sums, low, high, width, bandLow, bandHigh, mean, grid, scan.Peaks);
                     }
+                    Finish(summary);
                 }))
                 {
+                    result.Cached = result.SummaryHits != 0;
                     result.Workers = workers;
                     return result;
                 }
             }
+            var serial = CreateScan(cursor);
             int old = 0;
             for (int y = 0; y < height; y++)
             {
@@ -227,6 +268,7 @@ namespace BecquerelMonitor
                         result.Temperature[y] = prior.Temperature[old];
                         result.Dose[y] = prior.Dose[old];
                         result.Times[y] = prior.Times[old];
+                        result.recordedUs[y] = prior.recordedUs[old];
                         result.Events[y] = prior.Events[old];
                         result.tails[y] = prior.tails[old];
                         cursor.Resume(stop, result.tails[y]);
@@ -239,13 +281,18 @@ namespace BecquerelMonitor
                     long pos = y == 0 ? first : y == height - 1 ? last : (start + stop - 1) / 2;
                     cursor.Fill(block, pos, pos + 1, token, true);
                 }
+                else if (serial != null) serial.Fill(block, start, stop, token);
                 else cursor.Fill(block, start, stop, token);
                 if (result.tails != null) result.tails[y] = cursor.Tail;
                 result.Project(y, block, low, high, width, bandLow, bandHigh, mean, grid, cursor.Peaks);
             }
-            result.Cached |= cursor.Reused;
+            Finish(serial);
+            result.Cached |= cursor.Reused || result.SummaryHits != 0;
             return result;
         }
+
+        internal static long Bound(long first, long end, int y, int height) =>
+            first + ((end - first) * y + height - 1) / height;
 
         void Partition(long first, long end, long alignment)
         {
@@ -253,7 +300,7 @@ namespace BecquerelMonitor
             Bounds[Rate.Length] = end;
             for (int y = 1; y < Rate.Length; y++)
             {
-                long row = first + ((end - first) * y + Rate.Length - 1) / Rate.Length;
+                long row = Bound(first, end, y, Rate.Length);
                 Bounds[y] = row - row % alignment;
             }
         }
@@ -263,6 +310,7 @@ namespace BecquerelMonitor
         {
             Events[y] = b.Event;
             Times[y] = b.Time;
+            recordedUs[y] = b.RecordedUs;
             long total = 0, band = 0;
             for (int c = 0; c < b.Counts.Length; c++) total = checked(total + b.Counts[c]);
             for (int c = bandLow; c < bandHigh; c++) band = checked(band + b.Counts[c]);
@@ -445,7 +493,10 @@ namespace BecquerelMonitor
             {
                 b.Clear();
                 if (Peaks != null) Array.Clear(Peaks, 0, Peaks.Length);
-                var totals = !single && History == null && !channelPeaks && peakGrid == null ? b.Counts : null;
+                // Grouped peaks need the sum of each display bin within one spectrum.
+                // Only native channel peaks can be updated directly by the decoder.
+                var totals = !single && History == null && peakGrid == null ? b.Counts : null;
+                var peaks = totals != null && channelPeaks ? b.Peak : null;
                 bool aggregate = end - start > 1 && reader is AswfV7Reader source && source.Indexed;
                 if (aggregate)
                 {
@@ -462,6 +513,7 @@ namespace BecquerelMonitor
                         Reused = true;
                         if (packed == null)
                         {
+                            b.AddExposure(row.ExposureUs);
                             b.Mark("WaterfallEventOtherGrid");
                             previous = -2;
                             continue;
@@ -476,7 +528,7 @@ namespace BecquerelMonitor
                     if (reader is AswfV7Reader v7)
                     {
                         wide = v7.OverviewRow(i, out row, out bool duplicate, out bool added, single,
-                            aggregate ? identities : null, totals);
+                            aggregate ? identities : null, totals, peaks);
                         if (added)
                         {
                             b.Mark(Event(row, i == previous + 1));
@@ -488,6 +540,8 @@ namespace BecquerelMonitor
                         History?.Remember(i, row, wide);
                         if (wide == null)
                         {
+                            // The recording includes rows outside the selected display grid.
+                            b.AddExposure(row.ExposureUs);
                             if (duplicate)
                             {
                                 b.Mark("WaterfallEventWarning");
@@ -501,6 +555,7 @@ namespace BecquerelMonitor
                     }
                     else if (!reader.ReadRow(i, bins, out row))
                     {
+                        b.RecordedUs = -1;
                         b.Mark("WaterfallEventCrcError");
                         previous = -2;
                         continue;
@@ -519,6 +574,42 @@ namespace BecquerelMonitor
                     previous = i;
                     prior = row;
                 }
+            }
+
+            internal string FirstEvent(AswfRow row, long index) => Event(row, previous == index - 1);
+
+            // Completed mask 15, native channels only. Keep the line's floating
+            // point additions in row order even when a leaf cannot be cached.
+            internal string ReadPart(Block part, Block line, WaterfallSummaryTree.Run run,
+                long start, long stop, CancellationToken token)
+            {
+                part.Clear();
+                var source = (AswfV7Reader)reader;
+                string first = null;
+                for (long i = start; i < stop; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var wide = source.OverviewRow(i, out var row, out _, out bool added, false, null,
+                        part.Counts, channelPeaks ? part.Peak : null);
+                    if (!added && wide == null)
+                    {
+                        run.Valid = false;
+                        line.AddExposure(row.ExposureUs);
+                        line.Mark("WaterfallEventOtherGrid");
+                        previous = -2;
+                        continue;
+                    }
+                    string marker = FirstEvent(row, i);
+                    if (i == start) first = marker;
+                    run.Append(ref row, marker, i == start);
+                    line.Mark(marker);
+                    line.AddTime(row);
+                    if (!added) part.Add(row, bins, wide, channelPeaks);
+                    previous = i;
+                    prior = row;
+                }
+                run.Tail = prior;
+                return first;
             }
 
             string Event(AswfRow row, bool adjacent)

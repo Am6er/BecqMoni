@@ -44,6 +44,7 @@ namespace BecquerelMonitor
         internal const int IdentityLimit = 2000000;
         readonly bool live;
         readonly bool segment;
+        readonly bool bulkRead;
         readonly Grid grid;
         IEnumerator<Row7> iterator;
         uint[] overviewBuffer;
@@ -165,11 +166,17 @@ namespace BecquerelMonitor
 
         internal AswfV7Reader(string path) : this(path, null) { }
 
-        internal AswfV7Reader(string path, Grid selection)
+        internal AswfV7Reader(string path, Grid selection) : this(path, selection, false) { }
+
+        internal AswfV7Reader(string path, Grid selection, bool bulkRead)
         {
             this.path = path;
+            this.bulkRead = bulkRead;
             session = WaterfallRecording.WriterSession(path);
-            var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            // The first complete overview reads adjacent spectra. Keep small
+            // buffers for preview, random access, live recording and cache hits.
+            var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite,
+                bulkRead ? 32768 : 4096);
             try
             {
                 stream.Position = 16;
@@ -260,15 +267,15 @@ namespace BecquerelMonitor
 
         Aswf.AswfReader.G64Sum overviewSum;
 
-        Row7 Read(long index, long[] totals)
+        Row7 Read(long index, long[] totals, float[] peaks)
         {
-            if (next != index || iterator == null || overviewSum?.Counts != totals)
+            if (next != index || iterator == null || overviewSum?.Counts != totals || overviewSum?.Peaks != peaks)
             {
                 iterator?.Dispose();
                 // OverviewRow consumes each spectrum before advancing. Never lend
                 // this array to sums, exports, duplicate checks or public SDK callers.
                 if (overviewBuffer == null) overviewBuffer = new uint[ChannelCount];
-                overviewSum = totals == null ? null : new Aswf.AswfReader.G64Sum(totals);
+                overviewSum = totals == null ? null : new Aswf.AswfReader.G64Sum(totals, peaks);
                 iterator = file.ReadSliceCore(checked((ulong)index), file.RowCount, overviewBuffer, overviewSum).GetEnumerator();
             }
             if (!iterator.MoveNext()) throw new EndOfStreamException();
@@ -291,13 +298,16 @@ namespace BecquerelMonitor
             {
                 Session = value.Session, Sequence = value.Sequence,
                 UtcTicks = ticks, HasDate = ticks > 0,
-                Timestamp = ticks == 0 ? 0 : new DateTimeOffset(ticks, TimeSpan.Zero).ToUnixTimeSeconds(),
+                // Utc has already validated the absolute, nonnegative ticks.
+                // Divide before subtracting the epoch to floor pre-1970 values too.
+                Timestamp = ticks == 0 ? 0 : ticks / TimeSpan.TicksPerSecond - Epoch / TimeSpan.TicksPerSecond,
                 ExposureUs = value.DurationUs,
                 Duration = (int)Math.Min(int.MaxValue, value.DurationUs / 1000000),
                 Microseconds = (int)(value.DurationUs % 1000000),
                 Temperature = double.NaN, Dose = double.NaN
             };
             var fields = value.Fields;
+            if (history.Tag == 0 && fields.Count == 0) return row;
             if (history.Tag != 0)
             {
                 bool imported = value.Index < history.Rows;
@@ -348,7 +358,7 @@ namespace BecquerelMonitor
             // reader may see the old CLOSED slot but no longer find its state trailer.
             // Only opening an extra handle is optional. Never swallow a scan failure.
             AswfV7Reader part;
-            try { part = new AswfV7Reader(path, grid); }
+            try { part = new AswfV7Reader(path, grid, bulkRead); }
             catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException)
             {
                 return null;
@@ -373,11 +383,11 @@ namespace BecquerelMonitor
         }
 
         internal uint[] OverviewRow(long index, out AswfRow row, out bool duplicate, out bool added,
-            bool single = false, Dictionary<ulong, ulong> ids = null, long[] totals = null)
+            bool single = false, Dictionary<ulong, ulong> ids = null, long[] totals = null, float[] peaks = null)
         {
             // Inline grids, duplicate checking and public ReadRow require the original channels.
-            var value = single ? file.ReadRow((ulong)index) :
-                Read(index, live && grid.Id == 0 && ids == null ? totals : null);
+            if (!live || grid.Id != 0 || ids != null) totals = null;
+            var value = single ? file.ReadRow((ulong)index) : Read(index, totals, totals == null ? null : peaks);
             added = !single && overviewSum != null && overviewSum.Added;
             row = Decode(value, history);
             duplicate = ids != null && Duplicate(ids, value);

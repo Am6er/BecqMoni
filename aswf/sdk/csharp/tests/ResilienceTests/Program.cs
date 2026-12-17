@@ -1132,6 +1132,109 @@ static class Program
             }
         });
 
+        Run("C3_direct_G64_peaks", () =>
+        {
+            // Alternating zero lanes and a sparse escape exercise all packed
+            // widths. The largest count need not have the largest rate.
+            const int n = 1024;
+            uint[] masks = { 1, 3, 15, 255, 65535, uint.MaxValue };
+            var counts = new uint[n];
+            for (int group = 0; group < masks.Length; group++)
+                for (int j = 0; j < 64; ++j)
+                    // Keep the 32-bit group dense enough to select packed rather than sparse encoding.
+                    if (masks[group] == uint.MaxValue || j % 3 != 0)
+                        counts[group * 64 + j] = masks[group] - (uint)j % masks[group];
+            counts[384] = 1; counts[387] = 2; counts[391] = 3; counts[447] = uint.MaxValue;
+            string p = NewPath();
+            using (var w = AswfWriter.CreateLive(p, n))
+            {
+                w.Write(counts, 333333);
+                w.Write(counts, 0);
+                w.Write(new uint[n], 500000);
+                w.Write(Enumerable.Repeat(uint.MaxValue, n).ToArray(), 1000000);
+                counts[384] = 2;
+                counts[387] = 19;
+                w.Write(counts, 1000001);
+                w.Complete();
+            }
+            Expect<ArgumentException>(() => new AswfReader.G64Sum(new long[n], new float[n - 1]));
+            using (var reader = AswfReader.OpenLive(p))
+            {
+                var direct = new AswfReader.G64Sum(new long[n], new float[n]);
+                var sums = new long[n];
+                var peaks = new float[n];
+                foreach (var row in reader.ReadSliceCore(0, 5, new uint[n], direct))
+                {
+                    var full = reader.ReadRow(row.Index);
+                    bool added = row.Index == 0 || row.Index == 4;
+                    Check(direct.Added == added, "wrong peak accumulation mode");
+                    if (added)
+                    {
+                        Check(row.Code == 64 && row.Counts.Length == 0, "expanded peak row");
+                        for (int i = 0; i < n; ++i)
+                        {
+                            sums[i] += full.Counts[i];
+                            float rate = (float)((long)full.Counts[i] / (full.DurationUs / 1000000.0));
+                            peaks[i] = Math.Max(peaks[i], rate);
+                        }
+                    }
+                    else Check(row.Counts.SequenceEqual(full.Counts), "peak fallback counts");
+                    Check(direct.Counts.SequenceEqual(sums) && direct.Peaks.SequenceEqual(peaks), "G64 peak mismatch");
+                }
+                direct.Counts[447] = long.MaxValue;
+                Expect<OverflowException>(() => reader.ReadSliceCore(0, 1, new uint[n], direct).First());
+            }
+        });
+
+        Run("C3_packed_G64_peak_bytes", () =>
+        {
+            // Exercise every possible first and last byte at each packed width.
+            // Dense middle lanes force the writer to select 1, 2 and 4 bits.
+            const int n = 3 * 64;
+            string p = NewPath();
+            using (var w = AswfWriter.CreateLive(p, n))
+            {
+                var counts = new uint[n];
+                for (int value = 0; value < 256; value++)
+                {
+                    for (int group = 0; group < 3; group++)
+                    {
+                        int bits = 1 << group, lanes = 8 / bits, mask = (1 << bits) - 1;
+                        for (int i = 0; i < 64; i++)
+                        {
+                            int packed = i < lanes ? value : i >= 64 - lanes ? 255 - value : 255;
+                            counts[64 * group + i] = (uint)((packed >> (bits * (i % lanes))) & mask);
+                        }
+                    }
+                    w.Write(counts, (ulong)(333333 + value));
+                }
+                w.Complete();
+            }
+            using (var reader = AswfReader.OpenLive(p))
+            {
+                var direct = new AswfReader.G64Sum(new long[n], new float[n]);
+                var sums = new long[n];
+                int seen = 0;
+                foreach (var row in reader.ReadSliceCore(0, 256, new uint[n], direct))
+                {
+                    Check(direct.Added && row.Code == 64, "packed peak row bypassed");
+                    var full = reader.ReadRow(row.Index);
+                    for (int i = 0; i < n; i++)
+                    {
+                        sums[i] += full.Counts[i];
+                        float rate = (float)((long)full.Counts[i] / (full.DurationUs / 1000000.0));
+                        Check(direct.Counts[i] == sums[i] && direct.Peaks[i] == rate, "packed peak lane");
+                    }
+                    // Make every subsequent byte observable, even after a larger peak.
+                    Array.Clear(direct.Peaks, 0, n);
+                    seen++;
+                }
+                Check(seen == 256, "missing packed peak rows");
+                direct.Counts[n - 1] = long.MaxValue;
+                Expect<OverflowException>(() => reader.ReadSliceCore(0, 1, new uint[n], direct).First());
+            }
+        });
+
         Run("C3_alternating_payloads_and_fields", () =>
         {
             foreach (bool live in new[] { false, true })

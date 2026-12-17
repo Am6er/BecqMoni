@@ -175,7 +175,7 @@ namespace BecquerelMonitor
             else RequestFrame();
         }
 
-        enum RenderMode { Normal, Navigate, Follow }
+        enum RenderMode { Normal, Navigate, Follow, Resize }
         bool previewing, navigationPending;
 
         // Finish one bounded preview while the thumb or wheel moves. The viewport
@@ -229,38 +229,68 @@ namespace BecquerelMonitor
                 view.SameProjection(frame.View) ? frame.Data : null;
             try
             {
-                if (reusable == null && mode == RenderMode.Normal)
+                if (reusable == null && (mode == RenderMode.Normal || mode == RenderMode.Resize))
                 {
-                    await Task.Delay(70, token);
-                    // Resize requests run inside Dock layout. Updating the label there resets its width.
+                    // Start a blank overview immediately. Still coalesce resize
+                    // events inside Dock layout, where setting the label resets its width.
+                    if (mode == RenderMode.Resize || frame != null || !snapshot.CanSummarize)
+                        await Task.Delay(70, token);
                     status.Text = Get("Reading");
                 }
                 // Follow already has a frame. Sampling individual rows would briefly
                 // change both the map intensity and the CPS scales on every append.
                 bool quick = mode != RenderMode.Follow;
+                if (quick && reusable == null && (view.Mean || view.Grid == null) &&
+                    completeScan.CurrentCount != 0 &&
+                    snapshot.Tree?.CanSkipPreview(view.Top, view.End, view.Height, !view.Mean) == true)
+                    quick = previewing = false;
+                bool defer = false;
                 while (true)
                 {
-                    Frame next = await Task.Run(() =>
+                    Frame next = await Task.Run(async () =>
                     {
-                        if (reusable != null) return Raster(view, reusable, token);
+                        // Allow navigation to settle while the UI paints the
+                        // preview. A busy UI must not delay starting the scan.
+                        if (defer) await Task.Delay(90, token).ConfigureAwait(false);
+                        if (reusable != null) return snapshot.Unchanged ? Raster(view, reusable, token) : null;
                         if (!quick) completeScan.Wait(token);
                         try
                         {
-                            using (var file = snapshot.Open(token))
+                            var tree = !quick && prior == null && (view.Mean || view.Grid == null)
+                                ? snapshot.PrepareTree() : null;
+                            bool bulkRead = tree != null && (tree.Bytes == 0 && view.Top == 0 && view.End == snapshot.Rows ||
+                                view.End - view.Top < snapshot.Rows / 8);
+                            using (var file = snapshot.OpenReader(token, bulkRead))
                             {
+                                // The reader denies rename until disposed. Validate
+                                // identity before looking up or storing even one node.
+                                if (!snapshot.Unchanged) return null;
                                 if (file.Count < view.End)
                                     throw new IOException(Get("Replaced"));
-                                var data = WaterfallOverview.BuildFrame(file, view.Top, view.End - 1,
+                                var data = WaterfallOverview.BuildWithTree(file, view.Top, view.End - 1,
                                     view.Left, view.Right, view.Width, view.Height, view.BandLow, view.BandHigh,
-                                    view.Mean, quick, token, navigating && quick, view.Grid, prior);
+                                    view.Mean, quick, token, navigating && quick, view.Grid, prior, tree);
                                 token.ThrowIfCancellationRequested();
                                 return Raster(view, data, token);
                             }
                         }
                         finally { if (!quick) completeScan.Release(); }
                     }, token);
-                    if (token.IsCancellationRequested) { next.Bitmap.Dispose(); return; }
+                    if (next == null || token.IsCancellationRequested || snapshot.Broken)
+                    {
+                        next?.Bitmap.Dispose();
+                        if (!token.IsCancellationRequested) CheckSource();
+                        return;
+                    }
                     SetFrame(next);
+                    var recording = Acquisition?.ActiveResultData.MeasurementController.Waterfall;
+                    if (snapshot == stamp && !snapshot.Incomplete && recording != null)
+                    {
+                        long us = next.Data.RecordingTime(snapshot.Rows);
+                        if (us >= 0) Interlocked.Exchange(ref snapshot.RecordedUs, us);
+                        if (recording.RestoreTime(snapshot.Rows, (uint)snapshot.Header, us))
+                            RecordingTimeChanged?.Invoke();
+                    }
                     if (navigationPending) break;
                     previewing = false;
                     readyStatus = next.Data.Sampled ? Get("Sampled") : Format("Ready", count, view.Top + 1, view.End, formatName);
@@ -268,7 +298,7 @@ namespace BecquerelMonitor
                     UpdateCursorInfo(MapBounds());
                     if (!next.Data.Sampled) break;
                     // Defer the full scan, never the first visual response.
-                    if (navigating) await Task.Delay(90, token);
+                    defer = navigating;
                     quick = false;
                 }
             }

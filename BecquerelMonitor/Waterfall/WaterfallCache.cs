@@ -33,6 +33,16 @@ namespace BecquerelMonitor
                 Peak = new float[channels];
             }
             internal double Live;
+            // Keep the recording clock independent of floating-point rate sums.
+            // -1 means unavailable (corrupt row or outside the Int64 clock range).
+            internal long RecordedUs;
+            internal void AddExposure(ulong us, long length = 1)
+            {
+                if (RecordedUs < 0 || us > (ulong)(long.MaxValue - RecordedUs) ||
+                    length > 1 && us > (ulong)(long.MaxValue - RecordedUs) / (ulong)length)
+                    RecordedUs = -1;
+                else RecordedUs += (long)us * length;
+            }
             internal long Time;
             internal double DoseTime, TempTime;
             internal double Temp, Dose;
@@ -42,7 +52,7 @@ namespace BecquerelMonitor
             {
                 Array.Clear(Counts, 0, Counts.Length);
                 Array.Clear(Peak, 0, Peak.Length);
-                Time = 0;
+                Time = RecordedUs = 0;
                 Live = DoseTime = TempTime = 0;
                 Temp = Dose = 0;
                 Event = null;
@@ -58,6 +68,7 @@ namespace BecquerelMonitor
                 Time = row.HasDate ? row.Timestamp : 0;
                 double duration = row.LiveSeconds;
                 if (duration <= 0) return 0;
+                AddExposure(row.ExposureUs != 0 ? row.ExposureUs : (ulong)row.LiveUs);
                 Live += duration;
                 if (!double.IsNaN(row.Temperature) && !double.IsInfinity(row.Temperature))
                 {
@@ -96,12 +107,18 @@ namespace BecquerelMonitor
             internal void Merge(Block next)
             {
                 Mark(next.Event);
+                AddExposure(unchecked((ulong)next.RecordedUs));
                 Live += next.Live;
                 Time = next.Time;
                 TempTime += next.TempTime;
                 DoseTime += next.DoseTime;
                 Temp += next.Temp;
                 Dose += next.Dose;
+                AddChannels(next);
+            }
+
+            internal void AddChannels(Block next)
+            {
                 for (int i = 0; i < Counts.Length; i++)
                 {
                     Counts[i] = checked(Counts[i] + next.Counts[i]);
@@ -162,8 +179,13 @@ namespace BecquerelMonitor
                                 oldWrite <= write && reader.Count - oldCount <= 4096) &&
                             r.ReadInt64() == reader.Checkpoints(oldCount))
                         {
-                            Covered = blocks * stride;
-                            return true;
+                            // Rebuild caches predating the integer exposure field.
+                            stream.Position = 40 + 112;
+                            if (blocks > 0 && r.ReadInt64() == ClockTag)
+                            {
+                                Covered = blocks * stride;
+                                return true;
+                            }
                         }
                     }
                 }
@@ -211,12 +233,17 @@ namespace BecquerelMonitor
             return Open(reader, false, token);
         }
 
+        const long ClockTag = 0x315355454D495457;
         void Write(BinaryWriter output, Block b)
         {
             using (var w = new BinaryWriter(new MemoryStream(bytes, 0, 128, true)))
             {
                 w.Write(b.Live); w.Write(b.Time); w.Write(b.TempTime); w.Write(b.DoseTime);
                 w.Write(b.Temp); w.Write(b.Dose); w.Write(b.Event ?? "");
+                // Use reserved bytes. Older wf4 caches have no exact clock.
+                w.BaseStream.Position = 112;
+                w.Write(ClockTag);
+                w.Write(b.RecordedUs);
             }
             Buffer.BlockCopy(b.Counts, 0, bytes, 128, 65536);
             Buffer.BlockCopy(b.Peak, 0, bytes, 128 + 65536, 32768);
@@ -247,6 +274,8 @@ namespace BecquerelMonitor
                 b.Live = r.ReadDouble(); b.Time = r.ReadInt64(); b.TempTime = r.ReadDouble(); b.DoseTime = r.ReadDouble();
                 b.Temp = r.ReadDouble(); b.Dose = r.ReadDouble(); b.Event = r.ReadString();
                 if (b.Event.Length == 0) b.Event = null;
+                r.BaseStream.Position = 112;
+                b.RecordedUs = r.ReadInt64() == ClockTag ? r.ReadInt64() : -1;
             }
             Buffer.BlockCopy(bytes, 128, b.Counts, 0, 65536);
             Buffer.BlockCopy(bytes, 128 + 65536, b.Peak, 0, 32768);

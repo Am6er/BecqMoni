@@ -409,17 +409,17 @@ namespace BecquerelMonitor
 
         // A valid trailer authenticates only the boundary rows. Check the entire
         // sequence under the caller's file lock before saving or resuming it.
-        internal void CheckCompletedRecording(Stream copy, CancellationToken token)
+        internal long CheckCompletedRecording(Stream copy, CancellationToken token)
         {
             if (RecordingTrailer == null) throw Invalid(WaterfallText.Get("RecordIncomplete"));
-            CheckRecordingRows(copy, token, false);
+            return CheckRecordingRows(copy, token, false);
         }
 
-        void CheckRecordingRows(Stream output, CancellationToken token, bool recover)
+        long CheckRecordingRows(Stream output, CancellationToken token, bool recover)
         {
             var bins = new ushort[Channels];
             uint saturatedRows = 0, saturatedCounts = 0;
-            long end = 0;
+            long end = 0, recordedUs = 0;
             lock (streamLock)
             {
                 if (output != null)
@@ -443,6 +443,8 @@ namespace BecquerelMonitor
                         saturatedRows++;
                         saturatedCounts = (uint)Math.Min(uint.MaxValue, (long)saturatedCounts + lost);
                     }
+                    long us = row.LiveUs;
+                    recordedUs = recordedUs < 0 || us > long.MaxValue - recordedUs ? -1 : recordedUs + us;
                     end = row.HasDate ? row.Timestamp : 0;
                     output?.Write(rowBuffer, 0, RowBytes);
                 }
@@ -453,6 +455,7 @@ namespace BecquerelMonitor
             if (U32(trailer, 36) != saturatedRows || U32(trailer, 40) != saturatedCounts)
                 throw Invalid(WaterfallText.Get("RecordIncomplete"));
             output?.Write(trailer, 0, trailer.Length);
+            return recordedUs;
         }
 
         bool ValidateTrailer(long offset, Dictionary<string, object> h, long rows)

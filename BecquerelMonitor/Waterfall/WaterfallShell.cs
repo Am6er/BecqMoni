@@ -131,6 +131,11 @@ namespace BecquerelMonitor
                 UpdateSaveCommands();
                 ScheduleWaterfallLayout();
             };
+            doc.RecordingTimeChanged = () =>
+            {
+                if (!mainFormClosing && ActiveWaterfall == doc && !dcControlPanel.IsDisposed)
+                    dcControlPanel.ShowRecordingStatus();
+            };
             doc.SelectionChanged = () =>
             {
                 if (!mainFormClosing && ActiveWaterfall == doc && !dcControlPanel.IsDisposed)

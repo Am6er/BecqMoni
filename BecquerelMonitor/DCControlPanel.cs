@@ -137,8 +137,13 @@ namespace BecquerelMonitor
                 return;
             }
             resultDataStatus.PresetTime = this.PresetTime;
-            if (!replacing && WaterfallLimitReached(resultDataStatus)) return;
-            if (!replacing && (int)resultDataStatus.ElapsedTime.TotalSeconds >= this.PresetTime)
+            // Defer the resume decision until the file is locked and its clock verified.
+            if (this.mainForm.ActiveWaterfall?.SourcePath != null)
+            {
+                ResumeWaterfall(this.mainForm.ActiveWaterfall, false);
+                return;
+            }
+            if (!replacing && activeResultData.MeasurementController.Waterfall.LimitSeconds(resultDataStatus) >= this.PresetTime)
             {
                 // (`AMBER241`(10), 20.10.2026) Отказ — словами. Прежде «Старт» здесь молча
                 // возвращался: время спектра уже не меньше лимита, мерить дальше нечего, а
@@ -150,9 +155,7 @@ namespace BecquerelMonitor
             }
             if (this.mainForm.ActiveWaterfall != null)
             {
-                var doc = this.mainForm.ActiveWaterfall;
-                if (doc.SourcePath != null) ResumeWaterfall(doc, false);
-                else StartWaterfall(doc, false);
+                StartWaterfall(this.mainForm.ActiveWaterfall, false);
                 return;
             }
             activeDocument.Dirty = true;
@@ -187,7 +190,7 @@ namespace BecquerelMonitor
             }
             resultDataStatus.PresetTime = this.PresetTime;
             if (WaterfallLimitReached(resultDataStatus)) return false;
-            if ((int)resultDataStatus.ElapsedTime.TotalSeconds >= this.PresetTime)
+            if (activeResultData.MeasurementController.Waterfall.LimitSeconds(resultDataStatus) >= this.PresetTime)
             {
                 return false;
             }
@@ -457,7 +460,8 @@ namespace BecquerelMonitor
             DocEnergySpectrum activeDocument = this.mainForm.MeasurementDocument;
             ResultData activeResultData = activeDocument.ActiveResultData;
             ResultDataStatus resultDataStatus = activeResultData.ResultDataStatus;
-            double totalSeconds = resultDataStatus.ElapsedTime.TotalSeconds;
+            double totalSeconds = activeResultData.MeasurementController?.Waterfall.LimitSeconds(resultDataStatus)
+                ?? resultDataStatus.ElapsedTime.TotalSeconds;
             // AMBER177: предел 0 у пустого спектра давал 0/0 = NaN, и полоса
             // бросала на каждом обновлении. Предел ≤ 0 означает «уже достигнут»
             // (набор при нём не стартует и останавливается сразу,
@@ -486,7 +490,7 @@ namespace BecquerelMonitor
             }
             this.percentageProgressBar1.DoubleValue = progress;
             this.percentageProgressBar1.PriorText = activeResultData.MeasurementController?.DeferredStopPending == true
-                ? Resources.AmplitudaSerialStopping : ((int)totalSeconds).ToString(CultureInfo.InvariantCulture);
+                ? Resources.AmplitudaSerialStopping : double.IsNaN(totalSeconds) ? "…" : ((long)totalSeconds).ToString(CultureInfo.InvariantCulture);
             this.percentageProgressBar1.Invalidate();
         }
 

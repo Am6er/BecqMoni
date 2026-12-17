@@ -99,7 +99,7 @@ namespace BecquerelMonitor
             canvas.Controls.Add(cursorInfo);
             cursorInfo.Paint += DrawCursorInfo;
             canvas.Paint += PaintView;
-            canvas.Resize += (s, e) => RequestFrame();
+            canvas.Resize += (s, e) => RenderFrame(RenderMode.Resize);
             canvas.MouseWheel += (s, e) =>
             {
                 if (frame == null) return;

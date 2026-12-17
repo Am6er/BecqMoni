@@ -39,7 +39,7 @@ namespace BecquerelMonitor
                 if (Busy || string.Equals(value, filePath, StringComparison.OrdinalIgnoreCase)) return;
                 filePath = value;
                 LastError = null;
-                rows = lost = 0;
+                rows = lost = savedUs = 0;
             }
         }
         internal int IntervalSeconds { get; set; } = 60;
@@ -54,6 +54,7 @@ namespace BecquerelMonitor
             if (Busy) throw new InvalidOperationException();
             filePath = source;
             rows = count;
+            savedUs = count == 0 ? 0 : -1;
             headerCrc = crc;
             IntervalSeconds = seconds;
         }
@@ -62,7 +63,16 @@ namespace BecquerelMonitor
         // Never silently adopt a replacement or a truncated recording.
         internal void ObserveCompleted(long count, uint crc)
         {
-            if (!Busy && crc == headerCrc && count > Rows) rows = count;
+            if (Busy || crc != headerCrc || count <= Rows) return;
+            rows = count;
+            savedUs = -1;
+        }
+
+        internal bool RestoreTime(long count, uint crc, long us)
+        {
+            if (Busy || count != Rows || crc != headerCrc || us < 0 || savedUs == us) return false;
+            savedUs = us;
+            return true;
         }
 
         internal void UseCopy(string destination)
@@ -78,6 +88,12 @@ namespace BecquerelMonitor
         internal bool HasSavedRows => !Busy && failure == null && Rows > 0;
         internal long Rows => Interlocked.Read(ref rows);
         internal long LostCounts => Interlocked.Read(ref lost);
+        // The spectrogram's own live time: the saved rows, plus the current run
+        // while recording. Never the board's accumulation since its last reset.
+        internal double RecordedSeconds => Busy ? priorUs / 1e6 + Math.Max(0, lastLive - liveOrigin)
+            : savedUs < 0 ? double.NaN : savedUs / 1e6;
+        // The time the preset is compared with: a spectrogram's own, a spectrum's elapsed.
+        internal double LimitSeconds(ResultDataStatus status) => Standalone ? RecordedSeconds : status.ElapsedTime.TotalSeconds;
         internal string LastError { get; private set; }
 
         sealed class Sample
@@ -97,7 +113,7 @@ namespace BecquerelMonitor
         double[] calibration;
         double measurementOrigin, liveOrigin, lastLive;
         long measuredSeconds, roundedLiveSeconds, writtenUs;
-        long rows, lost;
+        long rows, lost, savedUs, priorUs;
         bool awaitPacket, fromZero, haveRows;
         BlockingCollection<Sample> queue;
         TaskCompletionSource<bool> completed;
@@ -151,6 +167,7 @@ namespace BecquerelMonitor
                 filePath = path;
                 lost = 0;
                 measuredSeconds = roundedLiveSeconds = writtenUs = 0;
+                priorUs = Append ? savedUs : (savedUs = 0);
                 haveRows = Append;
                 failure = null;
                 return true;
@@ -166,18 +183,27 @@ namespace BecquerelMonitor
 
         // Keep the same handle and writer lock from background validation through
         // the first accepted sample. A mask-31 scan can span the whole archive.
-        sealed class VerifiedV7 : FileStream
+        class VerifiedRecording : FileStream
+        {
+            internal long RecordedUs;
+            internal VerifiedRecording(string path) : base(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, 32768) { }
+        }
+
+        sealed class VerifiedV7 : VerifiedRecording
         {
             internal global::Aswf.AswfWriter Writer;
             internal IDictionary<string, object> Metadata;
             internal bool DeviceSegment;
             internal int Channels;
-            internal VerifiedV7(string path) : base(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, 32768) { }
+            internal VerifiedV7(string path) : base(path) { }
         }
 
         bool inlineCalibration;
         FileStream verified;
-        internal FileStream VerifyContinuation(string source, CancellationToken token)
+        internal FileStream VerifyContinuation(string source, CancellationToken token) =>
+            VerifyForResume(source, token, null);
+
+        internal FileStream VerifyForResume(string source, CancellationToken token, Func<long> verifiedTime)
         {
             if (AswfV7Reader.IsV7(source))
             {
@@ -193,6 +219,21 @@ namespace BecquerelMonitor
                         if (!file.IsComplete || file.RowCount != (ulong)Rows || file.HeaderChecksum != headerCrc ||
                             file.IncompleteTailBytes != 0 || !IsRecording(file, metadata))
                             throw new InvalidDataException(Get("RecordIncomplete"));
+                        // A cancelled map, unavailable lease or file replacement
+                        // requires an exact clock under the writer lock on resume.
+                        long us = verifiedTime?.Invoke() ?? -1;
+                        if (us < 0)
+                        {
+                            us = 0;
+                            foreach (var row in file.ReadSliceCore(0, file.RowCount, new uint[file.Channels]))
+                            {
+                                token.ThrowIfCancellationRequested();
+                                if (row.DurationUs > (ulong)(long.MaxValue - us))
+                                    throw new InvalidDataException(Get("RecordClock"));
+                                us += (long)row.DurationUs;
+                            }
+                        }
+                        handle.RecordedUs = us;
                         handle.Metadata = metadata;
                         handle.DeviceSegment = IsDeviceSegment(file, metadata);
                         handle.Channels = file.Channels;
@@ -202,14 +243,15 @@ namespace BecquerelMonitor
                 }
                 catch { handle.Dispose(); throw; }
             }
-            var stream = new FileStream(source, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, 32768);
+            var stream = new VerifiedRecording(source);
             try
             {
                 using (var file = new AswfReader(source, null, token))
                 {
                     if (file.Count != Rows || file.HdrCrc != headerCrc || file.Length != stream.Length)
                         throw new InvalidDataException(Get("RecordIncomplete"));
-                    file.CheckCompletedRecording(null, token);
+                    stream.RecordedUs = file.CheckCompletedRecording(null, token);
+                    if (stream.RecordedUs < 0) throw new InvalidDataException(Get("RecordClock"));
                 }
                 return stream;
             }
@@ -220,7 +262,11 @@ namespace BecquerelMonitor
         internal void StartVerified(FileStream stream, Action start)
         {
             verified = stream;
-            try { start(); }
+            try
+            {
+                savedUs = ((VerifiedRecording)stream).RecordedUs;
+                start();
+            }
             finally
             {
                 verified = null;
@@ -235,6 +281,7 @@ namespace BecquerelMonitor
             var stream = verified ?? VerifyContinuation(path, CancellationToken.None);
             try
             {
+                savedUs = ((VerifiedRecording)stream).RecordedUs;
                 if (stream is VerifiedV7 v7)
                 {
                     if (v7.Channels != previous.Length || v7.Writer.RowCount != (ulong)Rows)
@@ -470,6 +517,7 @@ namespace BecquerelMonitor
                         else v7Writer.Write(counts, checked((ulong)sample.DurationUs), sample.End);
                         Interlocked.Exchange(ref rows, checked((long)v7Writer.RowCount));
                     }
+                    Interlocked.Exchange(ref savedUs, checked(savedUs + sample.DurationUs));
                 }
                 if (legacyFormat)
                 {

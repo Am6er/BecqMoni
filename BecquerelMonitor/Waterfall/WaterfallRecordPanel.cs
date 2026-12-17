@@ -200,9 +200,12 @@ namespace BecquerelMonitor
 
         bool WaterfallLimitReached(ResultDataStatus status)
         {
-            if (mainForm.ActiveWaterfall?.SourcePath == null || status.ElapsedTime.TotalSeconds < PresetTime)
-                return false;
-            AppUi.Report(WaterfallText.Format("ResumeLimit", (long)status.ElapsedTime.TotalSeconds),
+            var doc = mainForm.ActiveWaterfall;
+            if (doc?.SourcePath == null || doc.Acquisition == null) return false;
+            double seconds = doc.Acquisition.ActiveResultData.MeasurementController.Waterfall.LimitSeconds(status);
+            if (double.IsNaN(seconds)) return true;
+            if (seconds < PresetTime) return false;
+            AppUi.Report(WaterfallText.Format("ResumeLimit", (long)seconds),
                 WaterfallText.Get("Title"), MessageBoxIcon.Information);
             realTimeLimitTextBox.Focus();
             realTimeLimitTextBox.SelectAll();
@@ -229,6 +232,7 @@ namespace BecquerelMonitor
             if (stream == null) return;
             recording.StartVerified(stream, () =>
             {
+                ShowRecordingStatus();
                 if (attach) AttachToDevice();
                 else if (PresetTime >= 0 && !WaterfallLimitReached(doc.Acquisition.ActiveResultData.ResultDataStatus))
                     StartWaterfall(doc, false);
