@@ -715,13 +715,21 @@ namespace Aswf
             return DecodeRow(i, b, size, null);
         }
 
-        // Only a private sequential live iterator may consume a row into a sum.
+        // Only a private sequential live iterator may consume a row into sums and optional CPS peaks.
         // Added describes the current MoveNext. Public reads always return full counts.
         internal sealed class G64Sum
         {
             internal readonly long[] Counts;
+            internal readonly float[] Peaks;
             internal bool Added;
-            internal G64Sum(long[] counts) { Counts = counts; }
+
+            internal G64Sum(long[] counts, float[] peaks = null)
+            {
+                if (peaks != null && peaks.Length != counts.Length)
+                    throw new ArgumentException("Peak and count lengths differ.", "peaks");
+                Counts = counts;
+                Peaks = peaks;
+            }
         }
 
         Spectrum DecodeRow(ulong i, byte[] b, int size, uint[] buffer, G64Sum sum = null)
@@ -805,7 +813,9 @@ namespace Aswf
             {
                 sum.Added = grid == 0 && n == sum.Counts.Length && (n & 63) == 0 &&
                     b[40] == 64 && r.DurationUs != 0;
-                if (sum.Added) DecodeGroups(b, 44, p, n, null, sum.Counts);
+                if (sum.Added)
+                    DecodeGroups(b, 44, p, n, null, sum.Counts, sum.Peaks,
+                        sum.Peaks == null ? 0 : r.DurationUs / 1000000.0);
             }
             if (sum == null || !sum.Added)
                 r.Counts = DecodeCounts(b, 44, p - 44, n, b[40], buffer);
@@ -849,7 +859,8 @@ namespace Aswf
         }
 
         // Both destinations use the same bounds, padding and sparse ordering checks.
-        static void DecodeGroups(byte[] b, int p, int end, int n, uint[] a, long[] sums)
+        static void DecodeGroups(byte[] b, int p, int end, int n, uint[] a, long[] sums,
+                                 float[] peaks = null, double seconds = 0)
         {
             for (int s = 0; s < n; s += 64)
             {
@@ -864,7 +875,9 @@ namespace Aswf
                     int z = (m * d + 7) / 8;
                     if (z > end - p)
                         throw new InvalidDataException("Short G64");
-                    if (sums != null)
+                    if (peaks != null)
+                        AddPeakGroup(b, p, sums, peaks, s, d, seconds);
+                    else if (sums != null)
                         AddGroup(b, p, sums, s, d);
                     else if (d >= 8)
                         ReadRaw(b, p, a, s, m, d / 8);
@@ -904,6 +917,7 @@ namespace Aswf
                             value = v;
                         }
                         if (sums == null) a[s + ix] = value;
+                        else if (peaks != null) AddPeak(sums, peaks, s + ix, value, seconds);
                         else sums[s + ix] = checked(sums[s + ix] + value);
                     }
                 }
@@ -912,6 +926,68 @@ namespace Aswf
             }
             if (p != end)
                 throw new InvalidDataException("G64 trailing bytes");
+        }
+
+        // Use the exposure of this row, including fractional seconds. Match
+        // Block.Add's double division and rounding to float before comparison.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        static void AddPeak(long[] sums, float[] peaks, int i, uint value, double seconds)
+        {
+            sums[i] = checked(sums[i] + value);
+            float rate = (float)((long)value / seconds);
+            if (rate > peaks[i]) peaks[i] = rate;
+        }
+
+        // Like AddGroup, this is only called for complete 64-channel groups.
+        static void AddPeakGroup(byte[] b, int p, long[] sums, float[] peaks, int start, int bits, double seconds)
+        {
+            int stop = start + 64;
+            if (bits >= 8)
+            {
+                for (int i = start; i < stop; i++, p += bits / 8)
+                {
+                    uint value = bits == 8 ? b[p] : bits == 16 ? (uint)Format.R16(b, p) : Format.R32(b, p);
+                    if (value != 0) AddPeak(sums, peaks, i, value, seconds);
+                }
+                return;
+            }
+            // DecodeGroups has validated the descriptor and byte count.
+            // Fixed shifts avoid a variable-length loop and a branch per lane.
+            // Zero lanes leave both the sum and the nonnegative peak unchanged.
+            if (bits == 1)
+            {
+                for (int i = start; i < stop; i += 8)
+                {
+                    uint packed = b[p++];
+                    AddPeak(sums, peaks, i, packed & 1, seconds);
+                    AddPeak(sums, peaks, i + 1, (packed >> 1) & 1, seconds);
+                    AddPeak(sums, peaks, i + 2, (packed >> 2) & 1, seconds);
+                    AddPeak(sums, peaks, i + 3, (packed >> 3) & 1, seconds);
+                    AddPeak(sums, peaks, i + 4, (packed >> 4) & 1, seconds);
+                    AddPeak(sums, peaks, i + 5, (packed >> 5) & 1, seconds);
+                    AddPeak(sums, peaks, i + 6, (packed >> 6) & 1, seconds);
+                    AddPeak(sums, peaks, i + 7, packed >> 7, seconds);
+                }
+                return;
+            }
+            if (bits == 2)
+            {
+                for (int i = start; i < stop; i += 4)
+                {
+                    uint packed = b[p++];
+                    AddPeak(sums, peaks, i, packed & 3, seconds);
+                    AddPeak(sums, peaks, i + 1, (packed >> 2) & 3, seconds);
+                    AddPeak(sums, peaks, i + 2, (packed >> 4) & 3, seconds);
+                    AddPeak(sums, peaks, i + 3, packed >> 6, seconds);
+                }
+                return;
+            }
+            for (int i = start; i < stop; i += 2)
+            {
+                uint packed = b[p++];
+                AddPeak(sums, peaks, i, packed & 15, seconds);
+                AddPeak(sums, peaks, i + 1, packed >> 4, seconds);
+            }
         }
 
         // The sum path is selected only for whole groups of 64 channels.

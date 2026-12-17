@@ -36,7 +36,6 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
 
     static void WaitForClose(object rec)
     {
-        // a document installs the UI context: a slow close completes through the message queue
         Check(SpinWait.SpinUntil(() => { System.Windows.Forms.Application.DoEvents(); return !Get<bool>(rec, "Busy"); }, 5000), "worker not closed");
     }
 
@@ -342,6 +341,280 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         Console.WriteLine("PASS one-second cadence, exact live microseconds, delayed packet and partial stop");
     }
 
+    // Exercise the in-memory encoding independently of file compression.
+    static void CheckPackedSummaries()
+    {
+        object New(string name, params object[] args) => Activator.CreateInstance(
+            Reader.Assembly.GetType("BecquerelMonitor." + name, true), All, null, args, null);
+        long[] Counts(object b) => Field<long[]>(b, "Counts");
+        float[] Peaks(object b) => Field<float[]>(b, "Peak");
+        const ulong exposure = 333333;
+        double live = exposure / 1000000.0;
+        var row = New("AswfRow");
+        row.GetType().GetField("ExposureUs", All).SetValue(row, exposure);
+        var run = New("WaterfallSummaryTree+Run");
+        run.GetType().GetField("Head", All).SetValue(run, row);
+
+        foreach (bool peaks in new[] { false, true })
+        foreach (string kind in new[] { "zero", "mixed", "partial", "large", "dense" })
+        {
+            int n = kind == "partial" ? 129 : 128;
+            object Block() => New("WaterfallCache+Block", n);
+            var input = Block();
+            if (kind != "zero")
+            {
+                // Empty group, non-aligned widths, a full 32-bit lane, and
+                // an escaped rate which cannot be represented by a count.
+                for (int i = 32; i < n; i++)
+                {
+                    Counts(input)[i] = i;
+                    if (peaks) Peaks(input)[i] = (float)((i % 7) / live);
+                }
+                Counts(input)[95] = 0xffffff;
+                if (peaks)
+                {
+                    Peaks(input)[95] = (float)(254 / live);
+                    Peaks(input)[127] = 0.125f;
+                }
+                if (kind == "large") Counts(input)[n - 1] = long.MaxValue - 1;
+                if (kind == "dense")
+                    for (int i = 0; i < n; i++)
+                    {
+                        Counts(input)[i] = 65534;
+                        if (peaks) Peaks(input)[i] = (float)(254 / live);
+                    }
+            }
+            var control = Block();
+            var first = Block();
+            var replay = Block();
+            foreach (var target in new[] { control, first, replay })
+            {
+                Counts(target)[n - 1] = 1;
+                Peaks(target)[33] = 100;
+            }
+            control.GetType().GetMethod("AddChannels", All).Invoke(control, new[] { input });
+            var node = New("WaterfallSummaryTree+Node");
+            node.GetType().GetField("Run", All).SetValue(node, run);
+            var scratch = new uint[n];
+            node.GetType().GetMethod("PackAndAdd", All).Invoke(node, new object[] { input, peaks, first, scratch });
+            Array.Clear(scratch, 0, n);
+            bool compact = kind == "zero" || kind == "mixed";
+            Check((Field<uint[]>(node, "packed") != null) == compact && Get<bool>(node, "HasPeaks") == peaks,
+                "unexpected summary representation " + kind);
+            var add = node.GetType().GetMethod("Add", All);
+            add.Invoke(node, new[] { replay });
+            foreach (var actual in new[] { first, replay })
+                Check(Counts(actual).SequenceEqual(Counts(control)) && Peaks(actual).SequenceEqual(Peaks(control)),
+                    "summary round trip " + kind);
+            if (kind == "mixed")
+            {
+                Counts(replay)[95] = long.MaxValue;
+                try { add.Invoke(node, new[] { replay }); throw new Exception("unchecked summary overflow"); }
+                catch (TargetInvocationException ex) when (ex.InnerException is OverflowException) { }
+            }
+        }
+        Console.WriteLine("PASS packed summaries, exact rates, fallback and checked overflow");
+    }
+
+    static void CheckSummaryIndex()
+    {
+        const BindingFlags stat = BindingFlags.Static | BindingFlags.NonPublic;
+        var type = Reader.Assembly.GetType("BecquerelMonitor.WaterfallSummaryTree", true);
+        var block = Reader.Assembly.GetType("BecquerelMonitor.WaterfallCache+Block", true);
+        object Block() => Activator.CreateInstance(block, All, null, new object[] { 32 }, null);
+        var store = type.GetMethod("StoreAndAdd", All);
+        var remove = type.GetMethod("Remove", stat);
+        var budget = type.GetField("used", stat);
+        var gate = type.GetField("roots", stat).GetValue(null);
+        long before = (long)budget.GetValue(null);
+        using (var tree = (IDisposable)Activator.CreateInstance(type, All, null, new object[] { 262144L, 32 }, null))
+        {
+            var run = Activator.CreateInstance(type.GetNestedType("Run", BindingFlags.NonPublic), true);
+            var input = Block();
+            var output = Block();
+            var scratch = new uint[32];
+            for (long i = 0; i < 4096; i++)
+                store.Invoke(tree, new object[] { 64 * i, 64 * i + 32, run, input, true, false, output, scratch });
+
+            // Simulate evictions from another tab without allocating 480 MiB.
+            var index = Field<System.Collections.IDictionary>(tree, "index");
+            long bytes = Get<long>(tree, "Bytes");
+            object Entry(long i) => index[(64 * i, 64 * i + 32)];
+            var survivor = Entry(3072);
+            lock (gate)
+                for (int i = 0; i < 3072; i++)
+                    remove.Invoke(null, new[] { Entry(i) });
+            var smaller = Field<System.Collections.IDictionary>(tree, "index");
+            Check(!ReferenceEquals(smaller, index) && smaller.Count == 1024 &&
+                ReferenceEquals(smaller[(196608L, 196640L)], survivor) &&
+                ReferenceEquals(Get<object>(survivor, "Next"), Entry(3073)), "summary index rebuild changed LRU");
+            Check(Get<long>(tree, "Bytes") == bytes / 4 && (long)budget.GetValue(null) == before + bytes / 4,
+                "summary index accounting");
+        }
+        Check((long)budget.GetValue(null) == before, "summary budget after index disposal");
+        Console.WriteLine("PASS summary index compaction, eviction order and shared budget");
+    }
+
+    static void CheckSummaryTree(IDisposable file, int rows, int channels, object grouped, int uncached = 0)
+    {
+        const BindingFlags stat = BindingFlags.Static | BindingFlags.NonPublic;
+        var treeType = Reader.Assembly.GetType("BecquerelMonitor.WaterfallSummaryTree", true);
+        var build = Reader.Assembly.GetType("BecquerelMonitor.WaterfallOverview", true).GetMethod("BuildWithTree", stat);
+        var tree = (IDisposable)Activator.CreateInstance(treeType, All, null, new object[] { (long)rows, channels }, null);
+        using (tree)
+        {
+            object Frame(object cache, bool mean, long start, long stop, int height, object grid, CancellationToken token) =>
+                build.Invoke(null, new object[] { file, start, stop - 1, 0, channels, channels, height, 5, 6, mean,
+                    false, token, false, grid, null, cache });
+            long Compare(bool mean, long start, long stop, int height, object grid = null)
+            {
+                var control = Frame(null, mean, start, stop, height, grid, CancellationToken.None);
+                var actual = Frame(tree, mean, start, stop, height, grid, CancellationToken.None);
+                long Clock(object map) => (long)map.GetType().GetMethod("RecordingTime", All)
+                    .Invoke(map, new object[] { (long)rows });
+                Check(Clock(actual) == Clock(control) && (Clock(actual) >= 0) == (start == 0 && stop == rows),
+                    "summary time or zoom clock");
+                foreach (string key in new[] { "Bounds", "Values", "Rate", "Band", "Times", "Temperature", "Dose" })
+                {
+                    byte[] Bits(object data)
+                    {
+                        var a = Field<Array>(data, key);
+                        var bytes = new byte[Buffer.ByteLength(a)];
+                        Buffer.BlockCopy(a, 0, bytes, 0, bytes.Length);
+                        return bytes;
+                    }
+                    Check(Bits(control).SequenceEqual(Bits(actual)), "summary tree changed " + key);
+                }
+                Check(Field<string[]>(control, "Events").SequenceEqual(Field<string[]>(actual, "Events")),
+                    "summary tree changed events");
+                return Field<long>(actual, "SummaryHits");
+            }
+            long covered = rows - uncached;
+            Check(Compare(true, 0, rows, 16) == 0 && Compare(true, 0, rows, 16) == covered, "mean tree");
+            Check(Compare(false, 0, rows, 16) == 0 && Compare(false, 0, rows, 16) == covered, "maximum tree");
+            Check(Compare(true, 0, rows, 32, grouped) == covered && Compare(false, 0, rows, 32, grouped) == 0,
+                "grouped peaks must bypass native summaries");
+            Check(Compare(false, rows / 2, rows, 8) == rows / 2, "first row has no session predecessor");
+            // The middle line crosses 255/256. Its two partial leaves
+            // supply two-row details for a new, misaligned viewport.
+            Compare(false, 136, 376, 5);
+            Check(Compare(false, 250, 262, 6) == 12, "two-row details across 255/256");
+            Check(Compare(true, 226, 286, 2) == 48, "shifted zoom with two uncached edges");
+            Check(Compare(false, 136, 376, 5) == 240, "retained original zoom");
+            if (uncached != 0)
+            {
+                Compare(false, 0, 48, 1);
+                Check(Compare(false, 4, 12, 4) == 6, "mixed pair inside a refined leaf");
+            }
+            Compare(false, rows / 2 - 120, rows / 2 + 120, 5);
+            Check(Compare(false, rows / 2 - 6, rows / 2 + 6, 6) == 12, "session at focus");
+            long partial = Compare(false, 113, rows - 19, 53);
+            Check(partial > 0 && partial < rows - 132 && Compare(false, 113, rows - 19, 53) == rows - 132,
+                "partial leaves, shifted window");
+            try
+            {
+                Frame(tree, false, 0, rows, 16, null, new CancellationToken(true));
+                throw new Exception("ignored tree cancellation");
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException is OperationCanceledException) { }
+            Check(Get<long>(tree, "Bytes") > 0, "tree empty");
+        }
+        Check(Get<long>(tree, "Bytes") == 0, "tree retained after close");
+    }
+
+    static void CheckSummaryScalars(string dir)
+    {
+        const int channels = 128, rows = 8192;
+        // A general v7 fixture with zero exposure is not a device recording.
+        string fixtures = Directory.CreateDirectory(Path.Combine(dir, "overview")).FullName;
+        string path = Path.Combine(fixtures, "summary-scalars.aswf");
+        using (var writer = Aswf.AswfWriter.CreateLive(path, channels))
+        {
+            var bins = new uint[channels];
+            for (int i = 0; i < rows; i++)
+            {
+                int group = i / 128;
+                bins[5] = i % 2 == 0 ? uint.MaxValue : 65535;
+                bins[6] = (uint)(i % 7);
+                var row = new Aswf.Spectrum
+                {
+                    Counts = bins, Session = 1, Sequence = (uint)i,
+                    // One mixed leaf must be re-read while its siblings come
+                    // from cache. Its contribution must enter the line once.
+                    DurationUs = i == 7 ? 100001UL : group % 7 == 0 ? 0UL : group % 2 == 0 ? 100001UL : 5730000UL,
+                    EndTicks = i == 511 ? -1 : (1800000000L + i) * TimeSpan.TicksPerSecond
+                };
+                row.Fields.Add(2, BitConverter.GetBytes(0.13f + group));
+                row.Fields.Add(3, BitConverter.GetBytes(-8.2f + group));
+                writer.Write(row);
+            }
+            writer.Complete();
+        }
+        var source = Reader.Assembly.GetType("BecquerelMonitor.AswfV7Reader", true);
+        var gridType = Reader.Assembly.GetType("BecquerelMonitor.WaterfallDisplayGrid", true);
+        var grid = Activator.CreateInstance(gridType, All, null,
+            new object[] { channels, 96, channels, 0, channels, channels }, null);
+        using (var file = (IDisposable)Activator.CreateInstance(source, All, null, new object[] { path }, null))
+        {
+            CheckSummaryTree(file, rows, channels, grid, 32);
+            long expected;
+            using (var sdk = Aswf.AswfReader.OpenLive(path))
+                expected = sdk.ReadAll().Sum(row => (long)row.DurationUs);
+            var overview = Reader.Assembly.GetType("BecquerelMonitor.WaterfallOverview", true);
+            foreach (bool quick in new[] { true, false })
+            {
+                var full = overview.GetMethod("Build", BindingFlags.Static | BindingFlags.NonPublic)
+                    .Invoke(null, new object[] { file, 0L, (long)rows - 1, 0, channels, channels, 33, 5, 6,
+                        false, quick, CancellationToken.None, false });
+                long us = (long)overview.GetMethod("RecordingTime", All).Invoke(full, new object[] { (long)rows });
+                Check(us == (quick ? -1 : expected), "preview or exact recording time");
+            }
+            var build = Reader.Assembly.GetType("BecquerelMonitor.WaterfallOverview", true)
+                .GetMethod("Build", BindingFlags.Static | BindingFlags.NonPublic);
+            var map = build.Invoke(null, new object[] { file, 0L, 511L, 0, channels, channels, 1, 5, 6,
+                false, false, CancellationToken.None, false });
+            Check(Field<long[]>(map, "Times")[0] == -1, "negative fractional UTC must round down");
+        }
+        Console.WriteLine("PASS summary tree, exact fractional exposure and sensor sums, zero exposure, wide peaks");
+    }
+
+    static void CheckSummaryLease(string dir)
+    {
+        string path = Path.Combine(dir, "summary.tmp");
+        File.WriteAllBytes(path, new byte[128]);
+        var type = Reader.Assembly.GetType("BecquerelMonitor.WaterfallReadLease", true);
+        IDisposable Open() => (IDisposable)type.GetMethod("TryOpen", BindingFlags.Static | BindingFlags.NonPublic)
+            .Invoke(null, new object[] { path });
+        bool Current(IDisposable lease) => (bool)type.GetMethod("Current", All).Invoke(lease, new object[] { path });
+        using (var lease = Open())
+        {
+            if (lease == null) { Console.WriteLine("SKIP filesystem has no read lease"); return; }
+            Check(Current(lease), "new lease");
+            var stamp = File.GetLastWriteTimeUtc(path);
+            using (var edit = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.Read))
+            {
+                edit.Position = 37;
+                edit.WriteByte(11);
+            }
+            File.SetLastWriteTimeUtc(path, stamp);
+            Check(!Current(lease), "same-size rewrite with original timestamp");
+        }
+        using (var lease = Open())
+        {
+            Check(lease != null && Current(lease), "reacquire after write");
+            File.Move(path, path + ".old");
+            File.WriteAllBytes(path, new byte[128]);
+            Check(!Current(lease), "same-size replacement");
+        }
+        using (var lease = Open())
+        {
+            Check(lease != null && Current(lease), "reacquire after replacement");
+            using (var edit = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.Read)) edit.SetLength(64);
+            Check(!Current(lease), "truncation");
+        }
+        Console.WriteLine("PASS summary lease invalidation and release");
+    }
+
     static void CheckParallelOverview(string dir)
     {
         const int channels = 128, rows = 8192;
@@ -363,6 +636,10 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
             for (int i = 0; i < rows; i++)
             {
                 a[5] = i % 2 == 0 ? uint.MaxValue : 1;
+                // Adjacent channels peak in different spectra. The first worker's last
+                // peak must not leak into the next worker through its context row.
+                a[10] = i % 2 == 0 ? 7U : 0U;
+                a[11] = i == rows / 2 - 1 ? 42U : i % 2 == 0 ? 0U : 9U;
                 writer.Write(new Aswf.Spectrum {
                     Counts = a, Session = i < rows / 2 ? 1U : 2U, Sequence = (uint)i,
                     DurationUs = 1000000, EndTicks = (1800000000L + i) * TimeSpan.TicksPerSecond
@@ -371,22 +648,46 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
             writer.Complete();
         }
         var source = Reader.Assembly.GetType("BecquerelMonitor.AswfV7Reader", true);
-        var build = Reader.Assembly.GetType("BecquerelMonitor.WaterfallOverview", true).GetMethod("Build", stat);
+        var build = Reader.Assembly.GetType("BecquerelMonitor.WaterfallOverview", true).GetMethod("BuildDisplay", stat);
+        var gridType = Reader.Assembly.GetType("BecquerelMonitor.WaterfallDisplayGrid", true);
+        object Grid(int count) => Activator.CreateInstance(gridType, All, null,
+            new object[] { channels, count, channels, 0, channels, channels }, null);
         using (var file = (IDisposable)Activator.CreateInstance(source, All, null, new object[] { path }, null))
         {
-            object Frame(bool navigating, CancellationToken token) => build.Invoke(null, new object[] {
-                file, 0L, (long)rows - 1, 0, channels, channels, 16, 5, 6, true, false, token, navigating });
-            var control = Frame(true, CancellationToken.None);
-            var map = Frame(false, CancellationToken.None);
-            Check(Get<int>(control, "Workers") == 1 && Get<int>(map, "Workers") == Math.Min(2, available),
-                "parallel scan was not exercised");
-            foreach (var key in new[] { "Bounds", "Values", "Rate", "Band", "Times", "Temperature", "Dose", "Events" })
-                Check(Field<Array>(map, key).Cast<object>().SequenceEqual(Field<Array>(control, key).Cast<object>()),
-                    "parallel frame changed " + key);
-            Check(Field<string[]>(map, "Events")[8] == "WaterfallEventSession" &&
-                Field<double[]>(map, "Band").All(rate => rate == 2147483648d), "partition boundary");
-            try { Frame(false, new CancellationToken(true)); throw new Exception("ignored cancellation"); }
-            catch (TargetInvocationException ex) when (ex.InnerException is OperationCanceledException) { }
+            object Frame(bool navigating, CancellationToken token, bool mean, object grid = null, bool quick = false) =>
+                build.Invoke(null, new object[] { file, 0L, (long)rows - 1, 0, channels, channels, 16, 5, 6,
+                    mean, quick, token, navigating, grid });
+            object Compare(bool mean, object grid = null)
+            {
+                var control = Frame(true, CancellationToken.None, mean, grid);
+                var map = Frame(false, CancellationToken.None, mean, grid);
+                Check(Get<int>(control, "Workers") == 1 && Get<int>(map, "Workers") == Math.Min(2, available),
+                    "parallel scan was not exercised, mean=" + mean);
+                foreach (var key in new[] { "Bounds", "Values", "Rate", "Band", "Times", "Temperature", "Dose", "Events" })
+                    Check(Field<Array>(map, key).Cast<object>().SequenceEqual(Field<Array>(control, key).Cast<object>()),
+                        "parallel frame changed " + key + ", mean=" + mean);
+                Check(Field<string[]>(map, "Events")[8] == "WaterfallEventSession" &&
+                    Field<double[]>(map, "Band").All(rate => rate == 2147483648d), "partition boundary");
+                return control;
+            }
+            CheckSummaryTree(file, rows, channels, Grid(96));
+            var average = Compare(true);
+            var maximum = Compare(false);
+            var native = Field<float[]>(maximum, "Values");
+            Check(native[7 * channels + 11] == 42 && native[8 * channels + 11] == 9 &&
+                native[8 * channels + 10] == 7 && native[8 * channels + 5] == (float)uint.MaxValue,
+                "native G64 peaks lost or carried into the next line");
+            var peaks = Field<float[]>(Compare(false, Grid(64)), "Values");
+            Check(peaks[7 * channels + 10] == 42 && peaks[8 * channels + 10] == 9,
+                "combined channels must be summed before taking the peak");
+            Compare(false, Grid(96));
+            var preview = Frame(false, CancellationToken.None, false, quick: true);
+            Check(Get<int>(preview, "Workers") == 1 && Field<bool>(preview, "Sampled"), "parallel preview");
+            foreach (bool mean in new[] { true, false })
+            {
+                try { Frame(false, new CancellationToken(true), mean); throw new Exception("ignored cancellation"); }
+                catch (TargetInvocationException ex) when (ex.InnerException is OperationCanceledException) { }
+            }
 
             // Reproduce an opener seeing CLOSED with the replaceable STA7
             // trailer already gone. A reader holding the old prefix can finish.
@@ -399,10 +700,14 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
                 {
                     change.SetLength(state);
                     change.Flush();
-                    var fallback = Frame(false, CancellationToken.None);
-                    Check(Get<int>(fallback, "Workers") == 1 &&
-                        Field<float[]>(fallback, "Values").SequenceEqual(Field<float[]>(control, "Values")),
-                        "lost snapshot on resume");
+                    foreach (bool mean in new[] { true, false })
+                    {
+                        var fallback = Frame(false, CancellationToken.None, mean);
+                        var control = mean ? average : maximum;
+                        Check(Get<int>(fallback, "Workers") == 1 &&
+                            Field<float[]>(fallback, "Values").SequenceEqual(Field<float[]>(control, "Values")),
+                            "lost snapshot on resume");
+                    }
                 }
                 finally
                 {
@@ -416,9 +721,12 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
                     change.Position = state - 1;
                     change.WriteByte((byte)(bytes[state - 1] ^ 1));
                     change.Flush();
-                    try { Frame(false, CancellationToken.None); throw new Exception("ignored row CRC"); }
-                    catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException &&
-                        ex.InnerException.Message.Contains("CRC")) { }
+                    foreach (bool mean in new[] { true, false })
+                    {
+                        try { Frame(false, CancellationToken.None, mean); throw new Exception("ignored row CRC"); }
+                        catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException &&
+                            ex.InnerException.Message.Contains("CRC")) { }
+                    }
                 }
                 finally
                 {
@@ -427,7 +735,7 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
                 }
             }
         }
-        Console.WriteLine("PASS parallel overview, core limits, 64-bit totals, session boundary, cancellation, resume and CRC");
+        Console.WriteLine("PASS parallel overview, mean and peaks, grouped and fractional grids, core limits, 64-bit totals, session boundary, cancellation, resume and CRC");
     }
 
     static void CheckLiveOverview(string dir)
@@ -603,6 +911,7 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
             Set(rec, "Append", true);
             Set(rec, "Enabled", true);
             Check(controller.StartRecording(), "converted v6 resume");
+            Check(Get<double>(rec, "RecordedSeconds") == (pass == 0 ? 14 : 19.73), "converted exact clock");
             Check(Get<string>(rec, "FilePath") == path, "changed recording path");
             data.ResultDataStatus.PresetTime = 100000;
             Feed(data, pass == 0 ? 105.73 : 70100, 70000);
@@ -847,6 +1156,41 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         Console.WriteLine("PASS device recovery export, ambiguous tail warning and refusal");
     }
 
+    static void CheckResumeClock(string dir)
+    {
+        string path = Path.Combine(dir, "resume-clock.aswf");
+        const string metadata = "{\"kind\":\"export\",\"source\":\"native\"," +
+            "\"original\":{\"becqmoni_recording\":true,\"interval_sec\":1}}";
+        void Write(ulong us)
+        {
+            using (var writer = Aswf.AswfWriter.CreateLive(path, 1024, metadata))
+            {
+                writer.Write(new uint[1024], us);
+                writer.Complete();
+            }
+        }
+        Write(10000001);
+        var rec = Get<object>(Bind(null, 1024).MeasurementController, "Waterfall");
+        Set(rec, "Standalone", true);
+        uint crc;
+        using (var file = Aswf.AswfReader.OpenLive(path)) crc = Get<uint>(file, "HeaderChecksum");
+        rec.GetType().GetMethod("BindCompleted", All).Invoke(rec, new object[] { path, 1L, crc, 1 });
+        Check(double.IsNaN(Get<double>(rec, "RecordedSeconds")), "pending duration was reported as known");
+        foreach (ulong us in new ulong[] { 10000001, 80000002, 10000001 })
+        {
+            File.Delete(path);
+            Write(us);
+            var stream = (FileStream)rec.GetType().GetMethod("VerifyContinuation", All)
+                .Invoke(rec, new object[] { path, CancellationToken.None });
+            rec.GetType().GetMethod("StartVerified", All).Invoke(rec, new object[] { stream, (Action)(() =>
+            {
+                double seconds = Get<double>(rec, "RecordedSeconds");
+                Check(seconds == us / 1e6 && (seconds >= 60) == (us >= 60000000), "stale resume time");
+            }) });
+        }
+        Console.WriteLine("PASS resume before map and same-header replacements in both directions");
+    }
+
     static void CheckOwnLimit(string dir)
     {
         const double board = 4000000;
@@ -903,7 +1247,12 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         CheckRowTiming(dir);
         CheckRates(dir);
         CheckOwnLimit(dir);
+        CheckResumeClock(dir);
         CheckLiveOverview(dir);
+        CheckSummaryLease(dir);
+        CheckPackedSummaries();
+        CheckSummaryIndex();
+        CheckSummaryScalars(dir);
         CheckParallelOverview(dir);
         CheckV7Recovery(dir);
         CheckV6Compatibility(dir);

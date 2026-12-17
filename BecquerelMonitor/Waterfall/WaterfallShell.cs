@@ -125,12 +125,16 @@ namespace BecquerelMonitor
                 if (acquisition == null) return;
                 AttachWaterfallAcquisition(doc, acquisition);
                 acquisition.ActiveResultData.MeasurementController.Waterfall.BindCompleted(doc.SourcePath, rows, crc, interval);
-                acquisition.ActiveResultData.MeasurementController.Waterfall.RestoreTime(doc.OpenedUs);
                 if (doc.SourcePath != path) SetWaterfallTitle(doc, doc.SourcePath);
                 if (ActiveWaterfall != doc) return;
                 dcControlPanel.ShowDocumentStatus();
                 UpdateSaveCommands();
                 ScheduleWaterfallLayout();
+            };
+            doc.RecordingTimeChanged = () =>
+            {
+                if (!mainFormClosing && ActiveWaterfall == doc && !dcControlPanel.IsDisposed)
+                    dcControlPanel.ShowRecordingStatus();
             };
             doc.SelectionChanged = () =>
             {

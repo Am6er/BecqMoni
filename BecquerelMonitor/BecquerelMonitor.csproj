@@ -510,6 +510,8 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Waterfall\WaterfallCache.cs" />
+    <Compile Include="Waterfall\WaterfallReadLease.cs" />
+    <Compile Include="Waterfall\WaterfallSummaryTree.cs" />
     <Compile Include="Waterfall\WaterfallChart.cs">
       <SubType>Form</SubType>
     </Compile>

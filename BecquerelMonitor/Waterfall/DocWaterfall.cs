@@ -17,10 +17,10 @@ namespace BecquerelMonitor
         internal DocEnergySpectrum Acquisition { get; set; }
 
         internal Action<long, uint, int> RecordingOpened;
+        internal Action RecordingTimeChanged;
         internal Func<string, string> ChooseRecoveryFile, ChooseConversionFile, ChooseHistoryFile;
         bool requiresNativeHistory;
         AswfV7Reader.Grid selectedGrid;
-        internal long OpenedUs { get; private set; }
         internal bool CanStartRecording
         {
             get
@@ -68,7 +68,9 @@ namespace BecquerelMonitor
                         Text = Path.GetFileName(path);
                         WatchRecording(path);
                     }
-                    var stream = await Task.Run(() => recording.VerifyContinuation(path, token), token);
+                    var snapshot = stamp;
+                    var stream = await Task.Run(() => recording.VerifyForResume(path, token,
+                        () => snapshot?.VerifiedTime(path) ?? -1), token);
                     if (!closed && !token.IsCancellationRequested && path == SourcePath && Visible) return stream;
                     stream.Dispose();
                     if (!closed) status.Text = Get("Cancelled");
@@ -124,6 +126,7 @@ namespace BecquerelMonitor
                     copy.Header = stamp.Header;
                     copy.Rows = stamp.Rows;
                     copy.Checkpoints = stamp.Checkpoints;
+                    stamp.ReleaseTree();
                     stamp = copy;
                     if (Summing) SelectRows(First, Last, false);
                     if (render != null) { render.Cancel(); RequestFrame(); }
@@ -255,6 +258,7 @@ namespace BecquerelMonitor
                 indexing?.Cancel();
                 stamp?.Imported?.Dispose();
                 render?.Cancel();
+                stamp?.ReleaseTree();
                 sum?.Cancel();
                 Tools.Dispose();
                 canvas.ContextMenuStrip?.Dispose();
@@ -272,6 +276,47 @@ namespace BecquerelMonitor
             internal AswfReader.TimeIndex Times;
             internal bool V7, Incomplete;
             internal AswfV7Reader.Grid Grid;
+            internal bool CanSummarize;
+            internal WaterfallSummaryTree Tree { get; private set; }
+            volatile WaterfallReadLease lease;
+            bool retired;
+
+            internal long RecordedUs = -1;
+            // Called only after taking the writer lock. Reuse an exact map
+            // only if the same file was protected throughout the interval.
+            internal long VerifiedTime(string path) =>
+                path == Source && lease?.Current(path) == true ? Interlocked.Read(ref RecordedUs) : -1;
+
+            internal bool Broken => lease?.Broken == true;
+            internal bool Unchanged => lease?.Current(Source) ?? true;
+
+            // Establish protection before opening the reader. A broken lease
+            // belongs to the old generation and is never renewed in place.
+            internal WaterfallSummaryTree PrepareTree()
+            {
+                // Only completeScan can create a lease. Do not hold the
+                // retirement lock across a potentially remote file open.
+                if (!CanSummarize || lease != null) return Tree;
+                var acquired = WaterfallReadLease.TryOpen(Source);
+                lock (this)
+                {
+                    if (retired) { acquired?.Dispose(); return null; }
+                    lease = acquired;
+                    if (lease != null) Tree = new WaterfallSummaryTree(Rows, Grid.Channels);
+                    return Tree;
+                }
+            }
+
+            internal void ReleaseTree()
+            {
+                lock (this)
+                {
+                    retired = true;
+                    Tree?.Dispose();
+                    Tree = null;
+                    lease?.Dispose();
+                }
+            }
 
             internal bool Matches(IWaterfallReader source)
             {
@@ -280,13 +325,15 @@ namespace BecquerelMonitor
                 return !(source is AswfReader legacy) || legacy.Checkpoints(Rows) == Checkpoints;
             }
 
-            internal IWaterfallReader Open(CancellationToken token = default)
+            internal IWaterfallReader Open(CancellationToken token = default) => OpenReader(token, false);
+
+            internal IWaterfallReader OpenReader(CancellationToken token, bool bulkRead)
             {
                 token.ThrowIfCancellationRequested();
                 if (Imported != null) return Imported.Open();
                 if (V7)
                 {
-                    var snapshot = new AswfV7Reader(Source, Grid);
+                    var snapshot = new AswfV7Reader(Source, Grid, bulkRead);
                     if (snapshot.Header == Header) return snapshot;
                     snapshot.Dispose();
                     throw new IOException(Get("Replaced"));
@@ -425,9 +472,14 @@ namespace BecquerelMonitor
             try
             {
                 var old = stamp;
-                var current = await Task.Run(() => SourceStamp.Read(path));
+                bool changed = false;
+                var current = await Task.Run(() =>
+                {
+                    changed = old != null && !old.Unchanged;
+                    return SourceStamp.Read(path);
+                });
                 bool gridChanged = old != null && selectedGrid != old.Grid;
-                if (closed || path != SourcePath || (!gridChanged && current.Same(old)) || current.Same(failedIndex)) return;
+                if (closed || path != SourcePath || (!gridChanged && !changed && current.Same(old)) || current.Same(failedIndex)) return;
                 pending = current;
                 indexing = new CancellationTokenSource();
                 UpdateBarState();
@@ -446,6 +498,7 @@ namespace BecquerelMonitor
                         if (v7 != null)
                         {
                             current.Incomplete = !v7.IsComplete;
+                            current.CanSummarize = file.Count >= 8192 && v7.CanPartition && !v7.Indexed;
                             current.Header = v7.Header;
                             current.Checkpoints = v7.Checkpoints(file.Count);
                             replaced = old != null && (!old.V7 || !old.Matches(file));
@@ -462,12 +515,7 @@ namespace BecquerelMonitor
                             ? candidate.Length - candidate.Offset - candidate.Count * candidate.RowStride : -1;
                         if (old == null && ChooseRecoveryFile != null && v7 != null && v7.CanOfferRecovery())
                             recoveryTail = v7.IncompleteTailBytes;
-                        // Only rows whose live time the recording does not know yet:
-                        // all of them on opening, another writer's rows afterwards.
-                        long known = Acquisition == null ? 0 : recording?.Busy == false ? recording.Rows : file.Count;
-                        long addedUs = v7 != null && v7.ResumeInterval != 0 ? v7.SumRowUs(known, token) :
-                            file is AswfReader saved && saved.RecordingTrailer != null ? saved.SumRowUs(known, token) : 0;
-                        return new { current, replaced, recoveryTail, known, addedUs, file.Count, file.Warning, file.Serial, file.ChannelCount,
+                        return new { current, replaced, recoveryTail, file.Count, file.Warning, file.Serial, file.ChannelCount,
                             RequiresNativeHistory = v7?.RequiresNativeHistory == true,
                             Legacy = (file as AswfReader)?.Version ?? 0,
                             Grid = v7?.SelectedGrid, CanChangeGrid = v7?.CanChangeGrid == true,
@@ -502,12 +550,21 @@ namespace BecquerelMonitor
                     if (converted != null) { OpenCopy(converted); return; }
                 }
                 bool reset = gridChanged || old == null || info.replaced || old.Header != info.current.Header || old.Created != info.current.Created ||
-                    info.current.Size < old.Size || (info.current.Size == old.Size && info.current.Modified != old.Modified);
+                    info.current.Size < old.Size || (info.current.Size == old.Size && info.current.Modified != old.Modified) ||
+                    (changed && info.Count <= count);
                 // A recorder can append faster than a cold scan. Let that snapshot finish.
-                if (!reset && render != null && info.Count >= count && info.Count > 0) return;
+                if (!changed && !reset && render != null && info.Count >= count && info.Count > 0) return;
                 stamp = info.current;
                 pending = failedIndex = null;
                 old?.Imported?.Dispose();
+                old?.ReleaseTree();
+                // A compatible append invalidates summaries too. Keep zoom,
+                // selection and recorder state, but re-read the displayed data.
+                if (changed && !reset)
+                {
+                    render?.Cancel();
+                    SetFrame(null);
+                }
                 requiresNativeHistory = info.RequiresNativeHistory;
                 formatName = info.FormatName;
                 gridMenu.Available = info.CanChangeGrid;
@@ -524,14 +581,13 @@ namespace BecquerelMonitor
                 {
                     var opened = RecordingOpened;
                     RecordingOpened = null;
-                    OpenedUs = info.addedUs;
                     opened(count, (uint)current.Header, info.ResumeInterval);
                     if (closed) return;
                 }
                 if (Acquisition != null)
                 {
                     if (info.ResumeInterval != 0 && !reset)
-                        recording?.ObserveCompleted(count, (uint)current.Header, info.known, info.addedUs);
+                        recording?.ObserveCompleted(count, (uint)current.Header);
                     Tools.Enabled = bar.Enabled = count > 0;
                 }
                 error = null;
@@ -570,7 +626,7 @@ namespace BecquerelMonitor
                     bottom = count - 1;
                 }
                 if (count == 0) { status.Text = Get("Empty"); RefreshTools(); return; }
-                if (reset || previous == 0 || old.Journal != stamp.Journal)
+                if (changed || reset || previous == 0 || old.Journal != stamp.Journal)
                 {
                     if (!reset && Background != null && BackgroundPath == null) RefreshPinnedBackground();
                     SelectRows(First, Last, false);
@@ -590,6 +646,7 @@ namespace BecquerelMonitor
                 }
                 stamp?.Imported?.Dispose();
                 if (imported || ex is OperationCanceledException) failedIndex = pending;
+                stamp?.ReleaseTree();
                 stamp = null;
                 count = 0;
                 render?.Cancel();

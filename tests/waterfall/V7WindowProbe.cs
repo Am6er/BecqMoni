@@ -416,6 +416,94 @@ static class V7WindowProbe
         Console.WriteLine("PASS {0} live selection, background, confirmation and truncation", language);
     }
 
+    static void CheckSummaryWindow(string path)
+    {
+        SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+        const int rows = 16384;
+        var bins = new uint[128];
+        bins[5] = 17;
+        using (var writer = Aswf.AswfWriter.CreateLive(path, bins.Length))
+        {
+            for (int i = 0; i < rows; i++) writer.Write(bins, 1000000);
+            writer.Complete();
+        }
+        using (var doc = (Form)Activator.CreateInstance(Doc, All, null, new object[] { path }, null))
+        {
+            object Data() => Field<object>(Field<object>(doc, "frame"), "Data");
+            void Ready()
+            {
+                Pump(() => Field<string>(doc, "error") != null || (!Field<bool>(doc, "reading") &&
+                    Field<object>(doc, "render") == null && Field<object>(doc, "frame") != null &&
+                    Field<object>(doc, "Selection") != null));
+                Check(Field<string>(doc, "error") == null, Field<string>(doc, "error"));
+            }
+            doc.ShowInTaskbar = false;
+            doc.StartPosition = FormStartPosition.Manual;
+            doc.Location = new Point(-16000, -16000);
+            doc.ClientSize = new Size(1200, 780);
+            doc.Show();
+            Field<System.Windows.Forms.Timer>(doc, "poll").Stop();
+            Ready();
+            if (Field<long>(Data(), "SummaryReads") == 0)
+            {
+                Console.WriteLine("SKIP summary window without read lease");
+                return;
+            }
+            Doc.GetMethod("SetFrame", All).Invoke(doc, new object[] { null });
+            Doc.GetMethod("RequestFrame", All).Invoke(doc, null);
+            Ready();
+            Check(Field<long>(Data(), "SummaryHits") == rows, "summary did not rebuild the whole map");
+            Field<ToolStripButton>(doc, "allTime").Checked = false;
+            Field<ToolStripButton>(doc, "follow").Checked = false;
+            // Issue several zooms before pumping messages. Only the last
+            // destination may remain on screen after cancellation.
+            for (int i = 0; i < 6; i++)
+            {
+                Doc.GetField("top", All).SetValue(doc, 255L + i);
+                Doc.GetField("bottom", All).SetValue(doc, 2303L + i);
+                Doc.GetMethod("Navigate", All).Invoke(doc, null);
+            }
+            Doc.GetField("top", All).SetValue(doc, 1024L);
+            Doc.GetField("bottom", All).SetValue(doc, 8191L);
+            Doc.GetMethod("Navigate", All).Invoke(doc, null);
+            Ready();
+            var zoom = Field<long[]>(Data(), "Bounds");
+            Check(!Field<bool>(Data(), "Sampled") && zoom.First() == 1024 && zoom.Last() == 8192,
+                "rapid navigation retained a stale frame");
+            var first = Field<long>(doc, "First");
+            var last = Field<long>(doc, "Last");
+            // Another writer resumes and finishes before the next timer tick.
+            using (var writer = Aswf.AswfWriter.Resume(path))
+            {
+                writer.Write(bins, 1000000);
+                writer.Complete();
+            }
+            Doc.GetMethod("CheckSource", All).Invoke(doc, null);
+            Ready();
+            var bounds = Field<long[]>(Data(), "Bounds");
+            Check(Field<long>(doc, "count") == rows + 1 && bounds.First() == 1024 && bounds.Last() == 8192 &&
+                Field<long>(doc, "First") == first && Field<long>(doc, "Last") == last &&
+                Field<long>(Data(), "SummaryReads") == 7168, "lost zoom, selection or fresh read on append");
+
+            // Not one of the source checkpoints. Preserve length and timestamp.
+            var time = File.GetLastWriteTimeUtc(path);
+            byte[] bytes = File.ReadAllBytes(path);
+            int pos = Enumerable.Range(0, bytes.Length - 16).First(i =>
+                BitConverter.ToUInt32(bytes, i) == 0x37574f52U && BitConverter.ToUInt64(bytes, i + 8) == 1729);
+            int crc = pos + BitConverter.ToInt32(bytes, pos + 4) - 1;
+            using (var edit = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.Read))
+            {
+                edit.Position = crc;
+                edit.WriteByte((byte)(bytes[crc] ^ 1));
+            }
+            File.SetLastWriteTimeUtc(path, time);
+            Doc.GetMethod("CheckSource", All).Invoke(doc, null);
+            Pump(() => !Field<bool>(doc, "reading") && Field<object>(doc, "render") == null);
+            Check(Field<string>(doc, "error")?.Contains("CRC") == true, "cached map hid a damaged row");
+            Console.WriteLine("PASS summary rebuild, completed append, zoom, selection, CRC with restored timestamp");
+        }
+    }
+
     static void CheckFollow(string path)
     {
         using (var writer = Aswf.AswfWriter.CreateLive(path, 1024))
@@ -551,6 +639,7 @@ static class V7WindowProbe
         }
         finally { Thread.CurrentThread.CurrentUICulture = culture; }
         CheckFollow(Path.Combine(dir, "follow.aswf"));
+        CheckSummaryWindow(Path.Combine(dir, "summary.aswf"));
         string destination = Path.Combine(dir, "converted.aswf");
         byte[] before = File.ReadAllBytes(source);
         Open(source, null, false, true, null);
