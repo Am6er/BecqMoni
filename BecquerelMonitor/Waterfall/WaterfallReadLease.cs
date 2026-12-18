@@ -78,14 +78,19 @@ namespace BecquerelMonitor
             get { lock (broken) return !pending || broken.WaitOne(0); }
         }
 
+        internal bool SameFile(WaterfallReadLease prior) => prior != null &&
+            original.Volume == prior.original.Volume && original.Id == prior.original.Id;
+
+        internal bool Protects(SafeFileHandle handle) =>
+            !Broken && Identify(handle, out var id) && id.Volume == original.Volume && id.Id == original.Id && !Broken;
+
         internal bool Current(string path)
         {
             if (Broken) return false;
             // Rename/replacement need not write to the original file.
             using (var now = CreateFile(path, 0, FileShare.ReadWrite | FileShare.Delete,
                 IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero))
-                return !now.IsInvalid && Identify(now, out var id) && id.Volume == original.Volume &&
-                    id.Id == original.Id && !Broken;
+                return !now.IsInvalid && Protects(now);
         }
 
         public void Dispose()

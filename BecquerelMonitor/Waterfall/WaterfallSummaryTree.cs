@@ -20,6 +20,7 @@ namespace BecquerelMonitor
             new Dictionary<(long, long), LinkedListNode<Node>>();
         int indexHighWater;
         readonly long stride, leaf, total;
+        long prefixEnd, prefixLeaf;
         bool closed;
         internal long Bytes { get; private set; }
 
@@ -296,13 +297,10 @@ namespace BecquerelMonitor
                 if (rows != total) return false;
                 lock (roots)
                 {
-                    for (long pos = 0; pos < rows;)
-                    {
-                        long stop = pos + Math.Min(rows - pos, rows - pos >= stride ? stride : leaf);
-                        if (!Contains(pos, stop, peaks)) return false;
-                        pos = stop;
-                    }
-                    return true;
+                    // On a short append the previous partition plus the new
+                    // rows is cheaper than sampling the entire file first.
+                    return Covered(rows, peaks) || (prefixEnd > 0 && rows - prefixEnd <= 65536 &&
+                        prefixLeaf == leaf && Covered(prefixEnd, peaks));
                 }
             }
             if (rows / height >= leaf) return false;
@@ -322,6 +320,17 @@ namespace BecquerelMonitor
                 }
                 return true;
             }
+        }
+
+        bool Covered(long rows, bool peaks)
+        {
+            for (long pos = 0; pos < rows;)
+            {
+                long stop = pos + Math.Min(rows - pos, rows - pos >= stride ? stride : leaf);
+                if (!Contains(pos, stop, peaks)) return false;
+                pos = stop;
+            }
+            return true;
         }
 
         bool Contains(long pos, long stop, bool peaks) =>
@@ -372,6 +381,11 @@ namespace BecquerelMonitor
             {
                 if (closed) return;
                 if (index.TryGetValue(node.Key, out var old)) Remove(old);
+                // Replace a growing partial leaf instead of retaining one
+                // obsolete end position for every append.
+                if (start < prefixEnd && prefixEnd < stop && prefixEnd % prefixLeaf != 0 &&
+                    start == prefixEnd - prefixEnd % prefixLeaf &&
+                    index.TryGetValue((start, prefixEnd), out var tail)) Remove(tail);
                 while (used + node.Size > Budget)
                 {
                     var victim = details.First ?? (root ? roots.First : null);
@@ -382,6 +396,26 @@ namespace BecquerelMonitor
                 indexHighWater = Math.Max(indexHighWater, index.Count);
                 used += node.Size;
                 Bytes += node.Size;
+            }
+        }
+
+        // Move ownership under the shared LRU lock. An outstanding scan
+        // may finish reading immutable nodes, but can no longer publish them.
+        internal WaterfallSummaryTree Extend(long rows, int channels)
+        {
+            lock (roots)
+            {
+                if (closed || rows <= total) return null;
+                var next = new WaterfallSummaryTree(rows, channels) {
+                    prefixEnd = total, prefixLeaf = leaf, index = index,
+                    indexHighWater = indexHighWater, Bytes = Bytes
+                };
+                foreach (var entry in index.Values) entry.Value.Owner = next;
+                closed = true;
+                index = new Dictionary<(long, long), LinkedListNode<Node>>();
+                indexHighWater = 0;
+                Bytes = 0;
+                return next;
             }
         }
 
@@ -506,6 +540,10 @@ namespace BecquerelMonitor
 
             Block ReadLeaf(Block line, Run run, long start, long stop, CancellationToken token, out string first)
             {
+                // An append can finish a short last leaf or increase the
+                // adaptive leaf size. Fold the resident old pieces in order.
+                if (start < tree.prefixEnd && (stop > tree.prefixEnd || tree.prefixLeaf < tree.leaf))
+                    return ExtendLeaf(line, run, start, stop, token, out first);
                 bool split = detail > 0 && start < focusEnd && stop > focusStart && stop - start > detail;
                 var hit = NextHit(start, stop, out long boundary);
                 if (!split && hit == null)
@@ -544,6 +582,33 @@ namespace BecquerelMonitor
                         if (split && next - pos == detail)
                             tree.StoreAndAdd(pos, next, child, part, peaks, false, fragment, Scratch);
                         else fragment.AddChannels(part);
+                    }
+                    if (pos == start) first = marker;
+                    run.Join(child, marker, pos == start);
+                    pos = next;
+                }
+                return fragment;
+            }
+
+            Block ExtendLeaf(Block line, Run run, long start, long stop, CancellationToken token, out string first)
+            {
+                if (fragment == null) fragment = new Block(part.Counts.Length);
+                fragment.Clear();
+                first = null;
+                for (long pos = start; pos < stop;)
+                {
+                    token.ThrowIfCancellationRequested();
+                    long next = pos < tree.prefixEnd ? Math.Min(Math.Min(stop, tree.prefixEnd),
+                        pos + tree.prefixLeaf - pos % tree.prefixLeaf) : stop;
+                    var node = tree.Find(pos, next, peaks);
+                    var child = node?.Run ?? new Run();
+                    string marker;
+                    if (node != null) marker = Use(node, line, fragment, pos, next, token);
+                    else
+                    {
+                        marker = cursor.ReadPart(part, line, child, pos, next, token);
+                        Reads += next - pos;
+                        fragment.AddChannels(part);
                     }
                     if (pos == start) first = marker;
                     run.Join(child, marker, pos == start);

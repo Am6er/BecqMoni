@@ -136,6 +136,7 @@ namespace BecquerelMonitor
                     stream.Flush(true);
                 }
                 token.ThrowIfCancellationRequested();
+                (source as AswfV7Reader)?.CheckSnapshot();
                 if (File.Exists(path)) File.Replace(temp, path, null);
                 else File.Move(temp, path);
                 created = false;

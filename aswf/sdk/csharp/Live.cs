@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
 
 namespace Aswf
 {
@@ -47,7 +48,7 @@ namespace Aswf
         byte[] Read(long pos, int size)
         {
             if (pos < 0 || size < 0) throw new InvalidDataException("Invalid address.");
-            file.Position = pos;
+            if (!VerifiedSnapshot || file.Position != pos) file.Position = pos;
             byte[] data = new byte[size];
             ReadExactly(data, 0, size);
             return data;
@@ -55,6 +56,7 @@ namespace Aswf
 
         void ReadExactly(byte[] data, int offset, int end)
         {
+            sequentialEnd = -1;
             while (offset < end)
             {
                 int n = file.Read(data, offset, end - offset);
@@ -106,6 +108,7 @@ namespace Aswf
         // Mask 31 keeps both initial slots immutable. End always points past the
         // verified prefix, including any publications following its last row.
         internal bool AppendOnly, PreviousClose, AmbiguousTail, AlternateGrid;
+        internal bool VerifiedSnapshot { get; private set; }
         internal ulong ConfirmedRows { get { return confirmedCount; } }
         internal bool NeedsCheckpoint;
         Dictionary<long, long> closures;
@@ -117,30 +120,198 @@ namespace Aswf
             return closures != null && closures.TryGetValue(pos, out next) ? next : pos;
         }
 
-        bool Accept(long pos, long limit, byte[] expected)
+        bool Accept(long pos, long limit, byte[] expected, byte[] prefix = null, int have = 0)
         {
             int length = (int)Math.Min(limit - pos, expected.Length);
-            Match(Read(pos, length), 0, expected);
+            // Preserve sequential read-ahead across checkpoints and block headers.
+            byte[] actual = new byte[length];
+            if (have != 0) Buffer.BlockCopy(prefix, 0, actual, 0, have);
+            if (file.Position != pos + have) file.Position = pos + have;
+            ReadExactly(actual, have, length);
+            Match(actual, 0, expected);
             return length == expected.Length;
+        }
+
+        // A closed append-only chain never changes while its caller holds
+        // continuous read protection. Share only the verified boundaries.
+        // Each cursor gets its own stream, seek position and row scratch.
+        internal sealed class ReadSnapshot
+        {
+            readonly long offset, end, last;
+            readonly uint crc;
+            readonly ulong rows, generation;
+            readonly LiveIdentities ids;
+            readonly Dictionary<string, string> units;
+            readonly bool alternate;
+            readonly Dictionary<long, long> closedRanges;
+
+            internal ReadSnapshot(LiveLayout source)
+            {
+                Require(source.AppendOnly && source.Closed && source.DroppedBytes == 0,
+                        "Expected a complete append-only recording.");
+                offset = source.slots;
+                crc = source.headerCrc;
+                rows = source.Count;
+                end = source.End;
+                last = source.LastBlock;
+                alternate = source.AlternateGrid;
+                closedRanges = source.closures;
+                generation = source.generation;
+                ids = source.SavedIds;
+                units = source.SavedUnits;
+            }
+
+            // Only after the caller has verified the entire old byte range
+            // under a new read lease. Never mutate a published snapshot.
+            internal LiveLayout Continue(FileStream input, long slots, uint header)
+            {
+                Require(!input.CanWrite && input.Length > end && slots == offset && header == crc &&
+                        ids != null && units != null, "Invalid append prefix.");
+                var copy = new LiveIdentities { Session = ids.Session, Next = ids.Next };
+                foreach (var run in ids.runs) copy.runs.Add(run.Key, run.Value);
+                return new LiveLayout(input, offset, crc, true, true) {
+                    AppendOnly = true, PreviousClose = true, generation = generation,
+                    Count = rows, confirmedCount = rows, End = end, LastBlock = last,
+                    AlternateGrid = alternate, SavedIds = copy, SavedUnits = new SensorUnits(units),
+                    closures = closedRanges == null ? null : new Dictionary<long, long>(closedRanges)
+                };
+            }
+
+            // Header and length checks alone do not prove identity. The caller
+            // must also verify the file handle and continuous protection.
+            internal LiveLayout Open(FileStream input, long slots, uint header)
+            {
+                Require(!input.CanWrite && input.Length == end && slots == offset && header == crc,
+                        "Recording changed since validation.");
+                return new LiveLayout(input, offset, crc, true, true) {
+                    AppendOnly = true, Closed = true, PreviousClose = true, VerifiedSnapshot = true,
+                    Count = rows, confirmedCount = rows, End = end, LastBlock = last,
+                    AlternateGrid = alternate, closures = closedRanges
+                };
+            }
+        }
+
+        // The producer alone reads the file and checks the ordered chain.
+        // Payload checks can lag by at most eight batches (8 MiB of row data).
+        // Each buffer belongs to one task until that task has joined.
+        internal sealed class RowChecks
+        {
+            const int MaxLength = 4096;
+            sealed class Batch
+            {
+                internal readonly byte[][] Data = new byte[BlockSize][];
+                internal readonly ulong[] Indices = new ulong[BlockSize];
+                internal readonly int[] Lengths = new int[BlockSize];
+                internal readonly Spectrum Row = new Spectrum();
+                internal int Count;
+                internal Task Job;
+            }
+
+            readonly Action<ulong, byte[], int, Spectrum> validate;
+            readonly Queue<Batch> pending = new Queue<Batch>();
+            readonly int capacity;
+            readonly Spectrum identity = new Spectrum();
+            Batch current;
+
+            // Skip clears the lowest set bit. Its target is an ancestor
+            // of the preceding block, so at most 64 addresses are needed.
+            readonly Stack<KeyValuePair<ulong, long>> links = new Stack<KeyValuePair<ulong, long>>();
+
+            internal long SkipAddress(ulong number, long address)
+            {
+                ulong target = Skip(number);
+                while (links.Count > 0 && links.Peek().Key > target) links.Pop();
+                if (number != 0)
+                    Require(links.Count != 0 && links.Peek().Key == target, "Missing block ancestor.");
+                long skip = number == 0 ? 0 : links.Peek().Value;
+                links.Push(new KeyValuePair<ulong, long>(number, address));
+                return skip;
+            }
+
+            internal RowChecks(int workers, Action<ulong, byte[], int, Spectrum> validate)
+            {
+                capacity = Math.Min(8, workers);
+                this.validate = validate;
+            }
+
+            void Validate(Batch batch)
+            {
+                for (int i = 0; i < batch.Count; i++)
+                    validate(batch.Indices[i], batch.Data[i], batch.Lengths[i], batch.Row);
+            }
+
+            Batch Join()
+            {
+                Batch batch = pending.Dequeue();
+                batch.Job.GetAwaiter().GetResult();
+                batch.Count = 0;
+                return batch;
+            }
+
+            internal Spectrum Defer(ulong index, byte[] bytes, int length)
+            {
+                // Sensor units, segment flags and grids affect the chain immediately.
+                if (length > MaxLength || bytes[41] != 0 || Format.R16(bytes, 42) != 0) return null;
+                if (current == null) current = pending.Count == capacity ? Join() : new Batch();
+                int slot = current.Count++;
+                if (current.Data[slot] == null) current.Data[slot] = new byte[MaxLength];
+                Buffer.BlockCopy(bytes, 0, current.Data[slot], 0, length);
+                current.Lengths[slot] = length;
+                current.Indices[slot] = index;
+                if (current.Count == BlockSize)
+                {
+                    Batch batch = current;
+                    current = null;
+                    batch.Job = Task.Run(() => Validate(batch));
+                    pending.Enqueue(batch);
+                }
+                identity.Session = Format.R32(bytes, 32);
+                identity.Sequence = Format.R32(bytes, 36);
+                return identity;
+            }
+
+            internal void Finish()
+            {
+                if (current != null) Validate(current);
+                while (pending.Count != 0) Join();
+            }
+
+            internal void Stop()
+            {
+                // On error or cancellation preserve the original exception.
+                while (pending.Count != 0)
+                {
+                    try { pending.Dequeue().Job.Wait(); }
+                    catch (AggregateException) { }
+                }
+            }
         }
 
         internal static LiveLayout OpenAppendOnly(FileStream file, long slots, uint crc, bool observe,
             bool recovery, Func<ulong, byte[], int, Spectrum> decode, IDictionary<string, object> meta, int channels,
-            Action checkCancellation)
+            Action checkCancellation, RowChecks checks = null, ReadSnapshot prefix = null)
         {
             var layout = new LiveLayout(file, slots, crc, true, true) { AppendOnly = true };
             long size = file.Length;
             Require(size >= layout.Start && size < LockByte, "Invalid recording length.");
             layout.Accept(slots, size, layout.Slot(false, 0));
             layout.Accept(slots + 48, size, new byte[48]);
+            if (prefix != null) layout = prefix.Continue(file, slots, crc);
             try
             {
-                layout.ScanAppendOnly(size, decode, meta, channels, checkCancellation);
+                layout.ScanAppendOnly(size, decode, meta, channels, checkCancellation, checks);
+                if (checks != null) checks.Finish();
             }
             catch (Exception ex)
             {
+                if (checks != null) checks.Stop();
                 if (!observe || recovery || !(ex is InvalidDataException || ex is FormatException ||
                     ex is DecoderFallbackException || ex is OverflowException)) throw;
+                // A failed batch may precede the producer's current position.
+                // Discard all speculative state and locate the first bad byte
+                // with the same ordered scan used by recovery.
+                if (checks != null)
+                    return OpenAppendOnly(file, slots, crc, observe, recovery, decode, meta, channels, checkCancellation);
                 layout.AmbiguousTail = true;
             }
             layout.DroppedBytes = size - layout.End;
@@ -150,12 +321,12 @@ namespace Aswf
         }
 
         void ScanAppendOnly(long size, Func<ulong, byte[], int, Spectrum> decode,
-                            IDictionary<string, object> meta, int channels, Action checkCancellation)
+                            IDictionary<string, object> meta, int channels, Action checkCancellation, RowChecks checks)
         {
             bool segment = (string)meta["kind"] == "segment";
-            SavedIds = new LiveIdentities();
-            SavedUnits = new SensorUnits();
-            int sensorBytes = 0;
+            if (SavedIds == null) SavedIds = new LiveIdentities();
+            if (SavedUnits == null) SavedUnits = new SensorUnits();
+            int sensorBytes = UnitBytes(SavedUnits);
             byte[] buffer = new byte[4096];
             while (End < size)
             {
@@ -178,7 +349,7 @@ namespace Aswf
                 if (!PreviousClose && buffer[0] == 'S')
                 {
                     byte[] state = Serialize(generation + 1, SavedIds, SavedUnits);
-                    if (!Accept(End, size, state) ||
+                    if (!Accept(End, size, state, buffer, head) ||
                         !Accept(End + state.Length, size, Slot(true, generation + 1))) return;
                     long next = End + state.Length + 48;
                     if (closures == null) closures = new Dictionary<long, long>();
@@ -194,14 +365,17 @@ namespace Aswf
                 if (Count % BlockSize == 0)
                 {
                     ulong number = Count / BlockSize;
-                    if (!Accept(pos, size, NewBlock(number, LastBlock))) return;
+                    var header = NewBlock(number, LastBlock, checks?.SkipAddress(number, pos));
+                    if (!Accept(pos, size, header, buffer, head)) return;
                     block = pos;
                     pos += 32;
                     if (number != 0)
                     {
+                        int have = pos < size ? 1 : 0;
+                        ReadExactly(buffer, 0, have);
                         byte[] image = ExpectedImage(number, block, LastBlock, SavedIds, SavedUnits,
-                            pos < size && Read(pos, 1)[0] == 'S');
-                        if (!Accept(pos, size, image)) return;
+                            have != 0 && buffer[0] == 'S');
+                        if (!Accept(pos, size, image, buffer, have)) return;
                         pos += image.Length;
                     }
                 }
@@ -220,7 +394,8 @@ namespace Aswf
                 }
                 if (length > buffer.Length) Array.Resize(ref buffer, length);
                 ReadExactly(buffer, 16, length);
-                Spectrum row = decode(Count, buffer, length);
+                Spectrum row = checks == null ? null : checks.Defer(Count, buffer, length);
+                if (row == null) row = decode(Count, buffer, length);
                 if (row.Fields.ContainsKey(8))
                 {
                     int oldCount = SavedUnits.Count;
@@ -363,6 +538,16 @@ namespace Aswf
             return b;
         }
 
+        // The protected snapshot already checked every skip target and state
+        // against the complete history. Keep checking the block and state CRCs
+        // here without walking back through that history for each 256 rows.
+        internal long NextOverviewBlock(ulong number, long address, long previous)
+        {
+            byte[] header = Block(address, number);
+            Require(Format.R64(header, 12) == (ulong)previous, "Incorrect block chain.");
+            return address + 32 + (number == 0 ? 0 : ImageAt(address, End).Length);
+        }
+
         long Find(ulong target, ulong block, long address)
         {
             long previous;
@@ -386,14 +571,14 @@ namespace Aswf
             }
         }
 
-        internal byte[] NewBlock(ulong number, long previous)
+        internal byte[] NewBlock(ulong number, long previous, long? knownSkip = null)
         {
             byte[] b = new byte[32];
             Format.U32(b, 0, BlockMagic);
             Format.U64(b, 4, number);
             Format.U64(b, 12, (ulong)previous);
             if (number != 0)
-                Format.U64(b, 20, (ulong)Find(Skip(number), number - 1, previous));
+                Format.U64(b, 20, (ulong)(knownSkip ?? Find(Skip(number), number - 1, previous)));
             Format.U32(b, 28, Format.Crc(b, 0, 28));
             return b;
         }
@@ -405,15 +590,17 @@ namespace Aswf
         }
 
         // The stream already buffers sequential reads. Seeking to the current
-        // position discards that buffer on .NET Framework. Recheck after each
-        // yield because the caller may have read another slice in between.
+        // position discards that buffer on .NET Framework. On a private
+        // snapshot even querying Position checks the exposed OS handle.
+        // Any other read (including interleaved slices) invalidates the hint.
         byte[] rowBuffer;
+        long sequentialEnd = -1;
 
         internal int ReadRow(long pos, ulong index, bool selected, out byte[] data)
         {
             Require(pos >= Start && pos <= End - 48, "Row position.");
             if (rowBuffer == null) rowBuffer = new byte[4096];
-            if (file.Position != pos) file.Position = pos;
+            if (sequentialEnd != pos && file.Position != pos) file.Position = pos;
             ReadExactly(rowBuffer, 0, 16);
             Require(Format.R32(rowBuffer, 0) == Format.RowMagic && Format.R64(rowBuffer, 8) == index,
                     "Unexpected row prefix.");
@@ -428,6 +615,7 @@ namespace Aswf
                 Buffer.BlockCopy(rowBuffer, 0, data, 0, 16);
             }
             ReadExactly(data, 16, size);
+            if (VerifiedSnapshot) sequentialEnd = pos + size;
             return size;
         }
 
@@ -981,6 +1169,9 @@ namespace Aswf
                                             Dictionary<string, string> units = null, uint[] buffer = null, G64Sum sum = null)
         {
             if (first == stop) yield break;
+            // This scratch row is consumed synchronously, like the channel
+            // buffer. Never share it with public, export or recovery readers.
+            Spectrum plain = live.VerifiedSnapshot && sum != null && buffer != null ? new Spectrum() : null;
             ulong group = first / LiveLayout.BlockSize;
             long block = 0, pos = live.Start;
             if (first != 0)
@@ -995,19 +1186,24 @@ namespace Aswf
             {
                 if (i % LiveLayout.BlockSize == 0 && (first == 0 || i > first))
                 {
-                    if (pos > live.End - 32 || !System.Linq.Enumerable.SequenceEqual(
-                            At(pos, 32), live.NewBlock(i / LiveLayout.BlockSize, block)))
-                        throw new InvalidDataException("Incorrect block chain.");
+                    ulong number = i / LiveLayout.BlockSize;
                     long previous = block;
                     block = pos;
-                    pos = live.RowStart(i / LiveLayout.BlockSize, block, previous, ids, units);
+                    if (plain != null) pos = live.NextOverviewBlock(number, block, previous);
+                    else
+                    {
+                        if (pos > live.End - 32 || !System.Linq.Enumerable.SequenceEqual(
+                                At(pos, 32), live.NewBlock(number, previous)))
+                            throw new InvalidDataException("Incorrect block chain.");
+                        pos = live.RowStart(number, block, previous, ids, units);
+                    }
                 }
                 byte[] data;
                 int n = live.ReadRow(pos, i, i >= first, out data);
                 long next = pos + n;
                 if (live.AppendOnly) next = live.AfterRow(next, i + 1);
                 live.VerifyBoundary(i + 1, next, block);
-                if (i >= first) yield return DecodeRow(i, data, n, buffer, sum);
+                if (i >= first) yield return DecodeRow(i, data, n, buffer, sum, plain: plain);
                 pos = next;
             }
         }

@@ -416,15 +416,212 @@ static class V7WindowProbe
         Console.WriteLine("PASS {0} live selection, background, confirmation and truncation", language);
     }
 
-    static void CheckSummaryWindow(string path)
+    static void CheckAppendOnlyWindow(string path)
+    {
+        SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+        var bins = new uint[128];
+        bins[5] = 17;
+        using (var writer = Aswf.AswfWriter.CreateAppendOnly(path, bins.Length))
+        {
+            for (int i = 0; i < 256; i++) writer.Write(bins, 1000000);
+            writer.Complete();
+        }
+        using (var writer = Aswf.AswfWriter.Resume(path))
+        {
+            bins[5] = 31;
+            for (int i = 256; i < 513; i++) writer.Write(bins, 1000000);
+            writer.Complete();
+        }
+        using (var doc = (Form)Activator.CreateInstance(Doc, All, null, new object[] { path }, null))
+        {
+            object Stamp() => Field<object>(doc, "stamp");
+            object Map() => Field<object>(Field<object>(doc, "frame"), "Data");
+            void Ready()
+            {
+                Pump(() => Field<string>(doc, "error") != null || (!Field<bool>(doc, "reading") &&
+                    Field<object>(doc, "render") == null && Field<object>(doc, "frame") != null &&
+                    Field<object>(doc, "Selection") != null));
+                Check(Field<string>(doc, "error") == null, Field<string>(doc, "error"));
+            }
+            IDisposable OpenCursor(object stamp) => (IDisposable)stamp.GetType().GetMethod("Open", All)
+                .Invoke(stamp, new object[] { CancellationToken.None });
+            doc.ShowInTaskbar = false;
+            doc.StartPosition = FormStartPosition.Manual;
+            doc.Location = new Point(-16000, -16000);
+            doc.ClientSize = new Size(1200, 780);
+            doc.Show();
+            Field<System.Windows.Forms.Timer>(doc, "poll").Stop();
+            Ready();
+            object original = Stamp();
+            var first = Field<float[]>(Map(), "Values");
+            Check(Field<long>(Field<object>(doc, "Selection"), "Total") == 256 * 17, "mask 31 selection");
+            if (Field<object>(original, "verified") == null)
+            {
+                var lease = Doc.Assembly.GetType("BecquerelMonitor.WaterfallReadLease", true);
+                using (var guard = (IDisposable)lease.GetMethod("TryOpen", All).Invoke(null, new object[] { path }))
+                    Check(guard == null, "mask 31 missing snapshot on supported filesystem");
+                Console.WriteLine("SKIP mask 31 reuse without read lease");
+                return;
+            }
+            using (var a = OpenCursor(original))
+            using (var b = OpenCursor(original))
+            {
+                var left = Field<Aswf.AswfReader>(a, "file");
+                var right = Field<Aswf.AswfReader>(b, "file");
+                Check(!ReferenceEquals(left, right) && Field<object>(Field<object>(left, "live"), "SavedIds") == null,
+                    "mask 31 cursor unexpectedly rescanned");
+                System.Threading.Tasks.Parallel.Invoke(
+                    () => Check(left.ReadSlice(255, 258).Select(r => r.Counts[5]).SequenceEqual(new uint[] { 17, 31, 31 }),
+                        "mask 31 checkpoint and close"),
+                    () => Check(right.ReadAll().Sum(row => (long)row.Counts[5]) == 256 * 17 + 257 * 31, "mask 31 sum"));
+            }
+            Doc.GetMethod("SetFrame", All).Invoke(doc, new object[] { null });
+            Doc.GetMethod("RequestFrame", All).Invoke(doc, null);
+            Ready();
+            Check(Field<float[]>(Map(), "Values").SequenceEqual(first), "mask 31 repeat changed map");
+            using (var exporting = OpenCursor(original))
+            {
+                string target = path + ".rcspg";
+                var type = Doc.Assembly.GetType("BecquerelMonitor.RcspgWriter", true);
+                object exporter = Activator.CreateInstance(type, All, null, new object[] { exporting, false }, null);
+                void Save() => type.GetMethod("Save", All).Invoke(exporter,
+                    new object[] { exporting, 513L, target, CancellationToken.None, null });
+                Save();
+                Check(new FileInfo(target).Length > 0, "missing mask 31 export");
+                File.WriteAllText(target, "previous export");
+                using (var writer = Aswf.AswfWriter.Resume(path))
+                {
+                    bins[5] = 85;
+                    writer.Write(bins, 1000000);
+                    writer.Complete();
+                }
+                try { Save(); throw new Exception("stale mask 31 export"); }
+                catch (TargetInvocationException e) when (e.InnerException is IOException) { }
+                Check(File.ReadAllText(target) == "previous export", "stale export replaced destination");
+            }
+            void Reject(object old)
+            {
+                try { using (OpenCursor(old)) { } throw new Exception("stale mask 31 snapshot"); }
+                catch (TargetInvocationException e) when (e.InnerException is IOException) { }
+            }
+            Reject(original);
+            Doc.GetMethod("CheckSource", All).Invoke(doc, null);
+            Ready();
+            Check(Stamp() != original && Field<long>(doc, "count") == 514 &&
+                Field<long[]>(Map(), "Bounds").Last() == 514, "append failed to invalidate mask 31");
+            using (var cursor = OpenCursor(Stamp()))
+                Check(Field<Aswf.AswfReader>(cursor, "file").ReadRow(513).Counts[5] == 85, "missing appended spectrum");
+            var date = File.GetLastWriteTimeUtc(path);
+            File.Copy(path, path + ".replacement");
+            File.Replace(path + ".replacement", path, null);
+            File.SetLastWriteTimeUtc(path, date);
+            Reject(Stamp());
+            Doc.GetMethod("CheckSource", All).Invoke(doc, null);
+            Ready();
+            Check(Field<long>(doc, "count") == 514, "replaced mask 31");
+            using (var stream = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.Read))
+                stream.SetLength(stream.Length - 1);
+            Reject(Stamp());
+            Doc.GetMethod("CheckSource", All).Invoke(doc, null);
+            Ready();
+            Check(Field<object>(Stamp(), "verified") == null && Field<bool>(Stamp(), "Incomplete"),
+                "truncated mask 31 cached");
+        }
+        using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+        Console.WriteLine("PASS mask 31 independent cursors, repeated map, append, replacement, truncation and close");
+    }
+
+    static void CheckAppendOnlyPartitions(string path, object stamp, int rows, int channels)
+    {
+        var workers = Doc.Assembly.GetType("BecquerelMonitor.WaterfallWorkers", true);
+        int cores = (int)workers.GetMethod("AvailableCores", All).Invoke(null, null);
+        int expected = (int)workers.GetMethod("Count", All).Invoke(null, new object[] { cores, (long)rows, 16 });
+        var reader = Doc.Assembly.GetType("BecquerelMonitor.AswfV7Reader", true);
+        var overview = Doc.Assembly.GetType("BecquerelMonitor.WaterfallOverview", true);
+        var build = overview.GetMethod("BuildWithTree", All);
+        var treeType = Doc.Assembly.GetType("BecquerelMonitor.WaterfallSummaryTree", true);
+        using (var plain = (IDisposable)Activator.CreateInstance(reader, All, null, new object[] { path }, null))
+        using (var source = (IDisposable)stamp.GetType().GetMethod("Open", All)
+            .Invoke(stamp, new object[] { CancellationToken.None }))
+        {
+            foreach (bool mean in new[] { false, true })
+            using (var tree = (IDisposable)Activator.CreateInstance(treeType, All, null,
+                new object[] { (long)rows, channels }, null))
+            {
+                object Scan(object file, object cache) => build.Invoke(null, new object[] {
+                    file, 0L, (long)rows - 1, 0, channels, channels, 16, 5, 6, mean, false,
+                    CancellationToken.None, false, null, null, cache });
+                int Count(object data) => (int)overview.GetProperty("Workers", All).GetValue(data);
+                var serial = Scan(plain, tree);
+                Check(Count(serial) == 1 && Field<long>(serial, "SummaryReads") == 0,
+                    "unprotected mask 31 scan");
+                // Cancel two real partitions after each has populated only
+                // half its range. Reuse the surviving nodes on the next scan.
+                int saved = 0;
+                if (!mean && cores >= 2)
+                using (var stop = new CancellationTokenSource())
+                using (var ready = new CountdownEvent(2))
+                {
+                    Action<object, int, CancellationToken> work = (part, index, token) =>
+                    {
+                        long start = index * rows / 2;
+                        var partial = build.Invoke(null, new object[] { part, start, start + rows / 4 - 1,
+                            0, channels, channels, 4, 5, 6, mean, false, token, false, null, null, tree });
+                        Check(Field<long>(partial, "SummaryReads") == rows / 4, "partial mask 31 scan");
+                        if (ready.Signal()) stop.Cancel();
+                        Check(token.WaitHandle.WaitOne(10000), "mask 31 cancellation timeout");
+                        token.ThrowIfCancellationRequested();
+                    };
+                    try
+                    {
+                        workers.GetMethod("TryRun", All).Invoke(null, new object[] { source, 2, stop.Token, work });
+                        throw new Exception("mask 31 scan ignored cancellation");
+                    }
+                    catch (TargetInvocationException e) when (e.InnerException is OperationCanceledException &&
+                        stop.IsCancellationRequested && ready.IsSet) { }
+                    saved = rows / 2;
+                }
+                var first = Scan(source, tree);
+                var again = Scan(source, tree);
+                Check(Count(first) == expected && Field<long>(first, "SummaryReads") == rows - saved &&
+                    Field<long>(first, "SummaryHits") == saved &&
+                    Field<long>(again, "SummaryHits") == rows && Field<long>(again, "SummaryReads") == 0,
+                    "mask 31 worker count or summary coverage");
+                foreach (var key in new[] { "Bounds", "Values", "Rate", "Band", "Times", "recordedUs",
+                    "Temperature", "Dose", "Events" })
+                foreach (var map in new[] { first, again })
+                    Check(Field<Array>(serial, key).Cast<object>().SequenceEqual(Field<Array>(map, key).Cast<object>()),
+                        "mask 31 summary/parallel mismatch in " + key + ", mean=" + mean);
+            }
+        }
+        Console.WriteLine("PASS mask 31 serial, parallel and cached mean/max, workers=" + expected);
+    }
+
+    static void CheckSummaryWindow(string path, bool appendOnly = false)
     {
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
         const int rows = 16384;
         var bins = new uint[128];
         bins[5] = 17;
-        using (var writer = Aswf.AswfWriter.CreateLive(path, bins.Length))
+        int split = appendOnly ? rows / 2 + 19 : rows;
+        using (var writer = appendOnly ? Aswf.AswfWriter.CreateAppendOnly(path, bins.Length) :
+            Aswf.AswfWriter.CreateLive(path, bins.Length))
         {
-            for (int i = 0; i < rows; i++) writer.Write(bins, 1000000);
+            for (int i = 0; i < split; i++)
+            {
+                if (appendOnly) bins[6] = i == rows / 2 - 1 ? 999U : (uint)(i % 7);
+                writer.Write(bins, 1000000);
+            }
+            writer.Complete();
+        }
+        if (appendOnly)
+        using (var writer = Aswf.AswfWriter.Resume(path))
+        {
+            for (int i = split; i < rows; i++)
+            {
+                bins[6] = (uint)(i % 11);
+                writer.Write(bins, 1000000);
+            }
             writer.Complete();
         }
         using (var doc = (Form)Activator.CreateInstance(Doc, All, null, new object[] { path }, null))
@@ -446,9 +643,12 @@ static class V7WindowProbe
             Ready();
             if (Field<long>(Data(), "SummaryReads") == 0)
             {
+                if (appendOnly) Check(Field<object>(Field<object>(doc, "stamp"), "verified") == null,
+                    "protected mask 31 did not build summaries");
                 Console.WriteLine("SKIP summary window without read lease");
                 return;
             }
+            if (appendOnly) CheckAppendOnlyPartitions(path, Field<object>(doc, "stamp"), rows, bins.Length);
             Doc.GetMethod("SetFrame", All).Invoke(doc, new object[] { null });
             Doc.GetMethod("RequestFrame", All).Invoke(doc, null);
             Ready();
@@ -483,7 +683,9 @@ static class V7WindowProbe
             var bounds = Field<long[]>(Data(), "Bounds");
             Check(Field<long>(doc, "count") == rows + 1 && bounds.First() == 1024 && bounds.Last() == 8192 &&
                 Field<long>(doc, "First") == first && Field<long>(doc, "Last") == last &&
-                Field<long>(Data(), "SummaryReads") == 7168, "lost zoom, selection or fresh read on append");
+                Field<long>(Data(), "SummaryReads") == (appendOnly ? 0 : 7168) &&
+                Field<long>(Data(), "SummaryHits") == (appendOnly ? 7168 : 0),
+                "lost zoom, selection or incorrect summary coverage on append");
 
             // Not one of the source checkpoints. Preserve length and timestamp.
             var time = File.GetLastWriteTimeUtc(path);
@@ -491,6 +693,31 @@ static class V7WindowProbe
             int pos = Enumerable.Range(0, bytes.Length - 16).First(i =>
                 BitConverter.ToUInt32(bytes, i) == 0x37574f52U && BitConverter.ToUInt64(bytes, i + 8) == 1729);
             int crc = pos + BitConverter.ToInt32(bytes, pos + 4) - 1;
+            if (appendOnly)
+            {
+                // A valid edit between checkpoints plus growth, with the old
+                // timestamp restored. No node from the old tree is safe.
+                using (var writer = Aswf.AswfWriter.Resume(path))
+                {
+                    writer.Write(bins, 1000000);
+                    writer.Complete();
+                }
+                bytes[pos + 16] ^= 1;
+                var method = Doc.Assembly.GetType("Aswf.Format", true).GetMethod("Crc", All, null,
+                    new[] { typeof(byte[]), typeof(int), typeof(int) }, null);
+                uint sum = (uint)method.Invoke(null, new object[] { bytes, pos, crc - 3 - pos });
+                BitConverter.GetBytes(sum).CopyTo(bytes, crc - 3);
+                using (var edit = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.Read))
+                {
+                    edit.Position = pos;
+                    edit.Write(bytes, pos, crc - pos + 1);
+                }
+                File.SetLastWriteTimeUtc(path, time);
+                Doc.GetMethod("CheckSource", All).Invoke(doc, null);
+                Ready();
+                Check(Field<long>(doc, "count") == rows + 2 && Field<long>(Data(), "SummaryReads") == 7168 &&
+                    Field<long>(Data(), "SummaryHits") == 0, "accepted a rewritten prefix on growth");
+            }
             using (var edit = File.Open(path, FileMode.Open, FileAccess.Write, FileShare.Read))
             {
                 edit.Position = crc;
@@ -499,7 +726,16 @@ static class V7WindowProbe
             File.SetLastWriteTimeUtc(path, time);
             Doc.GetMethod("CheckSource", All).Invoke(doc, null);
             Pump(() => !Field<bool>(doc, "reading") && Field<object>(doc, "render") == null);
-            Check(Field<string>(doc, "error")?.Contains("CRC") == true, "cached map hid a damaged row");
+            if (appendOnly)
+            {
+                // OpenLive exposes the valid prefix and marks the rest ambiguous.
+                Ready();
+                var current = Field<object>(doc, "stamp");
+                Check(Field<bool>(current, "Incomplete") && Field<object>(current, "verified") == null &&
+                    Field<long[]>(Data(), "Bounds").Last() == 1729 && Field<long>(Data(), "SummaryHits") == 0,
+                    "mask 31 cached map hid a damaged row");
+            }
+            else Check(Field<string>(doc, "error")?.Contains("CRC") == true, "cached map hid a damaged row");
             Console.WriteLine("PASS summary rebuild, completed append, zoom, selection, CRC with restored timestamp");
         }
     }
@@ -639,7 +875,9 @@ static class V7WindowProbe
         }
         finally { Thread.CurrentThread.CurrentUICulture = culture; }
         CheckFollow(Path.Combine(dir, "follow.aswf"));
+        CheckAppendOnlyWindow(Path.Combine(dir, "reuse31.aswf"));
         CheckSummaryWindow(Path.Combine(dir, "summary.aswf"));
+        CheckSummaryWindow(Path.Combine(dir, "summary31.aswf"), true);
         string destination = Path.Combine(dir, "converted.aswf");
         byte[] before = File.ReadAllBytes(source);
         Open(source, null, false, true, null);

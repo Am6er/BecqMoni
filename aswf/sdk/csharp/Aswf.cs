@@ -479,7 +479,9 @@ namespace Aswf
             : this(new FileStream(path, FileMode.Open, FileAccess.Read,
                                   FileShare.ReadWrite), observe) {}
 
-        internal AswfReader(FileStream source, bool observe, bool recovery = false, Action checkCancellation = null)
+        internal AswfReader(FileStream source, bool observe, bool recovery = false, Action checkCancellation = null,
+                            LiveLayout.ReadSnapshot snapshot = null, int validationWorkers = 1,
+                            LiveLayout.ReadSnapshot verifiedPrefix = null)
         {
             stream = source;
             try
@@ -564,8 +566,24 @@ namespace Aswf
                     if (id == null || id.Length != 32 ||
                         !System.Linq.Enumerable.All(id, c => c >= '0' && c <= '9' || c >= 'a' && c <= 'f'))
                         throw new InvalidDataException("Invalid record_id.");
-                    live = LiveLayout.OpenAppendOnly(stream, (long)dataStart, hc.Value, observe, recovery,
-                                                     DecodeRow, metadata, n0, checkCancellation);
+                    if (snapshot != null && observe && !recovery && !stream.CanWrite)
+                        live = snapshot.Open(stream, (long)dataStart, hc.Value);
+                    else
+                    {
+                        // Validation needs only the channel count and metadata. No
+                        // consumer of this callback retains or reads the array contents.
+                        var scratch = new uint[n0];
+                        LiveLayout.RowChecks checks = null;
+                        // A resumed scan uses the actual predecessor chain for skip links.
+                        // RowChecks builds its ancestor stack starting at block zero.
+                        var prefix = observe && !recovery && !stream.CanWrite ? verifiedPrefix : null;
+                        if (prefix == null && validationWorkers > 1 && observe && !recovery && !stream.CanWrite)
+                            checks = new LiveLayout.RowChecks(validationWorkers,
+                                (i, data, size, row) => DecodeRow(i, data, size, scratch, validateOnly: true, plain: row));
+                        live = LiveLayout.OpenAppendOnly(stream, (long)dataStart, hc.Value, observe, recovery,
+                            (i, data, size) => DecodeRow(i, data, size, scratch, validateOnly: true),
+                            metadata, n0, checkCancellation, checks, prefix);
+                    }
                     indexStart = (ulong)live.End;
                     rowCount = live.Count;
                     return;
@@ -710,11 +728,6 @@ namespace Aswf
             return DecodeRow(i, At((long)start, size), size, buffer);
         }
 
-        Spectrum DecodeRow(ulong i, byte[] b, int size)
-        {
-            return DecodeRow(i, b, size, null);
-        }
-
         // Only a private sequential live iterator may consume a row into sums and optional CPS peaks.
         // Added describes the current MoveNext. Public reads always return full counts.
         internal sealed class G64Sum
@@ -722,17 +735,123 @@ namespace Aswf
             internal readonly long[] Counts;
             internal readonly float[] Peaks;
             internal bool Added;
+            internal readonly PackedPeaks Batch;
 
-            internal G64Sum(long[] counts, float[] peaks = null)
+            internal G64Sum(long[] counts, float[] peaks = null, bool batch = false)
             {
                 if (peaks != null && peaks.Length != counts.Length)
                     throw new ArgumentException("Peak and count lengths differ.", "peaks");
                 Counts = counts;
                 Peaks = peaks;
+                if (batch && peaks != null) Batch = new PackedPeaks(this);
             }
         }
 
-        Spectrum DecodeRow(ulong i, byte[] b, int size, uint[] buffer, G64Sum sum = null)
+        // A summary consumes its channels only at the end of a run.
+        // Four independent 16-bit lanes fit in one word. An 8-bit value
+        // per row for at most 256 rows cannot carry into its neighbour.
+        internal sealed class PackedPeaks
+        {
+            readonly G64Sum target;
+            readonly ulong[] totals, maxima;
+            readonly bool[] used;
+            internal readonly float[] SparseRates = new float[4];
+            ulong duration;
+            int rows;
+            static readonly ulong[] one = Expand(1), two = Expand(2), four = Expand(4);
+
+            static ulong[] Expand(int bits)
+            {
+                var values = new ulong[256];
+                int lanes = Math.Min(4, 8 / bits);
+                for (int i = 0; i < values.Length; i++)
+                    for (int j = 0; j < lanes; j++)
+                        values[i] |= (ulong)((i >> (j * bits)) & ((1 << bits) - 1)) << (16 * j);
+                return values;
+            }
+
+            internal PackedPeaks(G64Sum target)
+            {
+                this.target = target;
+                totals = new ulong[target.Counts.Length / 4];
+                maxima = new ulong[totals.Length];
+                used = new bool[target.Counts.Length / 64];
+            }
+
+            internal bool Begin(ulong us)
+            {
+                if (rows == 256) Flush();
+                if (duration != us)
+                {
+                    if (rows != 0) return false;
+                    duration = us;
+                    double seconds = us / 1000000.0;
+                    for (int i = 1; i <= 3; i++) SparseRates[i] = (float)(i / seconds);
+                }
+                rows++;
+                return true;
+            }
+
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+            void Add(int i, ulong value)
+            {
+                totals[i] += value;
+                ulong old = maxima[i];
+                // The high bit of each lane prevents borrowing. After subtraction
+                // it is set precisely in the lanes where value >= old.
+                const ulong high = 0x8000800080008000UL;
+                ulong mask = ((((value | high) - old) & high) >> 15) * 65535UL;
+                maxima[i] = old ^ ((old ^ value) & mask);
+            }
+
+            internal void Group(byte[] b, int p, int start, int bits)
+            {
+                used[start / 64] = true;
+                int i = start / 4, stop = i + 16;
+                if (bits == 2)
+                    for (; i < stop; i++) Add(i, two[b[p++]]);
+                else if (bits == 4)
+                    for (; i < stop; i++, p += 2) Add(i, four[b[p]] | (four[b[p + 1]] << 32));
+                else if (bits == 1)
+                    for (; i < stop; i += 2)
+                    {
+                        int packed = b[p++];
+                        Add(i, one[packed]);
+                        Add(i + 1, one[packed >> 4]);
+                    }
+                else
+                    for (; i < stop; i++, p += 4)
+                        Add(i, (ulong)b[p] | ((ulong)b[p + 1] << 16) |
+                            ((ulong)b[p + 2] << 32) | ((ulong)b[p + 3] << 48));
+            }
+
+            internal void Flush()
+            {
+                if (rows == 0) return;
+                double seconds = duration / 1000000.0;
+                for (int g = 0; g < used.Length; g++)
+                {
+                    if (!used[g]) continue;
+                    used[g] = false;
+                    for (int i = 16 * g; i < 16 * g + 16; i++)
+                    {
+                        ulong counts = totals[i], max = maxima[i];
+                        totals[i] = maxima[i] = 0;
+                        if (counts == 0) continue;
+                        for (int j = i * 4; j < i * 4 + 4; j++, counts >>= 16, max >>= 16)
+                        {
+                            target.Counts[j] = checked(target.Counts[j] + (long)(counts & 65535));
+                            float rate = (float)((long)(max & 65535) / seconds);
+                            if (rate > target.Peaks[j]) target.Peaks[j] = rate;
+                        }
+                    }
+                }
+                rows = 0;
+            }
+        }
+
+        Spectrum DecodeRow(ulong i, byte[] b, int size, uint[] buffer, G64Sum sum = null,
+                           bool validateOnly = false, Spectrum plain = null)
         {
             int x = Format.R16(b, 42), p = size - 4 - x;
             if (Format.R32(b, 0) != Format.RowMagic || Format.R32(b, 4) != size ||
@@ -743,12 +862,21 @@ namespace Aswf
             int n = grid == 0 ? n0 : grid == 255 ? 0 : grids.ContainsKey(grid) ? grids[grid] : 0;
             if (n == 0 && grid != 255)
                 throw new InvalidDataException("Unknown grid.");
-            Spectrum r = new Spectrum { Index = i,
-                                        EndTicks = unchecked((long)Format.R64(b, 16)),
-                                        DurationUs = Format.R64(b, 24),
-                                        Session = Format.R32(b, 32),
-                                        Sequence = Format.R32(b, 36),
-                                        Grid = (byte)grid };
+            // Reuse only primary rows without fields, inside a private
+            // validation batch or a direct overview accumulator. No channel
+            // buffer or extension may leak from one spectrum into another.
+            ulong durationUs = Format.R64(b, 24);
+            bool direct = sum != null && grid == 0 && n == sum.Counts.Length &&
+                (n & 63) == 0 && b[40] == 64 && durationUs != 0;
+            if (plain != null && (grid != 0 || x != 0 || (!validateOnly && !direct)))
+                plain = null;
+            Spectrum r = plain ?? new Spectrum();
+            r.Index = i;
+            r.EndTicks = unchecked((long)Format.R64(b, 16));
+            r.DurationUs = durationUs;
+            r.Session = Format.R32(b, 32);
+            r.Sequence = Format.R32(b, 36);
+            r.Grid = (byte)grid;
             int t = p, last = 0, inline = 0;
             while (t < size - 4)
             {
@@ -797,7 +925,7 @@ namespace Aswf
             if (grid == 255 && r.Calibration == null)
                 throw new InvalidDataException("Missing inline grid.");
             if (grid != 255)
-                r.Calibration = (double[])calibrations[grid].Clone();
+                r.Calibration = plain == null ? (double[])calibrations[grid].Clone() : calibrations[grid];
             if (n < 1 || n > 65536)
                 throw new InvalidDataException("Bad grid channels.");
             foreach (double a in r.Calibration)
@@ -811,14 +939,14 @@ namespace Aswf
                 throw new InvalidDataException("Spectrum payload too large.");
             if (sum != null)
             {
-                sum.Added = grid == 0 && n == sum.Counts.Length && (n & 63) == 0 &&
-                    b[40] == 64 && r.DurationUs != 0;
+                sum.Added = direct;
                 if (sum.Added)
                     DecodeGroups(b, 44, p, n, null, sum.Counts, sum.Peaks,
-                        sum.Peaks == null ? 0 : r.DurationUs / 1000000.0);
+                        sum.Peaks == null ? 0 : r.DurationUs / 1000000.0,
+                        sum.Batch != null && sum.Batch.Begin(r.DurationUs) ? sum.Batch : null);
             }
             if (sum == null || !sum.Added)
-                r.Counts = DecodeCounts(b, 44, p - 44, n, b[40], buffer);
+                r.Counts = DecodeCounts(b, 44, p - 44, n, b[40], buffer, validateOnly);
             r.Code = b[40];
             return r;
         }
@@ -834,11 +962,11 @@ namespace Aswf
                 for (int i = 0; i < n; i++) counts[start+i] = Format.R32(b, p+4*i);
         }
 
-        static uint[] DecodeCounts(byte[] b, int at, int len, int n, byte code, uint[] buffer)
+        static uint[] DecodeCounts(byte[] b, int at, int len, int n, byte code, uint[] buffer, bool validateOnly)
         {
             uint[] a = buffer;
             if (a == null || a.Length != n) a = new uint[n];
-            else if (code == 0 || code == 64) Array.Clear(a, 0, n);
+            else if (!validateOnly && (code == 0 || code == 64)) Array.Clear(a, 0, n);
             if (code == 0)
             {
                 if (len != 0)
@@ -849,18 +977,19 @@ namespace Aswf
             {
                 if (len != n * code)
                     throw new InvalidDataException("raw size");
-                ReadRaw(b, at, a, 0, n, code);
+                if (!validateOnly) ReadRaw(b, at, a, 0, n, code);
                 return a;
             }
             if (code != 64)
                 throw new InvalidDataException("Unknown codec.");
-            DecodeGroups(b, at, at + len, n, a, null);
+            DecodeGroups(b, at, at + len, n, validateOnly ? null : a, null);
             return a;
         }
 
-        // Both destinations use the same bounds, padding and sparse ordering checks.
+        // With no destination, still validate every group, including padding,
+        // sparse ordering and escape values. Only expansion of counts is skipped.
         static void DecodeGroups(byte[] b, int p, int end, int n, uint[] a, long[] sums,
-                                 float[] peaks = null, double seconds = 0)
+                                 float[] peaks = null, double seconds = 0, PackedPeaks batch = null)
         {
             for (int s = 0; s < n; s += 64)
             {
@@ -875,13 +1004,15 @@ namespace Aswf
                     int z = (m * d + 7) / 8;
                     if (z > end - p)
                         throw new InvalidDataException("Short G64");
-                    if (peaks != null)
+                    if (batch != null && d <= 8)
+                        batch.Group(b, p, s, d);
+                    else if (peaks != null)
                         AddPeakGroup(b, p, sums, peaks, s, d, seconds);
                     else if (sums != null)
                         AddGroup(b, p, sums, s, d);
-                    else if (d >= 8)
+                    else if (a != null && d >= 8)
                         ReadRaw(b, p, a, s, m, d / 8);
-                    else
+                    else if (a != null)
                     {
                         uint mask = (1U << d) - 1;
                         for (int j = 0; j < m; j++)
@@ -916,9 +1047,16 @@ namespace Aswf
                                 throw new InvalidDataException("G64 escape value");
                             value = v;
                         }
-                        if (sums == null) a[s + ix] = value;
+                        if (a != null) a[s + ix] = value;
+                        else if (batch != null && type != 3)
+                        {
+                            int channel = s + ix;
+                            sums[channel] = checked(sums[channel] + value);
+                            float rate = batch.SparseRates[value];
+                            if (rate > peaks[channel]) peaks[channel] = rate;
+                        }
                         else if (peaks != null) AddPeak(sums, peaks, s + ix, value, seconds);
-                        else sums[s + ix] = checked(sums[s + ix] + value);
+                        else if (sums != null) sums[s + ix] = checked(sums[s + ix] + value);
                     }
                 }
                 else

@@ -279,8 +279,34 @@ namespace BecquerelMonitor
             internal bool CanSummarize;
             internal WaterfallSummaryTree Tree { get; private set; }
             volatile WaterfallReadLease lease;
+            Aswf.LiveLayout.ReadSnapshot verified;
+            AswfV7Reader.Prefix fingerprint;
+            bool extended;
             bool retired;
 
+            internal bool SnapshotLost => verified != null && Broken;
+
+            internal AswfV7Reader OpenInitial(bool appendOnly, CancellationToken token, SourceStamp old)
+            {
+                if (appendOnly) lease = WaterfallReadLease.TryOpen(Source);
+                bool growing = old?.verified != null && old.fingerprint?.Length == old.Size &&
+                    Size > old.Size && Created == old.Created && Source == old.Source &&
+                    Grid == old.Grid && Grid?.Id == 0 && lease?.SameFile(old.lease) == true;
+                var reader = new AswfV7Reader(Source, Grid, false, token, lease, null,
+                    growing ? old.fingerprint : null, growing ? old.verified : null);
+                verified = reader.Verified;
+                if (verified != null)
+                {
+                    fingerprint = reader.Fingerprint;
+                    extended = reader.Extended;
+                }
+                if (verified == null)
+                {
+                    lease?.Dispose();
+                    lease = null;
+                }
+                return reader;
+            }
             internal long RecordedUs = -1;
             // Called only after taking the writer lock. Reuse an exact map
             // only if the same file was protected throughout the interval.
@@ -294,17 +320,23 @@ namespace BecquerelMonitor
             // belongs to the old generation and is never renewed in place.
             internal WaterfallSummaryTree PrepareTree()
             {
-                // Only completeScan can create a lease. Do not hold the
-                // retirement lock across a potentially remote file open.
-                if (!CanSummarize || lease != null) return Tree;
-                var acquired = WaterfallReadLease.TryOpen(Source);
+                // completeScan serializes creation. Mask 31 already holds the
+                // lease from indexing. Never replace it with a new generation.
+                if (!CanSummarize || Tree != null) return Tree;
+                var acquired = lease == null ? WaterfallReadLease.TryOpen(Source) : null;
                 lock (this)
                 {
                     if (retired) { acquired?.Dispose(); return null; }
-                    lease = acquired;
-                    if (lease != null) Tree = new WaterfallSummaryTree(Rows, Grid.Channels);
+                    if (acquired != null) lease = acquired;
+                    if (lease != null && !lease.Broken) Tree = new WaterfallSummaryTree(Rows, Grid.Channels);
                     return Tree;
                 }
+            }
+
+            internal void InheritTree(SourceStamp old)
+            {
+                if (extended && CanSummarize && Rows > old.Rows && !Broken)
+                    Tree = old.Tree?.Extend(Rows, Grid.Channels);
             }
 
             internal void ReleaseTree()
@@ -312,6 +344,7 @@ namespace BecquerelMonitor
                 lock (this)
                 {
                     retired = true;
+                    fingerprint = null;
                     Tree?.Dispose();
                     Tree = null;
                     lease?.Dispose();
@@ -333,7 +366,7 @@ namespace BecquerelMonitor
                 if (Imported != null) return Imported.Open();
                 if (V7)
                 {
-                    var snapshot = new AswfV7Reader(Source, Grid, bulkRead);
+                    var snapshot = new AswfV7Reader(Source, Grid, bulkRead, token, lease, verified);
                     if (snapshot.Header == Header) return snapshot;
                     snapshot.Dispose();
                     throw new IOException(Get("Replaced"));
@@ -350,7 +383,8 @@ namespace BecquerelMonitor
                 {
                     if (last >= file.Count) throw new IOException(Get("Replaced"));
                     var data = file.Sum(first, last, token);
-                    if (!CanReadPrefix(Read(Source))) throw new IOException(Get("Replaced"));
+                    if (!CanReadPrefix(Read(Source)) || SnapshotLost)
+                        throw new IOException(Get("Replaced"));
                     data.SourceSize = Size;
                     data.WriterSession = (file as AswfV7Reader)?.WriterSession;
                     return data;
@@ -488,10 +522,11 @@ namespace BecquerelMonitor
                 {
                     bool replaced = imported;
                     if (imported) current.Imported = new WaterfallImportStore(path, token);
-                    current.V7 = !imported && AswfV7Reader.IsV7(path);
+                    bool appendOnly = false;
+                    current.V7 = !imported && AswfV7Reader.Probe(path, out appendOnly);
                     current.Grid = current.V7 && old?.Created == current.Created ? selectedGrid : null;
                     using (IWaterfallReader file = imported ? current.Imported.Open() :
-                        current.V7 ? (IWaterfallReader)new AswfV7Reader(path, current.Grid) : new AswfReader(path, null, token))
+                        current.V7 ? (IWaterfallReader)current.OpenInitial(appendOnly, token, old) : new AswfReader(path, null, token))
                     {
                         current.Rows = file.Count;
                         var v7 = file as AswfV7Reader;
@@ -526,7 +561,7 @@ namespace BecquerelMonitor
                     }
                 });
                 token.ThrowIfCancellationRequested();
-                if (closed || path != SourcePath || drag != Drag.None) return;
+                if (closed || path != SourcePath || drag != Drag.None || current.SnapshotLost) return;
                 if (info.recoveryTail >= 0 && Acquisition == null && !token.IsCancellationRequested)
                 {
                     if (!Visible) return;
@@ -554,12 +589,13 @@ namespace BecquerelMonitor
                     (changed && info.Count <= count);
                 // A recorder can append faster than a cold scan. Let that snapshot finish.
                 if (!changed && !reset && render != null && info.Count >= count && info.Count > 0) return;
+                if (!reset && stamp == old) current.InheritTree(old);
                 stamp = info.current;
                 pending = failedIndex = null;
                 old?.Imported?.Dispose();
                 old?.ReleaseTree();
-                // A compatible append invalidates summaries too. Keep zoom,
-                // selection and recorder state, but re-read the displayed data.
+                // Even with a verified prefix, rebuild the frame: pixel
+                // boundaries and the last partial summary may have changed.
                 if (changed && !reset)
                 {
                     render?.Cancel();
@@ -635,6 +671,11 @@ namespace BecquerelMonitor
                 else if (previous != count && updateTime) RenderFrame(RenderMode.Follow);
                 RefreshTools();
             }
+            catch (AswfV7Reader.IndexChangedException)
+            {
+                // A writer resumed during the scan. Keep the current view and
+                // let the next poll index the new generation.
+            }
             catch (Exception ex)
             {
                 if (closed || path != SourcePath) return;
@@ -659,6 +700,7 @@ namespace BecquerelMonitor
             finally
             {
                 pending?.Imported?.Dispose();
+                pending?.ReleaseTree();
                 if (indexing != null)
                 {
                     indexing.Dispose();
@@ -794,7 +836,7 @@ namespace BecquerelMonitor
                     }
                 }, token);
                 if (!Current()) return;
-                if (!version.CanReadPrefix(now) || now.Journal != version.Journal)
+                if (version.SnapshotLost || !version.CanReadPrefix(now) || now.Journal != version.Journal)
                 {
                     CheckSource();
                     throw new IOException(Get("Retry"));

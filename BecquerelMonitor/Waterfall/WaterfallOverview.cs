@@ -578,7 +578,7 @@ namespace BecquerelMonitor
 
             internal string FirstEvent(AswfRow row, long index) => Event(row, previous == index - 1);
 
-            // Completed mask 15, native channels only. Keep the line's floating
+            // Closed masks 15 and 31, native channels only. Keep floating
             // point additions in row order even when a leaf cannot be cached.
             internal string ReadPart(Block part, Block line, WaterfallSummaryTree.Run run,
                 long start, long stop, CancellationToken token)
@@ -590,7 +590,7 @@ namespace BecquerelMonitor
                 {
                     token.ThrowIfCancellationRequested();
                     var wide = source.OverviewRow(i, out var row, out _, out bool added, false, null,
-                        part.Counts, channelPeaks ? part.Peak : null);
+                        part.Counts, channelPeaks ? part.Peak : null, batch: stop - start >= 64);
                     if (!added && wide == null)
                     {
                         run.Valid = false;
@@ -608,6 +608,7 @@ namespace BecquerelMonitor
                     previous = i;
                     prior = row;
                 }
+                source.FinishPart();
                 run.Tail = prior;
                 return first;
             }

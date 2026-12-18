@@ -4,6 +4,8 @@ using System.IO;
 using System.Globalization;
 using System.Linq;
 using System.Threading;
+using System.Security.Cryptography;
+using System.Threading.Tasks;
 using static BecquerelMonitor.WaterfallText;
 using Row7 = Aswf.Spectrum;
 
@@ -157,11 +159,185 @@ namespace BecquerelMonitor
             return lost == 0 && flags == 0 ? null : Format("V7Loss", lost, flags);
         }
 
-        internal static bool IsV7(string path)
+        internal static bool IsV7(string path) => Probe(path, out _);
+
+        internal static bool Probe(string path, out bool appendOnly)
         {
+            appendOnly = false;
             using (var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                return stream.ReadByte() == 'A' && stream.ReadByte() == 'S' &&
-                    stream.ReadByte() == 'W' && stream.ReadByte() == '7';
+            {
+                if (stream.ReadByte() != 'A' || stream.ReadByte() != 'S' ||
+                    stream.ReadByte() != 'W' || stream.ReadByte() != '7') return false;
+                stream.Position = 16;
+                appendOnly = stream.ReadByte() == 31;
+                return true;
+            }
+        }
+
+        internal sealed class IndexChangedException : IOException { }
+
+        // An oplock breaks on any write. Before carrying state across that
+        // gap, verify every old byte, including metadata and the closing state.
+        // Capture during the original chain scan, without a second file pass.
+        internal sealed class Prefix
+        {
+            internal const int Chunk = 2 << 20;
+            // Bound the digest table even for exceptionally large files.
+            internal const long MaxLength = 1L << 40;
+            internal readonly long Length;
+            internal readonly byte[][] Hashes;
+
+            internal Prefix(long length)
+            {
+                Length = length;
+                Hashes = new byte[(length - 1) / Chunk + 1][];
+            }
+
+            internal Prefix Verify(string path, long size, WaterfallReadLease lease, CancellationToken token)
+            {
+                if (size <= Length || size > MaxLength || !lease.Current(path)) return null;
+                var next = new Prefix(size);
+                int workers = Math.Min(next.Hashes.Length, Math.Min(6, WaterfallWorkers.AvailableCores()));
+                int mismatch = 0;
+                try
+                {
+                    Parallel.For(0, workers, new ParallelOptions { CancellationToken = token }, worker =>
+                    {
+                        using (var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                        using (var sha = new SHA256Cng())
+                        {
+                            if (!lease.Protects(input.SafeFileHandle) || input.Length != size)
+                            {
+                                Interlocked.Exchange(ref mismatch, 1);
+                                return;
+                            }
+                            int first = next.Hashes.Length * worker / workers;
+                            int stop = next.Hashes.Length * (worker + 1) / workers;
+                            long pos = (long)first * Chunk;
+                            input.Position = pos;
+                            var bytes = new byte[Math.Min(Chunk, size - pos)];
+                            for (int i = first; i < stop; i++, pos += Chunk)
+                            {
+                                token.ThrowIfCancellationRequested();
+                                if (Volatile.Read(ref mismatch) != 0 || lease.Broken) return;
+                                int length = (int)Math.Min(Chunk, size - pos);
+                                for (int have = 0; have < length;)
+                                {
+                                    int n = input.Read(bytes, have, length - have);
+                                    if (n == 0) throw new EndOfStreamException();
+                                    have += n;
+                                }
+                                // One chunk may span the old end. Authenticate
+                                // its old bytes before including the new suffix.
+                                if (pos < Length)
+                                {
+                                    int old = (int)Math.Min(length, Length - pos);
+                                    if (!sha.ComputeHash(bytes, 0, old).SequenceEqual(Hashes[i]))
+                                    {
+                                        Interlocked.Exchange(ref mismatch, 1);
+                                        return;
+                                    }
+                                    if (old == length) next.Hashes[i] = Hashes[i];
+                                }
+                                if (next.Hashes[i] == null) next.Hashes[i] = sha.ComputeHash(bytes, 0, length);
+                            }
+                        }
+                    });
+                }
+                catch (AggregateException ex) when (ex.Flatten().InnerExceptions.All(e =>
+                    e is IOException || e is UnauthorizedAccessException || e is CryptographicException))
+                {
+                    return null;
+                }
+                return mismatch == 0 && lease.Current(path) ? next : null;
+            }
+        }
+
+        sealed class CaptureStream : FileStream
+        {
+            Prefix prefix;
+            long captured;
+            int chunks, used;
+            byte[] buffer, spare;
+            Task<byte[]> pending;
+
+            internal CaptureStream(string path) : base(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 32768) { }
+
+            internal void BeginCapture()
+            {
+                long length = Length;
+                if (length <= 0 || length > Prefix.MaxLength) return;
+                prefix = new Prefix(length);
+                buffer = new byte[Math.Min(Prefix.Chunk, length)];
+            }
+
+            public override int Read(byte[] data, int offset, int count)
+            {
+                int n = base.Read(data, offset, count);
+                if (prefix == null || n == 0) return n;
+                long start = Position - n;
+                if (start > captured || start + n > prefix.Length) { prefix = null; return n; }
+                if (start + n <= captured) return n;
+                int at = offset + (int)(captured - start);
+                while (at < offset + n)
+                {
+                    int take = Math.Min(buffer.Length - used, offset + n - at);
+                    Buffer.BlockCopy(data, at, buffer, used, take);
+                    used += take;
+                    captured += take;
+                    at += take;
+                    if (used == buffer.Length) Submit();
+                }
+                return n;
+            }
+
+            void Submit()
+            {
+                Join();
+                var bytes = buffer;
+                int count = used;
+                pending = Task.Run(() =>
+                {
+                    using (var sha = new SHA256Cng()) return sha.ComputeHash(bytes, 0, count);
+                });
+                buffer = spare ?? (captured < prefix.Length ? new byte[Prefix.Chunk] : null);
+                spare = bytes;
+                used = 0;
+            }
+
+            void Join()
+            {
+                if (pending == null) return;
+                var task = pending;
+                pending = null;
+                var digest = task.GetAwaiter().GetResult();
+                if (prefix != null) prefix.Hashes[chunks++] = digest;
+            }
+
+            internal Prefix FinishCapture()
+            {
+                if (prefix != null && used != 0) Submit();
+                Join();
+                var result = captured == prefix?.Length ? prefix : null;
+                prefix = null;
+                buffer = spare = null;
+                return result;
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                try { if (disposing) Join(); }
+                finally { base.Dispose(disposing); }
+            }
+        }
+
+        internal Prefix Fingerprint { get; }
+        internal bool Extended { get; }
+        internal Aswf.LiveLayout.ReadSnapshot Verified { get; }
+        readonly WaterfallReadLease protection;
+        internal void CheckSnapshot()
+        {
+            if (protection != null && !protection.Current(path)) throw new IOException(Get("Replaced"));
         }
 
         internal AswfV7Reader(string path) : this(path, null) { }
@@ -169,13 +345,20 @@ namespace BecquerelMonitor
         internal AswfV7Reader(string path, Grid selection) : this(path, selection, false) { }
 
         internal AswfV7Reader(string path, Grid selection, bool bulkRead)
+            : this(path, selection, bulkRead, CancellationToken.None, null, null) { }
+
+        internal AswfV7Reader(string path, Grid selection, bool bulkRead, CancellationToken token,
+            WaterfallReadLease lease, Aswf.LiveLayout.ReadSnapshot verified,
+            Prefix previous = null, Aswf.LiveLayout.ReadSnapshot prior = null)
         {
             this.path = path;
             this.bulkRead = bulkRead;
             session = WaterfallRecording.WriterSession(path);
-            // The first complete overview reads adjacent spectra. Keep small
-            // buffers for preview, random access, live recording and cache hits.
-            var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite,
+            // Validation and the first complete overview read adjacent spectra.
+            // Keep small buffers for preview, random access and cache hits.
+            bool validateChain = lease != null && verified == null && session == null;
+            var capture = validateChain ? new CaptureStream(path) : null;
+            var stream = capture ?? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite,
                 bulkRead ? 32768 : 4096);
             try
             {
@@ -183,7 +366,31 @@ namespace BecquerelMonitor
                 int flags = stream.ReadByte();
                 live = flags >= 0 && (flags & 2) != 0;
                 stream.Position = 0;
-                file = new Aswf.AswfReader(stream, live);
+                if (verified != null && (flags != 31 || lease == null || !lease.Protects(stream.SafeFileHandle)))
+                    throw new IOException(Get("Replaced"));
+                if (capture != null && flags == 31)
+                {
+                    if (prior != null && previous != null)
+                        Fingerprint = previous.Verify(path, stream.Length, lease, token);
+                    if (Fingerprint == null) capture.BeginCapture();
+                    else if (!lease.Protects(stream.SafeFileHandle)) throw new IndexChangedException();
+                }
+                Extended = Fingerprint != null;
+                file = new Aswf.AswfReader(stream, live, checkCancellation: token.ThrowIfCancellationRequested,
+                    verifiedPrefix: Extended ? prior : null,
+                    snapshot: verified, validationWorkers: validateChain && flags == 31 &&
+                        stream.Length >= (16L << 20) ? WaterfallWorkers.AvailableCores() : 1);
+                if (!Extended && capture != null) Fingerprint = capture.FinishCapture();
+                Verified = verified;
+                if (verified == null && file.Mask == 31 && (file.IsComplete || Extended) &&
+                    session == null && lease != null)
+                {
+                    // A concurrent write also invalidates a resumed scan that
+                    // stopped at an incomplete or damaged suffix.
+                    if (!lease.Protects(stream.SafeFileHandle)) throw new IndexChangedException();
+                    if (file.IsComplete) Verified = new Aswf.LiveLayout.ReadSnapshot(file.live);
+                }
+                if (Verified != null) protection = lease;
                 Header = file.HeaderChecksum;
                 var meta = file.Metadata;
                 Warning = ValidateMetadata(file, meta, out history);
@@ -241,6 +448,7 @@ namespace BecquerelMonitor
                 if (result.Count >= 1024) throw new InvalidDataException(Get("GridLimit"));
                 result.Add(new Grid(row.Grid, row.Counts.Length, row.Calibration));
             }
+            CheckSnapshot();
             return result;
         }
 
@@ -267,15 +475,19 @@ namespace BecquerelMonitor
 
         Aswf.AswfReader.G64Sum overviewSum;
 
-        Row7 Read(long index, long[] totals, float[] peaks)
+        internal void FinishPart() => overviewSum?.Batch?.Flush();
+
+        Row7 Read(long index, long[] totals, float[] peaks, bool batch)
         {
-            if (next != index || iterator == null || overviewSum?.Counts != totals || overviewSum?.Peaks != peaks)
+            batch &= Verified != null && peaks != null;
+            if (next != index || iterator == null || overviewSum?.Counts != totals || overviewSum?.Peaks != peaks ||
+                batch != (overviewSum?.Batch != null))
             {
                 iterator?.Dispose();
                 // OverviewRow consumes each spectrum before advancing. Never lend
                 // this array to sums, exports, duplicate checks or public SDK callers.
                 if (overviewBuffer == null) overviewBuffer = new uint[ChannelCount];
-                overviewSum = totals == null ? null : new Aswf.AswfReader.G64Sum(totals, peaks);
+                overviewSum = totals == null ? null : new Aswf.AswfReader.G64Sum(totals, peaks, batch);
                 iterator = file.ReadSliceCore(checked((ulong)index), file.RowCount, overviewBuffer, overviewSum).GetEnumerator();
             }
             if (!iterator.MoveNext()) throw new EndOfStreamException();
@@ -350,7 +562,10 @@ namespace BecquerelMonitor
         }
 
         internal bool Indexed => !live;
-        internal bool CanPartition => file.Mask == 15 && IsComplete && grid.Id == 0 && WriterSession == null;
+        // Each mask 31 worker must use the same validated chain. A standalone
+        // reader without continuous protection stays on the sequential path.
+        internal bool CanPartition => IsComplete && grid.Id == 0 && WriterSession == null &&
+            (file.Mask == 15 || (file.Mask == 31 && Verified != null && !protection.Broken));
 
         internal AswfV7Reader TryOpenPartition()
         {
@@ -358,7 +573,7 @@ namespace BecquerelMonitor
             // reader may see the old CLOSED slot but no longer find its state trailer.
             // Only opening an extra handle is optional. Never swallow a scan failure.
             AswfV7Reader part;
-            try { part = new AswfV7Reader(path, grid, bulkRead); }
+            try { part = new AswfV7Reader(path, grid, bulkRead, CancellationToken.None, protection, Verified); }
             catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException)
             {
                 return null;
@@ -383,11 +598,12 @@ namespace BecquerelMonitor
         }
 
         internal uint[] OverviewRow(long index, out AswfRow row, out bool duplicate, out bool added,
-            bool single = false, Dictionary<ulong, ulong> ids = null, long[] totals = null, float[] peaks = null)
+            bool single = false, Dictionary<ulong, ulong> ids = null, long[] totals = null, float[] peaks = null,
+            bool batch = false)
         {
             // Inline grids, duplicate checking and public ReadRow require the original channels.
             if (!live || grid.Id != 0 || ids != null) totals = null;
-            var value = single ? file.ReadRow((ulong)index) : Read(index, totals, totals == null ? null : peaks);
+            var value = single ? file.ReadRow((ulong)index) : Read(index, totals, totals == null ? null : peaks, batch);
             added = !single && overviewSum != null && overviewSum.Added;
             row = Decode(value, history);
             duplicate = ids != null && Duplicate(ids, value);
