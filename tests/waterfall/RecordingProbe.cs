@@ -769,7 +769,7 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         var source = Reader.Assembly.GetType("BecquerelMonitor.AswfV7Reader", true);
         var overview = Reader.Assembly.GetType("BecquerelMonitor.WaterfallOverview", true);
         var gridType = Reader.Assembly.GetType("BecquerelMonitor.WaterfallDisplayGrid", true);
-        var build = overview.GetMethod("BuildFrame", BindingFlags.Static | BindingFlags.NonPublic);
+        var build = overview.GetMethod("BuildView", BindingFlags.Static | BindingFlags.NonPublic);
         var data = Bind(null, channels);
         var rec = Get<object>(data.MeasurementController, "Waterfall");
         IDisposable Open() => (IDisposable)Activator.CreateInstance(source, All, null, new object[] { path }, null);
@@ -778,16 +778,16 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
                 path, Get<long>(file, "Count"), Get<uint>(file, "Header"), 5 });
         Set(rec, "Append", true);
         Set(rec, "Enabled", true);
-        object Frame(long start, long end, int height, bool mean, object grid, object prior)
+        object Frame(long start, long end, int height, bool mean, object grid, object prior, bool keepRows = true)
         {
             using (var file = Open())
                 return build.Invoke(null, new object[] { file, start, end - 1, 0, 1023, 301, height, 37, 974,
-                    mean, false, CancellationToken.None, false, grid, prior });
+                    mean, false, CancellationToken.None, false, grid, prior, null, keepRows });
         }
-        void Equal(object warm, object full)
+        void Equal(object warm, object full, bool hit = true)
         {
-            Check(Field<bool>(warm, "Cached") && !Field<bool>(full, "Cached"), "expected a cache hit and a cold control");
-            foreach (var key in new[] { "Bounds", "Values", "Rate", "Band", "Times", "Temperature", "Dose", "Events" })
+            Check(Field<bool>(warm, "Cached") == hit && !Field<bool>(full, "Cached"), "unexpected reuse or cold control");
+            foreach (var key in new[] { "Bounds", "Values", "Rate", "Band", "Times", "Temperature", "Dose", "Events", "recordedUs" })
                 Check(Field<Array>(warm, key).Cast<object>().SequenceEqual(Field<Array>(full, key).Cast<object>()),
                     "incremental frame changed " + key);
         }
@@ -796,10 +796,19 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         try
         {
             var initial = Frame(0, 521, 31, true, null, null);
+            var manual = Frame(0, 520, 52, true, null, null, false);
+            Check(Field<object>(manual, "rows") == null, "manual frame retained live rows");
+            var shifted = Frame(1, 521, 520, false, null, Frame(0, 520, 520, false, null, null, false), false);
+            Equal(shifted, Frame(1, 521, 520, false, null, null, false));
             Feed(data, 105, 73717);
             Check(SpinWait.SpinUntil(() => Get<long>(rec, "Rows") == 522, 5000), "live overview flush");
             saved = Frame(0, 522, 31, true, null, initial);
             Equal(saved, Frame(0, 522, 31, true, null, null));
+            var follow = Frame(0, 522, 52, true, null, manual);
+            Equal(follow, Frame(0, 522, 52, true, null, null), false);
+            Feed(data, 110, 269);
+            Check(SpinWait.SpinUntil(() => Get<long>(rec, "Rows") == 523, 5000), "second live overview flush");
+            Equal(Frame(0, 523, 52, true, null, follow), Frame(0, 523, 52, true, null, null));
             var fractional = Activator.CreateInstance(gridType, All, null,
                 new object[] { channels, 768, 1023, 0, 1023, 301 }, null);
             foreach (var grid in new[] { null, fractional })

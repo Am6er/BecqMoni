@@ -260,7 +260,7 @@ namespace BecquerelMonitor
                 docEnergySpectrum.SetDefaultHorizontalScale();
             }
 
-            if (OpenFileName != null)
+            if (OpenFileName != null && !ActivateRestoredWaterfall(OpenFileName))
             {
                 this.OpenExistingDocument(this.OpenFileName);
             }

@@ -1209,13 +1209,16 @@ namespace Aswf
         }
 
         internal IEnumerable<Spectrum> VerifyLive(LiveIdentities ids, Dictionary<string, string> units,
-                                                   ulong first = 0)
+                                                   ulong first = 0, uint[] buffer = null, G64Sum sum = null)
         {
-            foreach (Spectrum row in ReadLiveRange(first, rowCount, ids, units))
+            // A private synchronous consumer can aggregate while validating the
+            // entire stream. Direct rows have no materialized Counts array.
+            foreach (Spectrum row in ReadLiveRange(first, rowCount, ids, units, buffer, sum))
             {
                 ids.Add(row, (string)metadata["kind"] == "segment");
                 if (row.Fields.ContainsKey(8))
-                    Format.CheckField(8, row.Fields[8], row.Counts.Length, false, metadata, true, units);
+                    Format.CheckField(8, row.Fields[8], sum != null && sum.Added ? sum.Counts.Length : row.Counts.Length,
+                                      false, metadata, true, units);
                 if (units.Count > 65536) throw new InvalidDataException("Sensor budget exceeded.");
                 yield return row;
             }

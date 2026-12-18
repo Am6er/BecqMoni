@@ -226,7 +226,11 @@ namespace BecquerelMonitor
                 Tools.Enabled = bar.Enabled = false;
                 RefreshTools();
             }
-            poll.Tick += (s, e) => CheckSource();
+            poll.Tick += (s, e) =>
+            {
+                RefreshRenderPriority();
+                CheckSource();
+            };
             Shown += (s, e) =>
             {
                 started = true;

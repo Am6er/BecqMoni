@@ -477,17 +477,17 @@ namespace BecquerelMonitor
 
         internal void FinishPart() => overviewSum?.Batch?.Flush();
 
-        Row7 Read(long index, long[] totals, float[] peaks, bool batch)
+        Row7 Read(long index, long[] totals, float[] peaks, bool batch, int groupLimit)
         {
             batch &= Verified != null && peaks != null;
             if (next != index || iterator == null || overviewSum?.Counts != totals || overviewSum?.Peaks != peaks ||
-                batch != (overviewSum?.Batch != null))
+                batch != (overviewSum?.Batch != null) || (overviewSum?.GroupLimit ?? -1) != groupLimit)
             {
                 iterator?.Dispose();
                 // OverviewRow consumes each spectrum before advancing. Never lend
                 // this array to sums, exports, duplicate checks or public SDK callers.
                 if (overviewBuffer == null) overviewBuffer = new uint[ChannelCount];
-                overviewSum = totals == null ? null : new Aswf.AswfReader.G64Sum(totals, peaks, batch);
+                overviewSum = totals == null ? null : new Aswf.AswfReader.G64Sum(totals, peaks, batch, groupLimit);
                 iterator = file.ReadSliceCore(checked((ulong)index), file.RowCount, overviewBuffer, overviewSum).GetEnumerator();
             }
             if (!iterator.MoveNext()) throw new EndOfStreamException();
@@ -599,11 +599,12 @@ namespace BecquerelMonitor
 
         internal uint[] OverviewRow(long index, out AswfRow row, out bool duplicate, out bool added,
             bool single = false, Dictionary<ulong, ulong> ids = null, long[] totals = null, float[] peaks = null,
-            bool batch = false)
+            bool batch = false, int groupLimit = -1)
         {
             // Inline grids, duplicate checking and public ReadRow require the original channels.
             if (!live || grid.Id != 0 || ids != null) totals = null;
-            var value = single ? file.ReadRow((ulong)index) : Read(index, totals, totals == null ? null : peaks, batch);
+            var value = single ? file.ReadRow((ulong)index) : Read(index, totals, totals == null ? null : peaks,
+                batch, totals == null ? -1 : groupLimit);
             added = !single && overviewSum != null && overviewSum.Added;
             row = Decode(value, history);
             duplicate = ids != null && Duplicate(ids, value);
@@ -634,7 +635,14 @@ namespace BecquerelMonitor
             ulong us = 0;
             uint session = 0, sequence = 0;
             bool prior = false;
-            var rows = full ? file.ReadAll() : file.ReadSlice((ulong)first, (ulong)last + 1);
+            // Only primary live rows can be folded before selection. Indexed
+            // files must resolve duplicates against the original counts first.
+            // Full reads still validate block state, identities and sensor units.
+            var direct = live && grid.Id == 0 ? new Aswf.AswfReader.G64Sum(result.Counts) : null;
+            var buffer = live && first != last ? new uint[ChannelCount] : null;
+            var rows = !live ? (full ? file.ReadAll() : file.ReadSlice((ulong)first, (ulong)last + 1)) :
+                full ? file.VerifyLive(new Aswf.LiveIdentities(), new Aswf.SensorUnits(), 0, buffer, direct) :
+                file.ReadSliceCore((ulong)first, (ulong)last + 1, buffer, direct);
             foreach (var value in rows)
             {
                 token.ThrowIfCancellationRequested();
@@ -653,7 +661,8 @@ namespace BecquerelMonitor
                 prior = true;
                 session = row.Session;
                 sequence = row.Sequence;
-                if (!grid.Matches(value)) { warnings.Add(Get("GridSkipped")); continue; }
+                bool added = direct != null && direct.Added;
+                if (!added && !grid.Matches(value)) { warnings.Add(Get("GridSkipped")); continue; }
                 if (row.Warning != null) warnings.Add(row.Warning);
                 if (row.HasDate && value.Fields.TryGetValue(5, out var from) &&
                     BitConverter.ToInt64(from, 0) > value.EndTicks) warnings.Add(AswfMessages.Get("Clock"));
@@ -663,8 +672,9 @@ namespace BecquerelMonitor
                     continue;
                 }
                 us = checked(us + value.DurationUs);
-                for (int c = 0; c < ChannelCount; c++)
-                    result.Counts[c] = checked(result.Counts[c] + value.Counts[c]);
+                if (!added)
+                    for (int c = 0; c < ChannelCount; c++)
+                        result.Counts[c] = checked(result.Counts[c] + value.Counts[c]);
                 result.Rows++;
                 if (result.Rows == 1)
                 {

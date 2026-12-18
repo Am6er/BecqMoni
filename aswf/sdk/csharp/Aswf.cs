@@ -438,6 +438,7 @@ namespace Aswf
         readonly ulong dataStart, indexStart, rowCount, indexCrc;
         readonly int n0, minor, baselineType;
         readonly uint mask;
+        readonly bool requiresV6Fields;
         readonly IDictionary<string, object> metadata;
         readonly Dictionary<int, int> grids = new Dictionary<int, int>();
         readonly Dictionary<int, double[]> calibrations = new Dictionary<int, double[]>();
@@ -513,6 +514,7 @@ namespace Aswf
                 MetadataJson = new UTF8Encoding(false, true).GetString(j);
                 metadata = Json.Object(Json.Parse(MetadataJson), "metadata");
                 Json.CheckHeader(metadata, minor > 0, mask == 31, baselineType != 0);
+                requiresV6Fields = (string)metadata["source"] == "aswf6";
                 double[] baseCal = Json.Calibration(metadata);
                 grids.Add(0, n0);
                 calibrations.Add(0, baseCal);
@@ -737,13 +739,54 @@ namespace Aswf
             internal bool Added;
             internal readonly PackedPeaks Batch;
 
-            internal G64Sum(long[] counts, float[] peaks = null, bool batch = false)
+            internal readonly int GroupSize, GroupLimit;
+
+            internal G64Sum(long[] counts, float[] peaks = null, bool batch = false, int groupLimit = -1)
             {
-                if (peaks != null && peaks.Length != counts.Length)
+                GroupLimit = groupLimit;
+                if (groupLimit >= 0)
+                {
+                    if (batch || peaks == null || peaks.Length == 0 || counts.Length == 0 ||
+                        counts.Length % peaks.Length != 0 || 64 % (counts.Length / peaks.Length) != 0 ||
+                        groupLimit > counts.Length)
+                        throw new ArgumentException("Invalid grouped peak grid.", "groupLimit");
+                    GroupSize = counts.Length / peaks.Length;
+                }
+                else if (peaks != null && peaks.Length != counts.Length)
                     throw new ArgumentException("Peak and count lengths differ.", "peaks");
                 Counts = counts;
                 Peaks = peaks;
                 if (batch && peaks != null) Batch = new PackedPeaks(this);
+            }
+
+            // Compare the rate of a complete bin from ONE spectrum. Adding
+            // individual channel maxima would mix different exposures.
+            internal void Peak(int bin, long total, double seconds)
+            {
+                float rate = (float)(total / seconds);
+                if (rate > Peaks[bin]) Peaks[bin] = rate;
+            }
+
+            internal void AddPackedBins(byte[] b, int p, int start, int bits, double seconds)
+            {
+                int bin = start / GroupSize;
+                for (int i = start; i < start + 64; bin++)
+                {
+                    long total = 0;
+                    int stop = i + GroupSize;
+                    for (; i < stop; i++)
+                    {
+                        int bit = (i - start) * bits;
+                        int pos = p + (bit >> 3);
+                        uint value = bits == 32 ? Format.R32(b, pos) :
+                            bits == 16 ? (uint)Format.R16(b, pos) :
+                            (uint)((b[pos] >> (bit & 7)) & ((1 << bits) - 1));
+                        Counts[i] = checked(Counts[i] + value);
+                        // The hidden last channel still contributes to total CPS.
+                        if (i < GroupLimit) total += value;
+                    }
+                    if (total != 0) Peak(bin, total, seconds);
+                }
             }
         }
 
@@ -924,8 +967,9 @@ namespace Aswf
                 throw new InvalidDataException("Unexpected or missing inline grid.");
             if (grid == 255 && r.Calibration == null)
                 throw new InvalidDataException("Missing inline grid.");
+            // Private validation never exposes or modifies the calibration.
             if (grid != 255)
-                r.Calibration = plain == null ? (double[])calibrations[grid].Clone() : calibrations[grid];
+                r.Calibration = validateOnly || plain != null ? calibrations[grid] : (double[])calibrations[grid].Clone();
             if (n < 1 || n > 65536)
                 throw new InvalidDataException("Bad grid channels.");
             foreach (double a in r.Calibration)
@@ -934,7 +978,9 @@ namespace Aswf
             if (r.Fields.Count != 0)
                 foreach (var pair in r.Fields)
                     Format.CheckField(pair.Key, pair.Value, n, r.Fields.ContainsKey(4), metadata, minor > 0);
-            Format.CheckFieldSet(r.Fields.Keys, metadata);
+            // Only ASWF6 requires fields on an otherwise empty row.
+            if (r.Fields.Count != 0 || requiresV6Fields)
+                Format.CheckFieldSet(r.Fields.Keys, metadata);
             if (p - 44 > 4 * n)
                 throw new InvalidDataException("Spectrum payload too large.");
             if (sum != null)
@@ -943,7 +989,8 @@ namespace Aswf
                 if (sum.Added)
                     DecodeGroups(b, 44, p, n, null, sum.Counts, sum.Peaks,
                         sum.Peaks == null ? 0 : r.DurationUs / 1000000.0,
-                        sum.Batch != null && sum.Batch.Begin(r.DurationUs) ? sum.Batch : null);
+                        sum.Batch != null && sum.Batch.Begin(r.DurationUs) ? sum.Batch : null,
+                        sum.GroupSize == 0 ? null : sum);
             }
             if (sum == null || !sum.Added)
                 r.Counts = DecodeCounts(b, 44, p - 44, n, b[40], buffer, validateOnly);
@@ -986,10 +1033,32 @@ namespace Aswf
             return a;
         }
 
+        // Validation, ordinary decoding and aggregation accept exactly the
+        // same sparse symbols. Only escape values need a second payload read.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        static uint SparseValue(byte[] b, ref int p, int end, int m, ref int last)
+        {
+            if (p >= end)
+                throw new InvalidDataException("Short sparse G64");
+            int z = b[p++], ix = z & 63;
+            if (ix <= last || ix >= m)
+                throw new InvalidDataException("Sparse G64");
+            last = ix;
+            if (z < 192) return (uint)((z >> 6) + 1);
+            if (end - p < 4)
+                throw new InvalidDataException("Short G64 escape");
+            uint value = Format.R32(b, p);
+            p += 4;
+            if (value < 4)
+                throw new InvalidDataException("G64 escape value");
+            return value;
+        }
+
         // With no destination, still validate every group, including padding,
         // sparse ordering and escape values. Only expansion of counts is skipped.
         static void DecodeGroups(byte[] b, int p, int end, int n, uint[] a, long[] sums,
-                                 float[] peaks = null, double seconds = 0, PackedPeaks batch = null)
+                                 float[] peaks = null, double seconds = 0, PackedPeaks batch = null,
+                                 G64Sum grouped = null)
         {
             for (int s = 0; s < n; s += 64)
             {
@@ -1004,7 +1073,9 @@ namespace Aswf
                     int z = (m * d + 7) / 8;
                     if (z > end - p)
                         throw new InvalidDataException("Short G64");
-                    if (batch != null && d <= 8)
+                    if (grouped != null)
+                        grouped.AddPackedBins(b, p, s, d, seconds);
+                    else if (batch != null && d <= 8)
                         batch.Group(b, p, s, d);
                     else if (peaks != null)
                         AddPeakGroup(b, p, sums, peaks, s, d, seconds);
@@ -1028,27 +1099,43 @@ namespace Aswf
                 else if (d >= 129 && d <= 128 + m)
                 {
                     int k = d - 128, last = -1;
+                    // Opening mask 31 validates every row. Keep the per-symbol
+                    // loop independent of display grouping and peak buffers.
+                    if (sums == null)
+                    {
+                        if (a == null)
+                            for (int j = 0; j < k; j++) SparseValue(b, ref p, end, m, ref last);
+                        else
+                            for (int j = 0; j < k; j++)
+                            {
+                                uint value = SparseValue(b, ref p, end, m, ref last);
+                                a[s + last] = value;
+                            }
+                        continue;
+                    }
+                    int bin = -1;
+                    long total = 0;
                     for (int j = 0; j < k; j++)
                     {
-                        if (p >= end)
-                            throw new InvalidDataException("Short sparse G64");
-                        int z = b[p++], ix = z & 63, type = z >> 6;
-                        if (ix <= last || ix >= m)
-                            throw new InvalidDataException("Sparse G64");
-                        last = ix;
-                        uint value = (uint)(type + 1);
-                        if (type == 3)
+                        uint value = SparseValue(b, ref p, end, m, ref last);
+                        int ix = last;
+                        if (grouped != null)
                         {
-                            if (end - p < 4)
-                                throw new InvalidDataException("Short G64 escape");
-                            uint v = Format.R32(b, p);
-                            p += 4;
-                            if (v < 4)
-                                throw new InvalidDataException("G64 escape value");
-                            value = v;
+                            int channel = s + ix;
+                            sums[channel] = checked(sums[channel] + value);
+                            if (channel >= grouped.GroupLimit) continue;
+                            // Sparse indices are strictly increasing. A display bin
+                            // ends at or before the end of this 64-channel group.
+                            int next = channel / grouped.GroupSize;
+                            if (next != bin)
+                            {
+                                if (bin >= 0) grouped.Peak(bin, total, seconds);
+                                bin = next;
+                                total = 0;
+                            }
+                            total += value;
                         }
-                        if (a != null) a[s + ix] = value;
-                        else if (batch != null && type != 3)
+                        else if (batch != null && value <= 3)
                         {
                             int channel = s + ix;
                             sums[channel] = checked(sums[channel] + value);
@@ -1056,8 +1143,9 @@ namespace Aswf
                             if (rate > peaks[channel]) peaks[channel] = rate;
                         }
                         else if (peaks != null) AddPeak(sums, peaks, s + ix, value, seconds);
-                        else if (sums != null) sums[s + ix] = checked(sums[s + ix] + value);
+                        else sums[s + ix] = checked(sums[s + ix] + value);
                     }
+                    if (bin >= 0) grouped.Peak(bin, total, seconds);
                 }
                 else
                     throw new InvalidDataException("G64 descriptor");

@@ -1186,6 +1186,60 @@ static class Program
             }
         });
 
+        Run("direct_G64_grouped_peaks", () =>
+        {
+            const int n = 1024;
+            var counts = new uint[n];
+            uint[] masks = { 1, 3, 15, 255, 65535, uint.MaxValue };
+            for (int g = 0; g < masks.Length; g++)
+                for (int j = 0; j < 64; j++)
+                    counts[g * 64 + j] = masks[g] - (uint)j % (masks[g] / 2 + 1);
+            counts[384] = 1; counts[387] = 2; counts[391] = 3; counts[447] = uint.MaxValue;
+            counts[n - 2] = 9; counts[n - 1] = uint.MaxValue;
+            string p = NewPath();
+            using (var w = AswfWriter.CreateLive(p, n))
+            {
+                w.Write(counts, 333333);
+                counts[384] = 25; counts[387] = 0; counts[391] = 0;
+                counts[n - 1] = 0;
+                w.Write(counts, 1000001);
+                w.Write(counts, 0);
+                w.Write(Enumerable.Repeat(uint.MaxValue, n).ToArray(), 1000000);
+                w.Complete();
+            }
+            Expect<ArgumentException>(() => new AswfReader.G64Sum(new long[n], new float[300], false, n));
+            Expect<ArgumentException>(() => new AswfReader.G64Sum(new long[n], new float[8], false, n));
+            using (var reader = AswfReader.OpenLive(p))
+            foreach (int group in new[] { 2, 4, 8, 16, 32, 64 })
+            foreach (int limit in new[] { n, n - 1 })
+            {
+                var direct = new AswfReader.G64Sum(new long[n], new float[n / group], false, limit);
+                var sums = new long[n];
+                var peaks = new float[n / group];
+                foreach (var row in reader.VerifyLive(new LiveIdentities(), new SensorUnits(), 0, new uint[n], direct))
+                {
+                    var full = reader.ReadRow(row.Index);
+                    Check(direct.Added == (row.Index < 2), "grouped fallback");
+                    if (!direct.Added)
+                    {
+                        Check(row.Counts.SequenceEqual(full.Counts), "grouped fallback counts");
+                        continue;
+                    }
+                    for (int i = 0; i < n; i++) sums[i] += full.Counts[i];
+                    for (int i = 0; i < n; i += group)
+                    {
+                        long total = 0;
+                        for (int j = i; j < Math.Min(i + group, limit); j++) total += full.Counts[j];
+                        float rate = (float)(total / (full.DurationUs / 1000000.0));
+                        peaks[i / group] = Math.Max(peaks[i / group], rate);
+                    }
+                    Check(direct.Counts.SequenceEqual(sums) && direct.Peaks.SequenceEqual(peaks), "grouped peaks");
+                }
+                direct.Counts[n - 1] = long.MaxValue;
+                Expect<OverflowException>(() => reader.ReadSliceCore(0, 1, new uint[n], direct).First());
+            }
+        });
+
         Run("mask31_verified_peak_batches", () =>
         {
             const int n = 1024, count = 573;
@@ -1701,6 +1755,21 @@ static class Program
             int start = Encoding.ASCII.GetString(bad).IndexOf("ROW7", StringComparison.Ordinal);
             Check(start > 0 && bad[start + 40] == 64 && bad[start + 44] == 129, "expected sparse G64");
             int size = (int)Format.R32(bad, start + 4);
+            // Keep the row length and CRC valid. The validation-only decoder
+            // must reject both a noncanonical escape and repeated positions.
+            void RejectSparse(byte[] payload)
+            {
+                var copy = (byte[])bad.Clone();
+                Array.Copy(payload, 0, copy, start + 44, payload.Length);
+                Format.U32(copy, start + size - 4, Format.Crc(copy, start, size - 4));
+                string invalid = NewPath();
+                File.WriteAllBytes(invalid, copy);
+                Expect<InvalidDataException>(() => AswfReader.Open(invalid).Dispose());
+                using (var prefix = AswfReader.OpenLive(invalid))
+                    Check(prefix.RowCount == 0 && prefix.HasAmbiguousTail, "accepted invalid sparse symbol");
+            }
+            RejectSparse(new byte[] { 129, 193, 3, 0, 0, 0 });
+            RejectSparse(new byte[] { 133, 1, 1, 2, 3, 4 });
             bad[start + 44] = 3; // Invalid descriptor, with a matching row CRC.
             Format.U32(bad, start + size - 4, Format.Crc(bad, start, size - 4));
             string damaged = NewPath();

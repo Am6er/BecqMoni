@@ -270,6 +270,19 @@ namespace BecquerelMonitor
             }
         }
 
+        // Layout restoration precedes command-line activation. Explicit
+        // File/Open requests can still create independent views of one file.
+        bool ActivateRestoredWaterfall(string path)
+        {
+            if (!DocWaterfall.Supports(path)) return false;
+            path = Path.GetFullPath(path);
+            var restored = dockPanel1.Documents.OfType<DocWaterfall>().FirstOrDefault(d =>
+                !d.IsDisposed && string.Equals(d.SourcePath, path, StringComparison.OrdinalIgnoreCase));
+            if (restored == null) return false;
+            restored.Activate();
+            return true;
+        }
+
         bool OpenWaterfall(string path)
         {
             if (!DocWaterfall.Supports(path))
@@ -332,6 +345,8 @@ namespace BecquerelMonitor
         {
             if (mainFormClosing || IsDisposed || Disposing) return;
             var doc = dockPanel1.ActiveDocument as DocWaterfall;
+            foreach (var tab in dockPanel1.Documents.OfType<DocWaterfall>())
+                tab.RefreshRenderPriority();
             waterfallMenu.Enabled = doc != null;
             if (waterfallTools != null && !waterfallTools.IsDisposed)
             {

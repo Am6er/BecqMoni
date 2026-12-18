@@ -11,13 +11,14 @@ namespace BecquerelMonitor
     {
         readonly double[] edges;
         internal readonly int[] First, End;
-        internal readonly int Channels, Limit;
+        internal readonly int Channels, Limit, GroupSize;
         internal int Count => edges.Length - 1;
 
         internal WaterfallDisplayGrid(int channels, int count, int limit, int left, int right, int width)
         {
             Channels = channels;
             Limit = limit;
+            GroupSize = channels % count == 0 ? channels / count : 0;
             edges = new double[count + 1];
             for (int i = 0; i <= count; i++)
                 edges[i] = Math.Min(limit, (double)i * channels / count);
@@ -44,6 +45,19 @@ namespace BecquerelMonitor
 
         internal double Sum(int bin, long[] counts, int[] row = null, uint[] wide = null)
         {
+            // Raw 32-bit counts summed over at most 65536 channels fit
+            // exactly in a double. Keep the original addition order for
+            // accumulated Int64 spectra, which can exceed that precision.
+            if (GroupSize != 0 && counts == null)
+            {
+                int start = bin * GroupSize, stop = Math.Min(Limit, start + GroupSize);
+                long total = 0;
+                if (wide != null)
+                    for (int c = start; c < stop; c++) total += wide[c];
+                else
+                    for (int c = start; c < stop; c++) total += row[c];
+                return total;
+            }
             double a = edges[bin], b = edges[bin + 1], sum = 0;
             for (int c = (int)a; c < b; c++)
             {
@@ -121,7 +135,14 @@ namespace BecquerelMonitor
         internal static WaterfallOverview BuildWithTree(IWaterfallReader reader, long first, long last,
             int low, int high, int width, int height, int bandLow, int bandHigh,
             bool mean, bool quick, CancellationToken token, bool navigating, WaterfallDisplayGrid grid,
-            WaterfallOverview prior, WaterfallSummaryTree tree)
+            WaterfallOverview prior, WaterfallSummaryTree tree) =>
+            BuildView(reader, first, last, low, high, width, height, bandLow, bandHigh, mean,
+                quick, token, navigating, grid, prior, tree, true);
+
+        internal static WaterfallOverview BuildView(IWaterfallReader reader, long first, long last,
+            int low, int high, int width, int height, int bandLow, int bandHigh,
+            bool mean, bool quick, CancellationToken token, bool navigating, WaterfallDisplayGrid grid,
+            WaterfallOverview prior, WaterfallSummaryTree tree, bool keepRows)
         {
             if (first < 0 || last < first || last >= reader.Count || low < 0 || high <= low || high > reader.ChannelCount ||
                 bandLow < 0 || bandHigh <= bandLow || bandHigh > reader.ChannelCount || width < 1 || height < 1 ||
@@ -201,8 +222,13 @@ namespace BecquerelMonitor
             if (result.session != null)
             {
                 result.tails = new AswfRow?[height];
-                if (!coarse)
+                // Only automatic updates consume row history. A manual view can
+                // accumulate directly while decoding, even below the stride.
+                if (keepRows && !coarse)
                 {
+                    // A manual frame has no row history. Rebuild the contiguous
+                    // prefix once when returning to automatic updates.
+                    if (prior?.rows == null) prior = null;
                     result.rows = prior?.rows ?? new LiveRows(first, reader.ChannelCount);
                     result.rows.Trim(first);
                     cursor.History = result.rows;
@@ -254,27 +280,20 @@ namespace BecquerelMonitor
             {
                 token.ThrowIfCancellationRequested();
                 long start = result.Bounds[y], stop = result.Bounds[y + 1];
-                if (prior != null)
+                if (prior != null && prior.Matches(ref old, y, start, stop))
                 {
-                    while (old < prior.Rate.Length && prior.Bounds[old] < start) old++;
-                    // The first visible row has no predecessor. Do not copy its
-                    // session/gap marker to or from the interior of a window.
-                    if (old < prior.Rate.Length && (old == 0) == (y == 0) &&
-                        prior.Bounds[old] == start && prior.Bounds[old + 1] == stop)
-                    {
-                        Array.Copy(prior.Values, old * width, result.Values, y * width, width);
-                        result.Rate[y] = prior.Rate[old];
-                        result.Band[y] = prior.Band[old];
-                        result.Temperature[y] = prior.Temperature[old];
-                        result.Dose[y] = prior.Dose[old];
-                        result.Times[y] = prior.Times[old];
-                        result.recordedUs[y] = prior.recordedUs[old];
-                        result.Events[y] = prior.Events[old];
-                        result.tails[y] = prior.tails[old];
-                        cursor.Resume(stop, result.tails[y]);
-                        result.Cached = true;
-                        continue;
-                    }
+                    Array.Copy(prior.Values, old * width, result.Values, y * width, width);
+                    result.Rate[y] = prior.Rate[old];
+                    result.Band[y] = prior.Band[old];
+                    result.Temperature[y] = prior.Temperature[old];
+                    result.Dose[y] = prior.Dose[old];
+                    result.Times[y] = prior.Times[old];
+                    result.recordedUs[y] = prior.recordedUs[old];
+                    result.Events[y] = prior.Events[old];
+                    result.tails[y] = prior.tails[old];
+                    cursor.Resume(stop, result.tails[y]);
+                    result.Cached = true;
+                    continue;
                 }
                 if (sampled)
                 {
@@ -294,15 +313,48 @@ namespace BecquerelMonitor
         internal static long Bound(long first, long end, int y, int height) =>
             first + ((end - first) * y + height - 1) / height;
 
+        static long Boundary(long first, long end, int y, int height, long alignment)
+        {
+            if (y == height) return end;
+            long row = Bound(first, end, y, height);
+            return row - row % alignment;
+        }
+
         void Partition(long first, long end, long alignment)
         {
             Bounds[0] = first;
-            Bounds[Rate.Length] = end;
-            for (int y = 1; y < Rate.Length; y++)
+            for (int y = 1; y <= Rate.Length; y++)
+                Bounds[y] = Boundary(first, end, y, Rate.Length, alignment);
+        }
+
+        bool Matches(ref int old, int y, long start, long stop)
+        {
+            while (old < Rate.Length && Bounds[old] < start) old++;
+            // The first visible row has no predecessor. Do not copy its
+            // session/gap marker to or from the interior of a window.
+            return old < Rate.Length && (old == 0) == (y == 0) &&
+                Bounds[old] == start && Bounds[old + 1] == stop;
+        }
+
+        // Reuse only the displayed frame, never retain it behind a preview.
+        // Bound the work before skipping that preview. BuildView rechecks
+        // writer identity and each exact interval against the opened reader.
+        internal bool CanShift(object writer, long count, long first, long end, int height)
+        {
+            if (session == null || session != writer || first >= Bounds[Rate.Length] || end <= Bounds[0])
+                return false;
+            long stride = WaterfallCache.Stride(count);
+            long alignment = (end - first) / height >= stride ? stride : 1;
+            long budget = Math.Min(4096, (end - first) / 2);
+            long start = first;
+            int old = 0;
+            for (int y = 0; y < height; y++)
             {
-                long row = Bound(first, end, y, Rate.Length);
-                Bounds[y] = row - row % alignment;
+                long stop = Boundary(first, end, y + 1, height, alignment);
+                if (!Matches(ref old, y, start, stop) && (budget -= stop - start) < 0) return false;
+                start = stop;
             }
+            return true;
         }
 
         void Project(int y, Block b, int low, int high, int width, int bandLow, int bandHigh, bool mean,
@@ -493,10 +545,11 @@ namespace BecquerelMonitor
             {
                 b.Clear();
                 if (Peaks != null) Array.Clear(Peaks, 0, Peaks.Length);
-                // Grouped peaks need the sum of each display bin within one spectrum.
-                // Only native channel peaks can be updated directly by the decoder.
-                var totals = !single && History == null && peakGrid == null ? b.Counts : null;
-                var peaks = totals != null && channelPeaks ? b.Peak : null;
+                // A bin contained in a single G64 group needs no scratch row.
+                // Other grids still use the fractional projection below.
+                bool grouped = peakGrid != null && peakGrid.GroupSize > 0 && 64 % peakGrid.GroupSize == 0;
+                var totals = !single && History == null && (peakGrid == null || grouped) ? b.Counts : null;
+                var peaks = grouped ? Peaks : channelPeaks ? b.Peak : null;
                 bool aggregate = end - start > 1 && reader is AswfV7Reader source && source.Indexed;
                 if (aggregate)
                 {
@@ -528,7 +581,7 @@ namespace BecquerelMonitor
                     if (reader is AswfV7Reader v7)
                     {
                         wide = v7.OverviewRow(i, out row, out bool duplicate, out bool added, single,
-                            aggregate ? identities : null, totals, peaks);
+                            aggregate ? identities : null, totals, peaks, groupLimit: grouped ? peakGrid.Limit : -1);
                         if (added)
                         {
                             b.Mark(Event(row, i == previous + 1));
@@ -562,12 +615,13 @@ namespace BecquerelMonitor
                     }
                     b.Mark(Event(row, i == previous + 1));
                     b.Add(row, bins, wide, channelPeaks);
-                    if (peakGrid != null && row.LiveSeconds > 0)
+                    double seconds = row.LiveSeconds;
+                    if (peakGrid != null && seconds > 0)
                     {
                         int endBin = peakGrid.End[peakGrid.End.Length - 1];
                         for (int j = peakGrid.First[0]; j < endBin; j++)
                         {
-                            float rate = (float)(peakGrid.Sum(j, null, bins, wide) / row.LiveSeconds);
+                            float rate = (float)(peakGrid.Sum(j, null, bins, wide) / seconds);
                             if (rate > Peaks[j]) Peaks[j] = rate;
                         }
                     }

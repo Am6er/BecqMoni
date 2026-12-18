@@ -177,6 +177,18 @@ namespace BecquerelMonitor
 
         enum RenderMode { Normal, Navigate, Follow, Resize }
         bool previewing, navigationPending;
+        int? lastNavigation;
+
+        // A single step need not wait for another wheel event. During a
+        // burst, still let superseded full scans expire before opening a file.
+        int NavigationDelay(long rows)
+        {
+            int now = Environment.TickCount;
+            bool burst = lastNavigation.HasValue && unchecked((uint)(now - lastNavigation.Value)) < 150;
+            lastNavigation = now;
+            if (!burst || rows <= 512) return 0;
+            return rows <= 8192 ? 25 : 90;
+        }
 
         // Finish one bounded preview while the thumb or wheel moves. The viewport
         // fields hold only the newest destination, never a queue of intermediate steps.
@@ -187,12 +199,58 @@ namespace BecquerelMonitor
             else RenderFrame(RenderMode.Navigate);
         }
 
+        // In Docking MDI an inactive tab can still report Visible. A
+        // separate split pane, on the other hand, really is on screen.
+        bool OnScreen => Visible && (Pane == null || Pane.ActiveContent == this);
+        RenderMode currentMode;
+        RenderMode? pendingMode;
+
+        void YieldRender()
+        {
+            if (closed || render == null || render.IsCancellationRequested) return;
+            pendingMode = currentMode;
+            render.Cancel();
+        }
+
+        internal void RefreshRenderPriority()
+        {
+            if (!started || closed) return;
+            if (!OnScreen)
+            {
+                YieldRender();
+                if (frame != null)
+                {
+                    pendingMode = RenderMode.Normal;
+                    SetFrame(null);
+                }
+            }
+            // Visible split panes must resume a deferred Follow without
+            // inserting a sampled frame or changing the CPS scale.
+            else if (pendingMode.HasValue) RenderFrame(pendingMode.Value);
+        }
+
         void RequestFrame() => RenderFrame(RenderMode.Normal);
 
         async void RenderFrame(RenderMode mode)
         {
-            if (closed || !Visible || !started || count == 0 || stamp == null) return;
+            if (closed || !started || count == 0 || stamp == null) return;
+            var active = DockPanel?.ActiveDocument as DocWaterfall;
+            if (!OnScreen || (active != null && active != this && active.render != null))
+            {
+                pendingMode = mode;
+                render?.Cancel();
+                return;
+            }
+            pendingMode = null;
+            currentMode = mode;
+            // Keep the single full-scan budget. Let a user request preempt
+            // background scans, then refresh visible splits on their next poll.
+            if (active == this && mode != RenderMode.Follow && DockPanel.DocumentsCount > 1)
+                foreach (var document in DockPanel.Documents)
+                    if (document is DocWaterfall other && other != this) other.YieldRender();
             bool navigating = mode == RenderMode.Navigate;
+            long rows = bottom - top + 1;
+            int delay = navigating ? NavigationDelay(rows) : 0;
             colorsPending = navigationPending = false;
             previewing = navigating;
             render?.Cancel();
@@ -225,8 +283,13 @@ namespace BecquerelMonitor
             // Keep the entire displayed frame (including its coordinate system) until
             // the next one is ready. Equal pixel dimensions alone do not imply equal data.
             var reusable = frame != null && !frame.Data.Sampled && view.SameData(frame.View) ? frame.Data : null;
-            var prior = mode == RenderMode.Follow && frame != null && !frame.Data.Sampled &&
-                view.SameProjection(frame.View) ? frame.Data : null;
+            bool keepRows = !navigating && (follow.Checked || allTime.Checked);
+            var candidate = frame != null && !frame.Data.Sampled && view.SameProjection(frame.View)
+                ? frame.Data : null;
+            bool shift = navigating && reusable == null && completeScan.CurrentCount != 0 &&
+                candidate?.CanShift(WaterfallRecording.WriterSession(snapshot.Source), snapshot.Rows,
+                    view.Top, view.End, view.Height) == true;
+            var prior = mode == RenderMode.Follow || shift ? candidate : null;
             try
             {
                 if (reusable == null && (mode == RenderMode.Normal || mode == RenderMode.Resize))
@@ -239,7 +302,11 @@ namespace BecquerelMonitor
                 }
                 // Follow already has a frame. Sampling individual rows would briefly
                 // change both the map intensity and the CPS scales on every append.
-                bool quick = mode != RenderMode.Follow;
+                // For short windows a sequential exact read is cheaper than
+                // 128 seeks followed by a second scan. Keep coalescing input
+                // until this bounded frame completes. If busy, preview first.
+                bool shortScan = navigating && rows <= 512 && completeScan.CurrentCount != 0;
+                bool quick = mode != RenderMode.Follow && !shortScan && !shift;
                 if (quick && reusable == null && (view.Mean || view.Grid == null) &&
                     completeScan.CurrentCount != 0 &&
                     snapshot.Tree?.CanSkipPreview(view.Top, view.End, view.Height, !view.Mean) == true)
@@ -251,7 +318,7 @@ namespace BecquerelMonitor
                     {
                         // Allow navigation to settle while the UI paints the
                         // preview. A busy UI must not delay starting the scan.
-                        if (defer) await Task.Delay(90, token).ConfigureAwait(false);
+                        if (defer) await Task.Delay(delay, token).ConfigureAwait(false);
                         if (reusable != null) return snapshot.Unchanged ? Raster(view, reusable, token) : null;
                         if (!quick) completeScan.Wait(token);
                         try
@@ -267,9 +334,9 @@ namespace BecquerelMonitor
                                 if (!snapshot.Unchanged) return null;
                                 if (file.Count < view.End)
                                     throw new IOException(Get("Replaced"));
-                                var data = WaterfallOverview.BuildWithTree(file, view.Top, view.End - 1,
+                                var data = WaterfallOverview.BuildView(file, view.Top, view.End - 1,
                                     view.Left, view.Right, view.Width, view.Height, view.BandLow, view.BandHigh,
-                                    view.Mean, quick, token, navigating && quick, view.Grid, prior, tree);
+                                    view.Mean, quick, token, navigating && quick, view.Grid, prior, tree, keepRows);
                                 token.ThrowIfCancellationRequested();
                                 return Raster(view, data, token);
                             }
@@ -298,7 +365,7 @@ namespace BecquerelMonitor
                     UpdateCursorInfo(MapBounds());
                     if (!next.Data.Sampled) break;
                     // Defer the full scan, never the first visual response.
-                    defer = navigating;
+                    defer = delay != 0;
                     quick = false;
                 }
             }
