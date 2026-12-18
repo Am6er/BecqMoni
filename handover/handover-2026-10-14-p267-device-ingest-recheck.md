@@ -132,3 +132,14 @@ this OS…») — про любой прибор. (г) RadiaCode/Obsidian: сб�
 `BecquerelMonitor/MeasurementController.cs`, `BecquerelMonitor/RadiaCodeDeviceController.cs`,
 `BecquerelMonitor/ObsidianDeviceController.cs`, `BecquerelMonitor/AtomSpectraDeviceController.cs`,
 `tools/effmaker/probes/DeviceIngestProbeP267.cs` (новый), этот журнал (новый).
+
+<a id="a321-20261218"></a>
+
+## A321. Сверка с версией 2026.12.18.02, 18 декабря 2026 года
+
+Состояние уточнено по коду `cf486cfd`. Проверок на реальных приборах в этой ревизии не проводили. Задача остаётся открытой. По решению Amber от 14.11.2026 пропускать её при подборе работ до появления измерений.
+
+- **(а) AtomSpectra по COM.** `AtomSpectraVCPIn.OnPortOpened` снимает признак потери порта. При повторном открытии локальная гистограмма сохраняется, `-sta` заново не отправляется. После возврата кабеля нужно сверить счёт и время в документе с данными прибора.
+- **(б) AtomSpectra Pro.** При штатной остановке по уставке `MeasurementController.TryStopAtPreset` передаёт работу в `AtomSpectraDeviceController.BeginDeferredStop`. Начиная с `7c278736` ожидание 3,1 с выполняется в фоне через `DeferredDeviceStop`. Перед завершением `StopMeasurement` применяет последний совместимый снимок. Для подключения к уже идущему набору осталось проверить полноту итоговой гистограммы на приборе.
+- **(в) Звуковой вход.** При отказе `waveIn.Start()` контроллер снимает `Recording`. Время начала устанавливается только после успешного старта. В `11d8bae3` добавлено восстановление громкости в `AudioInputDeviceController` при отказе открытия или старта и в `AudioInputDeviceForm` при неудачном запуске записи импульсов. Если освобождение ресурсов прошло успешно, `AudioStartCleanupPending` сбрасывается и `MeasurementController.StartRecording` по-прежнему может показать `ERRBTNotSupportedByOS`. Проверить сообщение при отказе и фактическую громкость после отказа.
+- **(г) RadiaCode и Obsidian.** При обрыве BLE во время `Resetting` классы `RadiaCodeIn` и `ObsidianIn` переходят к переподключению. Проверить по состоянию накопителя, сработала ли команда «Очистить» после восстановления связи.
