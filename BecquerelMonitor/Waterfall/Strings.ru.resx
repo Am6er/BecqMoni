@@ -245,7 +245,7 @@
   <data name="RecordNoRows" xml:space="preserve"><value>Не получено ни одного интервала с живым временем. Спектрограмма пуста.&#10;{0}</value></data>
   <data name="RecordClear" xml:space="preserve"><value>Выбрана очистка накопленного спектра. Для следующего измерения начните новую запись.</value></data>
   <data name="NewSpectrogram" xml:space="preserve"><value>Новая спектрограмма</value></data>
-  <data name="StartHint" xml:space="preserve"><value>Выберите прибор и интервал в панели управления измерением и нажмите «Старт».</value></data>
+  <data name="StartHint" xml:space="preserve"><value>Выберите прибор в панели управления измерением. Запись с этого ПК начинает «Старт», запись с платы открывает «Получить и открыть…».</value></data>
   <data name="NoRecordedRows" xml:space="preserve"><value>Запись завершена без полных строк.</value></data>
   <data name="RestartRecording" xml:space="preserve"><value>Для следующей записи выберите «Файл → Новая спектрограмма».</value></data>
   <data name="RecordSaveAs" xml:space="preserve"><value>Сохранить спектрограмму как</value></data>
@@ -261,6 +261,54 @@
   <data name="RecordSaving" xml:space="preserve"><value>Сохранение спектрограммы…</value></data>
   <data name="RecordSaved" xml:space="preserve"><value>Спектрограмма сохранена в {0}</value></data>
   <data name="RecordSaveError" xml:space="preserve"><value>Не удалось сохранить спектрограмму. {0}</value></data>
+  <data name="BoardSource" xml:space="preserve"><value>Пишет</value></data>
+  <data name="BoardSourceBoard" xml:space="preserve"><value>Плата</value></data>
+  <data name="BoardSourcePc" xml:space="preserve"><value>Этот ПК</value></data>
+  <data name="BoardTitle" xml:space="preserve"><value>Спектрограмма на плате: {0}</value></data>
+  <data name="BoardState" xml:space="preserve"><value>{0}. Интервал: {1} с. Потеряно строк: {2}.</value></data>
+  <data name="BoardOn" xml:space="preserve"><value>Плата ведёт запись</value></data>
+  <data name="BoardOff" xml:space="preserve"><value>Плата не ведёт запись</value></data>
+  <data name="BoardOther" xml:space="preserve"><value>По этому адресу отвечает другая плата, а плата этой конфигурации устройства в сети не найдена.</value></data>
+  <data name="BoardUnsupported" xml:space="preserve"><value>Прошивка платы не поддерживает это окно. Обновите прошивку.</value></data>
+  <data name="BoardNoAnswer" xml:space="preserve"><value>Плата не отвечает. {0}</value></data>
+  <data name="BoardInterval" xml:space="preserve"><value>Интервал строки на плате, с:</value></data>
+  <data name="BoardIntervalSet" xml:space="preserve"><value>Задать</value></data>
+  <data name="BoardStart" xml:space="preserve"><value>Начать новую</value></data>
+  <data name="BoardStop" xml:space="preserve"><value>Остановить</value></data>
+  <data name="BoardStartAsk" xml:space="preserve"><value>Начать новую спектрограмму на плате? Плата запустит и набор спектра. Прежние записи останутся, пока плате не понадобится их место.</value></data>
+  <data name="BoardStopAsk" xml:space="preserve"><value>Остановить спектрограмму на плате? Набор спектра продолжится.</value></data>
+  <data name="BoardStored" xml:space="preserve"><value>Накоплено на плате: сегментов {0}, строк {1}, {2} МБ.</value></data>
+  <data name="BoardLatest" xml:space="preserve"><value>Последняя запись</value></data>
+  <data name="BoardAll" xml:space="preserve"><value>Всё</value></data>
+  <data name="BoardFetch" xml:space="preserve"><value>Получить и открыть…</value></data>
+  <data name="BoardRefresh" xml:space="preserve"><value>Обновить</value></data>
+  <data name="BoardAddressChanged" xml:space="preserve"><value>Адрес платы в профиле прибора изменился. Плате ничего не отправлено. Проверьте, какая плата показана в панели, и повторите.</value></data>
+  <data name="BoardNoRows" xml:space="preserve"><value>В этой записи на плате ещё нет строк. Дождитесь первой строки или выберите «Всё», чтобы получить прежние записи.</value></data>
+  <data name="BoardFileBusy" xml:space="preserve"><value>В этот файл сейчас идёт получение с платы. Дождитесь его конца или выберите другой файл.</value></data>
+  <data name="BoardAuto" xml:space="preserve"><value>Обновлять каждые</value></data>
+  <data name="BoardMinutes" xml:space="preserve"><value>мин</value></data>
+  <data name="BoardNoPersist" xml:space="preserve"><value>На плате выключено хранение на flash: получать будет нечего.</value></data>
+  <data name="BoardFlashFull" xml:space="preserve"><value>Flash-память платы заполнена.</value></data>
+  <data name="BoardEvicted" xml:space="preserve"><value>Плата уже удалила старые сегменты: {0}.</value></data>
+  <data name="BoardNoClock" xml:space="preserve"><value>Часы платы не выставлены: у строк может не быть времени.</value></data>
+  <data name="BoardPcRecording" xml:space="preserve"><value>ПК сейчас ведёт набор с этим прибором. Команды плате влияют на этот набор.</value></data>
+  <data name="BoardObserve" xml:space="preserve"><value>Конфигурация устройства только наблюдает за платой: команды недоступны.</value></data>
+  <data name="BoardNotSent" xml:space="preserve"><value>Команда не отправлена. {0}</value></data>
+  <data name="BoardRefused" xml:space="preserve"><value>Плата не выполнила команду. {0}</value></data>
+  <data name="BoardUnknown" xml:space="preserve"><value>Неизвестно, выполнила ли плата команду. Перед повтором обновите состояние. {0}</value></data>
+  <data name="BoardForeignFile" xml:space="preserve"><value>Файл {0} получен с платы не этим окном. Выберите другое имя.</value></data>
+  <data name="BoardCalibrationAsk" xml:space="preserve"><value>Текущая калибровка платы по энергии:&#10;{0}&#10;&#10;Старые строки могли быть записаны с другой. Записать её в файл? «Нет» оставит каналы.</value></data>
+  <data name="BoardCalibrationChanged" xml:space="preserve"><value>Калибровка платы по энергии изменилась. Файл не продолжается: получите данные в новый.</value></data>
+  <data name="BoardPcLimited" xml:space="preserve"><value>ПК задал плате предел времени текущего набора: новая запись сняла бы его. Сначала остановите набор на ПК.</value></data>
+  <data name="BoardOtherDevice" xml:space="preserve"><value>Файл получен с другой платы или другого прибора и не продолжается: получите данные в новый.</value></data>
+  <data name="BoardNotProved" xml:space="preserve"><value>Плата не подтвердила, что она из этой конфигурации устройства.</value></data>
+  <data name="BoardProgress" xml:space="preserve"><value>Читается сегмент {0} из {1}…</value></data>
+  <data name="BoardDone" xml:space="preserve"><value>Обновлено в {0}. Новых строк: {1}, строк в файле: {2}.</value></data>
+  <data name="BoardGone" xml:space="preserve"><value>Сегментов удалено платой до чтения: {0}.</value></data>
+  <data name="BoardRejected" xml:space="preserve"><value>Эти сегменты нельзя добавить в файл (повреждены, старого формата, записаны с другой калибровкой или другим спектрометром). Они сохранены рядом с файлом, не удаляйте их: {0}.</value></data>
+  <data name="BoardOpenSkipped" xml:space="preserve"><value>Сегмент, который сейчас пишет плата, пока нельзя добавить в файл: {0}.</value></data>
+  <data name="BoardBusy" xml:space="preserve"><value>Плата занята. Остальное будет прочитано при следующем обновлении.</value></data>
+  <data name="BoardFailed" xml:space="preserve"><value>Получение прервано. {0}</value></data>
   <data name="RecordPartialSaved" xml:space="preserve"><value>Запись прервалась. Полученные интервалы сохранены в {0}</value></data>
   <data name="Resume" xml:space="preserve"><value>Продолжить</value></data>
   <data name="ResumeTip" xml:space="preserve"><value>Дописывать новые строки в этот ASWF с исходным интервалом и калибровкой.</value></data>

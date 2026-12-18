@@ -8398,7 +8398,25 @@ namespace BecquerelMonitor.Properties {
                 return ResourceManager.GetString("ERRAtomSpectraTcpNoHost", resourceCulture);
             }
         }
-        
+
+        /// <summary>
+        ///   Looks up a localized string similar to AtomSpectra: another board answers at the address of this device configuration. Use it in this configuration from now on?.
+        /// </summary>
+        public static string MSGAtomSpectraOtherBoardAsk {
+            get {
+                return ResourceManager.GetString("MSGAtomSpectraOtherBoardAsk", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to AtomSpectra: another board answers at the address of this device configuration, and the board of the configuration was not found in the network. Turn that board on, or enter the address of the new one in the configuration..
+        /// </summary>
+        public static string ERRAtomSpectraOtherBoard {
+            get {
+                return ResourceManager.GetString("ERRAtomSpectraOtherBoard", resourceCulture);
+            }
+        }
+
         /// <summary>
         ///   Looks up a localized string similar to AtomSpectra TCP: cannot connect to {0}:{1} ({2}). The board accepts one client at a time; after a dropped connection its slot stays busy for about a minute..
         /// </summary>

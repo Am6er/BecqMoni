@@ -214,6 +214,9 @@ namespace BecquerelMonitor
             }
 
             AtomSpectraTcpDeviceConfig restConfig = ConfigOf(r);
+            bool boardChecked = ReferenceEquals(boardCheckedFor, r);
+            boardCheckedFor = null;
+            if (restConfig != null && !boardChecked && !ClearIsOurs(r, restConfig)) return false;
             if (restConfig != null && restConfig.Transport == AtomSpectraTransport.Rest)
             {
                 return ClearRest(r, restConfig);   // only after confirmation; never deferred
@@ -464,6 +467,12 @@ namespace BecquerelMonitor
                 return Refuse(Resources.ERRInvalidDeviceType);
             }
 
+            if (!BoardIsOurs(r, config))
+            {
+                r.ResultDataStatus.Recording = false;
+                return Refuse(Resources.ERRAtomSpectraOtherBoard);
+            }
+
             if (config.Transport == AtomSpectraTransport.Rest)
             {
                 return BeginRest(r, config);
@@ -546,7 +555,8 @@ namespace BecquerelMonitor
                     newDocumentCreated = false;
                 }
                 TakeBoardSpectrum(r, s, foldChannels);
-                if (s.ElapsedAtBeginSeconds > 0)
+                // (a spectrogram counts its own time, the board's is not added to its preset)
+                if (s.ElapsedAtBeginSeconds > 0 && r.MeasurementController?.Waterfall.Standalone != true)
                 {
                     // the preset counts the board's time: it must not stop the run at the first tick (as REST, MeasurementController.cs:749)
                     int before = r.ResultDataStatus.PresetTime;

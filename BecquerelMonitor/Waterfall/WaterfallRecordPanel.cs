@@ -61,6 +61,7 @@ namespace BecquerelMonitor
             waterfallRecordInterval.ValueChanged += (sender, e) =>
             {
                 var recording = mainForm.ActiveWaterfall?.Acquisition?.ActiveResultData.MeasurementController.Waterfall;
+                if (SetBoardInterval()) return;
                 if (!formUpdating && recording != null && !recording.Busy && mainForm.ActiveWaterfall.SourcePath == null)
                 {
                     recording.IntervalSeconds = decimal.ToInt32(waterfallRecordInterval.Value);
@@ -161,6 +162,7 @@ namespace BecquerelMonitor
                 selectionGroup.Visible = doc != null;
                 AutoScrollMinSize = archive ? new Size(260, selectionGroup.Height + 10) : originalScrollSize;
                 if (doc != null) ShowWaterfallSelection(doc);
+                LayoutBoardSource(doc, recordingTab, archive);
             }
             finally { ResumeLayout(true); }
             if (!recordingTab)
@@ -177,11 +179,12 @@ namespace BecquerelMonitor
             toolTip1.SetToolTip(spectrumNameLbl, doc.SourcePath ?? recording.FilePath ?? RecordText("WaterfallRecordPathTip"));
             toolTip1.SetToolTip(spectrumSaveBtn, RecordText("WaterfallRecordPathTip"));
             if (ready && !resume) recording.IntervalSeconds = SpectrogramSettings.Current.IntervalSeconds;
-            waterfallRecordInterval.Value = recording.IntervalSeconds;
+            if (boardEmbedded == null) waterfallRecordInterval.Value = recording.IntervalSeconds;
             waterfallRecordInterval.Enabled = spectrumSaveBtn.Enabled = ready && !resume;
             startBtn.Enabled = ready;
             devConfigComboBox.Enabled = reloadFromConfigBtn.Enabled = ready;
             attachBtn.Enabled = ready || data.ResultDataStatus.Recording;
+            ShowBoardInterval();
             clearEfficiencyBtn.Enabled = false;
         }
 
@@ -249,6 +252,11 @@ namespace BecquerelMonitor
             if (doc.SourcePath == null && (string.IsNullOrEmpty(recording.FilePath) || File.Exists(recording.FilePath)) &&
                 !SelectWaterfallPath(doc)) return false;
             if (doc.IsDisposed || doc != mainForm.ActiveWaterfall) return false;
+            if (BoardWaterfallForm.IsInFlight(recording.FilePath))
+            {
+                AppUi.Report(WaterfallText.Get("BoardFileBusy"), WaterfallText.Get("Title"), MessageBoxIcon.Exclamation);
+                return false;
+            }
             recording.Append = doc.SourcePath != null;
             recording.Enabled = true;
             bool started = attach ? controller.AttachToDevice() : controller.StartRecording();

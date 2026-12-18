@@ -880,7 +880,7 @@ namespace BecquerelMonitor
             if (isize != (uint)(decodedLength & 0xFFFFFFFFL)) throw new System.IO.InvalidDataException(AtomSpectraTcpLog.Format("gzip body is cut short (the trailer does not match: {0} <> {1})", isize, decodedLength));
         }
 
-        private string AuthorizationHeader()
+        internal string AuthorizationHeader()
         {
             if (AuthKind == AtomSpectraRestAuth.Bearer && !string.IsNullOrEmpty(AuthSecret))
             {
