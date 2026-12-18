@@ -27,6 +27,7 @@ namespace BecquerelMonitor
         private readonly HashSet<string> _taken = new HashSet<string>();
         private int _generation;
         private long _lastIndex;
+        private long? _resumeAfter;
 
         private const int BrokenLimit = 3;
 
@@ -35,8 +36,6 @@ namespace BecquerelMonitor
         internal int BusyTries = 3;
         internal int BusyPauseMs = 3000;
         internal int PauseMs = 500;
-        // a refresh asked for by the user: finished segments without a start time are read again
-        internal bool Recheck;
         internal Action<int, int> Progress;
 
         public BoardWaterfallSync(AtomSpectraWaterfallClient client, BoardWaterfallFile file, string workFolder)
@@ -83,7 +82,10 @@ namespace BecquerelMonitor
 
             // rows were lost on the PC, or the board was erased and its names start again
             if (_file.Generation != _generation || last < _lastIndex)
+            {
                 _taken.Clear();
+                _resumeAfter = null;
+            }
             _generation = _file.Generation;
             _lastIndex = last;
 
@@ -93,12 +95,21 @@ namespace BecquerelMonitor
             {
                 if (seg.StartedAt > 0 && seg.StartedAt < _file.Since) continue;   // by time: the numbers start again after an erase
                 if (seg.Rows <= 0) continue;
-                // without a start time or a record id the name and size do not tell a new segment from an old one after an erase:
-                // the rows are compared again, but only at a refresh asked for by the user, not at every timer tick
-                if (seg.Finalized && _taken.Contains(Key(seg)) && (seg.StartedAt > 0 || seg.RecordId != null || !Recheck)) continue;
+                // After a flash erase the board can reuse both name and size between polls.
+                // With no identity, only another GET can prove the content is unchanged.
+                if (CanCache(seg) && _taken.Contains(Key(seg))) continue;
                 work.Add(seg);
             }
 
+            // An unavailable segment must not starve newer data.
+            // Resume after the failed request, then wrap around to retry it.
+            int start = 0;
+            if (_resumeAfter.HasValue)
+            {
+                long after = _resumeAfter.Value;
+                start = Math.Max(0, work.FindIndex(item => item.Index > after));
+                _resumeAfter = null;
+            }
             int broken = 0;
             for (int i = 0; i < work.Count; i++)
             {
@@ -115,7 +126,7 @@ namespace BecquerelMonitor
                 if (i > 0)
                     token.WaitHandle.WaitOne(PauseMs);
 
-                var segment = work[i];
+                var segment = work[(start + i) % work.Count];
                 string tempPath = Path.Combine(_workFolder, Guid.NewGuid().ToString("N") + ".aswf");
 
                 try
@@ -135,6 +146,7 @@ namespace BecquerelMonitor
                     if (fetch == BoardWaterfallFetch.Busy)
                     {
                         broken = 0;
+                        _resumeAfter = segment.Index;
                         result.Busy = true;
                         return result;
                     }
@@ -149,7 +161,11 @@ namespace BecquerelMonitor
                         // several in a row: the board is gone
                         if (result.Error == null) result.Error = _client.Error ?? "";
                         broken++;
-                        if (broken >= BrokenLimit) return result;
+                        if (broken >= BrokenLimit)
+                        {
+                            _resumeAfter = segment.Index;
+                            return result;
+                        }
                         continue;
                     }
                     if (fetch == BoardWaterfallFetch.Gone)
@@ -172,7 +188,7 @@ namespace BecquerelMonitor
                             // a damaged tail: the readable rows are in the file, the segment itself is kept aside
                             if (!HandleBadSegment(segment, tempPath, result)) return result;
                         }
-                        else if (segment.Finalized)
+                        else if (CanCache(segment))
                             _taken.Add(Key(segment));
                     }
                     catch (OperationCanceledException)
@@ -234,7 +250,7 @@ namespace BecquerelMonitor
                 if (!File.Exists(dest))
                     File.Copy(tempPath, dest, false);
 
-                _taken.Add(Key(segment));
+                if (CanCache(segment)) _taken.Add(Key(segment));
                 result.Rejected.Add(Path.GetFileName(dest));
             }
             catch (Exception e)
@@ -252,6 +268,9 @@ namespace BecquerelMonitor
                 return false;
             return File.ReadAllBytes(a).SequenceEqual(File.ReadAllBytes(b));
         }
+
+        private static bool CanCache(BoardWaterfallSegment segment) =>
+            segment.Finalized && (segment.StartedAt > 0 || segment.RecordId != null);
 
         private static string Key(BoardWaterfallSegment seg)
         {

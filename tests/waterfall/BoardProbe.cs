@@ -146,11 +146,13 @@ static partial class BoardProbe
         }
     }
 
-    static byte[] Segment(uint session, uint first, int rows, bool closed = true, int channels = 1024, uint extra = 0, string cal = "1.5,0.25", long endShift = 0)
+    static byte[] Segment(uint session, uint first, int rows, bool closed = true, int channels = 1024, uint extra = 0, string cal = "1.5,0.25", long endShift = 0, string serial = null)
     {
         int n = Interlocked.Increment(ref _segCounter);
         string path = Path.Combine(Dir, "seg" + n + ".aswf");
-        Aswf.AswfWriter writer = Aswf.AswfWriter.CreateAppendOnly(path, channels, "{\"kind\":\"segment\",\"source\":\"native\",\"calibration\":[" + cal + "]}");   // like firmware 1.2.42: the header carries the calibration
+        string device = serial == null ? "" : ",\"serial\":\"" + serial + "\"";
+        Aswf.AswfWriter writer = Aswf.AswfWriter.CreateAppendOnly(path, channels,
+            "{\"kind\":\"segment\",\"source\":\"native\",\"calibration\":[" + cal + "]" + device + "}");
         for (int i = 0; i < rows; i++)
         {
             uint[] counts = new uint[channels];

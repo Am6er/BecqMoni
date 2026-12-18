@@ -18,6 +18,8 @@ namespace BecquerelMonitor
     internal sealed class BoardWaterfallFile
     {
         private readonly string id;
+        // Map (session, sequence) to the physical row. Verify repeats against the file,
+        // keeping neither lossy hashes nor an in-memory copy of every spectrum.
         private Dictionary<ulong, ulong> rows = new Dictionary<ulong, ulong>();
         private bool needReload;
         private long diskLength;
@@ -27,10 +29,10 @@ namespace BecquerelMonitor
         internal int Channels { get; private set; }
         internal long Rows { get; private set; }
         internal double[] Calibration { get; }
-        // the scale of the board when the user refused to keep it as the calibration: still checked on every segment
+        // Used for joining only, even when the user chose to display raw channels.
         internal double[] Scale { get; private set; }
         internal void KeepScale(double[] scale) { if (Channels == 0 && scale != null) Scale = scale; }
-        internal string Serial { get; }
+        internal string Serial { get; private set; }
         internal string Mac { get; }
         internal long Since { get; }
         // grows when the rows on the disk were found to differ from the known ones: what was taken from the board must be compared again
@@ -111,56 +113,19 @@ namespace BecquerelMonitor
 
             read = 0;
 
-            int segChannels;
-            var segRows = ReadSegment(segmentFile, out segChannels);
+            var segRows = ReadSegment(segmentFile, token, out int segChannels, out double[] segmentScale, out string segmentSerial);
             read = segRows.Count;
-
-            int expectedChannels;
-            if (Channels == 0)
-            {
-                expectedChannels = segChannels;
-            }
-            else if (segChannels != Channels)
-            {
+            bool isFirstWrite = Channels == 0;
+            if (!isFirstWrite && segChannels != Channels)
                 throw new BoardWaterfallRejected("Channels");
-            }
-            else
-            {
-                expectedChannels = Channels;
-            }
-
-            var newRows = new List<global::Aswf.Spectrum>();
-            var seenThisCall = new Dictionary<ulong, ulong>();
-
-            foreach (var row in segRows)
-            {
-                token.ThrowIfCancellationRequested();
-                ulong key = MakeId(row.Session, row.Sequence);
-                ulong hash = Hash(row);
-
-                if (rows.ContainsKey(key))
-                {
-                    if (rows[key] == hash)
-                        continue;
-                    throw new BoardWaterfallRejected("Conflict");
-                }
-                if (seenThisCall.ContainsKey(key))
-                {
-                    if (seenThisCall[key] == hash)
-                        continue;
-                    throw new BoardWaterfallRejected("Conflict");
-                }
-                seenThisCall[key] = hash;
-                newRows.Add(row);
-            }
-
-            if (newRows.Count == 0)
-                return 0;
+            if (segRows.Count == 0) return 0;
 
             token.ThrowIfCancellationRequested();
-
-            // not File.Exists: a vanished file must not be silently started again without its old rows
-            bool isFirstWrite = Channels == 0;
+            // The ASWF header is fixed on creation. Publish the inferred scale in memory
+            // only after the first non-empty segment was written successfully.
+            var joinScale = Calibration.Length == 0 && Scale.Length == 0 ? segmentScale : Scale;
+            var joinSerial = string.IsNullOrWhiteSpace(Serial) ? segmentSerial : Serial;
+            var newRows = segRows;
             bool existed = false;
             global::Aswf.AswfWriter writer = null;
 
@@ -169,7 +134,7 @@ namespace BecquerelMonitor
                 if (isFirstWrite)
                 {
                     existed = File.Exists(Path);
-                    writer = global::Aswf.AswfWriter.CreateLive(Path, expectedChannels, Metadata());
+                    writer = global::Aswf.AswfWriter.CreateLive(Path, segChannels, Metadata(joinScale, joinSerial));
                 }
                 else
                 {
@@ -182,6 +147,10 @@ namespace BecquerelMonitor
                         catch (Exception e) when (e is BoardWaterfallRejected || e is FormatException || e is InvalidCastException || e is OverflowException) { now = null; }
                         if (now != id || check.Channels != Channels)
                             throw new IOException("The file has been replaced: " + Path);
+                        if (check.RowCount != (ulong)Rows)
+                            throw new IOException("The file has changed: " + Path);
+                        newRows = SelectNewRows(check, segRows, token);
+                        if (newRows.Count == 0) return 0;
                         isComplete = check.IsComplete;
                     }
                     writer = isComplete
@@ -211,7 +180,7 @@ namespace BecquerelMonitor
                         catch { /* best effort */ }
                     }
                 }
-                else
+                else if (writer != null || !(e is BoardWaterfallRejected))
                 {
                     needReload = true;
                 }
@@ -220,9 +189,13 @@ namespace BecquerelMonitor
             }
 
             foreach (var row in newRows)
-                rows[MakeId(row.Session, row.Sequence)] = Hash(row);
-            Rows += newRows.Count;
-            Channels = expectedChannels;
+            {
+                rows[MakeId(row.Session, row.Sequence)] = (ulong)Rows;
+                Rows++;
+            }
+            Channels = segChannels;
+            if (isFirstWrite) Scale = joinScale;
+            Serial = joinSerial;
             Remember();
 
             return newRows.Count;
@@ -240,7 +213,7 @@ namespace BecquerelMonitor
             foreach (var row in reader.ReadAll())
             {
                 token.ThrowIfCancellationRequested();
-                newRows[MakeId(row.Session, row.Sequence)] = Hash(row);
+                newRows[MakeId(row.Session, row.Sequence)] = row.Index;
             }
             rows = newRows;
             Rows = newRows.Count;
@@ -294,7 +267,8 @@ namespace BecquerelMonitor
             needReload = false;
         }
 
-        private List<global::Aswf.Spectrum> ReadSegment(string file, out int channels)
+        private List<global::Aswf.Spectrum> ReadSegment(string file, CancellationToken token,
+            out int channels, out double[] scale, out string serial)
         {
             using (var reader = global::Aswf.AswfReader.OpenLive(file))
             {
@@ -307,7 +281,8 @@ namespace BecquerelMonitor
                     throw new BoardWaterfallRejected("NotSegment");
                 if (GetMetaString(metadata, "source") != "native")
                     throw new BoardWaterfallRejected("NotSegment");
-                CheckOrigin(metadata);
+                serial = GetMetaString(metadata, "serial");
+                scale = CheckOrigin(metadata, serial);
 
                 ulong take = reader.HasAmbiguousTail ? reader.ConfirmedRowCount : reader.RowCount;
 
@@ -315,6 +290,7 @@ namespace BecquerelMonitor
                 ulong i = 0;
                 foreach (var row in reader.ReadAll())
                 {
+                    token.ThrowIfCancellationRequested();
                     if (i >= take)
                         break;
                     i++;
@@ -322,74 +298,75 @@ namespace BecquerelMonitor
                     if (row.Grid != 0)
                         throw new BoardWaterfallRejected("NotSegment");
 
-                    var spectrum = new global::Aswf.Spectrum
-                    {
-                        Session = row.Session,
-                        Sequence = row.Sequence,
-                        DurationUs = row.DurationUs,
-                        EndTicks = row.EndTicks,
-                        Grid = 0,
-                        Calibration = null,
-                        Counts = (uint[])row.Counts.Clone()
-                    };
-                    foreach (var kvp in row.Fields)
-                        spectrum.Fields[kvp.Key] = (byte[])kvp.Value.Clone();
-
-                    result.Add(spectrum);
+                    // Public ReadAll returns owned rows. Keep their counts and fields
+                    // without cloning them on every poll. The target supplies grid 0.
+                    row.Calibration = null;
+                    result.Add(row);
                 }
                 return result;
             }
         }
 
         // rows of another scale or of another spectrometer must not get the header of this file
-        private string firstSerial;   // of a file that was made without a serial number
-
-        private void CheckOrigin(IDictionary<string, object> metadata)
+        private double[] CheckOrigin(IDictionary<string, object> metadata, string serial)
         {
-            string serial = GetMetaString(metadata, "serial");
-            if (string.IsNullOrEmpty(Serial) && !string.IsNullOrEmpty(serial))
-            {
-                if (firstSerial == null) firstSerial = serial;
-                else if (serial != firstSerial) throw new BoardWaterfallRejected("Serial");
-            }
-            if (!string.IsNullOrEmpty(serial) && !string.IsNullOrEmpty(Serial) && serial != Serial)
+            // An identity first reported after file creation cannot be persisted in
+            // the immutable header. Keep that segment separate, also after reopening.
+            if (!string.IsNullOrWhiteSpace(serial) && serial != Serial &&
+                (Channels != 0 || !string.IsNullOrWhiteSpace(Serial)))
                 throw new BoardWaterfallRejected("Serial");
             double[] own = Calibration.Length > 0 ? Calibration : Scale, its = global::Aswf.Json.Calibration(metadata);
-            if (own == null || own.Length == 0 || its == null || its.Length == 0) return;
+            // A pre-existing raw file cannot acquire a scale retroactively. Keep a
+            // calibrated segment separate rather than guessing the scale of old rows.
+            if (own.Length == 0 && Channels != 0 && its.Length != 0)
+                throw new BoardWaterfallRejected("Calibration");
+            if (own.Length == 0 || its.Length == 0) return its;
             for (int i = 0; i < Math.Max(own.Length, its.Length); i++)
             {
                 double a = i < own.Length ? own[i] : 0, b = i < its.Length ? its[i] : 0;
                 if (Math.Abs(a - b) > 1e-6 * Math.Max(Math.Abs(a), Math.Abs(b)))
                     throw new BoardWaterfallRejected("Calibration");
             }
+            return its;
         }
 
-        private static ulong Hash(global::Aswf.Spectrum row)
+        private List<global::Aswf.Spectrum> SelectNewRows(global::Aswf.AswfReader file,
+            List<global::Aswf.Spectrum> segment, CancellationToken token)
         {
-            unchecked
+            // ReadAll already enforces unique identities within a mask 31 segment.
+            // Compare consecutive repeats in a single pass, including across block boundaries.
+            var fresh = new List<global::Aswf.Spectrum>();
+            IEnumerator<global::Aswf.Spectrum> cursor = null;
+            uint[] counts = null;
+            ulong next = 0;
+            try
             {
-                ulong h = 14695981039346656037UL;
-                h = (h ^ (ulong)row.DurationUs) * 1099511628211UL;
-                h = (h ^ (ulong)row.EndTicks) * 1099511628211UL;
-                // the sensor fields are sorted by number: the same rows give the same hash
-                foreach (var field in row.Fields)
+                foreach (var row in segment)
                 {
-                    h = (h ^ field.Key) * 1099511628211UL;
-                    if (field.Value == null) continue;
-                    // as the SDK compares repeats: the two bytes of row_flags in field 4 and in tag 0x800A are not part of the row
-                    for (int j = field.Key == 4 || field.Key == 0x800a ? 2 : 0; j < field.Value.Length; j++)
-                        h = (h ^ field.Value[j]) * 1099511628211UL;
+                    token.ThrowIfCancellationRequested();
+                    if (!rows.TryGetValue(MakeId(row.Session, row.Sequence), out ulong index))
+                    {
+                        fresh.Add(row);
+                        continue;
+                    }
+                    if (cursor == null || index != next)
+                    {
+                        cursor?.Dispose();
+                        if (counts == null) counts = new uint[Channels];
+                        cursor = file.ReadSliceCore(index, file.RowCount, counts).GetEnumerator();
+                    }
+                    if (!cursor.MoveNext() || cursor.Current.Session != row.Session || cursor.Current.Sequence != row.Sequence)
+                        throw new IOException("The file has changed: " + Path);
+                    if (!file.Equivalent(cursor.Current, row))
+                        throw new BoardWaterfallRejected("Conflict");
+                    next = index + 1;
                 }
-                if (row.Counts != null)
-                {
-                    for (int i = 0; i < row.Counts.Length; i++)
-                        h = (h ^ row.Counts[i]) * 1099511628211UL;
-                }
-                return h;
+                return fresh;
             }
+            finally { cursor?.Dispose(); }
         }
 
-        private string Metadata()
+        private string Metadata(double[] scale, string serial)
         {
             var sb = new StringBuilder();
             sb.Append("{\"kind\":\"stitched\",\"source\":\"native\"");
@@ -406,10 +383,10 @@ namespace BecquerelMonitor
                 sb.Append(']');
             }
 
-            if (Serial != null && Serial.Trim().Length > 0)
+            if (!string.IsNullOrWhiteSpace(serial))
             {
                 sb.Append(",\"serial\":\"");
-                sb.Append(EscapeJsonString(Serial));
+                sb.Append(EscapeJsonString(serial));
                 sb.Append('"');
             }
 
@@ -417,8 +394,8 @@ namespace BecquerelMonitor
             sb.Append(id);
             sb.Append("\",\"since\":");
             sb.Append(Since.ToString(CultureInfo.InvariantCulture));
-            if (Scale.Length > 0)
-                sb.Append(",\"scale\":\"").Append(string.Join(";", Scale.Select(x => x.ToString("G17", CultureInfo.InvariantCulture)))).Append('"');
+            if (scale.Length > 0)
+                sb.Append(",\"scale\":\"").Append(string.Join(";", scale.Select(x => x.ToString("G17", CultureInfo.InvariantCulture)))).Append('"');
             if (Mac != null && Mac.Length > 0)
             {
                 sb.Append(",\"mac\":\"");

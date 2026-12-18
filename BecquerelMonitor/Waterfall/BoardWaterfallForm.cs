@@ -467,7 +467,7 @@ namespace BecquerelMonitor
         {
             if (link != null)
             {
-                await link.RefreshAsync(true);
+                await link.RefreshAsync();
             }
             else
             {

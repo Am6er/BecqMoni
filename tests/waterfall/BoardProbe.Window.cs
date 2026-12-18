@@ -92,6 +92,7 @@ static partial class BoardProbe
                 Thread.CurrentThread.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
                 WindowCase(culture, asked);
             }
+            MissingDeviceCalibration();
             CloseDuringFetch(asked);
             CheckReviewedWindow();
             CheckPanel(asked);
@@ -199,6 +200,38 @@ static partial class BoardProbe
         {
             if (!form.IsDisposed) form.Dispose();
             fake.Dispose();
+        }
+    }
+
+    static void MissingDeviceCalibration()
+    {
+        using (var fake = new FakeBoard())
+        {
+            fake.Http.Handler = path => path == "/api/device"
+                ? Json("{\"valid\":true,\"serial\":\"SN1\",\"calib_set\":false,\"mac\":\"" + fake.Mac + "\"}")
+                : fake.Handle(path);
+            fake.Segments.Add(Segment(1, 0, 2));
+            fake.Segments.Add(Segment(2, 0, 2, cal: "9,0.5"));
+            fake.Rows.AddRange(new[] { 2, 2 });
+            var opener = new Opener();
+            string target = Path.Combine(Dir, "scale-" + Guid.NewGuid().ToString("N") + ".aswf");
+            using (var form = MakeWindow(fake, opener, () => target, new List<string>()))
+            {
+                form.Show();
+                var fetch = (Button)Get(form, "btnFetch");
+                Pump(() => IsIdle(form, null) && fetch.Enabled, "scale: load");
+                fetch.PerformClick();
+                Pump(() => opener.Count == 1 && IsIdle(form, opener.Link), "scale: download");
+                using ((IDisposable)opener.Link)
+                using (var reader = Aswf.AswfReader.OpenLive(target))
+                {
+                    Check(reader.RowCount == 2, "scale: only compatible rows");
+                    var rejected = (List<string>)Get(Get(opener.Link, "Last"), "Rejected");
+                    Check(rejected.Count == 1 && File.Exists(Path.Combine(Dir, rejected[0])), "scale: saved separately");
+                    Check(((Label)Get(form, "resultLabel")).Text.Contains(rejected[0]), "scale: file name shown");
+                    Shot(form, "scale-rejected.png");
+                }
+            }
         }
     }
 
