@@ -39,12 +39,174 @@ static partial class BoardProbe
         Check(Call(t, "FromDevice", "not json") == null, "FromDevice garbage");
     }
 
+    static void CheckWaveshare()
+    {
+        var loc = T("AtomSpectraBoardLocator");
+        var read = Get(loc, "ReadMac");
+        var system = Get(loc, "ReadSystem");
+        var status = Get(loc, "ReadStatus");
+        var browse = Get(loc, "Browse");
+        try
+        {
+            using (var board = new FakeBoard())
+            {
+                board.Http.Handler = path => path == "/api/system"
+                    ? Json("{\"fw_version\":\"1.2.45-ws-s3-eth-sd6\",\"eth_ip\":\"\",\"wifi_ip\":\"192.168.10.2\",\"net_primary\":\"wifi\"}")
+                    : board.Handle(path);
+                var local = Cfg("127.0.0.1", "", "", AtomSpectraTransport.Rest);
+                local.RestPort = board.Http.Port;
+                local.RestNoProxy = true;
+                Check(Call(loc, "Locate", local).ToString() == "Learned" && (bool)Get(local, "IsWaveshare")
+                    && local.WaveshareWifi == "192.168.10.2" && local.BoardMac == MacA, "sd6 detected via HTTP");
+            }
+            Set(loc, "ReadStatus", new Func<AtomSpectraRestClient, string>(c => null));
+            const string wifi = "192.168.10.2", lan = "192.168.10.3";
+            Set(loc, "ReadMac", new Func<AtomSpectraRestClient, string>(c =>
+            {
+                Set(c, "DeviceAnswered", true);
+                return MacB; // ARP for the wired interface, not the identity returned by device
+            }));
+            Set(loc, "ReadSystem", new Func<AtomSpectraRestClient, string>(c =>
+                "{\"board_type\":\"waveshare-esp32-s3-eth\",\"capabilities\":[\"lan_wifi\"]}"));
+            var unbound = Cfg(lan, "", "", AtomSpectraTransport.Rest);
+            Check(Call(loc, "Locate", unbound).ToString() == "Unknown" && unbound.BoardMac == "", "reject ARP for explicit board");
+            string wired = MacA, wireless = MacA;
+            int wiredRequests = 0;
+            Set(loc, "ReadMac", new Func<AtomSpectraRestClient, string>(c =>
+            {
+                if (c.Host == lan) wiredRequests++;
+                var mac = c.Host == lan ? wired : wireless;
+                Set(c, "DeviceMac", mac);
+                return mac;
+            }));
+            Set(loc, "ReadSystem", new Func<AtomSpectraRestClient, string>(c =>
+                "{\"fw_version\":\"1.2.45-ws-s3-eth-sd6\",\"eth_ip\":\"" + lan + "\",\"wifi_ip\":\"" + wifi + "\",\"net_primary\":\"lan\"}"));
+            Set(loc, "Browse", new Func<List<AtomSpectraBoardEntry>>(() => new List<AtomSpectraBoardEntry>()));
+            var cfg = Cfg(wifi, "", "", AtomSpectraTransport.Rest);
+            cfg.RestNoProxy = true;
+            Check(Call(loc, "Locate", cfg).ToString() == "Moved" && cfg.Host == lan && cfg.BoardMac == MacA, "sd6 prefers verified LAN");
+            cfg = (AtomSpectraTcpDeviceConfig)cfg.Clone();
+            var serializer = new System.Xml.Serialization.XmlSerializer(typeof(AtomSpectraTcpDeviceConfig));
+            using (var stream = new System.IO.MemoryStream())
+            {
+                serializer.Serialize(stream, cfg);
+                stream.Position = 0;
+                cfg = (AtomSpectraTcpDeviceConfig)serializer.Deserialize(stream);
+            }
+            Check(cfg.WaveshareLan == lan && cfg.WaveshareWifi == wifi && (bool)Get(cfg, "IsWaveshare"), "sd6 stored profile");
+            wired = null;
+            Check(Call(loc, "Locate", cfg).ToString() == "Moved" && cfg.Host == wifi, "sd6 fallback Wi-Fi");
+            wired = MacB;
+            Check(Call(loc, "Locate", cfg).ToString() == "Known" && cfg.Host == wifi, "sd6 refuses alien LAN");
+            wired = MacA;
+            wiredRequests = 0;
+            cfg.RestAuthKind = AtomSpectraRestAuth.Bearer;
+            Call(loc, "Locate", cfg);
+            Check(wiredRequests == 0 && cfg.Host == wifi, "sd6 authenticated URL stays put");
+            cfg.RestAuthKind = AtomSpectraRestAuth.None;
+            cfg.RestUrl = "http://" + wifi + "/proxy/";
+            Call(loc, "Locate", cfg);
+            Check(wiredRequests == 0 && cfg.Host == wifi, "sd6 proxy stays put");
+        }
+        finally
+        {
+            Set(loc, "ReadMac", read);
+            Set(loc, "ReadSystem", system);
+            Set(loc, "ReadStatus", status);
+            Set(loc, "Browse", browse);
+        }
+    }
+
+    static void CheckBoardFeatures()
+    {
+        const string sd6 = "\"fw_version\":\"1.2.45-ws-s3-eth-sd6\"";
+        const string model = "\"board_type\":\"waveshare-esp32-s3-eth\"";
+        const string both = "\"capabilities\":[\"lan_wifi\",\"sd_archive\"]";
+        using (var board = new FakeBoard())
+        {
+            var cfg = board.Config();
+            string system = "{" + sd6 + "}", status = null;
+            board.Http.Handler = path => path == "/api/system" ? Json(system)
+                : path == "/api/status" && status != null ? Json(status) : board.Handle(path);
+            Action<bool, bool, bool, string> verify = (ws, net, sd, label) =>
+            {
+                Call(T("AtomSpectraBoardLocator"), "Locate", cfg);
+                Check((bool)Get(cfg, "IsWaveshare") == ws && (bool)Get(cfg, "HasLanWifi") == net
+                    && (bool)Get(cfg, "HasSdArchive") == sd, label);
+            };
+            verify(true, true, true, "legacy sd6");
+            system = "{" + model + "," + both + ",\"sd_state\":\"absent\"}";
+            verify(true, true, true, "explicit capabilities without inserted card");
+            cfg.WaveshareLan = "192.168.10.4";
+            cfg.WaveshareWifi = "192.168.10.5";
+            var saved = (AtomSpectraTcpDeviceConfig)cfg.Clone();
+            var handler = board.Http.Handler;
+            board.Http.Handler = path => path == "/api/system" || path == "/api/status"
+                ? new Reply { Status = 503 } : board.Handle(path);
+            verify(true, true, true, "metadata temporarily unavailable");
+            Check((bool)Call(cfg, "SamePlace", saved) && (bool)Get(cfg, "RequiresDeviceMac"), "retain verified identity and addresses");
+            board.Http.Handler = handler;
+            system = "{" + sd6 + "," + model + ",\"capabilities\":[]}";
+            verify(true, false, false, "model alone confers no capabilities");
+            Check(cfg.WaveshareWifi == null && cfg.WaveshareLan == null, "revoked LAN clears addresses");
+            var xml = new System.Xml.Serialization.XmlSerializer(typeof(AtomSpectraTcpDeviceConfig));
+            using (var stream = new System.IO.MemoryStream())
+            {
+                cfg.WaveshareFirmware = "1.2.45-ws-s3-eth-sd6";
+                xml.Serialize(stream, cfg);
+                stream.Position = 0;
+                cfg = (AtomSpectraTcpDeviceConfig)xml.Deserialize(stream);
+                Check(!(bool)Get(cfg, "HasSdArchive") && !(bool)Get(cfg, "HasLanWifi"), "empty capabilities override old firmware XML");
+            }
+            system = "{" + sd6 + ",\"board_type\":\"other\",\"capabilities\":[\"future\",\"sd_archive\"]}";
+            verify(false, false, true, "non-Waveshare archive");
+            system = "{" + sd6 + ",\"capabilities\":[\"lan_wifi\"]}";
+            verify(false, true, false, "capabilities only");
+            system = "{" + sd6 + "," + model + "}";
+            verify(true, false, false, "missing capability list");
+            foreach (var invalid in new[] { "null", "42", "\"sd_archive\"", "[false,\"lan_wifi\"]", "[\"other\"]" })
+            {
+                system = "{" + sd6 + ",\"board_type\":null,\"capabilities\":" + invalid + "}";
+                verify(false, false, false, "bad metadata " + invalid);
+            }
+            system = "{" + sd6 + "}";
+            status = "{" + model + ",\"capabilities\":[\"sd_archive\"]}";
+            verify(true, false, true, "status overrides legacy system");
+            system = "{\"capabilities\":[]}";
+            verify(false, false, false, "explicit system takes precedence");
+            string legacy = "{" + sd6 + "}";
+            string revoked = "{\"capabilities\":[]}";
+            foreach (bool viaStatus in new[] { true, false })
+            {
+                system = viaStatus ? legacy : revoked;
+                status = viaStatus ? revoked : legacy;
+                verify(false, false, false, "explicit revocation via status=" + viaStatus);
+                board.Http.Handler = path => path == (viaStatus ? "/api/status" : "/api/system")
+                    ? new Reply { Status = 503 } : handler(path);
+                verify(false, false, false, "revocation survives partial outage via status=" + viaStatus);
+                board.Http.Handler = handler;
+                system = status = legacy;
+                verify(true, true, true, "both endpoints confirm legacy downgrade");
+            }
+            system = status = "{\"fw_version\":\"1.2.45\",\"sd_state\":\"ready\"}";
+            verify(false, false, false, "standard firmware after upgrade");
+            system = "{" + sd6 + "}";
+            verify(true, true, true, "restore legacy sd6");
+        }
+    }
+
     static void CheckLocator()
     {
         CheckReviewedPlace();
+        CheckWaveshare();
+        CheckBoardFeatures();
         var loc = T("AtomSpectraBoardLocator");
         var savedRead = Get(loc, "ReadMac");
         var savedBrowse = Get(loc, "Browse");
+        var savedSystem = Get(loc, "ReadSystem");
+        var savedStatus = Get(loc, "ReadStatus");
+        Set(loc, "ReadSystem", new Func<AtomSpectraRestClient, string>(c => null));
+        Set(loc, "ReadStatus", new Func<AtomSpectraRestClient, string>(c => null));
 
         try
         {
@@ -208,6 +370,8 @@ static partial class BoardProbe
         {
             Set(loc, "ReadMac", savedRead);
             Set(loc, "Browse", savedBrowse);
+            Set(loc, "ReadSystem", savedSystem);
+            Set(loc, "ReadStatus", savedStatus);
         }
     }
 }

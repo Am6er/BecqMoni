@@ -3725,6 +3725,12 @@ http://xptable.sourceforge.net/</value>
   <data name="AtomSpectraRestStatusAccessDenied" xml:space="preserve">
     <value>доступ запрещён (HTTP {0}): проверьте токен; опрос продолжается</value>
   </data>
+  <data name="MSGWaveshareStopAsk" xml:space="preserve">
+    <value>Запись в BecqMoni прекратится. Плата Waveshare {0} продолжит набор самостоятельно, если вы не остановите его. Остановить набор и на плате?</value>
+  </data>
+  <data name="MSGWaveshareDetached" xml:space="preserve">
+    <value>Запись в BecqMoni остановлена. Программа не отправляла плате Waveshare {0} команду остановки.</value>
+  </data>
   <data name="MSGAtomSpectraStopJoinedAsk" xml:space="preserve">
     <value>AtomSpectra: запись в BecqMoni останавливается. Измерение на плате {0} уже шло, когда началась эта запись (программа лишь присоединилась к нему). Остановить измерение и на плате? Если не останавливать, плата продолжит считать.</value>
   </data>

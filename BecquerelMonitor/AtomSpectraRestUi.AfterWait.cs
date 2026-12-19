@@ -146,19 +146,19 @@ namespace BecquerelMonitor
             return AppUi.AskYesNo(owner, text, Resources.ConfirmationDialogTitle, MessageBoxIcon.Warning, true);
         }
 
-        // Stop of an acquisition BecqMoni only joined: true = stop it on the board too, false = it keeps counting (the default); any thread.
-        public static bool AskStopJoined(string endpoint)
+        // Stop of a joined acquisition or a Waveshare run: true = stop it on the board too, false = it keeps counting (the default); any thread.
+        public static bool AskStopJoined(string endpoint, bool waveshare)
         {
             if (!AppUi.HasWindows)
             {
                 return false;
             }
 
-            return OverWait(false, owner => ShowStopJoinedDialog(owner, endpoint));
+            return OverWait(false, owner => ShowStopJoinedDialog(owner, endpoint, waveshare));
         }
 
-        // the Stop question dialog for a joined acquisition.
-        private static bool ShowStopJoinedDialog(IWin32Window owner, string endpoint)
+        // Keep counting is the default even when this document started the board.
+        private static bool ShowStopJoinedDialog(IWin32Window owner, string endpoint, bool waveshare)
         {
             using (Form f = new Form())
             {
@@ -170,7 +170,8 @@ namespace BecquerelMonitor
                 f.Text = Resources.ConfirmationDialogTitle;
                 f.AutoScaleMode = AutoScaleMode.Font;
 
-                string message = string.Format(CultureInfo.InvariantCulture, Resources.MSGAtomSpectraStopJoinedAsk, endpoint ?? "?");
+                string message = string.Format(CultureInfo.InvariantCulture,
+                    waveshare ? Resources.MSGWaveshareStopAsk : Resources.MSGAtomSpectraStopJoinedAsk, endpoint ?? "?");
                 Label label = new Label();
                 label.Location = new Point(12, 12);
                 label.Text = message;

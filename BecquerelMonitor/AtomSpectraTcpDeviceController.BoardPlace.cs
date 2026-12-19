@@ -16,6 +16,11 @@ namespace BecquerelMonitor
             RestPort = found.RestPort;
             RestUrl = found.RestUrl;
             BoardMac = found.BoardMac;
+            BoardType = found.BoardType;
+            BoardCapabilities = found.BoardCapabilities;
+            WaveshareFirmware = found.WaveshareFirmware;
+            WaveshareLan = found.WaveshareLan;
+            WaveshareWifi = found.WaveshareWifi;
         }
 
         internal bool SameAddress(AtomSpectraTcpDeviceConfig other)
@@ -28,7 +33,10 @@ namespace BecquerelMonitor
 
         internal bool SamePlace(AtomSpectraTcpDeviceConfig other)
         {
-            return SameAddress(other) && (BoardMac ?? "") == (other.BoardMac ?? "");
+            return SameAddress(other) && (BoardMac ?? "") == (other.BoardMac ?? "")
+                && BoardType == other.BoardType && BoardCapabilities == other.BoardCapabilities
+                && WaveshareFirmware == other.WaveshareFirmware
+                && WaveshareLan == other.WaveshareLan && WaveshareWifi == other.WaveshareWifi;
         }
     }
 
@@ -47,10 +55,12 @@ namespace BecquerelMonitor
             {
                 // the board may have been replaced at the same address: only the user knows
                 if (!AppUi.HasWindows || !AppUi.AskYesNo(Resources.MSGAtomSpectraOtherBoardAsk, "", MessageBoxIcon.Warning, true)) return false;
-                found.BoardMac = "";
+                found.ForgetBoard();
                 place = Locate(found);
             }
-            if (place == AtomSpectraBoardLocator.Place.Learned || place == AtomSpectraBoardLocator.Place.Moved)
+            if (place == AtomSpectraBoardLocator.Place.Unknown && (config.RequiresDeviceMac || found.RequiresDeviceMac)) return false;
+            if (place == AtomSpectraBoardLocator.Place.Learned || place == AtomSpectraBoardLocator.Place.Moved
+                || (place == AtomSpectraBoardLocator.Place.Known && !config.SamePlace(found)))
             {
                 config.TakeBoardPlace(found);
                 DeviceConfigInfo profile;

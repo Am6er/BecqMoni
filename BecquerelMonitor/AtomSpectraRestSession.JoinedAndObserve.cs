@@ -58,7 +58,7 @@ namespace BecquerelMonitor
             return AtomSpectraRestStartPlan.Join;
         }
 
-        // Stop of a joined acquisition with a window to ask in; true = the user stops it on the board, Stop goes on to -sto as for its own run.
+        // Only explicit confirmation authorizes -sto for joined runs and Waveshare.
         private bool StopJoinedOnBoard()
         {
             Func<bool> ask = AskStopJoined;
@@ -68,7 +68,7 @@ namespace BecquerelMonitor
             }
 
             bool stop = ask();
-            AtomSpectraTcpLog.Info("Session", stop ? "Stop of a joined acquisition: the user stops it on the board (-sto)" : "Stop of a joined acquisition: the user lets it keep counting (-sto not sent)");
+            AtomSpectraTcpLog.Info("Session", stop ? "Stop: the user stops the board (-sto)" : "Stop: the user leaves the board running (-sto not sent)");
 
             if (stop)
             {

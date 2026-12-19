@@ -103,6 +103,20 @@ static partial class BoardProbe
             fake.Dispose();
         }
 
+        using (var fake = new FakeBoard())
+        {
+            fake.Mac = "";
+            var board = MakeBoard(fake);
+            fake.Segments.Add(Segment(10, 0, 5));
+            fake.Rows.Add(5);
+            var file = NewFile(Path.Combine(Dir, Guid.NewGuid().ToString("N") + ".aswf"), null, null, MacA);
+            var link = New("BoardWaterfallLink", board, new SemaphoreSlim(1, 1), file);
+            var task = (Task)Call(link, "RefreshAsync");
+            Pump(() => task.IsCompleted, "link missing board identity");
+            Check(Get(link, "State").ToString() == "OtherDevice" && (long)Get(file, "Rows") == 0, "unproved file owner");
+            Call(link, "Dispose");
+        }
+
         // Matching identity: serial SN1 + mac AA:BB:CC:DD:EE:01 -> Done, 5 rows
         {
             var fake = new FakeBoard();

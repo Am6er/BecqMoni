@@ -257,12 +257,20 @@ namespace BecquerelMonitor
                     : Resources.AtomSpectraRestCalibNone;
 
                 string fw = AtomSpectraJson.GetString(s, "fw_version");   // the answer already in hand: no second read
+                var info = new AtomSpectraTcpDeviceConfig { Transport = AtomSpectraTransport.Rest };
+                string primary = AtomSpectraBoardLocator.ReadNetwork(client, info, s);
+                string network = info.IsWaveshare ? "Waveshare ESP32-S3-ETH" : "";
+                if (info.HasLanWifi)
+                    network += "  LAN " + (info.WaveshareLan ?? "\u2014") + (primary == "lan" ? " \u2713" : "")
+                        + "  Wi-Fi " + (info.WaveshareWifi ?? "\u2014") + (primary == "wifi" ? " \u2713" : "");
+                if (info.HasSdArchive) network += "  microSD";
+                if (network.Length > 0) network = Environment.NewLine + network.Trim();
                 return AtomSpectraFirmware.AppendWarning(string.Format(CultureInfo.InvariantCulture, Resources.AtomSpectraRestTestResult,
                     client.BaseUrl,
                     fw ?? "?",
                     AtomSpectraJson.GetNumber(s, "time", -1),
                     AtomSpectraJson.GetNumber(s, "total_counts", -1),
-                    calib) + compression, fw);   // a version below 1.2.39: the warning on its own line under the status
+                    calib) + compression + network, fw);   // a version below 1.2.39: the warning on its own line under the status
             }
             catch (FormatException ex)
             {

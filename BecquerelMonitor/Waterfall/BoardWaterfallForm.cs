@@ -36,7 +36,7 @@ namespace BecquerelMonitor
         private Button btnStop;
         private Label storedLabel;
         private RadioButton rbLatest;
-        private RadioButton rbAll;
+        private RadioButton rbAll, rbArchive;
         private Button btnFetch;
         private Button btnRefresh;
         private CheckBox chkAuto;
@@ -116,6 +116,15 @@ namespace BecquerelMonitor
             };
             flowRadios.Controls.Add(rbLatest);
             flowRadios.Controls.Add(rbAll);
+            rbArchive = new RadioButton
+            {
+                Text = WaterfallText.Get("BoardArchive"),
+                AutoSize = true,
+                Visible = false,
+                Margin = rbAll.Margin
+            };
+            flowRadios.Controls.Add(rbArchive);
+            rbArchive.CheckedChanged += (sender, args) => UpdateControls();
 
             var flowFetch = MakeFlow();
             btnFetch = new Button
@@ -303,7 +312,7 @@ namespace BecquerelMonitor
                     totalBytes += board.Segments[i].Bytes;
                 }
                 double mb = totalBytes / 1048576.0;
-                storedLabel.Text = WaterfallText.Format("BoardStored", board.Segments.Count, totalRows, mb.ToString("0.0", CultureInfo.InvariantCulture));
+                storedLabel.Text = WaterfallText.Format(board.Config.HasSdArchive ? "BoardStoredFlash" : "BoardStored", board.Segments.Count, totalRows, mb.ToString("0.0", CultureInfo.InvariantCulture));
             }
             else
             {
@@ -359,7 +368,12 @@ namespace BecquerelMonitor
                     if (board.Segments[i].Rows > 0) { hasRows = true; break; }
                 }
             }
-            btnFetch.Enabled = known && hasRows && (TopLevel || link == null);   // the tab of a downloaded file has "Refresh"
+            bool archive = board.Config.HasSdArchive;
+            if (!archive && rbArchive.Checked) rbLatest.Checked = true;
+            rbArchive.Visible = archive;
+            rbAll.Text = WaterfallText.Get(archive ? "BoardFlash" : "BoardAll");
+            rbLatest.Enabled = rbAll.Enabled = rbArchive.Enabled = known && (TopLevel || link == null);
+            btnFetch.Enabled = known && (hasRows || (archive && rbArchive.Checked && board.Segments != null)) && (TopLevel || link == null);   // the tab of a downloaded file has "Refresh"
 
             btnRefresh.Enabled = !busy && (link == null || link.State != BoardWaterfallLinkState.Refreshing);
 
@@ -497,6 +511,7 @@ namespace BecquerelMonitor
 
         private async Task FetchTo(string path)
         {
+            bool includeSd = rbArchive.Checked;
             BoardWaterfallFile file = null;
 
             if (File.Exists(path))
@@ -506,6 +521,7 @@ namespace BecquerelMonitor
                     try
                     {
                         file = BoardWaterfallFile.Open(path, CancellationToken.None);
+                        if (includeSd && file.Since != 0) return WaterfallText.Get("BoardArchiveNew");
                         return null;
                     }
                     catch (BoardWaterfallRejected)
@@ -563,7 +579,7 @@ namespace BecquerelMonitor
             // Let go the old link without disposing it; it belongs to its tab.
             Attach(null);
 
-            var newLink = new BoardWaterfallLink(board, gate, file);
+            var newLink = new BoardWaterfallLink(board, gate, file) { IncludeSd = includeSd };
             Attach(newLink);
 
             await newLink.RefreshAsync();
@@ -634,6 +650,7 @@ namespace BecquerelMonitor
                         link.Last.Rows,
                         link.File.Rows);
                     if (link.File.Rows == 0 && link.Last.Gone == 0 && (link.Last.Rejected == null || link.Last.Rejected.Count == 0)) text = WaterfallText.Get("BoardNoRows");
+                    if (!string.IsNullOrEmpty(link.Last.Warning)) text += "\n" + link.Last.Warning;
                     if (link.Last.Gone > 0)
                         text += "\n" + WaterfallText.Format("BoardGone", link.Last.Gone);
                     if (link.Last.Rejected != null && link.Last.Rejected.Count > 0)

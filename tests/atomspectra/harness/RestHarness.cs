@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Xml.Serialization;
+using Forms = System.Windows.Forms;
 using BecquerelMonitor;
 
 namespace RestHarness
@@ -435,6 +436,65 @@ namespace RestHarness
                         Check(o == AtomSpectraTcpBeginOutcome.NoAnswer, "Begin returns NoAnswer");
                         Check(s.Failure == AtomSpectraRestFailure.StartRefused, "Failure is StartRefused");
                         Check(s.Acquisition == null, "Acquisition is null");
+                        s.Dispose();
+                        break;
+                    }
+                    case "ws-stop-dialog":
+                    {
+                        var ui = typeof(AtomSpectraRestSession).Assembly.GetType("BecquerelMonitor.AtomSpectraRestUi");
+                        if (ui == null) { Console.WriteLine("n/a: the dialog is not in this build"); break; }
+                        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                        var show = ui.GetMethod("ShowStopJoinedDialog", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                        var key = typeof(Forms.Form).GetMethod("ProcessDialogKey", flags);
+                        foreach (var action in new[] { "enter", "escape", "close", "keep", "stop" })
+                        using (var timer = new Forms.Timer { Interval = 100 })
+                        {
+                            timer.Tick += (sender, e) =>
+                            {
+                                var form = Forms.Application.OpenForms.Cast<Forms.Form>().Single(f => f.Modal);
+                                timer.Stop();
+                                var keep = form.Controls.OfType<Forms.Button>().Single(b => b.DialogResult == Forms.DialogResult.No);
+                                var stop = form.Controls.OfType<Forms.Button>().Single(b => b.DialogResult == Forms.DialogResult.Yes);
+                                Check(form.AcceptButton == keep && form.CancelButton == keep && form.ActiveControl == keep, "safe default and focus");
+                                string prompt = form.Controls.OfType<Forms.Label>().Single().Text;
+                                Check(prompt.Contains("Waveshare") && prompt.Contains("127.0.0.1"), "dialog identifies the board");
+                                if (action == "close") form.Close();
+                                else if (action == "stop") stop.PerformClick();
+                                else if (action == "keep") keep.PerformClick();
+                                else key.Invoke(form, new object[] { action == "enter" ? Forms.Keys.Enter : Forms.Keys.Escape });
+                            };
+                            timer.Start();
+                            bool result = (bool)show.Invoke(null, new object[] { null, "127.0.0.1", true });
+                            Check(!timer.Enabled && result == (action == "stop"), "board stop decision for " + action);
+                        }
+                        break;
+                    }
+                    case "ws-stop-keep":
+                    case "ws-stop-close":
+                    case "ws-stop-confirm":
+                    case "ordinary-stop":
+                    {
+                        var c = new Counter();
+                        var s = NewSession(false, 0, Answer(c, AtomSpectraRestStartChoice.Continue));
+                        bool waveshare = scenario != "ordinary-stop";
+                        bool closing = scenario == "ws-stop-close";
+                        bool confirm = scenario == "ws-stop-confirm";
+                        typeof(AtomSpectraRestSession).GetProperty("IsWaveshare",
+                            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(s, waveshare, null);
+                        int asked = 0;
+                        if (!closing) s.AskStopJoined = () => { asked++; return confirm; };
+                        Check(s.Begin(true, T) == AtomSpectraTcpBeginOutcome.Started && s.StartedByUs, "started here");
+                        Check(Posts() == 1 && Accepted().First().StartsWith("-sta"), "only Start was sent");
+                        var so = s.Stop(T);
+                        Check(asked == (waveshare && !closing ? 1 : 0), "only manual Waveshare Stop asks");
+                        if (waveshare && !confirm)
+                        {
+                            Check(so == AtomSpectraTcpStopOutcome.Detached && Posts() == 1 && !s.StartedByUs, "detached without a stop command");
+                            Check(s.Stop(T) == AtomSpectraTcpStopOutcome.NotRunning && Posts() == 1, "second Stop is inert");
+                            Check(s.Begin(true, T) == AtomSpectraTcpBeginOutcome.Started && s.JoinedRunning && Posts() == 1,
+                                "Continue rejoins the same run without resetting the board");
+                        }
+                        else Check(so == AtomSpectraTcpStopOutcome.Stopped && Posts() == 2 && Accepted().Last() == "-sto", "one board stop");
                         s.Dispose();
                         break;
                     }

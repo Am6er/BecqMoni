@@ -278,8 +278,13 @@
   <data name="BoardStop" xml:space="preserve"><value>Stop</value></data>
   <data name="BoardStartAsk" xml:space="preserve"><value>Start a new spectrogram on the board? The board also starts the spectrum measurement. Older recordings stay until the board needs their space.</value></data>
   <data name="BoardStopAsk" xml:space="preserve"><value>Stop the spectrogram on the board? The spectrum measurement goes on.</value></data>
+  <data name="BoardStoredFlash" xml:space="preserve"><value>Flash: {0} segments, {1} rows, {2} MB.</value></data>
   <data name="BoardStored" xml:space="preserve"><value>Stored on the board: {0} segments, {1} rows, {2} MB.</value></data>
   <data name="BoardLatest" xml:space="preserve"><value>Latest recording</value></data>
+  <data name="BoardArchive" xml:space="preserve"><value>Flash + microSD</value></data>
+  <data name="BoardFlash" xml:space="preserve"><value>Flash only</value></data>
+  <data name="BoardSdUnavailable" xml:space="preserve"><value>The microSD archive is unavailable or incomplete. Check the card and refresh.</value></data>
+  <data name="BoardArchiveNew" xml:space="preserve"><value>Choose a new file for the full archive. This file is limited to the latest recording.</value></data>
   <data name="BoardAll" xml:space="preserve"><value>Everything</value></data>
   <data name="BoardFetch" xml:space="preserve"><value>Download and open…</value></data>
   <data name="BoardRefresh" xml:space="preserve"><value>Refresh</value></data>

@@ -174,12 +174,14 @@ namespace BecquerelMonitor
 
         internal static string Read(AtomSpectraRestClient client)
         {
+            client.DeviceMac = null;
             AtomSpectraRestResponse response = client.Get("/api/device", RequestMs, "mac");
 
+            client.DeviceAnswered = response.Ok;
             if (!response.Ok)
                 return null;
 
-            string mac = FromDevice(response.Body);
+            string mac = client.DeviceMac = FromDevice(response.Body);
             if (mac != null)
                 return mac;
 

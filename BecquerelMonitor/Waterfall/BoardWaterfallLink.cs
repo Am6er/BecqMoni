@@ -57,6 +57,8 @@ namespace BecquerelMonitor
             get { return _file; }
         }
 
+        internal bool IncludeSd { get; set; }
+
         internal BoardWaterfallLinkState State { get; private set; }
 
         internal string Error { get; private set; }
@@ -121,7 +123,7 @@ namespace BecquerelMonitor
             if (_sync == null)
             {
                 _workFolder = Path.Combine(Path.GetTempPath(), "BecqMoni-" + Guid.NewGuid().ToString("N"));
-                _sync = new BoardWaterfallSync(_board.Client, _file, _workFolder);
+                _sync = new BoardWaterfallSync(_board.Client, _file, _workFolder) { IncludeSd = IncludeSd };
                 _sync.Progress = (done, total) =>
                 {
                     if (_disposed)
@@ -245,7 +247,9 @@ namespace BecquerelMonitor
             }
 
             // Step 2: the file goes on only with its own board, spectrometer and calibration.
-            if (AtomSpectraBoardMac.Compare(_file.Mac, _board.Config.BoardMac) == AtomSpectraBoardMac.Match.Other)
+            if (!string.IsNullOrEmpty(_file.Mac) &&
+                (_board.Place == AtomSpectraBoardLocator.Place.Unknown ||
+                 AtomSpectraBoardMac.Compare(_file.Mac, _board.Config.BoardMac) != AtomSpectraBoardMac.Match.Same))
                 return new WorkOutcome { State = BoardWaterfallLinkState.OtherDevice };
             if (!string.IsNullOrEmpty(_file.Serial) || _file.Calibration.Length > 0)
             {
@@ -265,7 +269,10 @@ namespace BecquerelMonitor
             // Step 3: hand the current client to the sync and run.
             Directory.CreateDirectory(_workFolder);
             _sync.Client = _board.Client;
+            // A firmware change can revoke archive access while this tab remains open.
+            _sync.IncludeSd = IncludeSd && _board.Config.HasSdArchive;
             BoardWaterfallSyncResult result = _sync.Run(token);
+            if (IncludeSd && !_sync.IncludeSd) result.Warning = WaterfallText.Get("BoardSdUnavailable");
             return new WorkOutcome { Result = result };
         }
 

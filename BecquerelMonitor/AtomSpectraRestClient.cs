@@ -517,6 +517,8 @@ namespace BecquerelMonitor
         private readonly string _baseUrl;   // scheme://host[:port][/prefix], no trailing slash
         private string _csrfToken;
 
+        internal bool DeviceAnswered;
+        internal string DeviceMac; // only a value explicitly returned by /api/device, never ARP
         public string Host { get { return _host; } }
         public int Port { get { return _port; } }
         public string BaseUrl { get { return _baseUrl; } }

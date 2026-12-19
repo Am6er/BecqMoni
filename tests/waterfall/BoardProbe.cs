@@ -33,6 +33,8 @@ static partial class BoardProbe
         Console.WriteLine("PASS CheckJoin");
         CheckSync();
         Console.WriteLine("PASS CheckSync");
+        CheckSd();
+        Console.WriteLine("PASS CheckSd");
         CheckCommands();
         Console.WriteLine("PASS CheckCommands");
         CheckWindow();
