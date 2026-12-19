@@ -128,7 +128,8 @@ namespace BecquerelMonitor
         // Replace: the board's spectrum the Start question showed (the second look) as a snapshot for the document; its live time and calibration come with the first poll
         public AtomSpectraTcpDataReadyArgs ReplacedSnapshot { get { AtomSpectraRestBoardSample p = lastProbe; return replaced && p != null && p.HasData && p.Bins != null ? new AtomSpectraRestDataReadyArgs((int[])p.Bins.Clone(), 0, (int)Math.Min(int.MaxValue, p.Time), 0, 0, double.NaN, p.Total, false, p.HistOk, null) : null; } }
         public double ElapsedAtBeginSeconds { get { return elapsedAtBegin; } }
-        internal bool IsWaveshare { get; set; }
+        // null: discovery failed, so Stop must ask without claiming a particular model.
+        internal bool? IsWaveshare { get; set; } = false;
         public bool StartedByUs { get { return startedByUs; } }
         public bool ObserveOnly { get { return observeOnly; } }
         public int LimitSeconds { get { return limitSeconds; } }
@@ -449,7 +450,7 @@ namespace BecquerelMonitor
             }
 
             // Waveshare can keep recording independently, even when this document started it.
-            bool requiresConfirmation = IsWaveshare || !startedByUs;
+            bool requiresConfirmation = IsWaveshare != false || !startedByUs;
             startedByUs = false;
             if (requiresConfirmation && !StopJoinedOnBoard())
             {

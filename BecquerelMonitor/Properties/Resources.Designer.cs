@@ -10679,6 +10679,14 @@ namespace BecquerelMonitor.Properties {
             }
         }
 
+        public static string MSGUnknownBoardStopAsk {
+            get { return ResourceManager.GetString("MSGUnknownBoardStopAsk", resourceCulture); }
+        }
+
+        public static string MSGUnknownBoardDetached {
+            get { return ResourceManager.GetString("MSGUnknownBoardDetached", resourceCulture); }
+        }
+
         public static string MSGWaveshareStopAsk {
             get { return ResourceManager.GetString("MSGWaveshareStopAsk", resourceCulture); }
         }

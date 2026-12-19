@@ -42,7 +42,7 @@ namespace BecquerelMonitor
                 AtomSpectraTcpLog.Warn("Session", "REST client not created: " + error);
                 return;
             }
-            AtomSpectraRestSession rest = new AtomSpectraRestSession(client, config.RestPollSeconds, config.RestObserveOnly, config.RestLimitSeconds) { IsWaveshare = config.IsWaveshare };
+            AtomSpectraRestSession rest = new AtomSpectraRestSession(client, config.RestPollSeconds, config.RestObserveOnly, config.RestLimitSeconds) { IsWaveshare = config.StopModel };
             rest.DataReady += Acquisition_DataReady;
             rest.LinkLost += Session_LinkLost;
             rest.BoardReset += RestBoardReset;
@@ -244,7 +244,7 @@ namespace BecquerelMonitor
             {
                 string clientError;
                 AtomSpectraRestClient client = config.CreateRestClient(out clientError);
-                rest = client == null ? null : new AtomSpectraRestSession(client, config.RestPollSeconds, config.RestObserveOnly, config.RestLimitSeconds) { IsWaveshare = config.IsWaveshare };
+                rest = client == null ? null : new AtomSpectraRestSession(client, config.RestPollSeconds, config.RestObserveOnly, config.RestLimitSeconds) { IsWaveshare = config.StopModel };
             }
             else
             {
@@ -371,7 +371,8 @@ namespace BecquerelMonitor
                 return;
             }
             ReportLater(string.Format(CultureInfo.InvariantCulture,
-                rest != null && rest.IsWaveshare ? Resources.MSGWaveshareDetached : Resources.MSGAtomSpectraRestStopJoined,
+                rest != null && rest.IsWaveshare == null ? Resources.MSGUnknownBoardDetached :
+                rest != null && rest.IsWaveshare == true ? Resources.MSGWaveshareDetached : Resources.MSGAtomSpectraRestStopJoined,
                 rest != null ? rest.Endpoint : "?"),
                 "Stop: the acquisition goes on counting on the board");
         }

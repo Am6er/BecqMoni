@@ -44989,6 +44989,12 @@ The setting is saved on the board and applies to all its clients. If other progr
   <data name="AtomSpectraRestStatusAccessDenied" xml:space="preserve">
     <value>access refused (HTTP {0}): check the token; polling goes on</value>
   </data>
+  <data name="MSGUnknownBoardStopAsk" xml:space="preserve">
+    <value>BecqMoni could not identify the board model at {0}. Recording in BecqMoni will stop. Stop the acquisition on the board as well?</value>
+  </data>
+  <data name="MSGUnknownBoardDetached" xml:space="preserve">
+    <value>Recording in BecqMoni stopped. No stop command was sent to the board at {0}.</value>
+  </data>
   <data name="MSGWaveshareStopAsk" xml:space="preserve">
     <value>Recording in BecqMoni will stop. The Waveshare board {0} will keep counting independently unless you choose to stop it. Stop the acquisition on the board as well?</value>
   </data>

@@ -33,9 +33,12 @@ namespace BecquerelMonitor
         public string WaveshareWifi { get; set; }
         public string BoardType { get; set; }
         public string BoardCapabilities { get; set; }
+        // Transient result of discovery, never written into the profile.
+        internal bool RestModelUnknown { get; set; }
         internal const string WaveshareType = "waveshare-esp32-s3-eth";
         private bool LegacyWaveshare => BoardType == null && BoardCapabilities == null && IsWaveshareVersion(WaveshareFirmware);
         internal bool IsWaveshare => Transport == AtomSpectraTransport.Rest && (BoardType == WaveshareType || LegacyWaveshare);
+        internal bool? StopModel => RestModelUnknown ? (bool?)null : IsWaveshare;
         internal bool HasLanWifi => HasCapability("lan_wifi");
         internal bool HasSdArchive => HasCapability("sd_archive");
         internal bool RequiresDeviceMac => Transport == AtomSpectraTransport.Rest &&
@@ -134,6 +137,7 @@ namespace BecquerelMonitor
             restLimitSeconds = other.restLimitSeconds;
             RestUrl = other.RestUrl;
             BoardMac = other.BoardMac;
+            RestModelUnknown = other.RestModelUnknown;
             BoardType = other.BoardType;
             BoardCapabilities = other.BoardCapabilities;
             WaveshareFirmware = other.WaveshareFirmware;

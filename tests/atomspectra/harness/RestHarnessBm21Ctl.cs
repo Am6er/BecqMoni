@@ -28,7 +28,7 @@ namespace RestHarness
             return Requests().Count(r => Str(r, "path") == "/api/status");
         }
 
-        static bool Bm21Begin(bool rest, int tcpPort, out string refusal)
+        static bool Bm21Begin(bool rest, int tcpPort, out string refusal, Action<AtomSpectraRestSession> started = null)
         {
             bm21Na = false;
             refusal = null;
@@ -77,6 +77,8 @@ namespace RestHarness
             try
             {
                 object result = m.Invoke(ctl, new object[] { rd, true });
+                if ((bool)result && started != null)
+                    started((AtomSpectraRestSession)CtlT.GetField("session", NonPub).GetValue(ctl));
                 refusal = null;
                 return (bool)result;
             }
@@ -156,7 +158,11 @@ namespace RestHarness
                         if (!bm21Na)
                         {
                             Check(ok, "the REST Start succeeds");
-                            Check(Bm21StatusRequests() == 0, "no status request on success");
+                            var paths = Requests().Select(r => Str(r, "path")).ToList();
+                            Check(Bm21StatusRequests() == 1 && paths.IndexOf("/api/system") >= 0
+                                && paths.IndexOf("/api/system") < paths.IndexOf("/api/status")
+                                && paths.IndexOf("/api/status") < paths.IndexOf("/api/spectrum.json"),
+                                "one discovery fallback before Start, no extra firmware probe on success");
                             Check(!(AtomSpectraTcpLog.StatusText ?? "").Contains("1.2.3"), "the status line carries no firmware hint");
                         }
                         return true;

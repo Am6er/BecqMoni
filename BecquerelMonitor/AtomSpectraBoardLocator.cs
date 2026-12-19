@@ -12,8 +12,32 @@ namespace BecquerelMonitor
         internal static Func<AtomSpectraRestClient, string> ReadMac = AtomSpectraBoardMac.Read;
         internal static Func<List<AtomSpectraBoardEntry>> Browse = AtomSpectraDnsSd.Browse;
 
+        internal static Place LocateForCommand(AtomSpectraTcpDeviceConfig config)
+        {
+            var place = Locate(config);
+            if (!config.RestModelUnknown || place == Place.OtherBoard) return place;
+
+            // Retry discovery before accepting the address. A newly recognized board
+            // must confirm its MAC even if the first probe saw only ARP or timed out.
+            var client = ClientOf(config);
+            if (client == null) return place;
+            ReadNetwork(client, config);
+            if (!config.RequiresDeviceMac) return place;
+            ReadMac(client);
+            if (client.DeviceMac == null) return Place.Unknown;
+            if (AtomSpectraBoardMac.Normalize(config.BoardMac) == null)
+            {
+                config.BoardMac = client.DeviceMac;
+                return Place.Learned;
+            }
+            if (AtomSpectraBoardMac.Compare(config.BoardMac, client.DeviceMac) != AtomSpectraBoardMac.Match.Same)
+                return Place.Unknown;
+            return place == Place.Unknown ? Place.Known : place;
+        }
+
         internal static Place Locate(AtomSpectraTcpDeviceConfig config)
         {
+            config.RestModelUnknown = config.Transport == AtomSpectraTransport.Rest && !config.RequiresDeviceMac;
             var client = ClientOf(config);
             string actual = client == null ? null : ReadMac(client);
 
@@ -21,6 +45,7 @@ namespace BecquerelMonitor
             // firmware contract before ever adopting that interface address.
             if (config.Transport == AtomSpectraTransport.Rest && !config.RequiresDeviceMac
                 && client != null && client.DeviceMac == null
+                && AtomSpectraBoardMac.Compare(config.BoardMac, actual) != AtomSpectraBoardMac.Match.Other
                 && (client.DeviceAnswered || (actual != null && AtomSpectraBoardMac.Normalize(config.BoardMac) == null)))
                 ReadNetwork(client, config);
             if (config.RequiresDeviceMac) actual = client?.DeviceMac;
@@ -72,7 +97,8 @@ namespace BecquerelMonitor
                     // Browse failure counts as nothing found
                 }
 
-                if (entry != null && Move(config, entry))
+                if (entry != null && (config.Transport == AtomSpectraTransport.Rest
+                    ? VerifyMove(config, entry, false) : Move(config, entry)))
                 {
                     AtomSpectraTcpLog.Info("Session", "the board of the profile was found at " + entry.Address);
                     return Place.Moved;
@@ -112,6 +138,18 @@ namespace BecquerelMonitor
             catch (FormatException) { return null; }
         }
 
+        private static bool Usable(Dictionary<string, object> data)
+        {
+            return data != null && (!data.ContainsKey("ok") || AtomSpectraJson.GetBool(data, "ok", false))
+                && string.IsNullOrEmpty(AtomSpectraJson.GetString(data, "error"));
+        }
+
+        private static string Firmware(Dictionary<string, object> data)
+        {
+            string value = AtomSpectraJson.GetString(data, "fw_version");
+            return AtomSpectraFirmware.TryParse(value, out _, out _, out _) ? value : null;
+        }
+
         private static bool Explicit(Dictionary<string, object> data)
         {
             return data != null && (data.ContainsKey("board_type") || data.ContainsKey("capabilities"));
@@ -121,19 +159,22 @@ namespace BecquerelMonitor
             Dictionary<string, object> status = null)
         {
             var system = ParseObject(ReadSystem(client));
+            if (!Usable(system)) system = null;
             // Prefer system as one snapshot. Status can advertise the same contract
             // when system is unavailable or only provides network addresses.
             if (!Explicit(system) && status == null) status = ParseObject(ReadStatus(client));
+            if (!Usable(status)) status = null;
             var identity = Explicit(system) ? system : Explicit(status) ? status : null;
-            string fw = AtomSpectraJson.GetString(system, "fw_version") ?? AtomSpectraJson.GetString(status, "fw_version");
+            string systemVersion = Firmware(system), statusVersion = Firmware(status);
+            string fw = systemVersion ?? statusVersion;
             // Neither a timeout nor an unrelated JSON error object revokes a previously
             // verified capability. A valid legacy version or either explicit field does.
-            int major, minor, patch;
-            if (identity == null && !AtomSpectraFirmware.TryParse(fw, out major, out minor, out patch)) return null;
+            if (identity == null && fw == null) return null;
             // A newer contract may have been present on just one endpoint. Do not
             // re-enable legacy features until both endpoints confirm its removal.
             if (identity == null && (config.BoardType != null || config.BoardCapabilities != null)
-                && (system == null || status == null)) return null;
+                && (systemVersion == null || statusVersion == null)) return null;
+            config.RestModelUnknown = false;
             config.BoardType = config.BoardCapabilities = null;
             config.WaveshareFirmware = null;
             if (identity != null)
@@ -176,13 +217,24 @@ namespace BecquerelMonitor
         private static bool TryInterface(AtomSpectraTcpDeviceConfig config, string address)
         {
             if (LocalAddress(address) == null || address == AddressHost(config) || !CanSwitch(config)) return false;
+            return VerifyMove(config, new AtomSpectraBoardEntry { Address = address, HttpPort = 80 }, true);
+        }
+
+        // Even a pre-upgrade REST profile can discover a Waveshare through mDNS.
+        // Leave the original address intact until the candidate confirms its identity.
+        private static bool VerifyMove(AtomSpectraTcpDeviceConfig config, AtomSpectraBoardEntry entry, bool directOnly)
+        {
             var candidate = (AtomSpectraTcpDeviceConfig)config.Clone();
-            if (!Move(candidate, new AtomSpectraBoardEntry { Address = address, HttpPort = 80 }) || !CanSwitch(candidate)) return false;
+            if (!Move(candidate, entry) || (directOnly && !CanSwitch(candidate))) return false;
             var probe = ClientOf(candidate);
             if (probe == null) return false;
-            ReadMac(probe);
-            if (AtomSpectraBoardMac.Compare(config.BoardMac, probe.DeviceMac) != AtomSpectraBoardMac.Match.Same) return false;
+            string actual = ReadMac(probe);
+            if (AtomSpectraBoardMac.Compare(config.BoardMac, actual) != AtomSpectraBoardMac.Match.Same) return false;
+            // A legacy profile has no verified model to carry across addresses.
+            candidate.RestModelUnknown = !candidate.RequiresDeviceMac;
             ReadNetwork(probe, candidate);
+            if ((directOnly || candidate.RequiresDeviceMac || candidate.RestModelUnknown) &&
+                AtomSpectraBoardMac.Compare(config.BoardMac, probe.DeviceMac) != AtomSpectraBoardMac.Match.Same) return false;
             if (config.HasLanWifi && !candidate.HasLanWifi) return false;
             config.TakeBoardPlace(candidate);
             return true;

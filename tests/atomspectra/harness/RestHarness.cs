@@ -439,6 +439,25 @@ namespace RestHarness
                         s.Dispose();
                         break;
                     }
+                    case "ws-ctl-retry":
+                    case "ws-ctl-unknown":
+                    {
+                        bool ok = Bm21Begin(true, 0, out string refusal, s =>
+                        {
+                            using (s)
+                            {
+                                bool? model = (bool?)typeof(AtomSpectraRestSession).GetProperty("IsWaveshare", NonPub).GetValue(s);
+                                Check(model == (scenario == "ws-ctl-retry" ? true : (bool?)null), "model after discovery retry");
+                                Check(s.StartedByUs && Bm21StatusRequests() == 2, "one retry before own acquisition");
+                                int asked = 0;
+                                s.AskStopJoined = () => { asked++; return false; };
+                                Check(s.Stop(T) == AtomSpectraTcpStopOutcome.Detached && asked == 1, "ask before stopping");
+                                Check(Posts() == 1 && Accepted().Single().StartsWith("-sta"), "no automatic -sto");
+                            }
+                        });
+                        if (!bm21Na) Check(ok, "controller started: " + refusal);
+                        break;
+                    }
                     case "ws-stop-dialog":
                     {
                         var ui = typeof(AtomSpectraRestSession).Assembly.GetType("BecquerelMonitor.AtomSpectraRestUi");
@@ -446,6 +465,7 @@ namespace RestHarness
                         const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
                         var show = ui.GetMethod("ShowStopJoinedDialog", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
                         var key = typeof(Forms.Form).GetMethod("ProcessDialogKey", flags);
+                        foreach (bool? model in new bool?[] { true, null })
                         foreach (var action in new[] { "enter", "escape", "close", "keep", "stop" })
                         using (var timer = new Forms.Timer { Interval = 100 })
                         {
@@ -457,14 +477,14 @@ namespace RestHarness
                                 var stop = form.Controls.OfType<Forms.Button>().Single(b => b.DialogResult == Forms.DialogResult.Yes);
                                 Check(form.AcceptButton == keep && form.CancelButton == keep && form.ActiveControl == keep, "safe default and focus");
                                 string prompt = form.Controls.OfType<Forms.Label>().Single().Text;
-                                Check(prompt.Contains("Waveshare") && prompt.Contains("127.0.0.1"), "dialog identifies the board");
+                                Check(prompt.Contains("Waveshare") == (model == true) && prompt.Contains("127.0.0.1"), "dialog identifies the board");
                                 if (action == "close") form.Close();
                                 else if (action == "stop") stop.PerformClick();
                                 else if (action == "keep") keep.PerformClick();
                                 else key.Invoke(form, new object[] { action == "enter" ? Forms.Keys.Enter : Forms.Keys.Escape });
                             };
                             timer.Start();
-                            bool result = (bool)show.Invoke(null, new object[] { null, "127.0.0.1", true });
+                            bool result = (bool)show.Invoke(null, new object[] { null, "127.0.0.1", model });
                             Check(!timer.Enabled && result == (action == "stop"), "board stop decision for " + action);
                         }
                         break;

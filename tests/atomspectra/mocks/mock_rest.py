@@ -449,13 +449,22 @@ class Handler(BaseHTTPRequestHandler):
                 
                 elif method == "GET" and path == "/api/status":
                     with LOCK:
+                        unavailable = args.status_failures > 0
+                        if unavailable:
+                            args.status_failures -= 1
                         t = S["time"]
                         tot = S["total"]
+                    if unavailable:
+                        self.send(503, b'{"ok":false}')
+                        return
                     self.send(200, json.dumps({"time": t, "total_counts": tot, "fw_version": args.fw_version, "analyzer_connected": True}).encode())
                 
                 elif method == "GET" and path == "/api/device":
                     calib_floats = [float(x) for x in args.calib.split(",")]
-                    self.send(200, json.dumps({"valid": True, "rise": 11, "fall": 27, "freq": 14000000, "serial": "00000001", "calibration": [0.0] * len(calib_floats) if args.calib_unset else calib_floats, "calib_order": 4, "calib_set": not args.calib_unset}).encode())
+                    device = {"valid": True, "rise": 11, "fall": 27, "freq": 14000000, "serial": "00000001", "calibration": [0.0] * len(calib_floats) if args.calib_unset else calib_floats, "calib_order": 4, "calib_set": not args.calib_unset}
+                    if args.device_mac:
+                        device["mac"] = args.device_mac
+                    self.send(200, json.dumps(device).encode())
                 
                 elif method == "GET" and path == "/api/boot-config":
                     # a development firmware shows gzip_level; release 1.2.37 has no such field
@@ -617,6 +626,8 @@ def main():
     parser.add_argument("--cmd-no-text", action="store_true")   # the analyzer gives no text answer (nothing reaches the board log)
     parser.add_argument("--cases", type=str, default="")   # comma list of fixtures/responses files
     parser.add_argument("--sta-limit", action="store_true")   # PR37 fix, REST: "-sta N" stops the board after N s (the board's own limit)
+    parser.add_argument("--device-mac")
+    parser.add_argument("--status-failures", type=int, default=0)
     parser.add_argument("--fw-version", type=str, default="mock-1.2.37")   # #BM-21: fw_version of GET /api/status (any text, e.g. 1.2.38, 1.2.39-t1b, ?)
     args = parser.parse_args()
 

@@ -16,6 +16,7 @@ namespace BecquerelMonitor
             RestPort = found.RestPort;
             RestUrl = found.RestUrl;
             BoardMac = found.BoardMac;
+            RestModelUnknown = found.RestModelUnknown;
             BoardType = found.BoardType;
             BoardCapabilities = found.BoardCapabilities;
             WaveshareFirmware = found.WaveshareFirmware;
@@ -59,6 +60,8 @@ namespace BecquerelMonitor
                 place = Locate(found);
             }
             if (place == AtomSpectraBoardLocator.Place.Unknown && (config.RequiresDeviceMac || found.RequiresDeviceMac)) return false;
+            // A failed model probe must affect this run even when the saved address is unchanged.
+            config.RestModelUnknown = found.RestModelUnknown;
             if (place == AtomSpectraBoardLocator.Place.Learned || place == AtomSpectraBoardLocator.Place.Moved
                 || (place == AtomSpectraBoardLocator.Place.Known && !config.SamePlace(found)))
             {
@@ -72,7 +75,7 @@ namespace BecquerelMonitor
 
         private static AtomSpectraBoardLocator.Place Locate(AtomSpectraTcpDeviceConfig found)
         {
-            return AtomSpectraRestUi.RunWithWait(() => AtomSpectraBoardLocator.Locate(found), AtomSpectraBoardLocator.Place.Unknown);
+            return AtomSpectraRestUi.RunWithWait(() => AtomSpectraBoardLocator.LocateForCommand(found), AtomSpectraBoardLocator.Place.Unknown);
         }
 
         // An open acquisition keeps its board; before any other command the board is compared again: the address may have been given to another one.

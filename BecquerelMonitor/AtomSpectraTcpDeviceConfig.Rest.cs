@@ -90,7 +90,7 @@ namespace BecquerelMonitor
         public string RestSessionKey()
         {
             return EffectiveRestUrl() + "|" + RestPollSeconds.ToString(CultureInfo.InvariantCulture) + "|" + RestObserveOnly + "|" + RestLimitSeconds.ToString(CultureInfo.InvariantCulture) + "|" + RestNoProxy
-                + "|" + IsWaveshare + "|" + RestAuthKind + "|" + RestAuthUser + "|" + (RestAuthSecret ?? "").GetHashCode().ToString(CultureInfo.InvariantCulture);   // not the DPAPI text, it differs on every save
+                + "|" + StopModel + "|" + RestAuthKind + "|" + RestAuthUser + "|" + (RestAuthSecret ?? "").GetHashCode().ToString(CultureInfo.InvariantCulture);   // not the DPAPI text, it differs on every save
         }
 
         public static bool IsValidRestUrl(string url)

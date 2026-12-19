@@ -17,6 +17,13 @@ static partial class BoardProbe
         return new AtomSpectraTcpDeviceConfig { Host = host, BoardMac = boardMac, RestUrl = restUrl, Transport = transport };
     }
 
+    static string MovedDevice(AtomSpectraRestClient client, string oldMac)
+    {
+        string mac = client.Host == "192.0.2.9" ? MacA : oldMac;
+        Set(client, "DeviceMac", mac);
+        return mac;
+    }
+
     static void CheckMac()
     {
         var t = T("AtomSpectraBoardMac");
@@ -98,7 +105,16 @@ static partial class BoardProbe
             Check(Call(loc, "Locate", cfg).ToString() == "Moved" && cfg.Host == wifi, "sd6 fallback Wi-Fi");
             wired = MacB;
             Check(Call(loc, "Locate", cfg).ToString() == "Known" && cfg.Host == wifi, "sd6 refuses alien LAN");
+            // A pre-upgrade profile has only a MAC. mDNS is a hint, not proof.
+            var legacy = Cfg(wifi, MacA, "", AtomSpectraTransport.Rest);
+            legacy.RestNoProxy = true;
+            wireless = null;
+            Set(loc, "Browse", new Func<List<AtomSpectraBoardEntry>>(() => new List<AtomSpectraBoardEntry> { Entry(lan, MacA) }));
+            Check(Call(loc, "Locate", legacy).ToString() == "Unknown" && legacy.Host == wifi, "reject stale mDNS MAC");
             wired = MacA;
+            Check(Call(loc, "Locate", legacy).ToString() == "Moved" && legacy.Host == lan
+                && (bool)Get(legacy, "IsWaveshare"), "recognize sd6 after old profile moves");
+            wireless = MacA;
             wiredRequests = 0;
             cfg.RestAuthKind = AtomSpectraRestAuth.Bearer;
             Call(loc, "Locate", cfg);
@@ -107,6 +123,39 @@ static partial class BoardProbe
             cfg.RestUrl = "http://" + wifi + "/proxy/";
             Call(loc, "Locate", cfg);
             Check(wiredRequests == 0 && cfg.Host == wifi, "sd6 proxy stays put");
+
+            // The old IP now has an ordinary ARP-only board. Its firmware tells us
+            // nothing about the board found at the new IP.
+            Set(loc, "ReadMac", new Func<AtomSpectraRestClient, string>(c =>
+            {
+                Set(c, "DeviceAnswered", true);
+                if (c.Host == wifi) return MacB;
+                Set(c, "DeviceMac", MacA);
+                return MacA;
+            }));
+            Set(loc, "ReadSystem", new Func<AtomSpectraRestClient, string>(c =>
+                c.Host == wifi ? "{\"fw_version\":\"1.2.39\"}" : null));
+            Set(loc, "Browse", new Func<List<AtomSpectraBoardEntry>>(() => new List<AtomSpectraBoardEntry> { Entry(lan, MacA) }));
+            var moved = Cfg(wifi, MacA, "", AtomSpectraTransport.Rest);
+            Check(Call(loc, "LocateForCommand", moved).ToString() == "Moved" && moved.Host == lan
+                && Get(moved, "StopModel") == null, "never inherit the old IP's automatic Stop");
+
+            Set(loc, "Browse", new Func<List<AtomSpectraBoardEntry>>(() => new List<AtomSpectraBoardEntry>()));
+            Set(loc, "ReadSystem", new Func<AtomSpectraRestClient, string>(c => "{\"fw_version\":\"1.2.45-ws-s3-eth-sd6\"}"));
+            foreach (var retryMac in new[] { MacB, null, MacA })
+            {
+                int probes = 0;
+                Set(loc, "ReadMac", new Func<AtomSpectraRestClient, string>(c =>
+                {
+                    if (++probes == 1) return null;
+                    Set(c, "DeviceMac", retryMac);
+                    return retryMac;
+                }));
+                var old = Cfg(wifi, MacA, "", AtomSpectraTransport.Rest);
+                string place = Call(loc, "LocateForCommand", old).ToString();
+                Check(place == (retryMac == MacA ? "Known" : "Unknown") && (bool)Get(old, "RequiresDeviceMac")
+                    && old.BoardMac == MacA, "sd6 requires device MAC after retry: " + retryMac);
+            }
         }
         finally
         {
@@ -134,7 +183,14 @@ static partial class BoardProbe
                 Check((bool)Get(cfg, "IsWaveshare") == ws && (bool)Get(cfg, "HasLanWifi") == net
                     && (bool)Get(cfg, "HasSdArchive") == sd, label);
             };
+            var original = board.Http.Handler;
+            board.Http.Handler = path => path == "/api/system" || path == "/api/status"
+                ? new Reply { Status = 503 } : board.Handle(path);
+            verify(false, false, false, "unknown model at first connection");
+            Check((bool)Get(cfg, "RestModelUnknown"), "failed discovery cannot authorize automatic Stop");
+            board.Http.Handler = original;
             verify(true, true, true, "legacy sd6");
+            Check(!(bool)Get(cfg, "RestModelUnknown"), "model known after retry");
             system = "{" + model + "," + both + ",\"sd_state\":\"absent\"}";
             verify(true, true, true, "explicit capabilities without inserted card");
             cfg.WaveshareLan = "192.168.10.4";
@@ -160,6 +216,11 @@ static partial class BoardProbe
             }
             system = "{" + sd6 + ",\"board_type\":\"other\",\"capabilities\":[\"future\",\"sd_archive\"]}";
             verify(false, false, true, "non-Waveshare archive");
+            board.Http.Handler = path => path == "/api/system" || path == "/api/status"
+                ? new Reply { Status = 503 } : board.Handle(path);
+            verify(false, false, true, "retain ordinary model during outage");
+            Check((bool?)Get(cfg, "StopModel") == false, "ordinary board retains automatic Stop");
+            board.Http.Handler = handler;
             system = "{" + sd6 + ",\"capabilities\":[\"lan_wifi\"]}";
             verify(false, true, false, "capabilities only");
             system = "{" + sd6 + "," + model + "}";
@@ -185,6 +246,12 @@ static partial class BoardProbe
                     ? new Reply { Status = 503 } : handler(path);
                 verify(false, false, false, "revocation survives partial outage via status=" + viaStatus);
                 board.Http.Handler = handler;
+                foreach (string error in new[] { "{}", "{\"ok\":false,\"error\":\"busy\"}", "{\"ok\":false," + sd6 + "}" })
+                {
+                    system = viaStatus ? legacy : error;
+                    status = viaStatus ? error : legacy;
+                    verify(false, false, false, "revocation survives HTTP 200 error via status=" + viaStatus);
+                }
                 system = status = legacy;
                 verify(true, true, true, "both endpoints confirm legacy downgrade");
             }
@@ -238,7 +305,7 @@ static partial class BoardProbe
             foreach (var tr in new[] { AtomSpectraTransport.TcpBridge, AtomSpectraTransport.Rest })
             {
                 int bc = 0;
-                Set(loc, "ReadMac", new Func<AtomSpectraRestClient, string>((c) => MacB));
+                Set(loc, "ReadMac", new Func<AtomSpectraRestClient, string>(c => MovedDevice(c, MacB)));
                 Set(loc, "Browse", new Func<List<AtomSpectraBoardEntry>>(() =>
                 {
                     bc++;
@@ -254,7 +321,7 @@ static partial class BoardProbe
             // 4. Moved (null ReadMac): MAC A, nobody answers, browse finds A at 192.0.2.9
             {
                 int bc = 0;
-                Set(loc, "ReadMac", new Func<AtomSpectraRestClient, string>((c) => null));
+                Set(loc, "ReadMac", new Func<AtomSpectraRestClient, string>(c => MovedDevice(c, null)));
                 Set(loc, "Browse", new Func<List<AtomSpectraBoardEntry>>(() =>
                 {
                     bc++;
@@ -334,7 +401,7 @@ static partial class BoardProbe
             // 8. RestUrl Moved
             {
                 int bc = 0;
-                Set(loc, "ReadMac", new Func<AtomSpectraRestClient, string>((c) => MacB));
+                Set(loc, "ReadMac", new Func<AtomSpectraRestClient, string>(c => MovedDevice(c, MacB)));
                 Set(loc, "Browse", new Func<List<AtomSpectraBoardEntry>>(() =>
                 {
                     bc++;

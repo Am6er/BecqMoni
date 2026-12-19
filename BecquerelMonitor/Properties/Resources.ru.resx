@@ -3725,6 +3725,12 @@ http://xptable.sourceforge.net/</value>
   <data name="AtomSpectraRestStatusAccessDenied" xml:space="preserve">
     <value>доступ запрещён (HTTP {0}): проверьте токен; опрос продолжается</value>
   </data>
+  <data name="MSGUnknownBoardStopAsk" xml:space="preserve">
+    <value>Не удалось определить модель платы {0}. Запись в BecqMoni прекратится. Остановить набор и на плате?</value>
+  </data>
+  <data name="MSGUnknownBoardDetached" xml:space="preserve">
+    <value>Запись в BecqMoni остановлена. Программа не отправляла плате {0} команду остановки.</value>
+  </data>
   <data name="MSGWaveshareStopAsk" xml:space="preserve">
     <value>Запись в BecqMoni прекратится. Плата Waveshare {0} продолжит набор самостоятельно, если вы не остановите его. Остановить набор и на плате?</value>
   </data>

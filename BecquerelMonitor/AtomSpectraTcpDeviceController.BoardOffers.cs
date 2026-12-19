@@ -94,7 +94,7 @@ namespace BecquerelMonitor
             }
 
             // the program may begin to close while the question is open (logging off, taskkill without /F): its answer is then not acted on (O2)
-            return () => !MainForm.ApplicationClosing && AtomSpectraRestUi.AskStopJoined(endpoint, restSession != null && restSession.IsWaveshare) && !MainForm.ApplicationClosing;
+            return () => !MainForm.ApplicationClosing && AtomSpectraRestUi.AskStopJoined(endpoint, restSession == null ? false : restSession.IsWaveshare) && !MainForm.ApplicationClosing;
         }
 
         // R1: can the board's spectrum the Start question shows be taken into the document as it is - folded to the profile's channels the
