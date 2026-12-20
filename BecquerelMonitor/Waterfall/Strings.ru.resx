@@ -277,8 +277,13 @@
   <data name="BoardStop" xml:space="preserve"><value>Остановить</value></data>
   <data name="BoardStartAsk" xml:space="preserve"><value>Начать новую спектрограмму на плате? Плата запустит и набор спектра. Прежние записи останутся, пока плате не понадобится их место.</value></data>
   <data name="BoardStopAsk" xml:space="preserve"><value>Остановить спектрограмму на плате? Набор спектра продолжится.</value></data>
+  <data name="BoardStoredFlash" xml:space="preserve"><value>На Flash сегментов {0}, строк {1}, {2} МБ.</value></data>
   <data name="BoardStored" xml:space="preserve"><value>Накоплено на плате: сегментов {0}, строк {1}, {2} МБ.</value></data>
   <data name="BoardLatest" xml:space="preserve"><value>Последняя запись</value></data>
+  <data name="BoardArchive" xml:space="preserve"><value>Flash + microSD</value></data>
+  <data name="BoardFlash" xml:space="preserve"><value>Только Flash</value></data>
+  <data name="BoardSdUnavailable" xml:space="preserve"><value>Архив microSD недоступен или получен не полностью. Проверьте карту и повторите обновление.</value></data>
+  <data name="BoardArchiveNew" xml:space="preserve"><value>Выберите новый файл для полного архива. В этот файл загружается только последняя запись.</value></data>
   <data name="BoardAll" xml:space="preserve"><value>Всё</value></data>
   <data name="BoardFetch" xml:space="preserve"><value>Получить и открыть…</value></data>
   <data name="BoardRefresh" xml:space="preserve"><value>Обновить</value></data>

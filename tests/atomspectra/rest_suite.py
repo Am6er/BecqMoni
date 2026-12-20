@@ -107,6 +107,15 @@ SCENARIOS = [
     ("link-loss", ["--counting", "1", "--time", "1000", "--total", "100", "--down-from", "6", "--down-for", "10"]),   # refused: Windows retries a refused connect ~2 s, 10 s gives >= 3 failed polls
     ("clear-fail", ["--counting", "1", "--time", "5000", "--total", "1000", "--reset-fail"]),
     ("ok-false", ["--counting", "0", "--valid", "0", "--cmd-ok-false"]),
+    ("ws-stop-dialog", None),
+    ("ws-ctl-retry", ["--counting", "0", "--valid", "0", "--device-mac", "AA:BB:CC:DD:EE:01",
+                      "--fw-version", "1.2.45-ws-s3-eth-sd6", "--status-failures", "1"]),
+    ("ws-ctl-unknown", ["--counting", "0", "--valid", "0", "--device-mac", "AA:BB:CC:DD:EE:01",
+                        "--status-failures", "2"]),
+    ("ws-stop-keep", ["--counting", "0", "--valid", "0"]),
+    ("ws-stop-close", ["--counting", "0", "--valid", "0"]),
+    ("ws-stop-confirm", ["--counting", "0", "--valid", "0"]),
+    ("ordinary-stop", ["--counting", "0", "--valid", "0"]),
     ("close-joined", ["--counting", "1", "--time", "70000", "--total", "400000"]),
     ("deferred-stop", ["--counting", "0", "--valid", "0", "--down-from", "5", "--down-for", "4", "--decrease-at", "7"]),
     ("deferred-stop-ok", ["--counting", "0", "--valid", "0", "--down-from", "5", "--down-for", "4"]),
@@ -405,7 +414,7 @@ MUTATIONS = [
     ("preset", "the document preset 3600 s is kept when joining a board with time >> 3600",
      [("AtomSpectraRestPolicy.cs", "long wanted = Math.Max((long)documentPreset, boardSeconds + add);", "long wanted = documentPreset;")], "preset", True),
     ("close-sto", "closing (Stop) a joined acquisition sends -sto",
-     [("AtomSpectraRestSession.cs", "if (!startedByUs && !StopJoinedOnBoard())", "if (false)")], "close-joined", True),   # PR #38: the Stop question joined the condition
+     [("AtomSpectraRestSession.cs", "if (requiresConfirmation && !StopJoinedOnBoard())", "if (false)")], "close-joined", True),   # PR #38: the Stop question joined the condition
     ("deferred-reset", "a failed Clear is queued and sent with the next Start",
      [("AtomSpectraRestSession.cs", "private bool stallReported;", "private bool stallReported; private bool mutResetQueued;"),
       ("AtomSpectraRestSession.cs", "// [clear failed]", "mutResetQueued = true;"),
@@ -670,7 +679,7 @@ MUTATIONS.extend(bm21_mutations.MUTATIONS)
 CTL = "AtomSpectraTcpDeviceController.cs"
 REAL_MUTATIONS = [
     ("bm21-test-no-warning", "#BM-21: the test of the connection does not add the firmware warning under the status",
-     [("AtomSpectraTcpDeviceForm.Rest.cs", "calib) + compression, fw);", "calib) + compression, null);")], "bm21-test-low"),
+     [("AtomSpectraTcpDeviceForm.Rest.cs", "calib) + compression + network, fw);", "calib) + compression + network, null);")], "bm21-test-low"),
     ("calibration-before-length", "the board calibration is applied BEFORE the length checks (the old order)",
      [(CTL, "if (e.Histogram.Length != spectrum.Spectrum.Length && session is AtomSpectraRestSession)", "if (boardCalibrationPending) { boardCalibrationPending = false; AtomSpectraTcpLog.Info(\"Cal\", ApplyBoardCalibration(spectrum, resultData.DeviceConfig, AtomSpectraRestCalibration.ForChannels(((AtomSpectraRestDataReadyArgs)e).Calibration, ((AtomSpectraRestDataReadyArgs)e).CalibChannels, e.Histogram.Length), configSaver)); }\n            if (e.Histogram.Length != spectrum.Spectrum.Length && session is AtomSpectraRestSession)")], "f5-ctl-length-first"),
     ("no-fold-in-controller", "the controller gives the document the 8192-channel polynomial unfolded",
@@ -1050,7 +1059,7 @@ REAL_MUTATIONS.extend(pr2_mutations_tcp.REAL)
 
 # scenarios whose checks read a text of the resources; they are run once more under each interface language (REST_UI_CULTURE),
 # so that a check that holds only for the language of the machine cannot pass here and fail elsewhere
-LOCALE_SCENARIOS = ["console-rest-notext", "console-rest-refused", "console-refresh-none", "form-bad-address", "form-calib", "form-calib-unset",
+LOCALE_SCENARIOS = ["ws-stop-dialog", "console-rest-notext", "console-rest-refused", "console-refresh-none", "form-bad-address", "form-calib", "form-calib-unset",
                     "gzip-unsupported", "gzip-ignored", "f5-ctl-headless-text", "pr37-rest-continue-other", "pr37-rest-observe-behind", "pr37-rest-texts",
                     "night-start-text", "fix4-joined-clear-text", "rest-linklost-text", "rest-unreachable-text", "ui-console-confirm", "fixr6-observe-hint", "bm21-start-low", "bm21-test-low", "bm21-long"]
 LOCALES = ("en-US", "ru-RU")

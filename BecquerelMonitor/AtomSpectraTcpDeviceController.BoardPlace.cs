@@ -16,6 +16,12 @@ namespace BecquerelMonitor
             RestPort = found.RestPort;
             RestUrl = found.RestUrl;
             BoardMac = found.BoardMac;
+            RestModelUnknown = found.RestModelUnknown;
+            BoardType = found.BoardType;
+            BoardCapabilities = found.BoardCapabilities;
+            WaveshareFirmware = found.WaveshareFirmware;
+            WaveshareLan = found.WaveshareLan;
+            WaveshareWifi = found.WaveshareWifi;
         }
 
         internal bool SameAddress(AtomSpectraTcpDeviceConfig other)
@@ -28,7 +34,10 @@ namespace BecquerelMonitor
 
         internal bool SamePlace(AtomSpectraTcpDeviceConfig other)
         {
-            return SameAddress(other) && (BoardMac ?? "") == (other.BoardMac ?? "");
+            return SameAddress(other) && (BoardMac ?? "") == (other.BoardMac ?? "")
+                && BoardType == other.BoardType && BoardCapabilities == other.BoardCapabilities
+                && WaveshareFirmware == other.WaveshareFirmware
+                && WaveshareLan == other.WaveshareLan && WaveshareWifi == other.WaveshareWifi;
         }
     }
 
@@ -47,10 +56,14 @@ namespace BecquerelMonitor
             {
                 // the board may have been replaced at the same address: only the user knows
                 if (!AppUi.HasWindows || !AppUi.AskYesNo(Resources.MSGAtomSpectraOtherBoardAsk, "", MessageBoxIcon.Warning, true)) return false;
-                found.BoardMac = "";
+                found.ForgetBoard();
                 place = Locate(found);
             }
-            if (place == AtomSpectraBoardLocator.Place.Learned || place == AtomSpectraBoardLocator.Place.Moved)
+            if (place == AtomSpectraBoardLocator.Place.Unknown && (config.RequiresDeviceMac || found.RequiresDeviceMac)) return false;
+            // A failed model probe must affect this run even when the saved address is unchanged.
+            config.RestModelUnknown = found.RestModelUnknown;
+            if (place == AtomSpectraBoardLocator.Place.Learned || place == AtomSpectraBoardLocator.Place.Moved
+                || (place == AtomSpectraBoardLocator.Place.Known && !config.SamePlace(found)))
             {
                 config.TakeBoardPlace(found);
                 DeviceConfigInfo profile;
@@ -62,7 +75,7 @@ namespace BecquerelMonitor
 
         private static AtomSpectraBoardLocator.Place Locate(AtomSpectraTcpDeviceConfig found)
         {
-            return AtomSpectraRestUi.RunWithWait(() => AtomSpectraBoardLocator.Locate(found), AtomSpectraBoardLocator.Place.Unknown);
+            return AtomSpectraRestUi.RunWithWait(() => AtomSpectraBoardLocator.LocateForCommand(found), AtomSpectraBoardLocator.Place.Unknown);
         }
 
         // An open acquisition keeps its board; before any other command the board is compared again: the address may have been given to another one.

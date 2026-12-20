@@ -26,6 +26,44 @@ namespace BecquerelMonitor
         public string RestUrl { get; set; } = "";
         // The MAC of the board this profile belongs to, kept at the first connection; empty = not known yet. The address may change, the MAC does not.
         public string BoardMac { get; set; } = "";
+        // Older XML profiles have only firmware and addresses. Null capability metadata means
+        // legacy firmware. An explicit empty list is stored as an empty XML element.
+        public string WaveshareFirmware { get; set; }
+        public string WaveshareLan { get; set; }
+        public string WaveshareWifi { get; set; }
+        public string BoardType { get; set; }
+        public string BoardCapabilities { get; set; }
+        // Transient result of discovery, never written into the profile.
+        internal bool RestModelUnknown { get; set; }
+        internal const string WaveshareType = "waveshare-esp32-s3-eth";
+        private bool LegacyWaveshare => BoardType == null && BoardCapabilities == null && IsWaveshareVersion(WaveshareFirmware);
+        internal bool IsWaveshare => Transport == AtomSpectraTransport.Rest && (BoardType == WaveshareType || LegacyWaveshare);
+        internal bool? StopModel => RestModelUnknown ? (bool?)null : IsWaveshare;
+        internal bool HasLanWifi => HasCapability("lan_wifi");
+        internal bool HasSdArchive => HasCapability("sd_archive");
+        internal bool RequiresDeviceMac => Transport == AtomSpectraTransport.Rest &&
+            (BoardType != null || BoardCapabilities != null || LegacyWaveshare);
+
+        private bool HasCapability(string feature)
+        {
+            return Transport == AtomSpectraTransport.Rest && (LegacyWaveshare ||
+                (BoardCapabilities != null && Array.IndexOf(BoardCapabilities.Split(' '), feature) >= 0));
+        }
+
+        internal static bool IsWaveshareVersion(string version)
+        {
+            int major, minor, patch;
+            return AtomSpectraFirmware.TryParse(version, out major, out minor, out patch)
+                && version.IndexOf("-ws-s3-eth-", StringComparison.OrdinalIgnoreCase) > 0;
+        }
+
+        internal void ForgetBoard()
+        {
+            BoardMac = "";
+            BoardType = BoardCapabilities = null;
+            WaveshareFirmware = WaveshareLan = WaveshareWifi = null;
+        }
+
         // Never send a POST (several observers of one board).
         public bool RestObserveOnly { get; set; }
         // Board-side limit for OUR new acquisition (-sta N), s; 0 = none. Never sent when joining.
@@ -99,6 +137,12 @@ namespace BecquerelMonitor
             restLimitSeconds = other.restLimitSeconds;
             RestUrl = other.RestUrl;
             BoardMac = other.BoardMac;
+            RestModelUnknown = other.RestModelUnknown;
+            BoardType = other.BoardType;
+            BoardCapabilities = other.BoardCapabilities;
+            WaveshareFirmware = other.WaveshareFirmware;
+            WaveshareLan = other.WaveshareLan;
+            WaveshareWifi = other.WaveshareWifi;
             RestObserveOnly = other.RestObserveOnly;
             RestNoProxy = other.RestNoProxy;
             RestAuthKind = other.RestAuthKind;

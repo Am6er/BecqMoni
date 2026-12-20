@@ -9,6 +9,7 @@ namespace BecquerelMonitor
 {
     internal sealed class BoardWaterfallSyncResult
     {
+        internal string Warning;
         public int Rows;
         public int Segments;
         public int Gone;
@@ -33,6 +34,8 @@ namespace BecquerelMonitor
 
         // the board may answer at another address at the next refresh
         internal AtomSpectraWaterfallClient Client { set { _client = value; } }
+        internal bool IncludeSd;
+        private readonly Dictionary<string, string> closedRecords = new Dictionary<string, string>();
         internal int BusyTries = 3;
         internal int BusyPauseMs = 3000;
         internal int PauseMs = 500;
@@ -49,6 +52,7 @@ namespace BecquerelMonitor
         {
             var result = new BoardWaterfallSyncResult();
 
+            if (token.IsCancellationRequested) { result.Cancelled = true; return result; }
             var allSegments = _client.GetSegments();
             if (allSegments == null)
             {
@@ -84,17 +88,34 @@ namespace BecquerelMonitor
             if (_file.Generation != _generation || last < _lastIndex)
             {
                 _taken.Clear();
+                closedRecords.Clear();
                 _resumeAfter = null;
             }
             _generation = _file.Generation;
             _lastIndex = last;
+
+            if (IncludeSd)
+            {
+                try
+                {
+                    var archive = _client.GetArchive(token);
+                    if (archive == null || _client.ArchiveWarning) result.Warning = WaterfallText.Get("BoardSdUnavailable");
+                    if (archive != null)
+                    {
+                        // Directory order is arbitrary. Prefer Flash when both stores carry an index.
+                        allSegments = allSegments.Concat(archive.OrderBy(s => s.Name, StringComparer.Ordinal))
+                            .OrderBy(s => s.Index).ToList();
+                    }
+                }
+                catch (OperationCanceledException) { result.Cancelled = true; return result; }
+            }
 
             // Build the work list: only segments we have not already taken.
             var work = new List<BoardWaterfallSegment>();
             foreach (var seg in allSegments)
             {
                 if (seg.StartedAt > 0 && seg.StartedAt < _file.Since) continue;   // by time: the numbers start again after an erase
-                if (seg.Rows <= 0) continue;
+                if (!seg.FromSd && seg.Rows <= 0) continue;
                 // After a flash erase the board can reuse both name and size between polls.
                 // With no identity, only another GET can prove the content is unchanged.
                 if (CanCache(seg) && _taken.Contains(Key(seg))) continue;
@@ -143,6 +164,12 @@ namespace BecquerelMonitor
                         token.WaitHandle.WaitOne(BusyPauseMs);
                     }
 
+                    if (segment.FromSd && fetch != BoardWaterfallFetch.Done && fetch != BoardWaterfallFetch.Cancelled)
+                    {
+                        result.Warning = WaterfallText.Get("BoardSdUnavailable");
+                        if (fetch == BoardWaterfallFetch.Gone) result.Gone++;
+                        continue;
+                    }
                     if (fetch == BoardWaterfallFetch.Busy)
                     {
                         broken = 0;
@@ -180,6 +207,30 @@ namespace BecquerelMonitor
                     // Done: append the segment to the target file.
                     try
                     {
+                        // An SD filename and length are not an identity. Verify the actual closed ASWF
+                        // even on a later poll (the card may have changed while the panel was open).
+                        string identity = null, digest = null;
+                        if (IncludeSd && segment.Finalized)
+                        {
+                            using (var reader = global::Aswf.AswfReader.OpenLive(tempPath))
+                            {
+                                if (segment.FromSd && (!reader.IsComplete || reader.HasAmbiguousTail || reader.Mask != 31))
+                                    throw new BoardWaterfallRejected("NotSegment");
+                                reader.Metadata.TryGetValue("record_id", out object id);
+                                identity = id as string;
+                                if (segment.RecordId != null && segment.RecordId != identity)
+                                    throw new BoardWaterfallRejected("Conflict");
+                            }
+                            using (var stream = File.OpenRead(tempPath))
+                            using (var sha = System.Security.Cryptography.SHA256.Create())
+                                digest = Convert.ToBase64String(sha.ComputeHash(stream));
+                            if (string.IsNullOrEmpty(identity)) identity = "sha256:" + digest;
+                            if (closedRecords.TryGetValue(identity, out string previous))
+                            {
+                                if (previous != digest) throw new BoardWaterfallRejected("Conflict");
+                                continue;
+                            }
+                        }
                         long read;
                         int rows = _file.Append(tempPath, token, out read);
                         if (rows > 0) { result.Rows += rows; result.Segments++; }
@@ -188,8 +239,11 @@ namespace BecquerelMonitor
                             // a damaged tail: the readable rows are in the file, the segment itself is kept aside
                             if (!HandleBadSegment(segment, tempPath, result)) return result;
                         }
-                        else if (CanCache(segment))
-                            _taken.Add(Key(segment));
+                        else
+                        {
+                            if (identity != null) closedRecords[identity] = digest;
+                            if (CanCache(segment)) _taken.Add(Key(segment));
+                        }
                     }
                     catch (OperationCanceledException)
                     {
@@ -270,7 +324,7 @@ namespace BecquerelMonitor
         }
 
         private static bool CanCache(BoardWaterfallSegment segment) =>
-            segment.Finalized && (segment.StartedAt > 0 || segment.RecordId != null);
+            !segment.FromSd && segment.Finalized && (segment.StartedAt > 0 || segment.RecordId != null);
 
         private static string Key(BoardWaterfallSegment seg)
         {

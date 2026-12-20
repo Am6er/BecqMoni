@@ -42,7 +42,7 @@ namespace BecquerelMonitor
                 AtomSpectraTcpLog.Warn("Session", "REST client not created: " + error);
                 return;
             }
-            AtomSpectraRestSession rest = new AtomSpectraRestSession(client, config.RestPollSeconds, config.RestObserveOnly, config.RestLimitSeconds);
+            AtomSpectraRestSession rest = new AtomSpectraRestSession(client, config.RestPollSeconds, config.RestObserveOnly, config.RestLimitSeconds) { IsWaveshare = config.StopModel };
             rest.DataReady += Acquisition_DataReady;
             rest.LinkLost += Session_LinkLost;
             rest.BoardReset += RestBoardReset;
@@ -244,7 +244,7 @@ namespace BecquerelMonitor
             {
                 string clientError;
                 AtomSpectraRestClient client = config.CreateRestClient(out clientError);
-                rest = client == null ? null : new AtomSpectraRestSession(client, config.RestPollSeconds, config.RestObserveOnly, config.RestLimitSeconds);
+                rest = client == null ? null : new AtomSpectraRestSession(client, config.RestPollSeconds, config.RestObserveOnly, config.RestLimitSeconds) { IsWaveshare = config.StopModel };
             }
             else
             {
@@ -361,17 +361,20 @@ namespace BecquerelMonitor
             StopByBoard(Resources.MSGAtomSpectraRestBoardStalled);
         }
 
-        // Stop of an acquisition joined, not started here: no -sto went out, and the user is told that the board counts on
+        // No stop command was sent. Tell the user unless the program is closing.
         private void RestBoardKeepsCounting(object sender, EventArgs e)
         {
             AtomSpectraRestSession rest = sender as AtomSpectraRestSession;
             if (MainForm.ApplicationClosing)
             {
-                AtomSpectraTcpLog.Info("Session", "the program closes: the joined acquisition goes on counting on the board, no message shown");
+                AtomSpectraTcpLog.Info("Session", "the program closes: the acquisition goes on counting on the board, no message shown");
                 return;
             }
-            ReportLater(string.Format(CultureInfo.InvariantCulture, Resources.MSGAtomSpectraRestStopJoined, rest != null ? rest.Endpoint : "?"),
-                "Stop: the joined acquisition goes on counting on the board");
+            ReportLater(string.Format(CultureInfo.InvariantCulture,
+                rest != null && rest.IsWaveshare == null ? Resources.MSGUnknownBoardDetached :
+                rest != null && rest.IsWaveshare == true ? Resources.MSGWaveshareDetached : Resources.MSGAtomSpectraRestStopJoined,
+                rest != null ? rest.Endpoint : "?"),
+                "Stop: the acquisition goes on counting on the board");
         }
 
         // board: the board's new acquisition after a reset from outside (null: a stall); one with a spectrum is offered to the user,

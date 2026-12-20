@@ -76,6 +76,58 @@ static partial class BoardProbe
         return form;
     }
 
+    static void ArchiveWindow(string culture)
+    {
+        using (var fake = new FakeBoard())
+        {
+            var bytes = Segment(13, 0, 4, channels: 8192);
+            const string name = "WF_20261219_123456_S0000000013_012345AB_seg_0000000001.aswf";
+            bool archiveEnabled = true;
+            int archiveRequests = 0;
+            fake.Http.Handler = path =>
+            {
+                if (path == "/api/system") return Json("{\"board_type\":\"another-board\",\"capabilities\":["
+                    + (archiveEnabled ? "\"sd_archive\"" : "") + "]}");
+                if (path.StartsWith("/api/storage?")) archiveRequests++;
+                if (path == "/api/storage?action=segments&offset=0")
+                    return Json("{\"ok\":true,\"state\":\"ready\",\"files\":[{\"name\":\"" + name + "\",\"bytes\":" + bytes.Length + ",\"active\":false}]}");
+                if (path == "/api/storage?name=" + name) return new Reply { Body = bytes };
+                return fake.Handle(path);
+            };
+            var identity = MakeBoard(fake);
+            Check((bool)Call(identity, "Connect"), "learn sd6");
+            string saved = fake.Mac;
+            fake.Mac = "";
+            Check(!(bool)Call(identity, "Connect") && Get(identity, "Client") == null, "sd6 needs identity");
+            fake.Mac = saved;
+            Check((bool)Call(identity, "Connect"), "sd6 identity restored");
+            var opener = new Opener();
+            using (var form = MakeWindow(fake, opener, () => Path.Combine(Dir, "sd-" + culture + ".aswf"), new List<string>()))
+            {
+                form.Show();
+                var archive = (RadioButton)Get(form, "rbArchive");
+                var fetch = (Button)Get(form, "btnFetch");
+                Pump(() => IsIdle(form, null) && archive.Visible, "sd6 detected");
+                Check(!fetch.Enabled, "empty Flash");
+                archive.Checked = true;
+                Check(fetch.Enabled, "SD-only fetch");
+                Shot(form, "sd6-" + culture + ".png");
+                fetch.PerformClick();
+                Pump(() => opener.Count == 1 && IsIdle(form, opener.Link), "open SD archive");
+                Check(Convert.ToInt64(Get(Get(opener.Link, "File"), "Rows")) == 4 && fake.Posts().Length == 0, "SD-only import");
+                int previous = archiveRequests;
+                archiveEnabled = false;
+                var refresh = (System.Threading.Tasks.Task)Call(opener.Link, "RefreshAsync");
+                Pump(() => refresh.IsCompleted, "refresh after capability removal");
+                refresh.GetAwaiter().GetResult();
+                Check(archiveRequests == previous && Get(Get(opener.Link, "Last"), "Warning") != null,
+                    "no archive request after firmware change");
+                ((IDisposable)opener.Link).Dispose();
+                form.Close();
+            }
+        }
+    }
+
     static void CheckWindow()
     {
         // an error in a handler must fail the probe, not open a dialog
@@ -91,6 +143,7 @@ static partial class BoardProbe
             {
                 Thread.CurrentThread.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
                 WindowCase(culture, asked);
+                ArchiveWindow(culture);
             }
             MissingDeviceCalibration();
             CloseDuringFetch(asked);

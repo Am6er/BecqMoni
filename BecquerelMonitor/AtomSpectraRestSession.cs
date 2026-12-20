@@ -128,6 +128,8 @@ namespace BecquerelMonitor
         // Replace: the board's spectrum the Start question showed (the second look) as a snapshot for the document; its live time and calibration come with the first poll
         public AtomSpectraTcpDataReadyArgs ReplacedSnapshot { get { AtomSpectraRestBoardSample p = lastProbe; return replaced && p != null && p.HasData && p.Bins != null ? new AtomSpectraRestDataReadyArgs((int[])p.Bins.Clone(), 0, (int)Math.Min(int.MaxValue, p.Time), 0, 0, double.NaN, p.Total, false, p.HistOk, null) : null; } }
         public double ElapsedAtBeginSeconds { get { return elapsedAtBegin; } }
+        // null: discovery failed, so Stop must ask without claiming a particular model.
+        internal bool? IsWaveshare { get; set; } = false;
         public bool StartedByUs { get { return startedByUs; } }
         public bool ObserveOnly { get { return observeOnly; } }
         public int LimitSeconds { get { return limitSeconds; } }
@@ -145,7 +147,7 @@ namespace BecquerelMonitor
         public event EventHandler LinkLost;
         public event EventHandler<string> BoardReset;
         public event EventHandler BoardStalled;
-        public event EventHandler BoardKeepsCounting;   // Stop of a joined acquisition: polling ended, nothing sent, the board counts on
+        public event EventHandler BoardKeepsCounting;   // Polling ended, nothing sent, the board counts on
 
         // Preset of the document after a successful Begin; the controller applies it (MeasurementController.cs:749 compares it).
         public int PresetAfterStart(int documentPreset)
@@ -447,16 +449,17 @@ namespace BecquerelMonitor
                 return AtomSpectraTcpStopOutcome.Detached;
             }
 
-            if (!startedByUs && !StopJoinedOnBoard())
+            // Waveshare can keep recording independently, even when this document started it.
+            bool requiresConfirmation = IsWaveshare != false || !startedByUs;
+            startedByUs = false;
+            if (requiresConfirmation && !StopJoinedOnBoard())
             {
-                AtomSpectraTcpLog.Info("Session", "Stop: the acquisition was joined, not started here - -sto is not sent, polling stopped");
+                AtomSpectraTcpLog.Info("Session", "Stop: no board stop confirmed, polling stopped");
                 joined = false;
                 EventHandler kept = BoardKeepsCounting;   // the user is told that the board counts on (unless the Stop question told it already)
                 if (kept != null && AskStopJoined == null) kept(this, EventArgs.Empty);
                 return AtomSpectraTcpStopOutcome.Detached;
             }
-
-            startedByUs = false;
 
             if (Send("-sto", commandTimeoutMs)) return AtomSpectraTcpStopOutcome.Stopped;
 

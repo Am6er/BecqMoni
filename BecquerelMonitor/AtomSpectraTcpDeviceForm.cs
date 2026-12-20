@@ -120,7 +120,7 @@ namespace BecquerelMonitor
                 config.DeadTimeValue = deadTime;
                 SaveConsole(config);
                 // an address typed by hand may be another board: its MAC is read at the next connection
-                if (!config.SameAddress(before)) config.BoardMac = "";
+                if (!config.SameAddress(before)) config.ForgetBoard();
             }
             catch (Exception)
             {

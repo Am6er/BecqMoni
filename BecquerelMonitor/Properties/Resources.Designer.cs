@@ -10678,6 +10678,22 @@ namespace BecquerelMonitor.Properties {
                 return ResourceManager.GetString("MSGAtomSpectraStopJoinedAsk", resourceCulture);
             }
         }
+
+        public static string MSGUnknownBoardStopAsk {
+            get { return ResourceManager.GetString("MSGUnknownBoardStopAsk", resourceCulture); }
+        }
+
+        public static string MSGUnknownBoardDetached {
+            get { return ResourceManager.GetString("MSGUnknownBoardDetached", resourceCulture); }
+        }
+
+        public static string MSGWaveshareStopAsk {
+            get { return ResourceManager.GetString("MSGWaveshareStopAsk", resourceCulture); }
+        }
+
+        public static string MSGWaveshareDetached {
+            get { return ResourceManager.GetString("MSGWaveshareDetached", resourceCulture); }
+        }
         
         /// <summary>
         ///   Looks up a localized string similar to Address.

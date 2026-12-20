@@ -47,7 +47,8 @@ namespace BecquerelMonitor
         internal bool Connect()
         {
             Place = AtomSpectraBoardLocator.Locate(Config);
-            if (Place == AtomSpectraBoardLocator.Place.OtherBoard)
+            if (Place == AtomSpectraBoardLocator.Place.OtherBoard ||
+                (Config.RequiresDeviceMac && Place == AtomSpectraBoardLocator.Place.Unknown))
             {
                 _rest = null;
                 Client = null;
@@ -125,6 +126,9 @@ namespace BecquerelMonitor
             if (!(parsed is Dictionary<string, object> obj))
                 return false;
 
+            if (Config.RequiresDeviceMac &&
+                AtomSpectraBoardMac.Compare(Config.BoardMac, AtomSpectraJson.GetString(obj, "mac")) != AtomSpectraBoardMac.Match.Same)
+                return false;
             if (!AtomSpectraJson.GetBool(obj, "valid", false))
                 return true;
 

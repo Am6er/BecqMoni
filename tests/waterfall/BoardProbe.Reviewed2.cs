@@ -13,6 +13,8 @@ static partial class BoardProbe
         var t = T("AtomSpectraBoardLocator");
         var oldReadMac = Get(t, "ReadMac");
         var oldBrowse = Get(t, "Browse");
+        var oldSystem = Get(t, "ReadSystem");
+        var oldStatus = Get(t, "ReadStatus");
 
         try
         {
@@ -54,7 +56,9 @@ static partial class BoardProbe
 
             // Case 5: board-like hostname, Moved, RestUrl host becomes 192.0.2.9
             var cfg5 = Cfg("192.0.2.5", MacA, "http://board1.local/", AtomSpectraTransport.Rest);
-            Set(t, "ReadMac", new Func<AtomSpectraRestClient, string>(c => MacB));
+            Set(t, "ReadMac", new Func<AtomSpectraRestClient, string>(c => MovedDevice(c, MacB)));
+            Set(t, "ReadSystem", new Func<AtomSpectraRestClient, string>(c => null));
+            Set(t, "ReadStatus", new Func<AtomSpectraRestClient, string>(c => null));
             var r5 = Call(t, "Locate", cfg5);
             Check(r5.ToString() == "Moved", "place5 status");
             Check(new Uri((string)Get(cfg5, "RestUrl")).Host == "192.0.2.9", "place5 resturl host");
@@ -63,6 +67,8 @@ static partial class BoardProbe
         {
             Set(t, "ReadMac", oldReadMac);
             Set(t, "Browse", oldBrowse);
+            Set(t, "ReadSystem", oldSystem);
+            Set(t, "ReadStatus", oldStatus);
         }
     }
 
@@ -101,6 +107,20 @@ static partial class BoardProbe
 
             Call(link, "Dispose");
             fake.Dispose();
+        }
+
+        using (var fake = new FakeBoard())
+        {
+            fake.Mac = "";
+            var board = MakeBoard(fake);
+            fake.Segments.Add(Segment(10, 0, 5));
+            fake.Rows.Add(5);
+            var file = NewFile(Path.Combine(Dir, Guid.NewGuid().ToString("N") + ".aswf"), null, null, MacA);
+            var link = New("BoardWaterfallLink", board, new SemaphoreSlim(1, 1), file);
+            var task = (Task)Call(link, "RefreshAsync");
+            Pump(() => task.IsCompleted, "link missing board identity");
+            Check(Get(link, "State").ToString() == "OtherDevice" && (long)Get(file, "Rows") == 0, "unproved file owner");
+            Call(link, "Dispose");
         }
 
         // Matching identity: serial SN1 + mac AA:BB:CC:DD:EE:01 -> Done, 5 rows
