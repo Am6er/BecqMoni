@@ -1,0 +1,337 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+
+namespace BecquerelMonitor
+{
+    internal static class WaterfallResearch
+    {
+        internal sealed class Series
+        {
+            public string Name;
+            public double[] Values;
+        }
+        internal sealed class Correlation
+        {
+            public int X, Y, Lag, N;
+            public double R, Detrended;
+        }
+        internal sealed class Period
+        {
+            public int Series; public double Hours, Power, ValidationPower, Coverage, Cycles;
+        }
+        internal sealed class Component
+        {
+            public double[] Shape, Weight, Residual;
+        }
+        internal sealed class Model
+        {
+            public string Method;
+            public int Rank, Seed;
+            public double Error, SSE, Stability;
+            public List<Component> Components = new List<Component>();
+        }
+        internal sealed class Result
+        {
+            public double[] Hours;
+            public int[] Parts;
+            public List<Series> Series = new List<Series>();
+            public List<Correlation> Correlations = new List<Correlation>();
+            public List<Period> Periods = new List<Period>();
+            public List<Model> Models = new List<Model>();
+            public double Coverage;
+        }
+        static bool Fin(double x) { return !double.IsNaN(x) && !double.IsInfinity(x); }
+        internal static Result Run(WaterfallSearch.Result input, CancellationToken token, Action<int> progress)
+        {
+            if (input == null || input.Blocks.Count < 8) throw new ArgumentException("Insufficient data");
+            var b = input.Blocks;
+            int n = b.Count;
+            var r = new Result { Hours = new double[n], Parts = new int[n] };
+            var origin = b[0].Start;
+            for (int i = 0; i < n; i++)
+            {
+                r.Hours[i] = (b[i].Start - origin).TotalHours + (b[i].End - b[i].Start).TotalHours / 2;
+                r.Parts[i] = b[i].Part;
+            }
+            double span = (b[n-1].End - origin).TotalSeconds;
+            r.Coverage = span > 0 ? Math.Min(1, b.Sum(x => x.Seconds) / span) : 0;
+            void Add(string name, Func<WaterfallSearch.Block,double> f)
+            { r.Series.Add(new Series { Name = name, Values = b.Select(f).ToArray() }); }
+            double Rate(WaterfallSearch.Block x, int k) { return x.Seconds > 0 ? x.Counts[k] / x.Seconds : double.NaN; }
+            Add("Total", x => Rate(x, input.Groups));
+            Add("Temperature", x => x.Temperature);
+            Add("K-40 center", x => x.Center);
+            Add("K-40 FWHM", x => x.Fwhm);
+            for (int j = 0; j < input.Bands.Count; j++)
+            {
+                if (input.Bands[j].Name == "Channel" || r.Series.Count >= 52) continue;
+                int k = input.Groups + 1 + j;
+                Add(input.Bands[j].Name, x => Rate(x,k));
+                Add(input.Bands[j].Name + " excluded", x => Rate(x,input.Groups) - Rate(x,k));
+            }
+            progress?.Invoke(10);
+            // Lag is measured in hours. Pair only within the same continuous part.
+            double step = Math.Max(1.0/3600, (r.Hours[n-1] - r.Hours[0]) / Math.Max(1,n-1));
+            for (int x = 0; x < r.Series.Count; x++)
+                for (int y = x; y < r.Series.Count; y++)
+                    for (int lag = -3; lag <= 3; lag++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        double sx=0,sy=0,xx=0,yy=0,xy=0; int count=0;
+                        for (int i=0;i<n;i++)
+                        {
+                            int j=i+lag;
+                            if(j<0 || j>=n || r.Parts[i]!=r.Parts[j]) continue;
+                            double a=r.Series[x].Values[i], c=r.Series[y].Values[j];
+                            if(!Fin(a)||!Fin(c)) continue;
+                            sx+=a; sy+=c; xx+=a*a; yy+=c*c; xy+=a*c; count++;
+                        }
+                        double den=Math.Sqrt(Math.Max(0,xx-sx*sx/Math.Max(1,count))*Math.Max(0,yy-sy*sy/Math.Max(1,count)));
+                        if(count>=4 && den>0) r.Correlations.Add(new Correlation { X=x,Y=y,Lag=lag,N=count,R=Math.Max(-1,Math.Min(1,(xy-sx*sy/count)/den)) });
+                    }
+            // Compute correlations after removing a linear trend independently in each part.
+            var detrended = r.Series.Select(z => Detrend(z.Values, r.Hours, r.Parts)).ToArray();
+            foreach(var c in r.Correlations)
+            {
+                double sx=0,sy=0,xx=0,yy=0,xy=0; int count=0;
+                for(int i=0;i<n;i++)
+                {
+                    int j=i+c.Lag;
+                    if(j<0||j>=n||r.Parts[i]!=r.Parts[j]) continue;
+                    double a=detrended[c.X][i], b1=detrended[c.Y][j];
+                    if(!Fin(a)||!Fin(b1)) continue;
+                    sx+=a;sy+=b1;xx+=a*a;yy+=b1*b1;xy+=a*b1;count++;
+                }
+                double den=Math.Sqrt(Math.Max(0,xx-sx*sx/Math.Max(1,count))*Math.Max(0,yy-sy*sy/Math.Max(1,count)));
+                c.Detrended=count>=4 && den>0 ? Math.Max(-1,Math.Min(1,(xy-sx*sy/count)/den)) : double.NaN;
+            }
+            progress?.Invoke(30);
+            // Generalized Lomb-Scargle with floating mean and linear trend.
+            double duration=r.Hours[n-1]-r.Hours[0];
+            if(duration>=4)
+            {
+                double min=Math.Max(2*step,1), max=duration/2;
+                for(int si=0;si<4;si++)
+                foreach(double period in Enumerable.Range(0,120).Select(p=>min*Math.Pow(max/min,p/119.0)).Concat(new[]{12d,24,168}).Where(v=>v>=min && v<=max).Distinct().OrderBy(v=>v))
+                {
+                    token.ThrowIfCancellationRequested();
+
+                    double Power(int lo,int hi)
+                    {
+                        var rows=Enumerable.Range(lo,hi-lo).Where(i=>Fin(r.Series[si].Values[i])).ToArray();
+                        if(rows.Length<8) return double.NaN;
+                        double[,] a=new double[4,5];
+                        foreach(int i in rows)
+                        {
+                            double t=r.Hours[i], w=2*Math.PI*t/period;
+                            double[] v={1,t/Math.Max(1,duration),Math.Cos(w),Math.Sin(w)};
+                            for(int j=0;j<4;j++){for(int k=0;k<4;k++) a[j,k]+=v[j]*v[k]; a[j,4]+=v[j]*r.Series[si].Values[i];}
+                        }
+                        double baseline=0, full=0;
+                        double[] Fit(int m)
+                        {
+                            var q=new double[m,m+1];
+                            for(int j=0;j<m;j++){for(int k=0;k<m;k++) q[j,k]=a[j,k];q[j,m]=a[j,4];}
+                            for(int j=0;j<m;j++)
+                            {
+                                int pivot=j; for(int k=j+1;k<m;k++) if(Math.Abs(q[k,j])>Math.Abs(q[pivot,j])) pivot=k;
+                                if(Math.Abs(q[pivot,j])<1e-10) return null;
+                                for(int k=j;k<=m;k++){double tmp=q[j,k];q[j,k]=q[pivot,k];q[pivot,k]=tmp;}
+                                double d=q[j,j];for(int k=j;k<=m;k++) q[j,k]/=d;
+                                for(int h=0;h<m;h++) if(h!=j){d=q[h,j];for(int k=j;k<=m;k++) q[h,k]-=d*q[j,k];}
+                            }
+                            return Enumerable.Range(0,m).Select(j=>q[j,m]).ToArray();
+                        }
+                        var f=Fit(4); var g=Fit(2); if(f==null||g==null) return double.NaN;
+                        foreach(int i in rows)
+                        {
+                            double t=r.Hours[i], y=r.Series[si].Values[i], w=2*Math.PI*t/period;
+                            baseline+=Math.Pow(y-g[0]-g[1]*t/Math.Max(1,duration),2);
+                            full+=Math.Pow(y-f[0]-f[1]*t/Math.Max(1,duration)-f[2]*Math.Cos(w)-f[3]*Math.Sin(w),2);
+                        }
+                        return baseline>0 ? Math.Max(0,1-full/baseline) : 0;
+                    }
+                    r.Periods.Add(new Period { Series=si, Hours=period, Power=Power(0,n*2/3), ValidationPower=Power(n*2/3,n),
+                        Coverage=r.Coverage, Cycles=duration/period });
+                }
+            }
+            progress?.Invoke(50);
+            var matrix=new double[n][];
+            for(int i=0;i<n;i++)
+            {
+                double sum=0; for(int j=0;j<input.Groups;j++) sum+=b[i].Counts[j];
+                matrix[i]=new double[input.Groups];
+                for(int j=0;j<input.Groups;j++) matrix[i][j]=sum>0 ? b[i].Counts[j]/sum : 0;
+            }
+            foreach(string method in new[]{"PCA","NMF","Robust"})
+                for(int rank=1;rank<=Math.Min(4,Math.Min(n/4,input.Groups));rank++)
+                    foreach(int seed in method=="NMF" ? new[]{1,2} : new[]{1})
+                    {
+                        token.ThrowIfCancellationRequested();
+                        r.Models.Add(Fit(matrix,method,rank,seed,token));
+                    }
+            foreach(var m in r.Models.Where(m=>m.Method=="NMF"))
+            {
+                var other=r.Models.FirstOrDefault(z=>z.Method==m.Method && z.Rank==m.Rank && z.Seed!=m.Seed);
+                if(other!=null) m.Stability=Similarity(m,other);
+            }
+            progress?.Invoke(100);
+            return r;
+        }
+
+        static double Similarity(Model a,Model b)
+        {
+            var used=new HashSet<int>(); double total=0;
+            foreach(var c in a.Components)
+            {
+                int best=-1; double score=-1;
+                for(int k=0;k<b.Components.Count;k++)
+                {
+                    if(used.Contains(k)) continue;
+                    var v=b.Components[k].Shape; double dot=0,aa=0,bb=0;
+                    for(int j=0;j<v.Length;j++){dot+=c.Shape[j]*v[j];aa+=c.Shape[j]*c.Shape[j];bb+=v[j]*v[j];}
+                    double sim=aa*bb>0 ? Math.Abs(dot)/Math.Sqrt(aa*bb) : 0;
+                    if(sim>score){score=sim;best=k;}
+                }
+                if(best>=0){used.Add(best);total+=score;}
+            }
+            return total/Math.Max(1,a.Components.Count);
+        }
+
+        static double[] Detrend(double[] values,double[] time,int[] parts)
+        {
+            var output=(double[])values.Clone();
+            foreach(int part in parts.Distinct())
+            {
+                var ids=Enumerable.Range(0,parts.Length).Where(i=>parts[i]==part && Fin(values[i])).ToArray();
+                if(ids.Length<3) { foreach(int i in ids) output[i]=double.NaN; continue; }
+                double t=ids.Average(i=>time[i]), y=ids.Average(i=>values[i]);
+                double v=ids.Sum(i=>Math.Pow(time[i]-t,2));
+                double slope=v>0 ? ids.Sum(i=>(time[i]-t)*(values[i]-y))/v : 0;
+                foreach(int i in ids) output[i]=values[i]-y-slope*(time[i]-t);
+            }
+            return output;
+        }
+
+        static Model Fit(double[][] x,string method,int rank,int seed,CancellationToken token)
+        {
+            int n=x.Length, d=x[0].Length, train=n*4/5;
+            var rng=new Random(seed);
+            var shapes=new List<double[]>(); var weights=new List<double[]>();
+            var residual=x.Select(row=>(double[])row.Clone()).ToArray();
+            if(method=="PCA" || method=="Robust")
+            {
+                var mean=new double[d];
+                for(int j=0;j<d;j++) mean[j]=Enumerable.Range(0,train).Average(i=>x[i][j]);
+                for(int i=0;i<n;i++) for(int j=0;j<d;j++) residual[i][j]-=mean[j];
+                for(int k=0;k<rank;k++)
+                {
+                    var v=Enumerable.Range(0,d).Select(j=>rng.NextDouble()-0.5).ToArray();
+                    double energy=0; for(int i=0;i<train;i++) for(int j=0;j<d;j++) energy+=residual[i][j]*residual[i][j];
+                    bool extracted=false;
+                    for(int iter=0;iter<35;iter++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var next=new double[d];
+                        double robustScale=1;
+                        if(method=="Robust")
+                        {
+                            var norms=new double[train];
+                            for(int i=0;i<train;i++)
+                            {
+                                double dot=0;for(int j=0;j<d;j++) dot+=residual[i][j]*v[j];
+                                double q=0;for(int j=0;j<d;j++) q+=Math.Pow(residual[i][j]-dot*v[j],2);
+                                norms[i]=Math.Sqrt(q);
+                            }
+                            Array.Sort(norms); robustScale=Math.Max(1e-12,1.5*norms[train/2]);
+                        }
+                        for(int i=0;i<train;i++)
+                        {
+                            double dot=0;for(int j=0;j<d;j++) dot+=residual[i][j]*v[j];
+                            double norm2=0;
+                            if(method=="Robust")
+                                for(int j=0;j<d;j++) norm2+=Math.Pow(residual[i][j]-dot*v[j],2);
+                            double w=method=="Robust" ? 1/Math.Max(1,Math.Sqrt(norm2)/robustScale) : 1;
+                            for(int j=0;j<d;j++) next[j]+=w*dot*residual[i][j];
+                        }
+                        double norm=Math.Sqrt(next.Sum(z=>z*z)); if(norm<Math.Max(1e-20,energy*1e-12)) break; extracted=true;
+                        for(int j=0;j<d;j++) v[j]=next[j]/norm;
+                    }
+                    if(!extracted) break;
+                    var wgt=new double[n];
+                    for(int i=0;i<n;i++)
+                    {
+                        for(int j=0;j<d;j++) wgt[i]+=residual[i][j]*v[j];
+                        for(int j=0;j<d;j++) residual[i][j]-=wgt[i]*v[j];
+                    }
+                    shapes.Add(v);weights.Add(wgt);
+                }
+            }
+            else
+            {
+                for(int k=0;k<rank;k++)
+                {
+                    shapes.Add(Enumerable.Range(0,d).Select(j=>0.001+rng.NextDouble()*0.01).ToArray());
+                    weights.Add(Enumerable.Range(0,n).Select(i=>0.1+rng.NextDouble()).ToArray());
+                }
+                for(int iter=0;iter<40;iter++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var hh=new double[rank,rank];
+                    for(int k=0;k<rank;k++) for(int h=0;h<rank;h++)
+                        for(int j=0;j<d;j++) hh[k,h]+=shapes[k][j]*shapes[h][j];
+                    for(int i=0;i<n;i++)
+                    {
+                        var next=new double[rank];
+                        for(int k=0;k<rank;k++)
+                        {
+                            double num=0,den=0;
+                            for(int j=0;j<d;j++) num+=x[i][j]*shapes[k][j];
+                            for(int h=0;h<rank;h++) den+=weights[h][i]*hh[h,k];
+                            next[k]=weights[k][i]*num/Math.Max(1e-20,den);
+                        }
+                        for(int k=0;k<rank;k++) weights[k][i]=next[k];
+                    }
+                    var ww=new double[rank,rank];
+                    for(int k=0;k<rank;k++) for(int h=0;h<rank;h++)
+                        for(int i=0;i<train;i++) ww[k,h]+=weights[k][i]*weights[h][i];
+                    var nextShapes=new double[rank][];
+                    for(int k=0;k<rank;k++)
+                    {
+                        nextShapes[k]=new double[d];
+                        for(int j=0;j<d;j++)
+                        {
+                            double num=0,den=0;
+                            for(int i=0;i<train;i++) num+=x[i][j]*weights[k][i];
+                            for(int h=0;h<rank;h++) den+=ww[k,h]*shapes[h][j];
+                            nextShapes[k][j]=shapes[k][j]*num/Math.Max(1e-20,den);
+                        }
+                    }
+                    for(int k=0;k<rank;k++) shapes[k]=nextShapes[k];
+                }
+                // Estimate holdout weights with the final training shapes fixed.
+                for(int iter=0;iter<20;iter++)
+                    for(int i=train;i<n;i++)
+                        for(int k=0;k<rank;k++)
+                        {
+                            double num=0,den=0;
+                            for(int j=0;j<d;j++)
+                            {
+                                double pred=0;for(int h=0;h<rank;h++) pred+=weights[h][i]*shapes[h][j];
+                                num+=x[i][j]*shapes[k][j];den+=pred*shapes[k][j];
+                            }
+                            weights[k][i]*=num/Math.Max(1e-20,den);
+                        }
+                for(int i=0;i<n;i++) for(int j=0;j<d;j++){residual[i][j]=x[i][j];for(int k=0;k<rank;k++) residual[i][j]-=weights[k][i]*shapes[k][j];}
+            }
+            var m=new Model { Method=method,Rank=shapes.Count,Seed=seed };
+            var errors=residual.Select(row=>Math.Sqrt(row.Sum(z=>z*z)/d)).ToArray();
+            m.Error=errors.Skip(train).Average();
+            m.SSE=residual.Skip(train).Sum(row=>row.Sum(z=>z*z));
+            for(int k=0;k<shapes.Count;k++) m.Components.Add(new Component { Shape=shapes[k],Weight=weights[k],Residual=errors });
+            return m;
+        }
+    }
+}

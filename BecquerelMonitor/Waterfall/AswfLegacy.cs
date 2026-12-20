@@ -167,8 +167,8 @@ namespace BecquerelMonitor
             for (int i = 0, p = 0; i < Channels; i++, p += 2) bins[i] = U16(rowBuffer, p);
 
             row.Duration = LegacyDuration(rowBuffer, LegacyDurationOffset);
-            if (Version != 1 && U16(rowBuffer, LegacyDurationOffset) == 0)
-                row.Warning = AswfMessages.Get("LegacyNominal");
+            row.NominalDuration = Version != 1 && U16(rowBuffer, LegacyDurationOffset) == 0;
+            if (row.NominalDuration) row.Warning = AswfMessages.Get("LegacyNominal");
             if (RowStride >= 16402)
             {
                 row.Timestamp = U32(rowBuffer, LegacyTimestampOffset);

@@ -39,6 +39,10 @@ namespace BecquerelMonitor
                 BandLow == other.BandLow && BandHigh == other.BandHigh;
             internal int Left, Right, Width, Height, BandLow, BandHigh, Palette, Radius;
             internal bool Mean;
+            internal int Layer;
+            internal AswfSlice Reference;
+            internal double[] ReferenceRates;
+            internal double DisplayBinWidth;
             internal string Scale;
             internal double Gain, Gamma, Clip;
         }
@@ -49,6 +53,9 @@ namespace BecquerelMonitor
             internal Bitmap Bitmap;
             internal WaterfallOverview Data;
             internal double Limit;
+            internal bool Saturated;
+            internal float[] Display;
+            internal double[] Profile;
             internal int Height => Data.Rate.Length;
             internal long Row(int line) => Data.Bounds[line];
 
@@ -91,8 +98,10 @@ namespace BecquerelMonitor
         static Frame Raster(View view, WaterfallOverview data, CancellationToken token)
         {
             int w = view.Width, h = data.Rate.Length;
-            float[] values = data.Values;
-            double limit = view.Clip;
+            float[] values = AnalysisValues(view, data, token, out var profile);
+            double limit = view.Clip > 0 ? view.Clip : view.Layer == 2 || view.Layer == 5 || view.Layer == 7 ? 4 : 0;
+            if (AnalysisSigned(view.Layer) && limit == 0)
+                foreach (float v in values) if (Math.Abs(v) > limit && !float.IsInfinity(v)) limit = Math.Abs(v);
             if (limit == 0)
                 foreach (float v in values) if (v > limit && !float.IsInfinity(v)) limit = v;
             limit = (limit > 0 ? limit : 1) / view.Gain;
@@ -106,7 +115,8 @@ namespace BecquerelMonitor
             {
                 double x = i / 4095.0;
                 double mapped = wideLog ? Math.Log(1 + range * x * x) / Math.Log(1 + range) : Transfer(x, view.Scale);
-                colors[i] = Ramp(view.Palette, Math.Pow(mapped, 1 / view.Gamma)).ToArgb();
+                colors[i] = !AnalysisSigned(view.Layer) ? Ramp(view.Palette, Math.Pow(mapped, 1 / view.Gamma)).ToArgb()
+                    : SignedColor(2 * x - 1).ToArgb();
             }
             int[] pixels = new int[w * h];
             for (int y = 0; y < h; y++)
@@ -130,6 +140,12 @@ namespace BecquerelMonitor
                         float v = values[j * w + x];
                         if (!float.IsNaN(v)) { total += v; n++; }
                     }
+                    if (AnalysisSigned(view.Layer))
+                    {
+                        double signed = Math.Max(-1, Math.Min(1, total / n / limit));
+                        pixels[i] = colors[(int)((1 + signed) * 2047.5)];
+                        continue;
+                    }
                     double level = Math.Min(1, total / n / limit);
                     pixels[i] = colors[(int)((wideLog ? Math.Sqrt(level) : level) * 4095)];
                 }
@@ -140,7 +156,7 @@ namespace BecquerelMonitor
                 var bits = bitmap.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, bitmap.PixelFormat);
                 try { Marshal.Copy(pixels, 0, bits.Scan0, pixels.Length); }
                 finally { bitmap.UnlockBits(bits); }
-                return new Frame { View = view, Bitmap = bitmap, Data = data, Limit = limit };
+                return new Frame { View = view, Bitmap = bitmap, Data = data, Limit = limit, Display = values, Profile = profile, Saturated = Array.Exists(values, v => !float.IsNaN(v) && Math.Abs(v) > limit) };
             }
             catch { bitmap.Dispose(); throw; }
         }
@@ -149,16 +165,18 @@ namespace BecquerelMonitor
         {
             var previous = frame?.View;
             bool scaleChanged = frame?.Limit != next?.Limit || previous?.Palette != next?.View.Palette ||
-                previous?.Mean != next?.View.Mean;
+                previous?.Mean != next?.View.Mean || previous?.Layer != next?.View.Layer;
             frame?.Bitmap.Dispose();
             frame = next;
             if (closed) return;
-            if (scaleChanged) UpdatePaletteScale();
+            if (scaleChanged || next!=null) UpdatePaletteScale();
+            mapWarning.Text=Get("StudyFallback");
+            mapWarning.Visible=next!=null && next.View.Layer==0 && mapDisplay.SelectedIndex>0;
             UpdatePointer(pointer, MapBounds());
             UpdateEvents();
             // The summed spectrum uses the selection, independent of the visible time window.
             var view = next?.View;
-            if (previous != null && view != null && HasPlot && previous.Map == view.Map && previous.SameGrid(view) &&
+            if (previous != null && view != null && previous.Layer == 0 && view.Layer == 0 && HasPlot && previous.Map == view.Map && previous.SameGrid(view) &&
                 previous.Left == view.Left && previous.Right == view.Right && previous.Scale == view.Scale &&
                 previous.BandLow == view.BandLow && previous.BandHigh == view.BandHigh)
                 canvas.Invalidate(new Rectangle(0, 0, canvas.Width, view.Map.Bottom + LineHeight + 2));
@@ -271,13 +289,35 @@ namespace BecquerelMonitor
                 Radius = smoothing.Value, Palette = palette.SelectedIndex, Gain = (double)gain.Value,
                 Gamma = (double)gamma.Value, Clip = (double)clip.Value, Scale = scale.Text
             };
-            int displayCount = (int)displayChannels.SelectedItem;
+            view.Layer = variability.Checked ? 2 : Math.Max(0,mapDisplay.SelectedIndex);
+            // A selected reference is usable only after its comparison has completed.
+            if (NeedsReference(view.Layer) &&
+                (analysisBackground == null || comparison == null ||
+                 view.Layer == 10 && (!comparison.Aligned || comparison.Suspect))) view.Layer = 0;
+            if (view.Layer != 0)
+            {
+                view.Mean = true;
+                view.Radius = 0;
+            }
+            if (analysisBackground != null)
+            {
+                view.Reference = analysisBackground;
+                if (analysisBackground != null && analysisBackground.Seconds > 0)
+                {
+                    var counts = view.Layer == 10 && comparison?.Reference != null ? comparison.Reference
+                        : Array.ConvertAll(analysisBackground.Counts, v => (double)v);
+                    if (view.Layer != 10 || comparison?.Aligned == true && !comparison.Suspect)
+                        view.ReferenceRates = Array.ConvertAll(counts, v => v / analysisBackground.Seconds);
+                }
+            }
+            int displayCount = view.Layer == 0 ? (int)displayChannels.SelectedItem : channels;
             if (displayCount < channels)
             {
                 // A zoomed viewport can cut through a bin. Sample it at screen
                 // resolution so its edges still line up with the original axis.
                 view.Width = Math.Min(1920, map.Width);
                 if (left == 0 && end == channels) view.Width = Math.Min(view.Width, displayCount);
+                view.DisplayBinWidth = (double)channels / displayCount;
                 view.Grid = new WaterfallDisplayGrid(channels, displayCount, ChannelLimit, left, end, view.Width);
             }
             // Keep the entire displayed frame (including its coordinate system) until
@@ -306,7 +346,7 @@ namespace BecquerelMonitor
                 // 128 seeks followed by a second scan. Keep coalescing input
                 // until this bounded frame completes. If busy, preview first.
                 bool shortScan = navigating && rows <= 512 && completeScan.CurrentCount != 0;
-                bool quick = mode != RenderMode.Follow && !shortScan && !shift;
+                bool quick = view.Layer == 0 && mode != RenderMode.Follow && !shortScan && !shift;
                 if (quick && reusable == null && (view.Mean || view.Grid == null) &&
                     completeScan.CurrentCount != 0 &&
                     snapshot.Tree?.CanSkipPreview(view.Top, view.End, view.Height, !view.Mean) == true)

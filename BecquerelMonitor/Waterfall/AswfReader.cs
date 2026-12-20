@@ -10,6 +10,7 @@ namespace BecquerelMonitor
     internal struct AswfRow
     {
         public long Timestamp;
+        public long StartUtcTicks; // v7 wall-clock start when provided separately from exposure.
         public long UtcTicks; // Preserve sub-second RCSPG timestamps when exporting again.
         public int Duration;
         public int Microseconds; // Signed correction to whole seconds for BecqMoni v6 or imported fractional intervals.
@@ -20,7 +21,7 @@ namespace BecquerelMonitor
         public double Temperature, Dose;
         public string Warning;
         public ushort RowFlags;
-        public bool HasDate;
+        public bool HasDate, NominalDuration;
     }
 
     internal sealed class AswfSlice
@@ -232,9 +233,7 @@ namespace BecquerelMonitor
                 // Never hide real counts behind a forged or corrupt padding declaration.
                 for (int i = ChannelCount; i < Channels; i++)
                     if (bins[i] != 0) throw Invalid(AswfMessages.Get("Layout"));
-                row.ExposureUs = 0;
-                row.Microseconds = 0;
-                row.UtcTicks = 0;
+                row = default(AswfRow);
                 row.Timestamp = U32(rowBuffer, 16386);
                 row.Duration = U16(rowBuffer, 16384);
                 if (recorded && U32(rowBuffer, 16390) == AswfWriter.ExposureTag)

@@ -45,6 +45,9 @@ namespace BecquerelMonitor
             Tip(tracks[1], "TotalTip");
             Tip(tracks[2], "TempTip");
             Tip(tracks[3], "DoseTip");
+            foreach(var check in studyTracks) Tip(check,"StudyTrackTip");
+            Tip(mapDisplay,"MapQuantityTip");
+            Tip(mapWarning,"MapQuantityTip");
             Tip(common, "CommonTip");
             Tip(graphsFromZero, "GraphsFromZeroTip");
             Tip(bandStart, "BandStartTip");
@@ -82,7 +85,7 @@ namespace BecquerelMonitor
 
             foreach (TabPage page in Tools.TabPages)
             {
-                var table = (TableLayoutPanel)page.Controls[0];
+                var table = page == eventPage ? marksTable : (TableLayoutPanel)page.Controls[0];
                 foreach (Control child in table.Controls)
                     if (child is Label && child.Tag is string key) Tip(child, key);
                 // Disabled controls send mouse messages to their parent.
@@ -268,10 +271,11 @@ namespace BecquerelMonitor
             string key = cursorInfo.Visible && cursorInfo.Bounds.Contains(point) ? "CursorTip" :
                 OnTimeEdge ? "EdgeTip" : OnBandEdge ? "BandEdgeTip" :
                 point.Y > map.Bottom ? "PlotTip" : point.X >= map.Right ? "TrackTip" : "MapTip";
-            if (key != canvasTipKey)
+            string tip = key == "MapTip" && map.Contains(point) ? MapHint(point, map) : Get(key);
+            if (tip != canvasTipKey)
             {
-                canvasTipKey = key;
-                canvasTips.SetToolTip(canvas, AppUi.WrapTip(Get(key)));
+                canvasTipKey = tip;
+                canvasTips.SetToolTip(canvas, AppUi.WrapTip(tip));
             }
             if (!canvasTips.Active) canvasTips.Active = true;
         }

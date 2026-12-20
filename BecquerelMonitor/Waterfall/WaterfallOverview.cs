@@ -74,6 +74,7 @@ namespace BecquerelMonitor
         internal readonly double[] Rate, Band, Temperature, Dose;
         internal readonly long[] Times, Bounds;
         readonly long[] recordedUs;
+        internal readonly double[] Exposure;
 
         // A preview or a zoom must never supply a partial preset baseline.
         internal long RecordingTime(long rows)
@@ -108,6 +109,7 @@ namespace BecquerelMonitor
             Dose = new double[height];
             Times = new long[height];
             recordedUs = new long[height];
+            Exposure = new double[height];
             Bounds = new long[height + 1];
             Events = new string[height];
             Sampled = sampled;
@@ -289,6 +291,7 @@ namespace BecquerelMonitor
                     result.Dose[y] = prior.Dose[old];
                     result.Times[y] = prior.Times[old];
                     result.recordedUs[y] = prior.recordedUs[old];
+                    result.Exposure[y] = prior.Exposure[old];
                     result.Events[y] = prior.Events[old];
                     result.tails[y] = prior.tails[old];
                     cursor.Resume(stop, result.tails[y]);
@@ -363,6 +366,7 @@ namespace BecquerelMonitor
             Events[y] = b.Event;
             Times[y] = b.Time;
             recordedUs[y] = b.RecordedUs;
+            Exposure[y] = b.Live;
             long total = 0, band = 0;
             for (int c = 0; c < b.Counts.Length; c++) total = checked(total + b.Counts[c]);
             for (int c = bandLow; c < bandHigh; c++) band = checked(band + b.Counts[c]);

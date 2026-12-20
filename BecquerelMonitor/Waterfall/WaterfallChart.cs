@@ -10,7 +10,7 @@ namespace BecquerelMonitor
     internal sealed partial class DocWaterfall
     {
         static readonly Color Ink = Color.FromArgb(234, 241, 252);
-        static readonly Color[] Lines = { Color.Gold, Color.SpringGreen, Color.DeepSkyBlue, Color.Coral };
+        static readonly Color[] Lines = { Color.Gold, Color.SpringGreen, Color.DeepSkyBlue, Color.Coral, Color.Khaki, Color.Plum, Color.Aquamarine };
         static readonly Color Grid = Color.FromArgb(80, 102, 130);
         int LineHeight => canvas.Font.Height + 4;
         int ChartRight => canvas.Width - 12;
@@ -34,7 +34,7 @@ namespace BecquerelMonitor
         }
 
         bool HasPlot => spectrum.Checked && canvas.Height >= 16 * LineHeight;
-        int TrackCount => graphs.Checked ? tracks.Count(c => c.Checked) : 0;
+        int TrackCount => graphs.Checked ? tracks.Count(c => c.Checked) + studyTracks.Count(c => c.Checked) : 0;
 
         Rectangle MapBounds()
         {
@@ -82,17 +82,62 @@ namespace BecquerelMonitor
             using (var pen = new Pen(Color.Empty))
                 for (int i = 0; i < area.Width; i++)
                 {
-                    pen.Color = Ramp(index, (double)i / (area.Width - 1));
+                    pen.Color = index < 0 ? SignedColor(2.0 * i / (area.Width - 1) - 1) : Ramp(index, (double)i / (area.Width - 1));
                     g.DrawLine(pen, area.Left + i, area.Top, area.Left + i, area.Bottom - 1);
                 }
         }
 
-        string LimitText => frame.Limit.ToString("G4", Inv) + " " + Get("Cps");
-
+        static string MapUnit(int layer)
+        {
+            switch(layer)
+            {
+                case 11: return Get("MapCountsUnit");
+                case 0: return Get("Cps");
+                case 1: case 3: case 9: case 10: return Get("Cps");
+                case 2: case 5: return "SDU";
+                case 6: return "q";
+                case 4: return "%";
+                case 7: return Get("MapDevianceUnit");
+                case 8: return Get("MapFractionUnit");
+                default: return "";
+            }
+        }
+        string LimitText => (AnalysisSigned(frame.View.Layer) ? "±" : "≤") + frame.Limit.ToString("G4", Inv) + " " + MapUnit(frame.View.Layer);
+        internal string MapHint(Point point,Rectangle map)
+        {
+            if(frame==null || !map.Contains(point)) return Get("MapTip");
+            var v=frame.View;var data=frame.Data;
+            int x=Math.Min(v.Width-1,(int)(Fraction(point.X,map.Left,map.Width)*v.Width));
+            int y=Math.Min(frame.Height-1,(int)(Fraction(point.Y,map.Top,map.Height)*frame.Height));
+            AnalysisCell(v,data,x,y,out double observed,out double expected,out double value);
+            double seconds=data.Exposure[y];
+            int a=AnalysisStart(v,x), b=a+AnalysisWidth(v,x);
+            double low=a,high=b;
+            if(v.Grid!=null)
+            {
+                low=v.Grid.First[x]*v.DisplayBinWidth;
+                high=Math.Min(v.Grid.Limit,v.Grid.End[x]*v.DisplayBinWidth);
+                a=(int)Math.Floor(low);b=(int)Math.Ceiling(high);
+            }
+            string F(double z) => double.IsNaN(z)||double.IsInfinity(z) ? "—" : z.ToString("G5",Inv);
+            string time=TimeLabel(y);
+            if(data.Times[y]>0 && data.Times[y]<=253402300799L)
+                time=DateTimeOffset.FromUnixTimeSeconds(data.Times[y]).UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss",Inv)+" UTC";
+            string energyText=calibration==null ? "" : "\nkeV "+F(calibration.ChannelToEnergy(a))+"–"+F(calibration.ChannelToEnergy(Math.Max(a,b-1)));
+            if (v.Layer==0) return time+" · "+Get(v.Mean ? "Mean":"Maximum")+"  "+F(data.Values[y*v.Width+x])+" "+Get("Cps")+energyText+"\n"+Get("MapTip");
+            string quality=comparison==null ? Get("MapNoCorrection") : comparison.Suspect ? Get("MapSuspect") :
+                v.Layer==10 && comparison.Aligned ? Get("MapAligned") : Get("MapNoCorrection");
+            return time+" | "+Get("MapExposure")+" "+F(seconds)+" s\n"+Get("CursorChannel")+" "+F(low)+"–"+F(high)
+                +energyText+"\n"+Get("MapObserved")+" "+F(observed)+" | "+Get("MapExpected")+" "+F(expected)
+                +"\n"+Get("MapDifference")+" "+F((observed-expected)/seconds)+" "+Get("Cps")
+                +" | "+F(value)+" "+MapUnit(v.Layer)+"\n"+Get("MapQuantity")+" "+Get(MapKeys[v.Layer])
+                +" | "+Get("MapSum")+" | "+quality+(frame.Saturated ? " | "+Get("MapSaturated") : "");
+        }
+        static readonly string[] MapKeys = { "MapStandard", "MapDelta", "MapSdu", "MapRate", "MapRelative", "MapPearson", "MapPositive", "MapPoisson", "MapShape", "MapBackground", "MapCorrected", "MapRaw" };
         void UpdatePaletteScale()
         {
             // Keep the scale in sync with the displayed frame while a new one is rendering.
-            paletteScale.Text = frame == null ? "—" : LimitText + "  ·  " + Get(frame.View.Mean ? "Mean" : "Maximum");
+            paletteScale.Text = frame == null ? "—" : LimitText + (frame.Saturated ? "  ≥" : "") + "  ·  " + Get(frame.View.Layer == 0 ? (frame.View.Mean ? "Mean" : "Maximum") : "MapSum");
             paletteScale.AccessibleName = Get("Palette") + "  0 – " + paletteScale.Text;
             paletteScale.Invalidate();
         }
@@ -103,9 +148,9 @@ namespace BecquerelMonitor
             var font = paletteScale.Font;
             int y = size.Height - font.Height;
             DrawPalette(e.Graphics, new Rectangle(0, 0, size.Width, y - 2),
-                frame?.View.Palette ?? Math.Max(0, palette.SelectedIndex));
+                frame != null && AnalysisSigned(frame.View.Layer) ? -1 : frame?.View.Palette ?? Math.Max(0, palette.SelectedIndex));
             const TextFormatFlags flags = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
-            TextRenderer.DrawText(e.Graphics, "0", font, new Point(0, y), paletteScale.ForeColor, flags);
+            TextRenderer.DrawText(e.Graphics, frame != null && AnalysisSigned(frame.View.Layer) ? "−" : "0", font, new Point(0, y), paletteScale.ForeColor, flags);
             TextRenderer.DrawText(e.Graphics, paletteScale.Text, font,
                 new Rectangle(font.Height, y, Math.Max(0, size.Width - font.Height), font.Height),
                 paletteScale.ForeColor, flags | TextFormatFlags.Right | TextFormatFlags.EndEllipsis);
@@ -147,7 +192,12 @@ namespace BecquerelMonitor
             }
 
             DrawRange(g, map, First, Last, false);
-            if (Background != null && BackgroundPath == null) DrawRange(g, map, bgFirst, bgLast, true);
+            if (pickingReference) DrawRange(g, map, (long)pickFirst.Value - 1, (long)pickLast.Value - 1, true);
+            else if (analysisBackground != null)
+            {
+                foreach (var range in analysisRanges) DrawRange(g, map, range.First, range.Last, true);
+            }
+            else if (Background != null && BackgroundPath == null) DrawRange(g, map, bgFirst, bgLast, true);
             DrawBand(g, map);
             if (OnTimeEdge)
             {
@@ -163,12 +213,16 @@ namespace BecquerelMonitor
             if (HasPlot)
             {
                 var plot = SpectrumBounds(map);
-                if (Selection != null)
+                if (frame.Profile != null || comparison != null)
+                    TextAt(g, AnalysisPlotTitle(), Ink, plot.Left, plot.Top - LineHeight - 3, plot.Width);
+                else if (Selection != null)
                     TextAt(g, Get(Subtract ? "Net" : "Sum") + "   ·   " + Get(cps.Checked ? "Cps" : "Counts") +
                         (Background != null && preview.SelectedIndex == 0 ? "    + " + Get("Background") : ""),
                         Ink, plot.Left, plot.Top - LineHeight - 3, plot.Width);
                 if (e.ClipRectangle.Bottom <= plot.Top - LineHeight / 2) return;
-                DrawSpectrum(g, plot);
+                if (frame.Profile != null) DrawVariability(g, plot);
+                else if (comparison != null) DrawComparison(g, plot);
+                else DrawSpectrum(g, plot);
                 DrawBand(g, plot);
                 axisY = plot.Bottom + 1;
                 if (ChartRight - TracksLeft(map) > 135) DrawStats(g, map);
@@ -280,17 +334,19 @@ namespace BecquerelMonitor
         void DrawTracks(Graphics g, Rectangle map)
         {
             var d = frame.Data;
-            double[][] series = { d.Band, d.Rate, d.Temperature, d.Dose };
+            double[][] series = { d.Band, d.Rate, d.Temperature, d.Dose, null, null, null };
             int index = 0;
-            for (int k = 0; k < tracks.Length; k++)
+            var visibleTracks=tracks.Concat(studyTracks).ToArray();
+            for (int k = 0; k < visibleTracks.Length; k++)
             {
-                if (!tracks[k].Checked) continue;
+                if (!visibleTracks[k].Checked) continue;
+                if (k >= 4) series[k] = BlockTrack(k);
                 int width = (ChartRight - TracksLeft(map)) / TrackCount;
                 int x = TracksLeft(map) + width * index++ + 6;
                 width -= 10;
                 if (width < 10) continue;
-                TextAt(g, tracks[k].Text, Lines[k], x, 0, width, TextFormatFlags.HorizontalCenter);
-                TextAt(g, k < 2 ? Get("Cps") : k == 2 ? "°C" : Get("DoseUnit"), Ink, x, LineHeight, width, TextFormatFlags.HorizontalCenter);
+                TextAt(g, visibleTracks[k].Text, Lines[k], x, 0, width, TextFormatFlags.HorizontalCenter);
+                TextAt(g, k < 2 || k == 6 ? Get("Cps") : k == 2 ? "°C" : k == 3 ? Get("DoseUnit") : k == 4 ? "%" : "ch", Ink, x, LineHeight, width, TextFormatFlags.HorizontalCenter);
                 var range = common.Checked && k < 2 ? d.Band.Concat(d.Rate) : series[k];
                 var values = range.Where(v => !double.IsNaN(v) && !double.IsInfinity(v)).DefaultIfEmpty(0);
                 double min = values.Min(), max = values.Max();
@@ -388,7 +444,7 @@ namespace BecquerelMonitor
         {
             if (closed) return;
             int x = TracksLeft(map) + 12;
-            int y = map.Bottom + SpectrumGap + (Background == null ? 4 : 6) * LineHeight + ScalePixels(5);
+            int y = map.Bottom + SpectrumGap + (Background == null && analysisBackground == null ? 4 : 6) * LineHeight + ScalePixels(5);
             var bounds = Rectangle.FromLTRB(x, y, ChartRight, SpectrumBounds(map).Bottom);
             bool side = frame != null && HasPlot && bounds.Width >= ScalePixels(154) &&
                 bounds.Height >= 5 * canvas.Font.Height + ScalePixels(4);
@@ -417,9 +473,9 @@ namespace BecquerelMonitor
             if (side && cursorStatus == null) return;
             if (readyStatus == null || (status.Text != readyStatus && status.Text != cursorStatus)) return;
             cursorStatus = !side && frame != null && onMap && !frame.Data.Sampled ?
-                Format("Cursor", frame.Row(cursorRow) + 1, frame.Row(cursorRow + 1), TimeLabel(cursorRow),
-                    cursorChannel, Axis(cursorChannel), kev.Text, frame.Data.Values[cursorRow * frame.View.Width + cursorColumn],
-                    frame.Data.Rate[cursorRow], frame.Data.Band[cursorRow]) : null;
+                Format("StudyCursor", frame.Row(cursorRow) + 1, frame.Row(cursorRow + 1), TimeLabel(cursorRow),
+                    cursorChannel, Axis(cursorChannel), kev.Text, frame.Display[cursorRow * frame.View.Width + cursorColumn],
+                    frame.Data.Rate[cursorRow], frame.Data.Band[cursorRow],MapUnit(frame.View.Layer)) : null;
             status.Text = cursorStatus ?? readyStatus;
         }
 
@@ -481,8 +537,8 @@ namespace BecquerelMonitor
             string Rate(double value, string format) => double.IsNaN(value) || double.IsInfinity(value)
                 ? "—" : value.ToString(format, Inv) + " " + Get("Cps");
             var data = frame.Data;
-            Pair(Get("CursorMap"), cursorColumn < 0 ? "—" :
-                Rate(data.Values[cursorRow * frame.View.Width + cursorColumn], "G4"), Ink);
+            double cell=cursorRow<0 || cursorColumn<0 ? double.NaN : frame.Display[cursorRow*frame.View.Width+cursorColumn];
+            Pair(Get("CursorMap"), double.IsNaN(cell) || double.IsInfinity(cell) ? "—" : cell.ToString("G4",Inv)+" "+MapUnit(frame.View.Layer), Ink);
             Pair(Get("CursorTotal"), cursorRow < 0 ? "—" : Rate(data.Rate[cursorRow], "G5"), Lines[1]);
             Pair(Get("Band"), cursorRow < 0 ? "—" : Rate(data.Band[cursorRow], "G5"), Lines[0]);
         }
@@ -493,20 +549,23 @@ namespace BecquerelMonitor
             TextAt(g, Get("Band") + "    " + Axis(bandLow).ToString("0.##", Inv) + " – " +
                 Axis(bandHigh).ToString("0.##", Inv) + " " + kev.Text, Lines[0], x, y, w);
             if (Selection == null) return;
-            long total = 0, background = 0;
+            var shownBg = analysisBackground ?? Background;
+            double seconds = analysisBackground?.Seconds ?? (Background == null ? 0 : BackgroundTime);
+            long total = 0;
+            double background = 0;
             for (int c = bandLow; c < bandHigh; c++)
             {
                 total += Selection.Counts[c];
-                if (Background != null) background += Background.Counts[c];
+                if (shownBg != null) background += comparison?.Reference[c] ?? shownBg.Counts[c];
             }
             double rate = total / (double)Selection.Seconds;
             TextAt(g, Format("BandCounts", total), Ink, x, y + LineHeight, w);
             TextAt(g, Format("Rate", rate), Lines[0], x, y + LineHeight * 2, w);
             TextAt(g, Format("TotalRate", (double)Selection.Total / Selection.Seconds), Lines[1], x, y + LineHeight * 3, w);
-            if (Background != null)
+            if (shownBg != null)
             {
-                TextAt(g, Format("BgRate", background / BackgroundTime), Color.Cyan, x, y + LineHeight * 4, w);
-                TextAt(g, Format("NetRate", rate - background / BackgroundTime), Ink, x, y + LineHeight * 5, w);
+                TextAt(g, Format("BgRate", background / seconds), Color.Cyan, x, y + LineHeight * 4, w);
+                TextAt(g, Format("NetRate", rate - background / seconds), Ink, x, y + LineHeight * 5, w);
             }
         }
     }

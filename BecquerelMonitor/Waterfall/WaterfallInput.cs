@@ -119,7 +119,7 @@ namespace BecquerelMonitor
                 var interrupted = drag;
                 drag = Drag.None;
                 UpdatePointer(null, MapBounds());
-                if (interrupted == Drag.Rows) SelectRows(First, Last);
+                if (interrupted == Drag.Rows && !pickingReference) SelectRows(First, Last);
                 if (interrupted == Drag.Band) RequestFrame();
             };
             SetupContextMenu();
@@ -145,6 +145,8 @@ namespace BecquerelMonitor
                 focusX = point.X >= map.Left && point.X < map.Right ? Fraction(point.X, map.Left, map.Width) : 0.5;
                 focusTime = point.Y >= map.Top && point.Y < map.Bottom ? Fraction(point.Y, map.Top, map.Height) : 0.5;
             };
+            Command("AnalysisSelected", "AnalysisPageTip", AnalyzeSelection, () => count > 0);
+            Command("AnalysisManual", "AnalysisPageTip", CompareSelection, () => count > 0);
             Command("Create", "CreateTip", ExportSelection, () => create.Enabled);
             Command("MenuPin", "PinTip", PinBackground, () => pin.Enabled);
             Command("Clear", "ClearTip", ClearBackground, () => Background != null);
@@ -305,7 +307,7 @@ namespace BecquerelMonitor
             // that existed before that click, and ignore the second mouse-up.
             if (secondRowClick && e.Y <= map.Bottom && (ModifierKeys & Keys.Shift) == 0)
             {
-                SelectRows(beforeClickFirst, beforeClickLast);
+                if (activeHit == null) SelectRows(beforeClickFirst, beforeClickLast);
                 FitRows();
                 return;
             }
@@ -330,6 +332,11 @@ namespace BecquerelMonitor
             }
             else
             {
+                if (!pickingReference && activeHit != null && card.Visible)
+                {
+                    rowClick = true;
+                    return;
+                }
                 rowClick = e.Button == MouseButtons.Left;
                 beforeClickFirst = First;
                 beforeClickLast = Last;
@@ -352,7 +359,9 @@ namespace BecquerelMonitor
             if (drag == Drag.Rows)
             {
                 long row = DragRow(e.Y, map);
+                if (pickingReference) { DragReference(row); return; }
                 follow.Checked = false;
+                if (activeHit != null) { StopComparison(); ShowJournal(false); RequestFrame(); }
                 First = Math.Min(anchorRow, row); Last = Math.Max(anchorRow, row);
                 sum?.Cancel(); Selection = null;
                 RefreshTools();
@@ -379,7 +388,8 @@ namespace BecquerelMonitor
             {
                 long row = DragRow(e.Y, map);
                 if (HitRow(anchor.Y, map) != row) rowClick = false;
-                SelectRows(anchorRow, row);
+                if (pickingReference) DragReference(row);
+                else SelectRows(anchorRow, row);
             }
             if (action == Drag.Band)
             {

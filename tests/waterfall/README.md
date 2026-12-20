@@ -167,3 +167,77 @@ try {
 ~~~
 
 `RecordingProbe` без второго аргумента сам создаёт файл с маской 31. Материалы этой проверки лежат в подкаталоге `append-only`. Проба сверяет все исходные байты, калибровку новой строки, число импульсов и живое время, копию, экспорт при обрыве закрытия и отказ при ошибке CRC.
+
+## Поиск и сравнение спектрограмм
+
+Для `AnalysisProbe.cs` используйте ту же отдельную Release-сборку с копией поставочного конфига и те же переменные `$bin` и `$cases`, что и в начале документа. В примере файлы создаются в новых каталогах. Для повторного прогона выберите другое имя каталога.
+
+~~~powershell
+$probe = (Resolve-Path tests/waterfall/AnalysisProbe.cs).Path
+$out = Join-Path $cases ('analysis-' + [Guid]::NewGuid().ToString('N'))
+Push-Location $bin
+try {
+    & 'C:/Program Files/Microsoft Visual Studio/2022/Community/MSBuild/Current/Bin/Roslyn/csc.exe' /nologo /target:exe /platform:x64 /r:BecquerelMonitor.exe /r:WeifenLuo.WinFormsUI.Docking.dll /out:AnalysisProbe.exe $probe
+    if ($LASTEXITCODE) { throw 'AnalysisProbe compilation failed' }
+    & ./AnalysisProbe.exe --live "$out/live" ru-RU
+    if ($LASTEXITCODE) { throw 'Live prefix check failed' }
+    & ./AnalysisProbe.exe --pulse "$out/pulse" en-US
+    if ($LASTEXITCODE) { throw 'Pulse check failed' }
+    & ./AnalysisProbe.exe --steady "$out/steady" ru-RU
+    if ($LASTEXITCODE) { throw 'Steady check failed' }
+    & ./AnalysisProbe.exe "$cases/v5good.aswf" "$out/nominal" ru-RU
+    if ($LASTEXITCODE) { throw 'Nominal exposure check failed' }
+} finally { Pop-Location }
+~~~
+
+Проверяется настоящий документ WinForms с отдельной правой панелью. Проба запускает цикл обработки сообщений, читает строки, нажимает кнопки и сохраняет локальные снимки окон. Для ASWF v7 генерируются две записи по 96 строк с переменной экспозицией и разрывом. На плоском спектре не должно быть опоры K-40 и кандидатов. В положительном контроле добавлено 1000 имп/с в канал 588 на строках 25–40. Проверяются точные границы и полоса, экспозиции 24 и 48 с, вычитание, запрет пересекающегося фона, профиль изменчивости, передача исходных спектров, возврат к выделению и отмена. В обоих тестах проверены направление поправки и сохранение суммы с учётом краёв при сдвиге на ±5 каналов. В `v5good.aswf` одна из двух строк имеет только номинальную длительность.
+
+Для архивной записи вместо режима укажите путь к ASWF, каталог снимков и культуру. Можно добавить четвёртым аргументом номер строки от единицы, которая должна попасть в событие. Пятый аргумент `aligned` проверяет выравнивание фона, `mixed` проверяет отказ от коррекции. При этом дополнительно снимаются окна сравнения пиков и стабильности. Снимки реальных данных держите вне Git.
+
+Режим `--live` дописывает 7 строк через штатный ASWF writer после начала чтения 98 строк. Для блоков по 5 с проверяются неизменность границы текущего поиска, 3 отложенные строки и 21 полный блок при повторном открытии. На синтетической добавке `--pulse` дополнительно проверены численное значение карты, строка курсора, SVG, CSV и отмена экспорта.
+
+## Численные контроли AMBER346
+
+[Прогноз и разбиение](forecast-validation.md) · [Реальные записи](archive-validation.md) · [Периоды и компоненты](research-validation.md) · [Журнал реализации](../../docs/spectrogram-analysis/implementation-log.md#implementation).
+
+Следующий пример запускается из корня проекта в PowerShell 7. Пробы используют исходные файлы алгоритмов с минимальными заменами чтения. Для проверки интеграции с интерфейсом нужна также AnalysisProbe.
+
+```powershell
+$root = $PWD.Path
+$lane = 'D:/BqMoni_Claude'
+$d=Join-Path $lane ("controls-"+[guid]::NewGuid().ToString("N"))
+$w=Join-Path $root 'BecquerelMonitor/Waterfall'
+$t=Join-Path $root 'tests/waterfall'
+$csc='C:/Program Files/Microsoft Visual Studio/2022/Community/MSBuild/Current/Bin/Roslyn/csc.exe'
+New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null
+& $csc /nologo "/out:$d/CalibrationProbe.exe" "$t/CalibrationProbe.cs" "$w/WaterfallCalibrationStudy.cs"
+if ($LASTEXITCODE) { throw 'Calibration compilation' }
+& "$d/CalibrationProbe.exe"
+if ($LASTEXITCODE) { throw 'Calibration' }
+& $csc /nologo /main:ResearchProbe "/out:$d/ResearchProbe.exe" "$t/ResearchProbe.cs" "$w/WaterfallResearch.cs"
+if ($LASTEXITCODE) { throw 'Research compilation' }
+& "$d/ResearchProbe.exe"
+if ($LASTEXITCODE) { throw 'Research' }
+& $csc /nologo /main:ExternalProbe "/out:$d/ExternalProbe.exe" "$t/ExternalProbe.cs" "$t/ResearchProbe.cs" "$w/WaterfallResearch.cs" "$w/WaterfallExternal.cs"
+if ($LASTEXITCODE) { throw 'External compilation' }
+& "$d/ExternalProbe.exe" $d
+if ($LASTEXITCODE) { throw 'External' }
+```
+
+## Глобальные критерии поиска
+
+См. [научную проверку и условия применения порогов](search-criteria-validation.md). Для проверки настроек на частной сборке используйте отдельный каталог для каждого запуска. Проба перенаправляет файл записи в этот каталог, проверяет XML и делает снимки двух вкладок.
+
+```powershell
+$probe = (Resolve-Path tests/waterfall/SearchPreferencesProbe.cs).Path
+Push-Location $bin
+try {
+    & 'C:/Program Files/Microsoft Visual Studio/2022/Community/MSBuild/Current/Bin/Roslyn/csc.exe' /nologo /target:exe /platform:x64 /r:BecquerelMonitor.exe /r:WeifenLuo.WinFormsUI.Docking.dll /out:SearchPreferencesProbe.exe $probe
+    if ($LASTEXITCODE) { throw 'Compilation failed' }
+    foreach ($lang in 'ru-RU','en-US') {
+        $dir = Join-Path $cases ([guid]::NewGuid().ToString('N') + '-' + $lang)
+        & ./SearchPreferencesProbe.exe $dir $lang
+        if ($LASTEXITCODE) { throw "Preferences failed $lang" }
+    }
+} finally { Pop-Location }
+```

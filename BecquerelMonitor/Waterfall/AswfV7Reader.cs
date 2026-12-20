@@ -519,6 +519,13 @@ namespace BecquerelMonitor
                 Temperature = double.NaN, Dose = double.NaN
             };
             var fields = value.Fields;
+            if (fields.TryGetValue(5, out var startField))
+                row.StartUtcTicks = Utc(BitConverter.ToInt64(startField, 0));
+            else if (fields.TryGetValue(7, out var realField))
+            {
+                ulong wallUs = BitConverter.ToUInt64(realField, 0);
+                if (wallUs <= (ulong)ticks / 10) row.StartUtcTicks = ticks - (long)wallUs * 10;
+            }
             if (history.Tag == 0 && fields.Count == 0) return row;
             if (history.Tag != 0)
             {

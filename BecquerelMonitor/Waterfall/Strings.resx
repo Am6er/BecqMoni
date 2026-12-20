@@ -385,4 +385,349 @@
   <data name="V7Duplicate" xml:space="preserve"><value>Duplicate rows were counted once.</value></data>
   <data name="V7Unverified" xml:space="preserve"><value>The v6 segment journal was missing or could not confirm all source segments.</value></data>
   <data name="ConvertGps" xml:space="preserve"><value>The legacy row contains an incomplete or invalid coordinate pair.</value></data>
+  <data name="Analysis" xml:space="preserve"><value>Analysis</value></data>
+  <data name="AnalysisPageTip" xml:space="preserve"><value>Search for changes or compare the selected rows with background.</value></data>
+  <data name="AnalysisScope" xml:space="preserve"><value>Search range</value></data>
+  <data name="AnalysisWhole" xml:space="preserve"><value>Entire recording</value></data>
+  <data name="AnalysisSelection" xml:space="preserve"><value>Selected rows</value></data>
+  <data name="AnalysisSelected" xml:space="preserve"><value>Analyze selected rows…</value></data>
+  <data name="AnalysisBand" xml:space="preserve"><value>Also check the selected band</value></data>
+  <data name="AnalysisIdle" xml:space="preserve"><value>No search yet. Choose the time range and start a search.</value></data>
+  <data name="AnalysisRunning" xml:space="preserve"><value>Checking rows {0}–{1}…</value></data>
+  <data name="AnalysisCoverage" xml:space="preserve"><value>Rows {0}. Used {1}, skipped {2}, segments {3}. Candidates {4}.</value></data>
+  <data name="AnalysisCaution" xml:space="preserve"><value>Archive screening. The list shows observed / expected counts. Scores are local and do not account for multiple tests.</value></data>
+  <data name="AnalysisAny" xml:space="preserve"><value>All changes</value></data>
+  <data name="AnalysisCounts" xml:space="preserve"><value>Count changes</value></data>
+  <data name="AnalysisShift" xml:space="preserve"><value>Possible drift</value></data>
+  <data name="AnalysisNew" xml:space="preserve"><value>Change search</value></data>
+  <data name="AnalysisManual" xml:space="preserve"><value>Compare selected rows with background…</value></data>
+  <data name="AnalysisVariability" xml:space="preserve"><value>Variability in view (SDIQ / SDU)</value></data>
+  <data name="AnalysisVariabilityHint" xml:space="preserve"><value>The profile shows where rates vary. Select a band on the profile to see its time series. SDU uses the current time and channel grouping. Blue is lower, red higher. Zoom changes grouping.</value></data>
+  <data name="AnalysisProfile" xml:space="preserve"><value>SDIQ · RMS of SDU in this view</value></data>
+  <data name="AnalysisChannels" xml:space="preserve"><value>Ch. {0}–{1}</value></data>
+  <data name="AnalysisTotal" xml:space="preserve"><value>All channels</value></data>
+  <data name="AnalysisFound" xml:space="preserve"><value>Search results</value></data>
+  <data name="AnalysisMarks" xml:space="preserve"><value>Markers in view</value></data>
+  <data name="AnalysisFiltered" xml:space="preserve"><value>No candidates match this filter.</value></data>
+  <data name="AnalysisNone" xml:space="preserve"><value>No changes found under these conditions.</value></data>
+  <data name="AnalysisReview" xml:space="preserve"><value>Open event</value></data>
+  <data name="AnalysisReturn" xml:space="preserve"><value>My selection</value></data>
+  <data name="AnalysisBack" xml:space="preserve"><value>Back to list</value></data>
+  <data name="AnalysisBackManual" xml:space="preserve"><value>To analysis</value></data>
+  <data name="AnalysisPrev" xml:space="preserve"><value>‹ Previous</value></data>
+  <data name="AnalysisNext" xml:space="preserve"><value>Next ›</value></data>
+  <data name="AnalysisOpen" xml:space="preserve"><value>Open pair…</value></data>
+  <data name="AnalysisDetails" xml:space="preserve"><value>Calculation…</value></data>
+  <data name="AnalysisBefore" xml:space="preserve"><value>Before</value></data>
+  <data name="AnalysisBoth" xml:space="preserve"><value>Both sides</value></data>
+  <data name="AnalysisAfter" xml:space="preserve"><value>After</value></data>
+  <data name="AnalysisPick" xml:space="preserve"><value>Choose background…</value></data>
+  <data name="AnalysisPickHint" xml:space="preserve"><value>Drag on the map or enter the first and last background rows. The sample is locked.</value></data>
+  <data name="AnalysisApply" xml:space="preserve"><value>Use background</value></data>
+  <data name="AnalysisAbort" xml:space="preserve"><value>Cancel</value></data>
+  <data name="AnalysisFit" xml:space="preserve"><value>Show both</value></data>
+  <data name="AnalysisRaw" xml:space="preserve"><value>Original map</value></data>
+  <data name="AnalysisDelta" xml:space="preserve"><value>Map − background</value></data>
+  <data name="AnalysisSample" xml:space="preserve"><value>Sample</value></data>
+  <data name="AnalysisAlign" xml:space="preserve"><value>Align background to sample peaks</value></data>
+  <data name="AnalysisStability" xml:space="preserve"><value>Scale stability</value></data>
+  <data name="AnalysisNoAnchor" xml:space="preserve"><value>Run a search first. No reliable K-40 points are available for this range.</value></data>
+  <data name="AnalysisStabilityHint" xml:space="preserve"><value>Channels by block · click to select rows</value></data>
+  <data name="AnalysisPeaks" xml:space="preserve"><value>Compare peaks…</value></data>
+  <data name="AnalysisK" xml:space="preserve"><value>K-40 on map</value></data>
+  <data name="AnalysisTl" xml:space="preserve"><value>Tl-208 on map</value></data>
+  <data name="AnalysisLines" xml:space="preserve"><value>Above continuum · counts/s</value></data>
+  <data name="AnalysisEnergy" xml:space="preserve"><value>keV ≈</value></data>
+  <data name="AnalysisPercent" xml:space="preserve"><value>Δ, %</value></data>
+  <data name="AnalysisLibrary" xml:space="preserve"><value>Library line…</value></data>
+  <data name="AnalysisLineHint" xml:space="preserve"><value>Choose a nominal energy to inspect its window. Blue sides estimate continuum. The error covers counting only. For a library line, select it under Graphs, then press Library line again. A single window cannot identify a nuclide.</value></data>
+  <data name="AnalysisMixed" xml:space="preserve"><value>Possible scale instability. Alignment and line estimates disabled. Check peak shapes.</value></data>
+  <data name="AnalysisCorrected" xml:space="preserve"><value>Aligned background · spectrum</value></data>
+  <data name="AnalysisUncorrected" xml:space="preserve"><value>Original channels · no alignment</value></data>
+  <data name="AnalysisNetPlot" xml:space="preserve"><value>Sample − background · counts/s/channel</value></data>
+  <data name="AnalysisOverlayPlot" xml:space="preserve"><value>Green sample, cyan background · counts/s/channel</value></data>
+  <data name="AnalysisDifference" xml:space="preserve"><value>{0:G5} keV   Δ {1:+0.####;-0.####;0} ± {2:0.####} counts/s   </value></data>
+  <data name="AnalysisWeak" xml:space="preserve"><value>Weak background line. Percentage hidden.</value></data>
+  <data name="AnalysisRows" xml:space="preserve"><value>Sample · rows {0}–{1}</value></data>
+  <data name="AnalysisBackground" xml:space="preserve"><value>Background · rows {0} · {1:G6} s</value></data>
+  <data name="AnalysisRates" xml:space="preserve"><value>All channels · {0:0.##} − {1:0.##} = {2:+0.##;-0.##;0} counts/s ({3})</value></data>
+  <data name="AnalysisData" xml:space="preserve"><value>Sample {0}–{1} · {2} counts in {3:G8} s. Background {4} · {5} counts in {6:G8} s. Raw spectra.</value></data>
+  <data name="AnalysisCenters" xml:space="preserve"><value>K-40 centre / estimated FWHM in channels. Sample {0} / {1}, background {2} / {3}.</value></data>
+  <data name="AnalysisScore" xml:space="preserve"><value>Original search · {0:G6} observed, {1:G6} expected. Local score {2:G4}.</value></data>
+  <data name="AnalysisLost" xml:space="preserve"><value>Outside the aligned range · low {0:G5}, high {1:G5} counts.</value></data>
+  <data name="AnalysisFormula" xml:space="preserve"><value>Edges [{0}, {1}, {2}, {3}), right excluded. Left / centre / right counts. Sample {4}. Background {5}. Subtract both sides × {6:G5} from the centre, divide by time. Δ {7:G6} ± {8:G5} counts/s.</value></data>
+  <data name="AnalysisBusyRange" xml:space="preserve"><value>Choose an ordered range outside the sample and detected events. While recording use earlier rows only.</value></data>
+  <data name="AnalysisIncomplete" xml:space="preserve"><value>Missing or incompatible rows. Choose one continuous interval.</value></data>
+  <data name="FindChanges" xml:space="preserve"><value>Find events</value></data>
+  <data name="CancelAnalysis" xml:space="preserve"><value>Cancel search</value></data>
+  <data name="NoAnalysisBackground" xml:space="preserve"><value>No adjacent background. Choose background manually.</value></data>
+  <data name="PreviousAnalysis" xml:space="preserve"><value>Earlier results are still available.</value></data>
+  <data name="AnalysisRawTransfer" xml:space="preserve"><value>Alignment is for preview only. Open the two original spectra without the correction?</value></data>
+  <data name="AnalysisCursor" xml:space="preserve"><value>Rows {0}–{1}   {2}   Ch {3}   {4:0.##} {5}   SDU {6:G4}   Total {7:G5} cps   Band {8:G5} cps</value></data>
+  <data name="AnalysisTests" xml:space="preserve"><value>Expected by {0}. Window comparisons {1}. No correction for multiple testing.</value></data>
+  <data name="AnalysisByShape" xml:space="preserve"><value>spectral fraction</value></data>
+  <data name="AnalysisByTime" xml:space="preserve"><value>exposure</value></data>
+  <data name="AnalysisRegimes" xml:space="preserve"><value>Archive segments between change points</value></data>
+  <data name="AnalysisGoRegime" xml:space="preserve"><value>Select segment on map</value></data>
+  <data name="AnalysisRegime" xml:space="preserve"><value>Rows {0}–{1}   ·   {2:F2} cps</value></data>
+  <data name="AnalysisHistory" xml:space="preserve"><value>Line trends…</value></data>
+  <data name="AnalysisHistoryHint" xml:space="preserve"><value>Sample rows from left to right. Net rates minus the same background, counts/s ± counting error. Each line has its own scale. Select a row to inspect the spectrum. Check 609, 1120, 1764 and 2204 together for Bi-214. Neighbouring windows can overlap. K-40 and Tl-208 are controls.</value></data>
+  <data name="AnalysisKeV" xml:space="preserve"><value>keV</value></data>
+  <data name="AnalysisTransferNote" xml:space="preserve"><value>Original spectra. Preview only, background to sample channel scale.</value></data>
+  <data name="StudyMode" xml:space="preserve"><value>Background and search</value></data>
+  <data name="StudyLocal" xml:space="preserve"><value>Archive · neighbours</value></data>
+  <data name="StudyInitial" xml:space="preserve"><value>Fixed reference</value></data>
+  <data name="StudyFast" xml:space="preserve"><value>Fast EWMA</value></data>
+  <data name="StudySlow" xml:space="preserve"><value>Slow EWMA</value></data>
+  <data name="StudyGate" xml:space="preserve"><value>EWMA · cell gate</value></data>
+  <data name="StudyWhole" xml:space="preserve"><value>EWMA · row gate</value></data>
+  <data name="StudyExtra" xml:space="preserve"><value>Time windows, lines, tail and last channel</value></data>
+  <data name="StudyChannels" xml:space="preserve"><value>Test each raw channel on successive rows</value></data>
+  <data name="StudyConfigure" xml:space="preserve"><value>Search settings…</value></data>
+  <data name="StudyThreshold" xml:space="preserve"><value>Screening threshold</value></data>
+  <data name="StudySeconds" xml:space="preserve"><value>Block, s (whole rows)</value></data>
+  <data name="StudyTrain" xml:space="preserve"><value>First / restart, blocks</value></data>
+  <data name="StudyTau" xml:space="preserve"><value>Fast / slow, h</value></data>
+  <data name="StudySeed" xml:space="preserve"><value>Use current selection as initial reference</value></data>
+  <data name="StudySettingsNote" xml:space="preserve"><value>Archive compares neighbours on both sides. Forecasts use earlier blocks only. With a fixed selection, start the scan at that selection and forecast until the end. Live recording uses forecasts only.</value></data>
+  <data name="StudySchedule" xml:space="preserve"><value>Time scales · 1, 5, 15, 30 min and 1, 3, 6, 12, 24 h. Whole rows only. Energy windows use approximate resolution of 7% at 662 keV.</value></data>
+  <data name="StudyQuality" xml:space="preserve"><value>Row flags or grid</value></data>
+  <data name="StudyDuration" xml:space="preserve"><value>Invalid or nominal exposure</value></data>
+  <data name="StudyTime" xml:space="preserve"><value>Invalid time</value></data>
+  <data name="StudyRead" xml:space="preserve"><value>Read error, duplicate or wrong grid</value></data>
+  <data name="StudyBreak" xml:space="preserve"><value>Continuity break before row</value></data>
+  <data name="StudyPartial" xml:space="preserve"><value>Only part of the detail was retained. Narrow the time range.</value></data>
+  <data name="StudyUnstable" xml:space="preserve"><value>Check the initial reference for possible signal or instability.</value></data>
+  <data name="StudySummary" xml:space="preserve"><value>Training {0} blocks ({1:F1} h), ready {2} ({3:F1} h), rejected by row gate {4}. Pending rows {5}.</value></data>
+  <data name="StudyOK" xml:space="preserve"><value>Apply</value></data>
+  <data name="StudyReview" xml:space="preserve"><value>Coverage and forecast…</value></data>
+  <data name="StudyMethods" xml:space="preserve"><value>Research…</value></data>
+  <data name="StudyExternal" xml:space="preserve"><value>External series…</value></data>
+  <data name="StudyReport" xml:space="preserve"><value>Report and CSV…</value></data>
+  <data name="StudyScales" xml:space="preserve"><value>Calibration…</value></data>
+  <data name="StudyHypotheses" xml:space="preserve"><value>Nuclides and causes…</value></data>
+  <data name="StudyChoose" xml:space="preserve"><value>First run a search or select a suitable interval.</value></data>
+  <data name="StudyEstimate" xml:space="preserve"><value>Diagnostics only. Observed / expected counts in the original search. Inspect the reference and the number of tests.</value></data>
+  <data name="StudyStats" xml:space="preserve"><value>Tests {0} · threshold {1:G4} · channels {2} · groups {3}</value></data>
+  <data name="StudyProfile" xml:space="preserve"><value>Before updating the background · counts/s</value></data>
+  <data name="StudyAudit" xml:space="preserve"><value>Data and gaps</value></data>
+  <data name="StudyWindows" xml:space="preserve"><value>Supporting windows</value></data>
+  <data name="StudyAlerts" xml:space="preserve"><value>Cell checks</value></data>
+  <data name="StudyCounts" xml:space="preserve"><value>Observed</value></data>
+  <data name="StudyExpected" xml:space="preserve"><value>Expected</value></data>
+  <data name="StudyExposure" xml:space="preserve"><value>Recorded s</value></data>
+  <data name="StudyRows" xml:space="preserve"><value>Rows</value></data>
+  <data name="StudyCold" xml:space="preserve"><value>Training</value></data>
+  <data name="StudyGaps" xml:space="preserve"><value>Start of segment</value></data>
+  <data name="StudyMissing" xml:space="preserve"><value>No applicable data</value></data>
+  <data name="StudyLimited" xml:space="preserve"><value>The model has no support for the observed counts.</value></data>
+  <data name="StudyTest" xml:space="preserve"><value>Local conditional p {0}. Bonferroni bound {1} for {2} comparisons. Data-dependent selection and segmentation remain uncalibrated.</value></data>
+  <data name="StudyOriginal" xml:space="preserve"><value>Original search · {0}. Source rows {1}–{2}. Sample {3:G7} s, reference {4:G7} s. Window counts {5:G8} / {6:G8}.</value></data>
+  <data name="StudyForecastOnly" xml:space="preserve"><value>Expected counts from predictions made before each block.</value></data>
+  <data name="StudyTune" xml:space="preserve"><value>Energy anchors, keV separated by spaces. Leave blank for automatic selection.</value></data>
+  <data name="StudyInvalid" xml:space="preserve"><value>Enter positive finite energies in keV with a decimal point.</value></data>
+  <data name="StudyNoCal" xml:space="preserve"><value>No validated energy calibration. Channel analysis only.</value></data>
+  <data name="ResearchTitle" xml:space="preserve"><value>Spectral research</value></data>
+  <data name="ResearchInsufficient" xml:space="preserve"><value>Run an analysis with at least eight blocks first.</value></data>
+  <data name="ResearchCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="ResearchSeries" xml:space="preserve"><value>Time series</value></data>
+  <data name="ResearchCorrelation" xml:space="preserve"><value>Correlations</value></data>
+  <data name="ResearchPeriod" xml:space="preserve"><value>Lomb–Scargle periodogram</value></data>
+  <data name="ResearchModels" xml:space="preserve"><value>Components</value></data>
+  <data name="ResearchCoverage" xml:space="preserve"><value>Live coverage</value></data>
+  <data name="ResearchLag" xml:space="preserve"><value>Block lag</value></data>
+  <data name="ResearchBestPeriod" xml:space="preserve"><value>Training peak</value></data>
+  <data name="ResearchError" xml:space="preserve"><value>Holdout RMS</value></data>
+  <data name="ResearchShape" xml:space="preserve"><value>Shape / time weight / residual RMS</value></data>
+  <data name="ResearchCaution" xml:space="preserve"><value>Exploratory results. Correlation and period peaks do not establish physical causes. Compare holdout errors and seeds.</value></data>
+  <data name="ExternalTitle" xml:space="preserve"><value>External series</value></data>
+  <data name="ExternalNone" xml:space="preserve"><value>No external series matched.</value></data>
+  <data name="ExternalOpen" xml:space="preserve"><value>Import CSV</value></data>
+  <data name="ExternalMatch" xml:space="preserve"><value>Match</value></data>
+  <data name="ExternalAccept" xml:space="preserve"><value>Apply</value></data>
+  <data name="ExternalWindow" xml:space="preserve"><value>Window, s</value></data>
+  <data name="ExternalScatter" xml:space="preserve"><value>Scatter</value></data>
+  <data name="ExternalDetector" xml:space="preserve"><value>Detector over time</value></data>
+  <data name="ExternalValues" xml:space="preserve"><value>External over time</value></data>
+  <data name="ExternalCoverage" xml:space="preserve"><value>Coverage</value></data>
+  <data name="ExternalMissing" xml:space="preserve"><value>Missing blocks</value></data>
+  <data name="ExternalTraining" xml:space="preserve"><value>First two thirds</value></data>
+  <data name="ExternalControl" xml:space="preserve"><value>Control third</value></data>
+  <data name="ExternalCaution" xml:space="preserve"><value>Association alone cannot establish a solar origin.</value></data>
+  <data name="ExternalTimingReady" xml:space="preserve"><value>Timing and location metadata available.</value></data>
+  <data name="ExternalTimingMissing" xml:space="preserve"><value>Solar hypothesis prerequisites incomplete.</value></data>
+  <data name="ExternalLocal" xml:space="preserve"><value>Select a local file.</value></data>
+  <data name="ExternalError" xml:space="preserve"><value>Import or matching failed.</value></data>
+  <data name="ExternalMatching" xml:space="preserve"><value>Matching…</value></data>
+  <data name="ExternalFormat" xml:space="preserve"><value>Import a CSV with UTC timestamps and source metadata. See the format in the project documentation.</value></data>
+  <data name="ExternalResolution" xml:space="preserve"><value>Resolution</value></data>
+  <data name="ExternalClock" xml:space="preserve"><value>Clock uncertainty</value></data>
+  <data name="StudyAnchorRole" xml:space="preserve"><value>Use</value></data>
+  <data name="StudyAnchorFit" xml:space="preserve"><value>Fit</value></data>
+  <data name="StudyAnchorTest" xml:space="preserve"><value>Holdout</value></data>
+  <data name="StudyAnchorWeak" xml:space="preserve"><value>Insufficient or overlapping</value></data>
+  <data name="StudyAnchorOne" xml:space="preserve"><value>Single peak. Zero offset assumed, no independent validation.</value></data>
+  <data name="StudyFit" xml:space="preserve"><value>Background → sample. Offset {0} ch, gain {1}. Peak validation {2}.</value></data>
+  <data name="StudyMix" xml:space="preserve"><value>Holdout deviance · single {0}, mixture {1}, broadening {2} channels. Second scale {3}, fraction {4}.</value></data>
+  <data name="StudyMixWarning" xml:space="preserve"><value>Possible mixture. Do not assign individual counts to the two states.</value></data>
+  <data name="StudyMixLine" xml:space="preserve"><value>Extra line, fit only · channel {0}, excess {1}. No independent validation.</value></data>
+  <data name="StudyPeakLabel" xml:space="preserve"><value>Center ± error, ch</value></data>
+  <data name="StudyInspect" xml:space="preserve"><value>Choose a background first.</value></data>
+  <data name="ResearchTotal" xml:space="preserve"><value>Total</value></data>
+  <data name="ResearchTemperature" xml:space="preserve"><value>Temperature</value></data>
+  <data name="ResearchCenter" xml:space="preserve"><value>K-40 center</value></data>
+  <data name="ResearchFwhm" xml:space="preserve"><value>K-40 FWHM</value></data>
+  <data name="ResearchExcluded" xml:space="preserve"><value>excluded</value></data>
+  <data name="ResearchDetrended" xml:space="preserve"><value>Detrended</value></data>
+  <data name="MapQuantity" xml:space="preserve"><value>Map quantity</value></data>
+  <data name="MapRaw" xml:space="preserve"><value>Counts</value></data>
+  <data name="MapDelta" xml:space="preserve"><value>Difference from reference</value></data>
+  <data name="MapSdu" xml:space="preserve"><value>Variability (SDU)</value></data>
+  <data name="MapRate" xml:space="preserve"><value>Count rate</value></data>
+  <data name="MapRelative" xml:space="preserve"><value>Relative change (expected ≥ 1)</value></data>
+  <data name="MapPearson" xml:space="preserve"><value>Pearson residual</value></data>
+  <data name="MapPositive" xml:space="preserve"><value>Positive anomaly q · previous 300 bins</value></data>
+  <data name="MapPoisson" xml:space="preserve"><value>Poisson deviance</value></data>
+  <data name="MapShape" xml:space="preserve"><value>Shape difference</value></data>
+  <data name="MapBackground" xml:space="preserve"><value>Expected background rate</value></data>
+  <data name="MapCorrected" xml:space="preserve"><value>Corrected difference</value></data>
+  <data name="MapCountsUnit" xml:space="preserve"><value>counts</value></data>
+  <data name="MapDevianceUnit" xml:space="preserve"><value>signed √deviance</value></data>
+  <data name="MapFractionUnit" xml:space="preserve"><value>fraction</value></data>
+  <data name="MapSdiqScope" xml:space="preserve"><value>SDIQ · RMS of SDU over displayed time window</value></data>
+  <data name="MapNoCorrection" xml:space="preserve"><value>Uncorrected reference</value></data>
+  <data name="MapSuspect" xml:space="preserve"><value>Correction unreliable</value></data>
+  <data name="MapAligned" xml:space="preserve"><value>Aligned reference</value></data>
+  <data name="MapExposure" xml:space="preserve"><value>Exposure</value></data>
+  <data name="MapObserved" xml:space="preserve"><value>Observed counts</value></data>
+  <data name="MapExpected" xml:space="preserve"><value>Expected counts</value></data>
+  <data name="MapDifference" xml:space="preserve"><value>Rate difference</value></data>
+  <data name="MapSum" xml:space="preserve"><value>Sum over channel group</value></data>
+  <data name="MapSaturated" xml:space="preserve"><value>Color clipped</value></data>
+  <data name="StudyFilter" xml:space="preserve"><value>Filter…</value></data>
+  <data name="StudyReset" xml:space="preserve"><value>Clear filter</value></data>
+  <data name="StudyFilterEnergy" xml:space="preserve"><value>Energy, keV (0 = open)</value></data>
+  <data name="StudyMinTime" xml:space="preserve"><value>Minimum exposure, s</value></data>
+  <data name="StudyMaxP" xml:space="preserve"><value>Local p at most (1 = all)</value></data>
+  <data name="StudySides" xml:space="preserve"><value>Before / after</value></data>
+  <data name="StudySideHint" xml:space="preserve"><value>Event vs each side and their sum. The last tab shows after minus before. Rows</value></data>
+  <data name="StudySideMissing" xml:space="preserve"><value>Two clean neighboring intervals are required in an archive.</value></data>
+  <data name="StudyNuclide" xml:space="preserve"><value>Nuclide</value></data>
+  <data name="StudySample" xml:space="preserve"><value>Event spectrum</value></data>
+  <data name="StudyNet" xml:space="preserve"><value>Open difference</value></data>
+  <data name="StudyFsa" xml:space="preserve"><value>Analyze with FSA</value></data>
+  <data name="StudyGlobalFsa" xml:space="preserve"><value>Open the original pair and enable the standard FSA mode for all spectra? Check detector response and geometry before interpreting results.</value></data>
+  <data name="StudyNeedPeaks" xml:space="preserve"><value>Enable peak search in the spectrum, then turn on FSA.</value></data>
+  <data name="StudyBandsA" xml:space="preserve"><value>Event left / peak / right</value></data>
+  <data name="StudyBandsB" xml:space="preserve"><value>Reference left / peak / right</value></data>
+  <data name="StudyOverlap" xml:space="preserve"><value>Nearby window overlaps</value></data>
+  <data name="StudyWeak" xml:space="preserve"><value>Inconclusive</value></data>
+  <data name="StudyEvidence" xml:space="preserve"><value>Observation</value></data>
+  <data name="StudyCaution" xml:space="preserve"><value>What remains to check</value></data>
+  <data name="StudyEvidenceHint" xml:space="preserve"><value>Multiple causes can coexist. Δ/u uses counting errors only. The line table subtracts side-band density and includes up to 32 library transitions by intensity. No efficiency or geometry is assumed. These numbers do not establish identification or activity.</value></data>
+  <data name="CauseNoise" xml:space="preserve"><value>Fluctuation</value></data>
+  <data name="LimitNoise" xml:space="preserve"><value>Local p and supporting windows. Check maxima on independent controls.</value></data>
+  <data name="CauseGain" xml:space="preserve"><value>Gain drift</value></data>
+  <data name="LimitGain" xml:space="preserve"><value>Compare held-out peaks. A single peak cannot distinguish gain and offset.</value></data>
+  <data name="CauseOffset" xml:space="preserve"><value>Zero shift</value></data>
+  <data name="LimitOffset" xml:space="preserve"><value>Check common displacement in channels. A fixed zero is a model assumption.</value></data>
+  <data name="CauseWidth" xml:space="preserve"><value>Resolution</value></data>
+  <data name="LimitWidth" xml:space="preserve"><value>Check peak wings and area at a stable center.</value></data>
+  <data name="CauseMix" xml:space="preserve"><value>Mixed scales</value></data>
+  <data name="LimitMix" xml:space="preserve"><value>Compare held-out deviance against broadening and a new line.</value></data>
+  <data name="CauseRows" xml:space="preserve"><value>Acquisition anomaly</value></data>
+  <data name="LimitRows" xml:space="preserve"><value>Inspect adjacent raw rows, flags and timestamps. Counts refer to overlapping forecast blocks.</value></data>
+  <data name="CauseNatural" xml:space="preserve"><value>Natural background</value></data>
+  <data name="LimitNatural" xml:space="preserve"><value>Check K and Tl controls and environmental conditions.</value></data>
+  <data name="CauseRn" xml:space="preserve"><value>Radon progeny</value></data>
+  <data name="LimitRn" xml:space="preserve"><value>Check the signs of Pb and Bi lines, overlap and K stability.</value></data>
+  <data name="CauseSource" xml:space="preserve"><value>Additional source</value></data>
+  <data name="LimitSource" xml:space="preserve"><value>Check 662 keV and companion lines with emission yields and detector response.</value></data>
+  <data name="CauseShield" xml:space="preserve"><value>Shielding</value></data>
+  <data name="LimitShield" xml:space="preserve"><value>Opposite changes require checking geometry and spectral composition.</value></data>
+  <data name="CausePile" xml:space="preserve"><value>Pile-up</value></data>
+  <data name="LimitPile" xml:space="preserve"><value>Check dead time, load, sum peaks and the adjacent tail.</value></data>
+  <data name="CauseCosmic" xml:space="preserve"><value>Cosmic contribution</value></data>
+  <data name="LimitCosmic" xml:space="preserve"><value>Verify the last channel meaning, clock and independent measurements. Coincidence alone is insufficient.</value></data>
+  <data name="CauseShape" xml:space="preserve"><value>Change in shape</value></data>
+  <data name="LimitShape" xml:space="preserve"><value>Normalized channels. Sparse bins can give infinite deviance. The cause remains open.</value></data>
+  <data name="StudyUnsupported" xml:space="preserve"><value>Positive counts where the model predicts zero. Check the baseline before interpretation.</value></data>
+  <data name="StudyReportTitle" xml:space="preserve"><value>Spectrogram analysis</value></data>
+  <data name="StudyReportDone" xml:space="preserve"><value>Report saved</value></data>
+  <data name="StudyReportNote" xml:space="preserve"><value>Rows start at 1, channels at 0. UTC, live seconds, counts and counts/s. Times refer to the search window. The episode may be longer. Blank or dashed values are unavailable. Search scores are diagnostic. Counting errors exclude event selection and alignment uncertainty.</value></data>
+  <data name="StudyReportBusy" xml:space="preserve"><value>Saving report… Click Report again to cancel.</value></data>
+  <data name="StudyReportFormat" xml:space="preserve"><value>Choose a new .html or .csv file.</value></data>
+  <data name="StudyReportSettings" xml:space="preserve"><value>Input and settings</value></data>
+  <data name="StudyReportValue" xml:space="preserve"><value>Value</value></data>
+  <data name="StudyEpisode" xml:space="preserve"><value>Last row of episode</value></data>
+  <data name="StudyReportResearch" xml:space="preserve"><value>Components and validation</value></data>
+  <data name="StudyReportSignals" xml:space="preserve"><value>Signals and periods</value></data>
+  <data name="StudyReportSource" xml:space="preserve"><value>External observations</value></data>
+  <data name="StudyReportCorr" xml:space="preserve"><value>Correlations</value></data>
+  <data name="StudyReportNet" xml:space="preserve"><value>Rate difference per channel</value></data>
+  <data name="StudyReportRaw" xml:space="preserve"><value>Original counts</value></data>
+  <data name="StudyReportFit" xml:space="preserve"><value>Reference on selected scale</value></data>
+  <data name="StudyReportMask" xml:space="preserve"><value>Rows and exclusions</value></data>
+  <data name="DriftCalculate" xml:space="preserve"><value>Calculate</value></data>
+  <data name="DriftQuick" xml:space="preserve"><value>Quick K-40 overview</value></data>
+  <data name="DriftRows" xml:space="preserve"><value>Rows</value></data>
+  <data name="DriftTime" xml:space="preserve"><value>Time</value></data>
+  <data name="DriftChannel" xml:space="preserve"><value>Channel</value></data>
+  <data name="DriftEnergy" xml:space="preserve"><value>Energy (keV)</value></data>
+  <data name="DriftError" xml:space="preserve"><value>Error (channels)</value></data>
+  <data name="DriftFwhm" xml:space="preserve"><value>FWHM (channels)</value></data>
+  <data name="DriftArea" xml:space="preserve"><value>Area/s</value></data>
+  <data name="DriftTemperature" xml:space="preserve"><value>Temperature</value></data>
+  <data name="DriftStatus" xml:space="preserve"><value>Status</value></data>
+  <data name="DriftRejected" xml:space="preserve"><value>Rejected</value></data>
+  <data name="DriftPercent" xml:space="preserve"><value>Shift (%)</value></data>
+  <data name="MapStandard" xml:space="preserve"><value>Standard view</value></data>
+  <data name="MapQuantityTip" xml:space="preserve"><value>Standard view uses the selected aggregation. Derived layers use sums without smoothing. Choose an event or compare a selection to supply the reference.</value></data>
+  <data name="StudyDrift" xml:space="preserve"><value>K-40 shift</value></data>
+  <data name="StudyWidth" xml:space="preserve"><value>K-40 FWHM</value></data>
+  <data name="StudyPrediction" xml:space="preserve"><value>Forecast</value></data>
+  <data name="StudyTrackTip" xml:space="preserve"><value>Run a search to show this track. A forecast needs a model based on past data. Gaps indicate unavailable values.</value></data>
+  <data name="StudyWhat" xml:space="preserve"><value>Show in journal</value></data>
+  <data name="StudySidesAction" xml:space="preserve"><value>Compare sides</value></data>
+  <data name="StudyFiltered" xml:space="preserve"><value>Filter active · {0} shown</value></data>
+  <data name="StudyCursor" xml:space="preserve"><value>Rows {0}–{1}   {2}   Ch {3}   {4:0.##} {5}   Map {6:G4} {9}   Total {7:G5} cps   Band {8:G5} cps</value></data>
+  <data name="StudyScopeText" xml:space="preserve"><value>Rows {0} of {1} · {2} channels · {3}</value></data>
+  <data name="StudyScopeBand" xml:space="preserve"><value>Additional channels {0}–{1}</value></data>
+  <data name="StudyScopeMin" xml:space="preserve"><value>At least 3 blocks for a comparison. The first {0} blocks train the forecast.</value></data>
+  <data name="StudyStillCold" xml:space="preserve"><value>No completed forecast yet. Extend the range or check the training period.</value></data>
+  <data name="StudyFallback" xml:space="preserve"><value>Showing standard view. This layer needs an eligible reference.</value></data>
+  <data name="StudyDriftHint" xml:space="preserve"><value>Choose energy in keV. Double-click a row to return to the map. Temperature is from the first row.</value></data>
+  <data name="StudyOverlaps" xml:space="preserve"><value>Some lines overlap or have insufficient support. No combined estimate.</value></data>
+  <data name="StudyManualScope" xml:space="preserve"><value>Manual comparison · search limited to the sample and neighboring reference span</value></data>
+  <data name="StudyLimit" xml:space="preserve"><value>Detection limit, cps</value></data>
+  <data name="StudyLimitHint" xml:space="preserve"><value>Approximate detection limit for a fixed center window, one-sided α = β = 0.05, normal approximation, at least 25 reference counts in each window and no known overlap. Excludes search and alignment errors.</value></data>
+  <data name="StudyUnsupportedBands" xml:space="preserve"><value>Groups without support · channel range × counts</value></data>
+  <data name="DriftAreaError" xml:space="preserve"><value>Area error, cps</value></data>
+  <data name="DriftSkew" xml:space="preserve"><value>Skewness</value></data>
+  <data name="DriftResidual" xml:space="preserve"><value>RMS residual</value></data>
+  <data name="DriftRawHint" xml:space="preserve"><value>Enter the nominal channel. Window width is based on 2% of the channel count. No energy is assigned.</value></data>
+  <data name="StudyLatest" xml:space="preserve"><value>Recording continues · latest row</value></data>
+  <data name="StudyUnverified" xml:space="preserve"><value>No independent significance estimate</value></data>
+  <data name="StudyClean" xml:space="preserve"><value>Selected without overlaps</value></data>
+  <data name="StudyDetection" xml:space="preserve"><value>Minimum detection rate, %</value></data>
+  <data name="StudyFalseRate" xml:space="preserve"><value>Max. false episodes per hour</value></data>
+  <data name="StudyByCriteria" xml:space="preserve"><value>Select archive and gated EWMA thresholds from these targets</value></data>
+  <data name="StudyReference" xml:space="preserve"><value>Reference experiment</value></data>
+  <data name="StudyCriteriaNote" xml:space="preserve"><value>Reference only. Simulated steady background based on ASWF spectra at 170–175 cps, 10-minute rows, 256 groups, default windows. Actual changes and instrument drift can also trigger events. Targets are not guaranteed on your recording.</value></data>
+  <data name="StudyCriteria" xml:space="preserve"><value>Detection and false episodes</value></data>
+  <data name="StudyParameters" xml:space="preserve"><value>Background and windows</value></data>
+  <data name="StudyReferenceSignal" xml:space="preserve"><value>Test signal · total rate rises by 3% for 30 minutes. A lower threshold detects more weak changes and may give more false episodes.</value></data>
+  <data name="StudyArchiveThreshold" xml:space="preserve"><value>Archive threshold</value></data>
+  <data name="StudyGatedThreshold" xml:space="preserve"><value>Cell-gated EWMA threshold</value></data>
+  <data name="StudyOtherThreshold" xml:space="preserve"><value>Other forecasts · manual threshold</value></data>
+  <data name="StudyGlobalNote" xml:space="preserve"><value>Apply saves the settings for all spectrograms. Run the search again to update results.</value></data>
+  <data name="StudyLocalSeed" xml:space="preserve"><value>Use selection as initial reference (this document only)</value></data>
+  <data name="StudyDefaults" xml:space="preserve"><value>Restore defaults</value></data>
+  <data name="StudyUnmatched" xml:space="preserve"><value>No tested pair meets both targets. Relax the targets or turn off automatic selection and enter thresholds manually.</value></data>
+  <data name="StudyRecommended" xml:space="preserve"><value>Suggested thresholds for the reference test · archive {0:0.0}, gated EWMA {1:0.0}.</value></data>
+  <data name="StudyLiveOnly" xml:space="preserve"><value>Choose a forecast during recording.</value></data>
+  <data name="StudyOffGrid" xml:space="preserve"><value>These search options were not calibrated. The thresholds are for guidance only.</value></data>
+  <data name="StudyCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="StudyMergedWindows" xml:space="preserve"><value>{0} additional detections were grouped into episodes. Select an episode and open Supporting windows.</value></data>
+  <data name="StudyReferenceResult" xml:space="preserve"><value>At thresholds 5.0 and 5.5 the two models detected 99 and 98 of 100 injected signals on simulated background. On changing backgrounds short signals may be grouped into longer episodes. Check Supporting windows.</value></data>
 </root>

@@ -31,6 +31,11 @@ namespace BecquerelMonitor
         }
     }
 
+    public partial class DocEnergySpectrum
+    {
+        internal bool StartWaterfallFsa() => RequestFsaMode(true);
+    }
+
     public partial class MainForm
     {
         WaterfallPanel waterfallTools;
@@ -141,16 +146,28 @@ namespace BecquerelMonitor
                 if (!mainFormClosing && ActiveWaterfall == doc && !dcControlPanel.IsDisposed)
                     dcControlPanel.ShowWaterfallSelection(doc);
             };
-            doc.CreateSpectrum = () =>
+            doc.CreateSpectrum = () => ShowResult(null, null, null, BackgroundMode.Visible);
+            doc.OpenComparison = ShowResult;
+            doc.OpenFsa = (a,b,note,mode) =>
             {
                 if (dockPanel1.ActiveDocument != doc) return;
-                var spectrum = documentManager.CreateFromWaterfall(doc);
+                ShowResult(a,b,note,mode);
+                if (dockPanel1.ActiveDocument is DocEnergySpectrum opened)
+                {
+                    if (opened.StartWaterfallFsa()) ShowFsaReportView(true);
+                    else MessageBox.Show(opened, WaterfallText.Get("StudyNeedPeaks"));
+                }
+            };
+            void ShowResult(AswfSlice sample, AswfSlice reference, string intervals, BackgroundMode mode)
+            {
+                if (dockPanel1.ActiveDocument != doc) return;
+                var spectrum = documentManager.CreateWaterfallPair(doc, sample, reference, intervals, mode);
                 spectrum.DockAreas = DockAreas.Document;
                 SubscribeDocumentEvent(spectrum);
                 spectrum.Show(dockPanel1);
                 spectrum.SetDefaultHorizontalScale();
                 ShowMeasurementResult(true);
-            };
+            }
             return doc;
         }
 
@@ -397,7 +414,14 @@ namespace BecquerelMonitor
     {
         internal DocEnergySpectrum CreateFromWaterfall(DocWaterfall source)
         {
-            var sample = source.Selection;
+            return CreateWaterfallPair(source, null, null, null, BackgroundMode.Visible);
+        }
+
+        internal DocEnergySpectrum CreateWaterfallPair(DocWaterfall source, AswfSlice pairSample,
+            AswfSlice reference, string intervals, BackgroundMode mode)
+        {
+            var sample = pairSample ?? source.Selection;
+            var background = pairSample == null ? source.Background : reference;
             string label = Path.GetFileNameWithoutExtension(source.SourcePath) + "_" +
                 (source.First + 1).ToString(CultureInfo.InvariantCulture) + "-" +
                 (source.Last + 1).ToString(CultureInfo.InvariantCulture);
@@ -405,15 +429,19 @@ namespace BecquerelMonitor
             ResetSpectrumConfig(result, sample.Counts.Length);
             result.EnergySpectrum = source.ToSpectrum(sample);
             result.SampleInfo.Name = label;
-            result.SampleInfo.Note = source.Provenance();
+            var parts = intervals?.Split(new[] { Environment.NewLine }, 2, StringSplitOptions.None);
+            result.SampleInfo.Note = pairSample == null ? source.Provenance() : background == null ? intervals :
+                WaterfallText.Format("AnalysisData", source.First + 1, source.Last + 1, sample.Total, sample.Seconds,
+                    parts[0], background.Total, background.Seconds) +
+                    (parts.Length > 1 ? Environment.NewLine + parts[1] : "");
             result.StartTime = sample.Start == DateTime.MinValue ? ResultData.UnknownStartTime : sample.Start;
             result.EndTime = sample.End == DateTime.MinValue ? ResultData.UnknownStartTime : sample.End;
             result.ResultDataStatus.TotalTime = result.ResultDataStatus.ElapsedTime = TimeSpan.FromSeconds(sample.Seconds);
-            if (source.Background != null)
+            if (background != null)
             {
-                result.BackgroundEnergySpectrum = source.ToSpectrum(source.Background);
-                result.BackgroundSpectrumFile = source.BackgroundName;
-                result.BackgroundSpectrumPathname = source.BackgroundPath ?? "";
+                result.BackgroundEnergySpectrum = source.ToSpectrum(background);
+                result.BackgroundSpectrumFile = pairSample == null ? source.BackgroundName : WaterfallText.Get("Background") + " " + parts[0];
+                result.BackgroundSpectrumPathname = pairSample == null ? source.BackgroundPath ?? "" : "";
             }
 
             var doc = new DocEnergySpectrum(label + ".xml");
@@ -425,7 +453,7 @@ namespace BecquerelMonitor
                 doc.IsNamed = false;
                 doc.Dirty = true;
                 if (result.BackgroundEnergySpectrum != null)
-                    doc.SetInitialBackgroundMode(source.SpectrumBackgroundMode);
+                    doc.SetInitialBackgroundMode(pairSample == null ? source.SpectrumBackgroundMode : mode);
                 doc.UpdateEnergySpectrum();
                 DocumentList.Add(doc);
                 return doc;
