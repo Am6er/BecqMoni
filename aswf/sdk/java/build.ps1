@@ -17,7 +17,9 @@ $json = Join-Path $work 'json'
 $stage = Join-Path $work 'aar'
 $meta = Join-Path $stage 'META-INF'
 New-Item -ItemType Directory -Force -Path $classes,$android,$json,$stage,$meta | Out-Null
-$sources = (Get-ChildItem (Join-Path $PSScriptRoot 'src/main/java') -Filter '*.java' -Recurse).FullName
+$generated = Join-Path $work 'generated'
+python (Join-Path (Split-Path $PSScriptRoot -Parent) 'generate-v8.py') $generated
+$sources = @((Get-ChildItem (Join-Path $PSScriptRoot 'src/main/java') -Filter '*.java' -Recurse).FullName) + @((Get-ChildItem (Join-Path $generated 'java') -Filter '*.java' -Recurse).FullName)
 $dependency = Join-Path $work 'json.jar'
 if ($JsonJar) { Copy-Item -LiteralPath $JsonJar -Destination $dependency }
 else { curl.exe --fail --silent --show-error --output $dependency 'https://repo.maven.apache.org/maven2/org/json/json/20250517/json-20250517.jar' }
@@ -25,7 +27,7 @@ if ((Get-FileHash $dependency -Algorithm SHA256).Hash -ne '3EA61B2A06E31EDF1C911
 javac --release 8 -Xlint:-options -encoding UTF-8 -cp $dependency -d $classes $sources
 Push-Location $json
 try { jar.exe xf $dependency org/json } finally { Pop-Location }
-$jarTemp = Join-Path $work 'aswf-7.1.0.jar'
+$jarTemp = Join-Path $work 'aswf-8.0.0.jar'
 jar.exe cf $jarTemp -C $classes . -C $json org/json
 jar.exe uf $jarTemp -C $licenseRoot LICENSE -C $PSScriptRoot THIRD-PARTY-NOTICES.md
 $androidJar = Join-Path $AndroidSdk "platforms\$Platform\android.jar"
@@ -37,10 +39,10 @@ $manifest = '<manifest xmlns:android="http://schemas.android.com/apk/res/android
 Copy-Item $classesJar (Join-Path $stage 'classes.jar')
 Copy-Item (Join-Path $licenseRoot 'LICENSE') (Join-Path $meta 'LICENSE.txt')
 Copy-Item (Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.md') (Join-Path $meta 'THIRD-PARTY-NOTICES.md')
-$aarTemp = Join-Path $work 'aswf-7.1.0.aar'
+$aarTemp = Join-Path $work 'aswf-8.0.0.aar'
 Compress-Archive -LiteralPath (Join-Path $stage 'AndroidManifest.xml'),(Join-Path $stage 'classes.jar'),$meta -DestinationPath $aarTemp -CompressionLevel Optimal
-$javaJar = Join-Path $repo 'packages/java/aswf-7.1.0.jar'
-$aar = Join-Path $repo 'packages/android/aswf-7.1.0.aar'
+$javaJar = Join-Path $repo 'packages/java/aswf-8.0.0.jar'
+$aar = Join-Path $repo 'packages/android/aswf-8.0.0.aar'
 Copy-Item $jarTemp $javaJar -Force
 Copy-Item $aarTemp $aar -Force
 Write-Output "Java JAR: $javaJar"

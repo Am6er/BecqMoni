@@ -1307,7 +1307,7 @@ static class Program
             int block = Enumerable.Range(0, good.Length - 32).First(i =>
                 Format.R32(good, i) == 0x374b4c42 && Format.R64(good, i + 4) == 1);
             int rowAt = Enumerable.Range(block, good.Length - block - 16).First(i =>
-                Format.R32(good, i) == Format.RowMagic && Format.R64(good, i + 8) == 256);
+                Format.R32(good, i) == Format.RowMagic(7) && Format.R64(good, i + 8) == 256);
             foreach (int at in new[] { block + 28, rowAt - 1, rowAt + 44 })
             {
                 byte[] bad = (byte[])good.Clone();
@@ -1601,7 +1601,7 @@ static class Program
             using (var w = AswfWriter.Resume(p)) Write(w, 513, count);
             byte[] good = File.ReadAllBytes(p);
             int Offset(int index) => Enumerable.Range(0, good.Length - 16).First(at =>
-                Format.R32(good, at) == Format.RowMagic && Format.R64(good, at + 8) == (ulong)index);
+                Format.R32(good, at) == Format.RowMagic(7) && Format.R64(good, at + 8) == (ulong)index);
             int Compare(byte[] data, int rows, bool ambiguous, int workers = 3)
             {
                 File.WriteAllBytes(p, data);
@@ -1713,7 +1713,7 @@ static class Program
             }
             Compare();
             int bad = Enumerable.Range((int)priorSize, good.Length - (int)priorSize - 16).First(at =>
-                Format.R32(good, at) == Format.RowMagic && Format.R64(good, at + 8) == 578);
+                Format.R32(good, at) == Format.RowMagic(7) && Format.R64(good, at + 8) == 578);
             using (var f = File.OpenWrite(p)) f.SetLength(bad + 12);
             Compare();
             byte[] corrupt = (byte[])good.Clone();
@@ -1807,7 +1807,7 @@ static class Program
             using (var w = AswfWriter.CreateAppendOnly(p, 4)) { w.Write(new uint[4], 1); w.Complete(); }
             byte[] before = File.ReadAllBytes(p);
             byte[] row = new byte[44];
-            Format.U32(row, 0, Format.RowMagic);
+            Format.U32(row, 0, Format.RowMagic(7));
             Format.U32(row, 4, 52);
             Format.U64(row, 8, 1);
             Format.U32(row, 32, 1);

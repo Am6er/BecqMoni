@@ -24,17 +24,24 @@ try {
     # Interop uses packaged consumers. The optional C# fault-injection test also builds the source.
     python -I -B -m venv "$build\venv"
     $python = "$build\venv\Scripts\python.exe"
-    & $python -I -m pip install --no-index --no-deps "$packages\python\aswf-7.1.0-py3-none-any.whl"
+    & $python -I -m pip install --no-index --no-deps "$packages\python\aswf-8.0.0-py3-none-any.whl"
     & $python -I -B "$PSScriptRoot\tests\python_api.py"
+    & $python -I -B "$PSScriptRoot\tests\test_v8_python.py"
     & $python -I -B "$PSScriptRoot\tests\test_g64.py"
     & $python -I -B "$PSScriptRoot\tests\test_writer_resilience.py"
     & $python -I -B "$PSScriptRoot\tests\test_live.py"
-    javac --release 8 -Xlint:-options -encoding UTF-8 -cp "$packages\java\aswf-7.1.0.jar" -d $classes "$PSScriptRoot\examples\java\Example.java"
-    javac --release 8 -Xlint:-options -encoding UTF-8 -cp "$packages\java\aswf-7.1.0.jar" -d $classes "$PSScriptRoot\sdk\java\src\test\java\aswf\ResilienceTest.java"
-    java "-Djava.io.tmpdir=$build" -cp "$classes;$packages\java\aswf-7.1.0.jar" aswf.ResilienceTest
+    javac --release 8 -Xlint:-options -encoding UTF-8 -cp "$packages\java\aswf-8.0.0.jar" -d $classes "$PSScriptRoot\examples\java\Example.java"
+    javac --release 8 -Xlint:-options -encoding UTF-8 -cp "$packages\java\aswf-8.0.0.jar" -d $classes "$PSScriptRoot\sdk\java\src\test\java\aswf\ResilienceTest.java"
+    java "-Djava.io.tmpdir=$build" -cp "$classes;$packages\java\aswf-8.0.0.jar" aswf.ResilienceTest
     Copy-Item -LiteralPath "$packages\csharp\Aswf.dll" -Destination $build
     $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
     & $csc /nologo /optimize+ "/r:$build\Aswf.dll" "/out:$build\Example.exe" "$PSScriptRoot\examples\csharp\Example.cs"
+    & $csc /nologo /optimize+ "/r:$build\Aswf.dll" "/out:$build\V8Interop.exe" "$PSScriptRoot\tests\V8Interop.cs"
+    javac --release 8 -Xlint:-options -encoding UTF-8 -cp "$packages\java\aswf-8.0.0.jar" -d $classes "$PSScriptRoot\tests\V8Interop.java"
+    & "$build\Example.exe" demo8 "$build\cs-demo8.aswf"
+    java -cp "$classes;$packages\java\aswf-8.0.0.jar" Example demo8 "$build\java-demo8.aswf"
+    & $python -I -B "$PSScriptRoot\examples\python\example_v8.py" "$build\py-demo8.aswf"
+    & $python -I -B "$PSScriptRoot\tests\v8_interop.py" $build
     if ($Dense) {
         & $csc /nologo /optimize+ "/r:$build\Aswf.dll" "/out:$build\LiveDense.exe" "$PSScriptRoot\tests\LiveDense.cs"
         & "$build\LiveDense.exe" "$build\dense.aswf"
@@ -49,7 +56,7 @@ try {
     }
     if ($CrashYear) {
         $trialYear = "$build\crash-year"
-        $jar = "$packages\java\aswf-7.1.0.jar"
+        $jar = "$packages\java\aswf-8.0.0.jar"
         javac --release 8 -Xlint:-options -encoding UTF-8 -cp $jar -d $classes "$PSScriptRoot\tests\RecoverYear.java"
         $null = New-Item -ItemType Directory -Path "$trialYear-lag"
         & "$build\LiveYear.exe" $trialYear $StepSeconds crash-fixture "$trialYear-lag\live.aswf"
@@ -102,6 +109,8 @@ try {
     $extra = @()
     if ($AndroidSerial) { $extra += $AndroidSerial }
     if ($C99) {
+        & $python -I -B "$PSScriptRoot\sdk\generate-v8.py" "$build\generated"
+        & $python -I -B "$PSScriptRoot\tests\test_c_v8.py" $build
         & $python -I -B "$PSScriptRoot\tests\test_c_writer.py"
         & $python -I -B "$PSScriptRoot\tests\test_c_resume.py"
         & $python -I -B "$PSScriptRoot\tests\test_ckpa.py"

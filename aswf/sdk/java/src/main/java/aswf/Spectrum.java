@@ -13,6 +13,7 @@ public final class Spectrum {
     /** Raw TLV values keyed by their complete tag, including the required bit. */
     public final Map<Integer, byte[]> fields;
     public final String sensors;
+    int originalProvider = -1;
 
     /** A spectrum on the default grid with no reliable UTC timestamp. */
     public static Spectrum of(long[] counts, long durationUs, long sequence) {
@@ -63,8 +64,11 @@ public final class Spectrum {
     // Row decoding allocates fresh counts and TLV arrays. The codec retains
     // neither after delivery, so no additional channel copy is needed.
     static Spectrum decoded(Codec.Row row) {
-        return new Spectrum(row.index, row.timestamp100ns, row.durationUs, row.session, row.sequence,
+        Spectrum result = new Spectrum(row.index, row.timestamp100ns, row.durationUs, row.session, row.sequence,
             row.grid, row.code, row.counts, row.calibration, row.tlvs, row.sensors, false);
+        if (Codec.MAJOR == 8 && row.tlvs.containsKey(20))
+            result.originalProvider = row.tlvs.get(20)[0] & 255;
+        return result;
     }
 
     /** Internal transient row: the writer consumes counts synchronously and never exposes this object. */

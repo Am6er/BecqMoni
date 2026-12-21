@@ -13,6 +13,7 @@ ROW = Struct("<4sIQqQIIBBH")
 END = Struct("<4sIQQIIII")
 MAX_JSON = 1 << 20
 FIELD_SIZES = {1:16, 2:4, 3:4, 4:8, 5:8, 6:20, 7:8}
+V8_FIELD_SIZES = {11:4, 12:4, 13:4, 14:8, 15:4, 16:4, 17:4, 18:4, 19:4, 20:1}
 
 
 class AswfError(ValueError):
@@ -155,7 +156,7 @@ def grids(n, metadata, minor, mask, has_base=False):
     return table
 
 
-def read_fields(data, metadata, minor, mask, grid, table):
+def read_fields(data, metadata, minor, mask, grid, table, major=7):
     """Parse the tail first. A late-bound grid supplies N before spectrum decoding."""
     if not data and grid in table and metadata["source"] != "aswf6":
         n, coeff = table[grid]
@@ -177,7 +178,7 @@ def read_fields(data, metadata, minor, mask, grid, table):
             require(str(key) in metadata.get("fields", {}), "undeclared private field")
             if mask == 31 and metadata["fields"][str(key)] == "org.example.humidity.v1":
                 require(size == 2 and unpack_from("<H", data, pos)[0] <= 10000, "invalid humidity")
-        require(size == FIELD_SIZES.get(key, size), "incorrect TLV size")
+        require(size == (V8_FIELD_SIZES.get(key, size) if major == 8 and key in V8_FIELD_SIZES else FIELD_SIZES.get(key, size)), "incorrect TLV size")
         fields[tag] = data[pos:pos+size]
         pos += size
 
@@ -208,6 +209,16 @@ def read_fields(data, metadata, minor, mask, grid, table):
         require(4 in fields and 6 in fields and not {1, 2, 3}.intersection(fields), "ASWF6 fields")
     else:
         require(6 not in fields, "unexpected ASWF6 field")
+    if major == 8:
+        for key in range(11, 20):
+            if key in fields:
+                value = unpack("<q" if key == 14 else "<f", fields[key])[0]
+                require(value != -(1 << 63) if key == 14 else math.isfinite(value) and
+                        (key == 16 or (value > 0 if key == 18 else value >= 0)), "v8 sensor")
+        require(11 not in fields or (2 in fields and unpack("<f", fields[2])[0] > 0), "dose error")
+        require(13 not in fields or (12 in fields and unpack("<f", fields[12])[0] > 0), "compensated error")
+        require(19 not in fields or 17 in fields, "speed accuracy")
+        require(not {14, 15, 20}.intersection(fields) or 1 in fields, "location metadata")
     sensors = {}
     if minor and 8 in fields:
         sensors = parse_json(fields[8])

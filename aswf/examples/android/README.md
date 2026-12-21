@@ -1,11 +1,11 @@
 # Подключение ASWF 7 на Android
 
-1. Скопируйте [aswf-7.1.0.aar](../../packages/android/aswf-7.1.0.aar) в `app/libs`. Минимальный API 26. На Android используется системный `org.json`. Подключение десктопного JAR вместе с AAR приведёт к дублированию классов.
+1. Скопируйте [aswf-8.0.0.aar](../../packages/android/aswf-8.0.0.aar) в `app/libs`. Минимальный API 26. На Android используется системный `org.json`. Подключение десктопного JAR вместе с AAR приведёт к дублированию классов.
 2. Добавьте строку в `app/build.gradle.kts` и синхронизируйте Gradle.
 
 ~~~kotlin
 dependencies {
-    implementation(files("libs/aswf-7.1.0.aar"))
+    implementation(files("libs/aswf-8.0.0.aar"))
 }
 ~~~
 

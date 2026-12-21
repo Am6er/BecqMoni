@@ -1,6 +1,12 @@
-# Java и Android SDK для ASWF 7
+# Java и Android SDK для ASWF 7 и 8
 
-Пакет уже собран в `../../packages/java/aswf-7.1.0.jar` и `../../packages/android/aswf-7.1.0.aar`. Источники находятся в `src/main/java/aswf`. В обоих пакетах есть читатель, писатель и G64 кодек. Java JAR содержит org.json 20250517. Android AAR использует `org.json` платформы Android и включает `minSdkVersion 26`.
+Пакет уже собран в `../../packages/java/aswf-8.0.0.jar` и `../../packages/android/aswf-8.0.0.aar`. Источники находятся в `src/main/java/aswf`. В обоих пакетах есть читатель, писатель и G64 кодек. Java JAR содержит org.json 20250517. Android AAR использует `org.json` платформы Android и включает `minSdkVersion 26`.
+
+## Выбор версии
+
+В JAR и AAR находятся два пакета. Для сигнатуры `ASW8` и major 8 используйте `aswf8`. Для `ASW7` и major 7 используйте `aswf`. Оба пакета проверяют заголовок при открытии. Фабрики и способы чтения совпадают. Скрипт сборки создаёт пакет `aswf8` из общего исходного кода с помощью [генератора](../generate-v8.py) и Python 3.
+
+Команда `Example demo8 PATH` создаёт файл v8 со всеми десятью дополнительными полями, читает его и выводит давление и источник координат. См. [пример для Java](../../examples/java/Example.java) и метод `record8` в [примере для Android](../../examples/android/AndroidExample.java). Используйте `Spectrum.fields` с полными номерами тегов и значениями в little endian.
 
 ## Java
 
@@ -18,7 +24,7 @@ try (AswfReader src = AswfReader.open("simple.aswf")) {
 
 ```gradle
 dependencies {
-    implementation files('libs/aswf-7.1.0.jar')
+    implementation files('libs/aswf-8.0.0.jar')
 }
 ```
 
@@ -36,11 +42,11 @@ try (AswfReader file = AswfReader.open("samples/demo.aswf")) {
 
 ## Android
 
-Положите AAR в `app/libs/aswf-7.1.0.aar`:
+Положите AAR в `app/libs/aswf-8.0.0.aar`:
 
 ```gradle
 dependencies {
-    implementation files('libs/aswf-7.1.0.aar')
+    implementation files('libs/aswf-8.0.0.aar')
 }
 ```
 

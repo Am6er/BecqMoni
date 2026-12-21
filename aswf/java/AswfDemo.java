@@ -34,9 +34,10 @@ public final class AswfDemo {
         try {
             if (args.length == 0)
                 throw new IllegalArgumentException(
-                    "usage: write PATH | read PATH | slice PATH START STOP | row PATH I");
-            if ("write".equals(args[0]) && args.length == 2)
-                writeDemo(args[1]);
+                    "usage: write PATH | write8 PATH | read PATH | slice PATH START STOP | row PATH I");
+            if (("write".equals(args[0]) || "write8".equals(args[0])) && args.length == 2) {
+                writeDemo(args[1], "write8".equals(args[0]));
+            }
             else if (args.length >= 2) {
                 try (Reader r = new Reader(args[1])) {
                     Printer printer = new Printer();
@@ -164,7 +165,7 @@ public final class AswfDemo {
             if (rowCrc.getValue() != u32(data, last))
                 throw new IOException("row CRC mismatch at " + i);
             ByteBuffer b = little(data);
-            if (b.getInt(0) != 0x37574f52 || b.getInt(4) != size
+            if (b.getInt(0) != (h.v8 ? 0x38574f52 : 0x37574f52) || b.getInt(4) != size
                 || b.getLong(8) != i)
                 throw new IOException("bad row prefix");
             Row row = new Row();
@@ -204,6 +205,7 @@ public final class AswfDemo {
     private static final class Header {
         long startRows, indexStart, rowCount, indexCrc;
         int mask, minor;
+        boolean v8;
         JSONObject metadata;
         double[] baseline;
         Map<Integer, Integer> grids = new LinkedHashMap<>();
@@ -213,11 +215,12 @@ public final class AswfDemo {
     private static Header readHeader(RandomAccessFile f) throws IOException, JSONException {
         Header h = new Header();
         byte[] prefix = readBytes(f, 32);
+        h.v8 = prefix[3] == '8';
         h.minor = u16(prefix, 6);
         h.mask = (int) u32(prefix, 16);
         int n = u16(prefix, 12), kind = prefix[14] & 255;
         int size = (int) u32(prefix, 8);
-        if (!Arrays.equals(MAGIC, Arrays.copyOf(prefix, 4)) || u16(prefix, 4) != 7 || prefix[15] != 0
+        if (!(h.v8 ? Arrays.equals(ascii("ASW8"), Arrays.copyOf(prefix, 4)) : Arrays.equals(MAGIC, Arrays.copyOf(prefix, 4))) || u16(prefix, 4) != (h.v8 ? 8 : 7) || prefix[15] != 0
             || u32(prefix, 20) != 0 || (h.mask & ~1) != 0 || size < 2 || size > 1048576 || kind > 2
             || (h.mask == 0 ? n < 2 || n > 8192 : h.minor == 0))
             throw new IOException("invalid header or unsupported capability");
@@ -270,7 +273,7 @@ public final class AswfDemo {
         h.rowCount = little(tail).getLong(8);
         h.indexStart = little(tail).getLong(16);
         h.indexCrc = u32(tail, 24);
-        if (!Arrays.equals(END_MAGIC, Arrays.copyOf(tail, 4)) || u32(tail, 4) != 0
+        if (!Arrays.equals(h.v8 ? ascii("END8") : END_MAGIC, Arrays.copyOf(tail, 4)) || u32(tail, 4) != 0
             || u32(tail, 28) != hc.getValue() || u32(tail, 32) != 0
             || crc(tail, 0, 36).getValue() != u32(tail, 36) || h.indexStart < h.startRows
             || h.indexStart > footer || (footer - h.indexStart) % 8 != 0
@@ -350,6 +353,33 @@ public final class AswfDemo {
             throw new IOException("wide sat_ch");
         if (row.tlvs.isEmpty()) { row.sensors = ""; return; }
         StringBuilder text = new StringBuilder();
+        if (h.v8) {
+            for (int id = 11; id <= 20; id++) {
+                byte[] b = row.tlvs.get(id);
+                if (b == null) continue;
+                if (b.length != (id == 14 ? 8 : id == 20 ? 1 : 4))
+                    throw new IOException("invalid v8 field length");
+                text.append(" TLV").append(id).append("=");
+                if (id == 14) {
+                    long ticks = little(b).getLong(0);
+                    if (ticks == Long.MIN_VALUE) throw new IOException("GPS fix time");
+                    text.append(ticks);
+                } else if (id == 20) {
+                    text.append(b[0] & 255);
+                } else {
+                    float v = little(b).getFloat(0);
+                    if (!Float.isFinite(v) || (id != 16 && v < 0) || (id == 18 && v == 0))
+                        throw new IOException("invalid v8 value");
+                    text.append(v);
+                }
+            }
+            if (row.tlvs.containsKey(11) && (!row.tlvs.containsKey(2) || !(little(row.tlvs.get(2)).getFloat(0) > 0))
+                || row.tlvs.containsKey(12) && row.durationUs == 0
+                || row.tlvs.containsKey(13) && (!row.tlvs.containsKey(12) || little(row.tlvs.get(12)).getFloat(0) <= 0)
+                || (row.tlvs.containsKey(14) || row.tlvs.containsKey(15) || row.tlvs.containsKey(20)) && !row.tlvs.containsKey(1)
+                || row.tlvs.containsKey(19) && !row.tlvs.containsKey(17))
+                throw new IOException("invalid v8 field relationship");
+        }
         byte[] temp = row.tlvs.get(3);
         if (temp != null)
             text.append(" C=").append(Float.intBitsToFloat((int) u32(temp, 0)));
@@ -456,6 +486,10 @@ public final class AswfDemo {
     }
 
     public static void writeDemo(String path) throws IOException {
+        writeDemo(path, false);
+    }
+
+    public static void writeDemo(String path, boolean writeV8) throws IOException {
         File target = new File(path).getAbsoluteFile();
         File parent = target.getParentFile();
         if (parent != null && !parent.isDirectory())
@@ -466,12 +500,12 @@ public final class AswfDemo {
             try {
                 if (f.length() != 0)
                     throw new IOException("target already exists and is not empty");
-                long headerCrc = writeHeader(f);
+                long headerCrc = writeHeader(f, writeV8);
                 Encoder encoder = new Encoder();
                 long[] offsets = new long[16];
                 for (int i = 0; i < 16; i++) {
                     offsets[i] = f.getFilePointer();
-                    writeDemoRow(f, i, encoder);
+                    writeDemoRow(f, i, encoder, writeV8);
                 }
                 long index = f.getFilePointer();
                 CRC32 idx = new CRC32();
@@ -481,7 +515,7 @@ public final class AswfDemo {
                     idx.update(b);
                 }
                 byte[] footer = new byte[40];
-                System.arraycopy(END_MAGIC, 0, footer, 0, 4);
+                System.arraycopy(writeV8 ? ascii("END8") : END_MAGIC, 0, footer, 0, 4);
                 put64(footer, 8, offsets.length);
                 put64(footer, 16, index);
                 put32(footer, 24, idx.getValue());
@@ -501,12 +535,13 @@ public final class AswfDemo {
         }
     }
 
-    private static long writeHeader(RandomAccessFile f) throws IOException {
+    private static long writeHeader(RandomAccessFile f, boolean writeV8) throws IOException {
         byte[] h = new byte[32];
-        System.arraycopy(MAGIC, 0, h, 0, 4);
-        put16(h, 4, 7);
+        System.arraycopy(writeV8 ? ascii("ASW8") : MAGIC, 0, h, 0, 4);
+        put16(h, 4, writeV8 ? 8 : 7);
         put16(h, 6, 1);
-        put32(h, 8, METADATA.length);
+        byte[] metadata = writeV8 ? ascii(new String(METADATA, StandardCharsets.US_ASCII).replace("ASWF 7 demo", "ASWF 8 demo")) : METADATA;
+        put32(h, 8, metadata.length);
         put16(h, 12, BASE_CHANNELS);
         h[14] = 1;
         put32(h, 16, 1);
@@ -516,15 +551,15 @@ public final class AswfDemo {
         put32(h, 24, crc(baseBytes, 0, baseBytes.length).getValue());
         CRC32 crc = new CRC32();
         crc.update(h, 0, 28);
-        crc.update(METADATA);
+        crc.update(metadata);
         put32(h, 28, crc.getValue());
         f.write(h);
-        f.write(METADATA);
+        f.write(metadata);
         f.write(baseBytes);
         return crc.getValue();
     }
 
-    private static void writeDemoRow(RandomAccessFile f, int i, Encoder encoder) throws IOException {
+    private static void writeDemoRow(RandomAccessFile f, int i, Encoder encoder, boolean writeV8) throws IOException {
         int k = i % 8, grid = new int[] {0, 1, 1, 1, 0, 2, 255, 0}[k];
         int n = grid == 1 ? 65 : grid == 255 ? 1001 : 1024;
         long[] counts = new long[n];
@@ -545,6 +580,12 @@ public final class AswfDemo {
             for (int j = 0; j < n; j++) counts[j] = (j % 64) % 16;
         ByteArrayOutputStreamEx tlv = encoder.fields;
         tlv.size = 0;
+        if (writeV8) {
+            ByteArrayOutputStreamEx gps=new ByteArrayOutputStreamEx();
+            gps.f64(55.75); gps.f64(37.625);
+            tlv.tlv(1,gps.toByteArray());
+            tlv.tlv(2,le32(Float.floatToIntBits(.125f)));
+        }
         tlv.tlv(3, le32(Float.floatToIntBits(20.0f + i * 0.25f)));
         if (k == 5 || k == 6)
             tlv.tlv(8, ascii("{\"org.example.pressure.v1\":{\"value\":101325,\"unit\":\"Pa\"}}"));
@@ -556,12 +597,20 @@ public final class AswfDemo {
             inline.f64(3.125);
             tlv.tlv(0x8009, inline.toByteArray());
         }
+        if (writeV8) {
+            float[] values={5,.25f,4,0,3,150+i,2,760,.5f};
+            for (int id=11;id<=19;id++) {
+                if (id==14) tlv.tlv(id,le64(17000000000000000L+(long)i*12500000L));
+                else tlv.tlv(id,le32(Float.floatToIntBits(values[id-11])));
+            }
+            tlv.tlv(20,new byte[]{1});
+        }
         ByteArrayOutputStreamEx privateField = new ByteArrayOutputStreamEx();
         privateField.u16(5000 + i);
         tlv.tlv(16384, privateField.toByteArray());
         int size = encoder.encode(counts, tlv.size);
         byte[] row = encoder.buffer;
-        System.arraycopy(ROW_MAGIC, 0, row, 0, 4);
+        System.arraycopy(writeV8 ? ascii("ROW8") : ROW_MAGIC, 0, row, 0, 4);
         put32(row, 4, size);
         put64(row, 8, i);
         put64(row, 16, 17000000000000000L + (long) (i + 1) * 12500000L);

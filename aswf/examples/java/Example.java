@@ -14,10 +14,39 @@ import org.json.JSONObject;
 
 /** Small consumer program compiled only against the public SDK. */
 public final class Example {
+    private static void demo8(String path) throws IOException {
+        Map<Integer, byte[]> fields = new LinkedHashMap<>();
+        fields.put(1, ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+                       .putDouble(55.75).putDouble(37.625).array());
+        fields.put(2, f32(.125f));
+        fields.put(11, f32(5));
+        fields.put(12, f32(.25f));
+        fields.put(13, f32(4));
+        fields.put(14, ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(16999999995000000L).array());
+        fields.put(15, f32(3));
+        fields.put(16, f32(150));
+        fields.put(17, f32(2));
+        fields.put(18, f32(760));
+        fields.put(19, f32(.5f));
+        fields.put(20, new byte[]{1});
+        try (aswf8.AswfWriter.WriterSession w = aswf8.AswfWriter.createLive(path, 2)) {
+            w.write(aswf8.Spectrum.of(17000000000000000L, 1000000, 1, 0, 0, new long[]{1, 2}, null, fields));
+            w.complete();
+        }
+        try (aswf8.AswfReader r = aswf8.AswfReader.open(path)) {
+            Map<Integer, byte[]> data = r.readRow(0).fields;
+            float pressure = ByteBuffer.wrap(data.get(18)).order(ByteOrder.LITTLE_ENDIAN).getFloat();
+            System.out.println("ASWF 8 pressure=" + pressure + " mmHg provider=" + (data.get(20)[0] & 255));
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length < 2)
-            throw new IllegalArgumentException("demo|write|read|live|live31|peek|status|recover PATH | resume PATH [CHANNELS] | slice PATH START STOP | row PATH I | copy INPUT OUTPUT");
+            throw new IllegalArgumentException("demo|demo8|write|read|live|live31|peek|status|recover PATH | resume PATH [CHANNELS] | slice PATH START STOP | row PATH I | copy INPUT OUTPUT");
         switch (args[0]) {
+            case "demo8":
+                demo8(args[1]);
+                break;
             case "demo":
                 if (args.length != 2) throw new IllegalArgumentException("demo PATH");
                 demo(args[1]);

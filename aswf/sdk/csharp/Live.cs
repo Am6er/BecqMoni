@@ -12,7 +12,8 @@ namespace Aswf
     {
         internal const long LockByte = 1L << 62;
         internal const int BlockSize = 256;
-        const uint BlockMagic = 0x374b4c42U; // BLK7
+        readonly int major;
+        uint BlockMagic { get { return major == 8 ? 0x384b4c42U : 0x374b4c42U; } }
         readonly FileStream file;
         readonly long slots;
         readonly uint headerCrc;
@@ -30,8 +31,9 @@ namespace Aswf
         long confirmedEnd, confirmedBlock;
         ulong confirmedCount;
 
-        LiveLayout(FileStream stream, long offset, uint crc, bool hasState, bool anchored)
+        LiveLayout(FileStream stream, long offset, uint crc, bool hasState, bool anchored, int major)
         {
+            this.major = major;
             file = stream;
             HasState = hasState;
             Anchored = anchored;
@@ -65,9 +67,9 @@ namespace Aswf
             }
         }
 
-        internal static LiveLayout Create(FileStream file, long slots, uint crc, bool appendOnly)
+        internal static LiveLayout Create(FileStream file, long slots, uint crc, bool appendOnly, int major)
         {
-            var layout = new LiveLayout(file, slots, crc, true, true) { AppendOnly = appendOnly };
+            var layout = new LiveLayout(file, slots, crc, true, true, major) { AppendOnly = appendOnly };
             byte[] slot = layout.Slot(false, 0);
             file.Write(slot, 0, slot.Length);
             file.Write(new byte[48], 0, 48);
@@ -78,7 +80,7 @@ namespace Aswf
         byte[] Slot(bool closed, ulong gen)
         {
             byte[] b = new byte[48];
-            Encoding.ASCII.GetBytes("CKP7").CopyTo(b, 0);
+            Encoding.ASCII.GetBytes((major == 8 ? "CKP8" : "CKP7")).CopyTo(b, 0);
             Format.U32(b, 4, closed ? 1U : 0U);
             Format.U64(b, 8, gen);
             Format.U64(b, 16, Count);
@@ -138,6 +140,7 @@ namespace Aswf
         internal sealed class ReadSnapshot
         {
             readonly long offset, end, last;
+            readonly int major;
             readonly uint crc;
             readonly ulong rows, generation;
             readonly LiveIdentities ids;
@@ -149,6 +152,7 @@ namespace Aswf
             {
                 Require(source.AppendOnly && source.Closed && source.DroppedBytes == 0,
                         "Expected a complete append-only recording.");
+                major = source.major;
                 offset = source.slots;
                 crc = source.headerCrc;
                 rows = source.Count;
@@ -163,13 +167,13 @@ namespace Aswf
 
             // Only after the caller has verified the entire old byte range
             // under a new read lease. Never mutate a published snapshot.
-            internal LiveLayout Continue(FileStream input, long slots, uint header)
+            internal LiveLayout Continue(FileStream input, long slots, uint header, int version)
             {
-                Require(!input.CanWrite && input.Length > end && slots == offset && header == crc &&
+                Require(version == major && !input.CanWrite && input.Length > end && slots == offset && header == crc &&
                         ids != null && units != null, "Invalid append prefix.");
                 var copy = new LiveIdentities { Session = ids.Session, Next = ids.Next };
                 foreach (var run in ids.runs) copy.runs.Add(run.Key, run.Value);
-                return new LiveLayout(input, offset, crc, true, true) {
+                return new LiveLayout(input, offset, crc, true, true, major) {
                     AppendOnly = true, PreviousClose = true, generation = generation,
                     Count = rows, confirmedCount = rows, End = end, LastBlock = last,
                     AlternateGrid = alternate, SavedIds = copy, SavedUnits = new SensorUnits(units),
@@ -179,11 +183,11 @@ namespace Aswf
 
             // Header and length checks alone do not prove identity. The caller
             // must also verify the file handle and continuous protection.
-            internal LiveLayout Open(FileStream input, long slots, uint header)
+            internal LiveLayout Open(FileStream input, long slots, uint header, int version)
             {
-                Require(!input.CanWrite && input.Length == end && slots == offset && header == crc,
+                Require(version == major && !input.CanWrite && input.Length == end && slots == offset && header == crc,
                         "Recording changed since validation.");
-                return new LiveLayout(input, offset, crc, true, true) {
+                return new LiveLayout(input, offset, crc, true, true, major) {
                     AppendOnly = true, Closed = true, PreviousClose = true, VerifiedSnapshot = true,
                     Count = rows, confirmedCount = rows, End = end, LastBlock = last,
                     AlternateGrid = alternate, closures = closedRanges
@@ -289,14 +293,14 @@ namespace Aswf
 
         internal static LiveLayout OpenAppendOnly(FileStream file, long slots, uint crc, bool observe,
             bool recovery, Func<ulong, byte[], int, Spectrum> decode, IDictionary<string, object> meta, int channels,
-            Action checkCancellation, RowChecks checks = null, ReadSnapshot prefix = null)
+            Action checkCancellation, int major, RowChecks checks = null, ReadSnapshot prefix = null)
         {
-            var layout = new LiveLayout(file, slots, crc, true, true) { AppendOnly = true };
+            var layout = new LiveLayout(file, slots, crc, true, true, major) { AppendOnly = true };
             long size = file.Length;
             Require(size >= layout.Start && size < LockByte, "Invalid recording length.");
             layout.Accept(slots, size, layout.Slot(false, 0));
             layout.Accept(slots + 48, size, new byte[48]);
-            if (prefix != null) layout = prefix.Continue(file, slots, crc);
+            if (prefix != null) layout = prefix.Continue(file, slots, crc, major);
             try
             {
                 layout.ScanAppendOnly(size, decode, meta, channels, checkCancellation, checks);
@@ -311,7 +315,7 @@ namespace Aswf
                 // Discard all speculative state and locate the first bad byte
                 // with the same ordered scan used by recovery.
                 if (checks != null)
-                    return OpenAppendOnly(file, slots, crc, observe, recovery, decode, meta, channels, checkCancellation);
+                    return OpenAppendOnly(file, slots, crc, observe, recovery, decode, meta, channels, checkCancellation, major);
                 layout.AmbiguousTail = true;
             }
             layout.DroppedBytes = size - layout.End;
@@ -365,7 +369,7 @@ namespace Aswf
                 if (Count % BlockSize == 0)
                 {
                     ulong number = Count / BlockSize;
-                    var header = NewBlock(number, LastBlock, checks?.SkipAddress(number, pos));
+                    var header = NewBlock(number, LastBlock, checks == null ? (long?)null : checks.SkipAddress(number, pos));
                     if (!Accept(pos, size, header, buffer, head)) return;
                     block = pos;
                     pos += 32;
@@ -412,6 +416,13 @@ namespace Aswf
             }
         }
 
+        // A v8 length includes X even if the cut precedes the codec byte.
+        // Never discard an unverified, partially received TLV.
+        static bool PossibleRawLength(int x, int major)
+        {
+            return x == 0 || (major == 8 && x >= 4 && x <= 65535);
+        }
+
         void CheckPartialRow(long pos, long size, bool segment, int channels,
                              Func<ulong, byte[], int, Spectrum> decode, IDictionary<string, object> partialMetadata)
         {
@@ -430,8 +441,9 @@ namespace Aswf
             {
                 // No codec yet. Require a possible plain row on the default grid.
                 int payload = tail[4] + (tail[5] << 8) + (tail[6] << 16) - 48;
-                Require(payload == 0 || payload == channels || payload == 2 * channels ||
-                        payload == 4 * channels, "Unverified partial row length.");
+                Require(PossibleRawLength(payload, major) || PossibleRawLength(payload - channels, major) ||
+                        PossibleRawLength(payload - 2 * channels, major) ||
+                        PossibleRawLength(payload - 4 * channels, major), "Unverified partial row length.");
             }
             if (tail.Length > 40)
             {
@@ -456,17 +468,18 @@ namespace Aswf
                     // Do not discard partly available extensions, inline grids or
                     // compressed payloads whose validity cannot be established.
                     Require(tail.Length < 42 || tail[41] == 0, "Unverified partial grid.");
-                    Require(code != 64 && length == 48 + code * channels,
+                    int x = length - 48 - code * channels;
+                    Require(code != 64 && PossibleRawLength(x, major) && tail.Length <= 44 + code * channels,
                             "Unverified partial fields or compressed payload.");
-                    if (tail.Length > 42) Match(tail, 42, new byte[2]);
+                    if (tail.Length > 42) Match(tail, 42, new byte[] { (byte)x, (byte)(x >> 8) });
                 }
             }
             CheckAmbiguity(tail, 0);
         }
 
-        internal static LiveLayout Open(FileStream file, long offset, uint crc, bool observe, bool hasState, bool anchored, bool recovery)
+        internal static LiveLayout Open(FileStream file, long offset, uint crc, bool observe, bool hasState, bool anchored, bool recovery, int major)
         {
-            var layout = new LiveLayout(file, offset, crc, hasState, anchored);
+            var layout = new LiveLayout(file, offset, crc, hasState, anchored, major);
             // Capture slots first. An append between this read and Length can only
             // extend the immutable prefix. Never read an unbounded moving EOF.
             byte[] slots = layout.Read(offset, 96);
@@ -477,7 +490,7 @@ namespace Aswf
             {
                 if (Format.Crc(slots, pos, 44) != Format.R32(slots, pos + 44)) continue;
                 ulong gen = Format.R64(slots, pos + 8);
-                Require(Encoding.ASCII.GetString(slots, pos, 4) == "CKP7" &&
+                Require(Encoding.ASCII.GetString(slots, pos, 4) == (major == 8 ? "CKP8" : "CKP7") &&
                         Format.R32(slots, pos + 40) == crc && Format.R32(slots, pos + 4) <= 1 &&
                         gen <= long.MaxValue && gen % 2 == (ulong)(pos / 48), "Invalid checkpoint.");
                 ++validSlots;
@@ -503,7 +516,7 @@ namespace Aswf
             // instead of the previous CLOSED trailer. VerifyLive follows.
             if (hasState && layout.Closed && recovery && validSlots == 1 && size - layout.End >= 4 &&
                 Encoding.ASCII.GetString(layout.Read(layout.End, 4)) ==
-                    (layout.Count % BlockSize == 0 ? "BLK7" : "ROW7"))
+                    (layout.Count % BlockSize == 0 ? (major == 8 ? "BLK8" : "BLK7") : (major == 8 ? "ROW8" : "ROW7")))
             {
                 layout.Closed = false;
                 layout.ScanTail(size, recovery);
@@ -602,7 +615,7 @@ namespace Aswf
             if (rowBuffer == null) rowBuffer = new byte[4096];
             if (sequentialEnd != pos && file.Position != pos) file.Position = pos;
             ReadExactly(rowBuffer, 0, 16);
-            Require(Format.R32(rowBuffer, 0) == Format.RowMagic && Format.R64(rowBuffer, 8) == index,
+            Require(Format.R32(rowBuffer, 0) == Format.RowMagic(major) && Format.R64(rowBuffer, 8) == index,
                     "Unexpected row prefix.");
             int size = RowSize(rowBuffer);
             Require(size <= End - pos, "Truncated row.");
@@ -631,7 +644,7 @@ namespace Aswf
             Require(pos >= Start && pos <= limit, "Row position.");
             long left = limit - pos;
             byte[] header = Read(pos, (int)Math.Min(16, left));
-            Match(header, 0, Encoding.ASCII.GetBytes("ROW7"));
+            Match(header, 0, Encoding.ASCII.GetBytes((major == 8 ? "ROW8" : "ROW7")));
             byte[] number = new byte[8];
             Format.U64(number, 0, index);
             Match(header, 8, number);
@@ -667,17 +680,17 @@ namespace Aswf
 
         LiveLayout Boundary(ulong number, long address, long previous)
         {
-            return new LiveLayout(file, slots, headerCrc, true, true) {
+            return new LiveLayout(file, slots, headerCrc, true, true, major) {
                 generation = number, Count = number * BlockSize, End = address, LastBlock = previous
             };
         }
 
-        static int ImageLength(byte[] head)
+        int ImageLength(byte[] head)
         {
             string tag = Encoding.ASCII.GetString(head, 0, 4);
             uint n = Format.R32(head, 4);
-            Require((tag == "STA7" || tag == "DIF7") &&
-                    n >= (tag == "STA7" ? 64 : 84) && n <= StateLimit, "Invalid block state size.");
+            Require((tag == (major == 8 ? "STA8" : "STA7") || tag == (major == 8 ? "DIF8" : "DIF7")) &&
+                    n >= (tag == (major == 8 ? "STA8" : "STA7") ? 64 : 84) && n <= StateLimit, "Invalid block state size.");
             return (int)n;
         }
 
@@ -713,7 +726,7 @@ namespace Aswf
             return image;
         }
 
-        static byte[] Compact(byte[] full, byte[] basis, long reference)
+        byte[] Compact(byte[] full, byte[] basis, long reference)
         {
             int overlap = Math.Min(full.Length, basis.Length) - 64;
             int p = 0, s = 0;
@@ -721,7 +734,7 @@ namespace Aswf
             while (s < overlap-p && full[full.Length-5-s] == basis[basis.Length-5-s]) ++s;
             if (p+s <= 20) return full;
             byte[] diff = new byte[full.Length + 20 - p - s];
-            Encoding.ASCII.GetBytes("DIF7").CopyTo(diff, 0);
+            Encoding.ASCII.GetBytes((major == 8 ? "DIF8" : "DIF7")).CopyTo(diff, 0);
             Format.U32(diff, 4, (uint)diff.Length);
             Buffer.BlockCopy(full, 8, diff, 8, 52);
             Format.U64(diff, 60, (ulong)reference);
@@ -744,7 +757,7 @@ namespace Aswf
                     "Invalid state spans.");
             int p = (int)left, s = (int)right;
             byte[] full = new byte[(int)n];
-            Encoding.ASCII.GetBytes("STA7").CopyTo(full, 0);
+            Encoding.ASCII.GetBytes((major == 8 ? "STA8" : "STA7")).CopyTo(full, 0);
             Format.U32(full, 4, (uint)n);
             Buffer.BlockCopy(image, 8, full, 8, 52);
             Buffer.BlockCopy(basis, 60, full, 60, p);
@@ -838,7 +851,7 @@ namespace Aswf
                 {
                     Require(size - End <= StateLimit, "Oversized writer state.");
                     interruptedState = Read(End, (int)(size - End));
-                    Match(interruptedState, 0, Encoding.ASCII.GetBytes("STA7"));
+                    Match(interruptedState, 0, Encoding.ASCII.GetBytes((major == 8 ? "STA8" : "STA7")));
                     break;
                 }
                 long row = End, block = LastBlock;
@@ -883,10 +896,10 @@ namespace Aswf
         // A corrupted length could make a short row in the middle look like
         // a torn final row. A nested valid record is a reason to refuse repair,
         // never a starting point from which to salvage arbitrary bytes.
-        static bool PossibleNextRecord(byte[] tail, int at)
+        bool PossibleNextRecord(byte[] tail, int at)
         {
             if (at == tail.Length) return true;
-            string magic = tail[at] == 'R' ? "ROW7" : tail[at] == 'B' ? "BLK7" : tail[at] == 'C' ? "CKP7" : "STA7";
+            string magic = tail[at] == 'R' ? (major == 8 ? "ROW8" : "ROW7") : tail[at] == 'B' ? (major == 8 ? "BLK8" : "BLK7") : tail[at] == 'C' ? (major == 8 ? "CKP8" : "CKP7") : (major == 8 ? "STA8" : "STA7");
             for (int i = 0; i < 4 && at+i < tail.Length; ++i)
                 if (tail[at+i] != magic[i]) return false;
             return true;
@@ -904,7 +917,7 @@ namespace Aswf
             CheckAmbiguity(tail, pendingRowOffset);
         }
 
-        static void CheckAmbiguity(byte[] tail, int row)
+        void CheckAmbiguity(byte[] tail, int row)
         {
             // The damaged row may be followed by just a prefix of the next record.
             if (tail.Length - row < 48) return;
@@ -919,7 +932,7 @@ namespace Aswf
             Format.U32(tail, row + 4, originalLength);
             for (int i = row + 1; i <= tail.Length - 48; ++i)
             {
-                if (Format.R32(tail, i) != Format.RowMagic) continue;
+                if (Format.R32(tail, i) != Format.RowMagic(major)) continue;
                 uint size = Format.R32(tail, i + 4);
                 if (size >= 48 && size <= tail.Length - i &&
                     Format.Crc(tail, i, (int)size - 4) == Format.R32(tail, i + (int)size - 4))
@@ -952,7 +965,7 @@ namespace Aswf
             Require(length <= StateLimit && gen <= long.MaxValue && End < LockByte - length,
                     "Writer state out of bounds.");
             var b = new byte[length];
-            Encoding.ASCII.GetBytes("STA7").CopyTo(b, 0);
+            Encoding.ASCII.GetBytes((major == 8 ? "STA8" : "STA7")).CopyTo(b, 0);
             Format.U32(b, 4, (uint)length);
             Format.U32(b, 8, headerCrc);
             Format.U64(b, 12, gen);
@@ -994,7 +1007,7 @@ namespace Aswf
         {
             var b = State;
             int stop = b.Length - 4;
-            Require(Encoding.ASCII.GetString(b, 0, 4) == "STA7" && Format.R32(b, 4) == b.Length &&
+            Require(Encoding.ASCII.GetString(b, 0, 4) == (major == 8 ? "STA8" : "STA7") && Format.R32(b, 4) == b.Length &&
                     Format.R32(b, 8) == headerCrc && Format.R64(b, 12) == generation &&
                     Format.R64(b, 20) == Count && Format.R64(b, 28) == (ulong)End &&
                     Format.R64(b, 36) == (ulong)LastBlock && Format.R32(b, stop) == Format.Crc(b, 0, stop),
@@ -1294,17 +1307,36 @@ namespace Aswf
             return new AswfWriter(path, channels, metadataJson, baseline, true, null, 4, true);
         }
         internal static AswfWriter CreateLive(FileStream reservedStream, int channels,
-                                              string metadataJson, uint[] baseline = null)
+                                              string metadataJson, uint[] baseline = null, int major = 7)
         {
             if (reservedStream == null) throw new ArgumentNullException("reservedStream");
-            return new AswfWriter(null, channels, metadataJson, baseline, true, null, 4, true, reservedStream);
+            return new AswfWriter(null, channels, metadataJson, baseline, true, null, 4, true, reservedStream, major: major);
         }
         public static AswfWriter CreateLiveWithDoubleBaseline(string path, int channels,
                                                              string metadataJson, double[] baseline)
         {
             if (baseline == null) throw new ArgumentNullException("baseline");
-            return new AswfWriter(path, channels, metadataJson, null, true, baseline, 4, true);
+            return CreateLiveWithDoubleBaseline(path, channels, metadataJson, baseline, 7);
         }
+
+        public static AswfWriter CreateLiveWithDoubleBaseline(string path, int channels,
+                                                             string metadataJson, double[] baseline, int major)
+        {
+            if (baseline == null) throw new ArgumentNullException("baseline");
+            return new AswfWriter(path, channels, metadataJson, null, true, baseline, 4, true, major: major);
+        }
+        public static AswfWriter CreateLiveV8(string path, int channels,
+            string metadataJson = "{\"kind\":\"export\",\"source\":\"native\"}", uint[] baseline = null)
+        {
+            return new AswfWriter(path, channels, metadataJson, baseline, true, null, 4, true, major: 8);
+        }
+
+        public static AswfWriter CreateAppendOnlyV8(string path, int channels,
+            string metadataJson = "{\"kind\":\"segment\",\"source\":\"native\"}", uint[] baseline = null)
+        {
+            return new AswfWriter(path, channels, metadataJson, baseline, true, null, 4, true, appendOnly: true, major: 8);
+        }
+
         public static AswfWriter Resume(string path) { return new AswfWriter(path, false); }
         public static AswfWriter Recover(string path) { return new AswfWriter(path, true); }
 
@@ -1326,6 +1358,7 @@ namespace Aswf
                 if (recovery) live.CheckRepair();
                 meta = Json.Object(Json.Parse(reader.MetadataJson), "metadata");
                 n0 = reader.Channels;
+                Major = reader.Major;
                 minor = reader.Minor;
                 mask = reader.Mask;
                 if (live.AppendOnly)

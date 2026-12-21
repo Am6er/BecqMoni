@@ -13,6 +13,7 @@ ROW = Struct("<4sIQqQIIBBH")
 END = Struct("<4sIQQIIII")
 MAX_JSON = 1 << 20
 FIELD_SIZES = {1:16, 2:4, 3:4, 4:8, 5:8, 6:20, 7:8}
+V8_FIELD_SIZES = {11:4, 12:4, 13:4, 14:8, 15:4, 16:4, 17:4, 18:4, 19:4, 20:1}
 
 
 def require(ok, message):
@@ -50,7 +51,7 @@ def grids(n, metadata, minor, mask):
     return table
 
 
-def read_fields(data, metadata, minor, mask, grid, table):
+def read_fields(data, metadata, minor, mask, grid, table, major=7):
     """Parse the tail first. A late-bound grid supplies N before spectrum decoding."""
     fields = {}
     pos = last = 0
@@ -67,7 +68,7 @@ def read_fields(data, metadata, minor, mask, grid, table):
             require(tag == key, "unknown mandatory TLV")
         if key >= 16384:
             require(str(key) in metadata.get("fields", {}), "undeclared private field")
-        require(size == FIELD_SIZES.get(key, size), "incorrect TLV size")
+        require(size == (V8_FIELD_SIZES.get(key, size) if major == 8 and key in V8_FIELD_SIZES else FIELD_SIZES.get(key, size)), "incorrect TLV size")
         fields[tag] = data[pos:pos+size]
         pos += size
 
@@ -85,6 +86,16 @@ def read_fields(data, metadata, minor, mask, grid, table):
         b = fields[0x800a]
         require(n == 65536 and 4 not in fields and metadata["source"] != "aswf6" and
                 len(b) == 10 and unpack_from("<I", b, 2)[0] == n, "wide sat_ch")
+    if major == 8:
+        for key in range(11, 20):
+            if key in fields:
+                v = unpack("<q" if key == 14 else "<f", fields[key])[0]
+                require(v != -(1 << 63) if key == 14 else math.isfinite(v) and
+                        (key == 16 or (v > 0 if key == 18 else v >= 0)), "v8 sensor")
+        require(11 not in fields or (2 in fields and unpack("<f", fields[2])[0] > 0), "dose error")
+        require(13 not in fields or (12 in fields and unpack("<f", fields[12])[0] > 0), "dose error")
+        require(19 not in fields or 17 in fields, "speed accuracy")
+        require(not {14, 15, 20}.intersection(fields) or 1 in fields, "location metadata")
     return n, coeff, fields
 
 
@@ -101,7 +112,7 @@ class Row:
     code: int = 0
 
 
-def write(path, n, metadata, rows, baseline=None, *, minor=1, mask=1, baseline_type=1):
+def write(path, n, metadata, rows, baseline=None, *, minor=1, mask=1, baseline_type=1, major=7):
     """Write an iterable of rows once. Retain only the 8-byte offsets in memory."""
     require(mask in (0, 1) and (minor >= 1 if mask else 2 <= n <= 8192), "profile")
     table = grids(n, metadata, minor, mask)
@@ -112,7 +123,8 @@ def write(path, n, metadata, rows, baseline=None, *, minor=1, mask=1, baseline_t
     base = pack("<%d%s" % (n, ("I" if b == 1 else "d")), *baseline) if b else b""
     j = json_bytes(metadata)
     require(2 <= len(j) <= MAX_JSON, "header size")
-    prefix = PREFIX.pack(b"ASW7", 7, minor, len(j), n & 65535, b, 0, mask, 0, crc32(base), 0)
+    require(major in (7, 8), "major")
+    prefix = PREFIX.pack(("ASW%d" % major).encode(), major, minor, len(j), n & 65535, b, 0, mask, 0, crc32(base), 0)
     h = crc32(prefix[:28] + j)
     encoder = g64.Encoder()
     index = bytearray()
@@ -122,17 +134,18 @@ def write(path, n, metadata, rows, baseline=None, *, minor=1, mask=1, baseline_t
             x = b"".join(pack("<HH", tag, len(val)) + val
                          for tag, val in sorted(row.fields.items(), key=lambda p: p[0] & 32767)) if row.fields else b""
             require(len(x) <= 65535, "TLV area")
-            width, _, _ = read_fields(x, metadata, minor, mask, row.grid, table)
+            width, _, _ = read_fields(x, metadata, minor, mask, row.grid, table, major)
+            require(major != 8 or 12 not in row.fields or row.duration_us > 0, "dose duration")
             require(len(row.counts) == width, "row size disagrees with grid")
             code, data = encoder.encode(row.counts, 44, len(x)+4)
-            ROW.pack_into(data, 0, b"ROW7", len(data), i, row.end_ticks, row.duration_us,
+            ROW.pack_into(data, 0, ("ROW%d" % major).encode(), len(data), i, row.end_ticks, row.duration_us,
                           row.session, row.sequence, code, row.grid, len(x))
             if x:
                 data[-4-len(x):-4] = x
             pack_into("<I", data, len(data)-4, crc32(data[:-4]))
             index.extend(pack("<Q", out.tell()))
             out.write(data)
-        tail = END.pack(b"END7", 0, len(index)//8, out.tell(), crc32(index), h, 0, 0)
+        tail = END.pack(("END%d" % major).encode(), 0, len(index)//8, out.tell(), crc32(index), h, 0, 0)
         out.write(index)
         out.write(tail[:36] + pack("<I", crc32(tail[:36])))
         out.flush()
@@ -165,9 +178,10 @@ class Reader:
     def _open(self):
         raw = self._at(0, 32)
         magic, major, minor, j, n, b, z, mask, z2, bc, h = PREFIX.unpack(raw)
-        require(magic == b"ASW7" and major == 7 and not z and not z2, "prefix")
+        require(major in (7, 8) and magic == ("ASW%d" % major).encode() and not z and not z2, "prefix")
         require(mask in (0, 1) and (minor >= 1 if mask else 2 <= n <= 8192), "profile")
         require(2 <= j <= MAX_JSON and b <= 2, "header lengths")
+        self.major = major
         self.minor, self.mask, self.n = minor, mask, n or 65536
         body = self._at(32, j)
         require(crc32(raw[:28]+body) == h, "header CRC")
@@ -183,7 +197,7 @@ class Reader:
         require(self.start+40 <= size <= 2**63-1, "file length")
         end = self._at(size-40, 40)
         magic, z, r, ix, self.index_crc, saved_h, z2, c = END.unpack(end)
-        require(magic == b"END7" and not z and not z2 and h == saved_h and
+        require(magic == ("END%d" % self.major).encode() and not z and not z2 and h == saved_h and
                 crc32(end[:36]) == c, "footer")
         require(self.start <= ix <= size-40 and size-40-ix == 8*r and
                 48*r <= ix-self.start, "index size")
@@ -207,10 +221,11 @@ class Reader:
             require(got, "truncated row")
             pos += got
         magic, size, number, t, d, session, seq, code, grid, x = ROW.unpack_from(raw)
-        require(magic == b"ROW7" and size == len(raw) and number == i and size >= 48+x, "row")
+        require(magic == ("ROW%d" % self.major).encode() and size == len(raw) and number == i and size >= 48+x, "row")
         require(crc32(raw[:-4]) == unpack_from("<I", raw, size-4)[0], "row CRC %d" % i)
         p = size-4-x
-        n, coeff, fields = read_fields(bytes(raw[p:-4]), self.metadata, self.minor, self.mask, grid, self.table)
+        n, coeff, fields = read_fields(bytes(raw[p:-4]), self.metadata, self.minor, self.mask, grid, self.table, self.major)
+        require(self.major != 8 or 12 not in fields or d > 0, "dose duration")
         counts = g64.decode(code, raw[44:p], n)
         return Row(t, d, session, seq, grid, counts, fields, coeff, code)
 

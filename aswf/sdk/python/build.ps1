@@ -6,4 +6,4 @@ $build = Join-Path ([IO.Path]::GetFullPath($BuildRoot)) ([guid]::NewGuid().ToStr
 $dest = Join-Path $PSScriptRoot '..\..\packages\python'
 $null = New-Item -ItemType Directory -Force -Path $build,$dest
 python -I -B "$PSScriptRoot\build_wheel.py" $build
-Copy-Item -LiteralPath "$build\aswf-7.1.0-py3-none-any.whl" -Destination $dest -Force
+Copy-Item -LiteralPath "$build\aswf-8.0.0-py3-none-any.whl" -Destination $dest -Force

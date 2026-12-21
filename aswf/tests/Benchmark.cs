@@ -40,7 +40,42 @@ namespace BecquerelMonitor
         }
 
         string kind;
-        static uint V7Mask(string format) => format == "v7" ? 15U : format == "v7-31" ? 31U : 0U;
+        static uint LiveMask(string format) => format == "v7" || format == "v8" ? 15U :
+            format == "v7-31" || format == "v8-31" ? 31U : 0U;
+        static bool V8(string format) => format == "v8" || format == "v8-31";
+
+        static Aswf.Spectrum Measurement(uint[] values, int i)
+        {
+            long t = End(i) * TimeSpan.TicksPerSecond;
+            var row = new Aswf.Spectrum { Counts = values, EndTicks = t, DurationUs = Step * 1000000,
+                                          Session = 1, Sequence = (uint)i };
+            var gps = new byte[16];
+            BitConverter.GetBytes(55.75).CopyTo(gps, 0);
+            BitConverter.GetBytes(37.625).CopyTo(gps, 8);
+            var fields = row.Fields;
+            fields.Add(1, gps);
+            fields.Add(2, BitConverter.GetBytes(.125f));
+            fields.Add(11, BitConverter.GetBytes(5f));
+            fields.Add(12, BitConverter.GetBytes(.25f));
+            fields.Add(13, BitConverter.GetBytes(4f));
+            fields.Add(14, BitConverter.GetBytes(t - 5000000L));
+            fields.Add(15, BitConverter.GetBytes(3f));
+            fields.Add(16, BitConverter.GetBytes(150f + i % 11));
+            fields.Add(17, BitConverter.GetBytes(2f));
+            fields.Add(18, BitConverter.GetBytes(760f));
+            fields.Add(19, BitConverter.GetBytes(.5f));
+            fields.Add(20, new byte[] { 1 });
+            return row;
+        }
+
+        static void ValidateFields(Aswf.Spectrum row, int i)
+        {
+            var fields = Measurement(row.Counts, i).Fields;
+            if (row.Fields.Count != fields.Count) throw new InvalidDataException("v8 field count");
+            foreach (var field in fields)
+                if (!System.Linq.Enumerable.SequenceEqual(row.Fields[field.Key], field.Value))
+                    throw new InvalidDataException("v8 TLV " + field.Key);
+        }
         string Extension => kind == "txt" ? ".txt" : kind == "ios" || kind == "android" ? ".rcspg" : ".aswf";
         void Write(string path, int rows, bool recording = false)
         {
@@ -51,10 +86,12 @@ namespace BecquerelMonitor
                 new RcspgWriter(this, kind == "android").Save(this, rows, path, Token, null);
                 return;
             }
-            if (V7Mask(kind) != 0)
+            if (LiveMask(kind) != 0)
             {
                 const string metadata = "{\"kind\":\"export\",\"source\":\"native\",\"serial\":\"TEST\",\"calibration\":[0,3]}";
-                using (var w = V7Mask(kind) == 31
+                using (var w = kind == "v8" ? Aswf.AswfWriter.CreateLiveV8(path, Channels, metadata)
+                    : kind == "v8-31" ? Aswf.AswfWriter.CreateAppendOnlyV8(path, Channels, metadata)
+                    : LiveMask(kind) == 31
                     ? Aswf.AswfWriter.CreateAppendOnly(path, Channels, metadata)
                     : Aswf.AswfWriter.CreateLive(path, Channels, metadata))
                 {
@@ -63,7 +100,8 @@ namespace BecquerelMonitor
                     {
                         Fill(i, bins);
                         Buffer.BlockCopy(bins, 0, values, 0, Channels * 4);
-                        w.Write(values, Step * 1000000, End(i) * TimeSpan.TicksPerSecond);
+                        if (w.Major == 8) w.Write(Measurement(values, i));
+                        else w.Write(values, Step * 1000000, End(i) * TimeSpan.TicksPerSecond);
                     }
                     w.Complete();
                 }
@@ -92,13 +130,14 @@ namespace BecquerelMonitor
         {
             var bins = new int[Channels];
             Fill(rows, bins);
-            if (V7Mask(kind) != 0)
+            if (LiveMask(kind) != 0)
             {
                 using (var w = Aswf.AswfWriter.Resume(path))
                 {
                     var values = new uint[Channels];
                     Buffer.BlockCopy(bins, 0, values, 0, Channels * 4);
-                    w.Write(values, Step * 1000000, End(rows) * TimeSpan.TicksPerSecond);
+                    if (w.Major == 8) w.Write(Measurement(values, rows));
+                    else w.Write(values, Step * 1000000, End(rows) * TimeSpan.TicksPerSecond);
                     w.Complete();
                 }
                 return;
@@ -128,10 +167,10 @@ namespace BecquerelMonitor
             {
                 try
                 {
-                    if (V7Mask(format) != 0)
+                    if (LiveMask(format) != 0)
                     {
                         live = Aswf.AswfReader.Open(path);
-                        if (live.Mask != V7Mask(format) || live.Minor != 4)
+                        if (live.Major != (V8(format) ? 8 : 7) || live.Mask != LiveMask(format) || live.Minor != 4)
                             throw new InvalidDataException("Unexpected ASWF profile for " + format);
                         if (live.RowCount != (ulong)n || live.Channels != Channels)
                             throw new InvalidDataException("v7 shape");
@@ -174,6 +213,7 @@ namespace BecquerelMonitor
                             if (row.Index != (ulong)i || row.Counts.Length != Channels ||
                                 row.EndTicks != End(i)*TimeSpan.TicksPerSecond || row.DurationUs != Step*1000000)
                                 throw new InvalidDataException("v7 time or index");
+                            if (live.Major == 8) ValidateFields(row, i);
                             Fill(i, expected);
                             for (int j = 0; j < Channels; j++)
                                 if (row.Counts[j] != expected[j]) throw new InvalidDataException("v7 counts");
@@ -284,7 +324,7 @@ namespace BecquerelMonitor
             {
                 bench.Append(warm, 60);
                 // Resume scans the whole history for mask 31, as does opening it below.
-                int repeat = n == 60 || V7Mask(bench.kind) == 15 ? 64 : 1;
+                int repeat = n == 60 || LiveMask(bench.kind) == 15 ? 64 : 1;
                 // Reopen for each append. Small trials have separate identical-length inputs.
                 result = Measure(mode, bench.kind, n, n, repeat, k =>
                     bench.Append(n == 60 && k > 0 ? Path.Combine(root, k.ToString("D4") + ext) : path,
@@ -296,7 +336,7 @@ namespace BecquerelMonitor
             {
                 using (var view = new View(warm, bench.kind, 60)) view.Slice(25, true);
                 // Keep one view for repeated slices, including the actual import index.
-                int repeat = n == 60 ? 256 : bench.kind == "v6" || V7Mask(bench.kind) == 15 ? 128 : 1;
+                int repeat = n == 60 ? 256 : bench.kind == "v6" || LiveMask(bench.kind) == 15 ? 128 : 1;
                 View current = null;
                 try
                 {
@@ -311,7 +351,7 @@ namespace BecquerelMonitor
                     long bytes = new FileInfo(path).Length;
                     string suffix = "," + bytes + "," + temp;
                     string ready = Measure("ready", bench.kind, n, first,
-                        bench.kind == "v6" || V7Mask(bench.kind) != 0 ? 1024 : 65536, k => current.Slice(first));
+                        bench.kind == "v6" || LiveMask(bench.kind) != 0 ? 1024 : 65536, k => current.Slice(first));
                     current.Slice(first, true);
                     Console.WriteLine(result + suffix);
                     Console.WriteLine(ready + suffix);

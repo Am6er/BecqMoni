@@ -1,9 +1,11 @@
-# ASWF 7 для Python
+# ASWF 7 и 8 для Python
+
+Версия определяется по заголовку при чтении, продолжении и восстановлении. В `AswfWriter(..., major=8)`, `AswfWriter.create_live(..., major=8)` и `AswfWriter.create_append_only(..., major=8)` параметр `major` выбирает версию при создании. По умолчанию сохраняется v7. Проверяйте `reader.major` перед интерпретацией полей 11–20. [Пример записи и чтения v8](../../examples/python/example_v8.py) передаёт значения полей через `Spectrum.fields` в little endian.
 
 Установка из корня комплекта `aswf` в активное окружение Python 3.9 или новее. Для работы пакета достаточно стандартной библиотеки.
 
 ~~~powershell
-python -m pip install --no-index --no-deps ./packages/python/aswf-7.1.0-py3-none-any.whl
+python -m pip install --no-index --no-deps ./packages/python/aswf-8.0.0-py3-none-any.whl
 python examples/python/example.py read samples/demo.aswf
 python examples/python/example.py slice samples/demo.aswf 5 9
 python examples/python/example.py write new.aswf

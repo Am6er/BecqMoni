@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only OR MIT */
 #ifndef ASWF7_WRITER_H
 #define ASWF7_WRITER_H
+#define ASWF7_FORMAT_MAJOR 7
+#define ASWF7_FORMAT_DIGIT ('0' + ASWF7_FORMAT_MAJOR)
 
 #include <stdio.h>
 #include <stdint.h>
@@ -120,6 +122,14 @@ int aswf7_create_native(aswf7_writer *w, FILE *stream, uint32_t channels,
  * state occupies 64 + history->body_size bytes instead. Insufficient capacity is rejected
  * before mutation. */
 int aswf7_append(aswf7_writer *w, const aswf7_row *row, uint8_t *work, size_t work_cap);
+#if ASWF7_FORMAT_MAJOR == 8
+/* Pass an ordered little-endian TLV area (IDs 1, 2, 3 and 11..20).
+ * The byte span is borrowed only for this call and cannot overlap work.
+ * Increase work_cap by fields_len unless using the cold writer split path. */
+int aswf7_append_fields(aswf7_writer *w, const aswf7_row *row,
+                        const uint8_t *fields, size_t fields_len,
+                        uint8_t *work, size_t work_cap);
+#endif
 /* Optional row-level durability between checkpoints. Does not publish CKP7.
  * On failure the writer is unusable, just as on a failed checkpoint. */
 int aswf7_sync(aswf7_writer *w);

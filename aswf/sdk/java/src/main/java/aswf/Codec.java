@@ -16,6 +16,7 @@ import org.json.JSONTokener;
 
 /** Internal binary decoder, CRC implementation and count codec shared by the public API. */
 final class Codec {
+    static final int MAJOR = 7;
     private static final byte[] MAGIC = ascii("ASW7");
     private static final byte[] END_MAGIC = ascii("END7");
     private static final int HEADER_SIZE = 32;
@@ -347,6 +348,10 @@ final class Codec {
             }
         }
 
+        private boolean possibleRawLength(int x) {
+            return x == 0 || (MAJOR == 8 && x >= 4 && x <= 65535);
+        }
+
         private void checkPartialRow(long pos, long size, boolean segment) throws IOException, JSONException {
             if (size-pos > ROW_LIMIT) throw new IOException("invalid partial row length");
             byte[] tail = readPartialHeader(file, pos, size, h.rowCount);
@@ -355,7 +360,8 @@ final class Codec {
                 // No codec yet. Require a possible plain row on the default grid.
                 int payload = u16(tail, 4) + ((tail[6] & 255) << 16) - 48;
                 int channels = h.grids.get(0);
-                if (payload != 0 && payload != channels && payload != channels*2 && payload != channels*4)
+                if (!possibleRawLength(payload) && !possibleRawLength(payload - channels)
+                    && !possibleRawLength(payload - 2*channels) && !possibleRawLength(payload - 4*channels))
                     throw new IOException("unverified partial row size");
                 if (tail.length < 8) return;
             }
@@ -380,10 +386,13 @@ final class Codec {
                 checkUnits(new java.util.HashMap<>(recoveredState.units), row);
             } else if (tail.length > 40) {
                 int code = tail[40] & 255;
-                if ((code != 0 && code != 1 && code != 2 && code != 4) || n != 48 + code * h.grids.get(0))
+                int payload = code * h.grids.get(0), x = n - 48 - payload;
+                if ((code != 0 && code != 1 && code != 2 && code != 4) ||
+                    !possibleRawLength(x) || tail.length > 44 + payload)
                     throw new IOException("unverified partial payload");
-                for (int i = 41; i < Math.min(44, tail.length); ++i)
-                    if (tail[i] != 0) throw new IOException("unverified partial grid or fields");
+                if (tail.length > 41 && tail[41] != 0 || tail.length > 42 && tail[42] != (byte)x ||
+                    tail.length > 43 && tail[43] != (byte)(x >> 8))
+                    throw new IOException("unverified partial grid or fields");
             }
             rejectAmbiguousRow(tail, 0);
         }
@@ -695,7 +704,7 @@ final class Codec {
         h.mask = (int) u32(prefix, 16);
         int n = u16(prefix, 12), kind = prefix[14] & 255;
         int size = (int) u32(prefix, 8);
-        if (!Arrays.equals(MAGIC, Arrays.copyOf(prefix, 4)) || u16(prefix, 4) != 7 || prefix[15] != 0
+        if (!Arrays.equals(MAGIC, Arrays.copyOf(prefix, 4)) || u16(prefix, 4) != MAJOR || prefix[15] != 0
             || u32(prefix, 20) != 0 || (h.mask != 0 && h.mask != 1 && h.mask != 3 && h.mask != 7 && h.mask != 15 && h.mask != 31)
             || (h.mask == 3 && h.minor < 2) || (h.mask == 7 && h.minor < 3) || ((h.mask == 15 || h.mask == 31) && h.minor < 4)
             || size < 2 || size > 1048576 || kind > 2
@@ -1223,6 +1232,7 @@ final class Codec {
                 || "aswf6".equals(h.metadata.optString("source"))))
             throw new IOException("wide sat_ch");
         checkTlvValues(row.tlvs, "aswf6".equals(h.metadata.optString("source")));
+        if (MAJOR == 8) checkMeasurements(row.tlvs, row.durationUs);
         StringBuilder text = new StringBuilder();
         byte[] temp = row.tlvs.get(3);
         if (temp != null)
@@ -1731,6 +1741,27 @@ final class Codec {
     private static byte[] ascii(String s) {
         return s.getBytes(StandardCharsets.US_ASCII);
     }
+    private static void checkMeasurements(java.util.Map<Integer, byte[]> tlvs, long duration) throws IOException {
+        for (int id = 11; id <= 20; id++) {
+            byte[] b = tlvs.get(id);
+            if (b == null) continue;
+            if (b.length != (id == 14 ? 8 : id == 20 ? 1 : 4))
+                throw new IOException("invalid v8 field length");
+            if (id != 14 && id != 20) {
+                float v = little(b).getFloat(0);
+                if (!Float.isFinite(v) || (id != 16 && v < 0) || (id == 18 && v == 0))
+                    throw new IOException("invalid v8 value");
+            }
+        }
+        if (tlvs.containsKey(11) && (!tlvs.containsKey(2) || little(tlvs.get(2)).getFloat(0) <= 0)
+            || tlvs.containsKey(12) && duration == 0
+            || tlvs.containsKey(13) && (!tlvs.containsKey(12) || little(tlvs.get(12)).getFloat(0) <= 0)
+            || (tlvs.containsKey(14) || tlvs.containsKey(15) || tlvs.containsKey(20)) && !tlvs.containsKey(1)
+            || tlvs.containsKey(14) && little(tlvs.get(14)).getLong(0) == Long.MIN_VALUE
+            || tlvs.containsKey(19) && !tlvs.containsKey(17))
+            throw new IOException("invalid v8 field relationship");
+    }
+
     private static void checkTlvValues(java.util.Map<Integer, byte[]> tlvs, boolean aswf6) throws java.io.IOException {
         byte[] gps = tlvs.get(1);
         if (gps != null) {

@@ -1,4 +1,17 @@
-# ASWF v7 — основополагающие критерии формата
+# ASWF — основополагающие критерии формата
+
+**[Спецификация ASWF v8](SPEC-v8.md)** вводит сигнатуру `ASW8` и десять необязательных полей для дозиметрии и картирования. В документе приведён [контрольный файл в шестнадцатеричном виде](SPEC-v8.md#контрольный-пример).
+
+**[Спецификация ASWF v7](SPEC.md)** продолжает действовать для файлов `ASW7`. SDK 8.0.0 поддерживает обе версии. Выбирайте v8 явно при создании файла. При дозаписи сохраняйте версию исходника. Существующие вызовы записи v7 не меняют формат. В C# и Python нельзя напрямую записать прочитанную строку с полями 11–20 в другую версию. Для переноса создайте новый Spectrum с явно сопоставленными полями. Если представление без потерь неизвестно, сохраните исходную версию.
+
+| Платформа | Создание v8 | Чтение |
+|---|---|---|
+| C# | `CreateV8`, `CreateLiveV8`, `CreateAppendOnlyV8` | `AswfReader.Open`, свойство `Major` |
+| Python | `major=8` в конструкторе или фабрике | `AswfReader`, свойство `major` |
+| Java и Android | пакет `aswf8` | `aswf8.AswfReader` для ASW8, `aswf.AswfReader` для ASW7 |
+| C99 | [Писатель и продолжение записи](sdk/c/README.md) | Проверка при возобновлении |
+
+[Учебные демо](FORMAT-EXAMPLES.md) создают пример v8 командой `write8 PATH`. [Сравнительный бенчмарк](BENCHMARK.md) включает обе маски v8 с полным набором новых полей.
 
 **Любое изменение спецификации, структуры файла, алгоритмов кодирования и SDK должно проверяться на соответствие всем перечисленным критериям. Ухудшение любого из них требует отдельного согласования до реализации.**
 
@@ -81,24 +94,24 @@
 
 ---
 
-> [Спецификация ASWF 7](SPEC.md) · [Шкалы и датчики](EXTENSIONS.md) · [Запись и восстановление](RECORDING.md) · [SDK 7.1.0](#sdk) · [Примеры](FORMAT-EXAMPLES.md) · [Проверки](TESTING.md) · [Производительность](BENCHMARK.md)
+> [Спецификация ASWF 8](SPEC-v8.md) · [Спецификация ASWF 7](SPEC.md) · [Шкалы и датчики](EXTENSIONS.md) · [Запись и восстановление](RECORDING.md) · [SDK 8.0.0](#sdk) · [Примеры](FORMAT-EXAMPLES.md) · [Проверки](TESTING.md) · [Производительность](BENCHMARK.md)
 
 <a id="sdk"></a>
 
-# ASWF 7 SDK · 7.1.0
+# ASWF 7 и 8 SDK · 8.0.0
 
-В [packages](packages/) лежат готовые библиотеки для чтения и записи спектрограмм. Выберите пакет своей платформы. Для работы не требуется устанавливать BecqMoni, клонировать репозиторий или собирать SDK. Пакеты распространяются локально. Отдельно поставляется [писатель C99](sdk/c/README.md) в исходниках для включения в прошивку. Для шести файлов C SDK действуют [GPL-2.0-only или MIT на выбор](sdk/c/README.md#license).
+В [packages](packages/) лежат готовые библиотеки для чтения и записи спектрограмм. Выберите пакет своей платформы. Для работы не требуется устанавливать BecqMoni, клонировать репозиторий или собирать SDK. Пакеты распространяются локально. Отдельно поставляется [писатель C99](sdk/c/README.md) в исходниках для включения в прошивку. Для файлов C SDK с соответствующей пометкой действуют [GPL-2.0-only или MIT на выбор](sdk/c/README.md#license).
 
 Проверяйте [SHA-256 пакетов](packages/SHA256SUMS.txt). Для изолированной установки NuGet используйте отдельный пустой кэш. Для повторной установки wheel той же версии добавьте к команде pip параметр `--force-reinstall`.
 
 | Платформа | Что подключить | Документация | Готовый пример |
 |---|---|---|---|
 | C99 · встроенные системы | [Исходники и заголовки](sdk/c/) | [Писатель C99](sdk/c/README.md) | [Запись на ESP32](sdk/c/README.md#выбор-маски-на-esp32) |
-| Java 8+ | [aswf-7.1.0.jar](packages/java/aswf-7.1.0.jar) | [Java API](sdk/java/README.md) | [Example.java](examples/java/Example.java) |
-| Android API 26+ | [aswf-7.1.0.aar](packages/android/aswf-7.1.0.aar) | [Android](examples/android/README.md) | [AndroidExample.java](examples/android/AndroidExample.java) |
-| Python 3.9+ | [aswf-7.1.0-py3-none-any.whl](packages/python/aswf-7.1.0-py3-none-any.whl) | [Python API](sdk/python/README.md) | [example.py](examples/python/example.py) |
+| Java 8+ | [aswf-8.0.0.jar](packages/java/aswf-8.0.0.jar) | [Java API](sdk/java/README.md) | [Example.java](examples/java/Example.java) |
+| Android API 26+ | [aswf-8.0.0.aar](packages/android/aswf-8.0.0.aar) | [Android](examples/android/README.md) | [AndroidExample.java](examples/android/AndroidExample.java) |
+| Python 3.9+ | [aswf-8.0.0-py3-none-any.whl](packages/python/aswf-8.0.0-py3-none-any.whl) | [Python API](sdk/python/README.md) | [example.py](examples/python/example.py) |
 | C# · .NET Framework 4.8 | [Aswf.dll](packages/csharp/Aswf.dll) | [C# API](sdk/csharp/README.md) | [Example.cs](examples/csharp/Example.cs) |
-| C# · NuGet для net48 и .NET Standard 2.1 | [Aswf.7.1.0.nupkg](packages/csharp/Aswf.7.1.0.nupkg) | [C# API](sdk/csharp/README.md) | [Example.cs](examples/csharp/Example.cs) |
+| C# · NuGet для net48 и .NET Standard 2.1 | [Aswf.8.0.0.nupkg](packages/csharp/Aswf.8.0.0.nupkg) | [C# API](sdk/csharp/README.md) | [Example.cs](examples/csharp/Example.cs) |
 
 ## Запуск за несколько минут
 
@@ -107,7 +120,7 @@
 ### Python
 
 ~~~powershell
-python -m pip install --no-index --no-deps .\packages\python\aswf-7.1.0-py3-none-any.whl
+python -m pip install --no-index --no-deps .\packages\python\aswf-8.0.0-py3-none-any.whl
 ~~~
 
 ~~~python
@@ -128,8 +141,8 @@ with AswfReader("samples/demo.aswf") as src:
 
 ~~~kotlin
 dependencies {
-    implementation(files("libs/aswf-7.1.0.jar"))  // Java
-    // implementation(files("libs/aswf-7.1.0.aar"))  // Android, вместо строки выше
+    implementation(files("libs/aswf-8.0.0.jar"))  // Java
+    // implementation(files("libs/aswf-8.0.0.aar"))  // Android, вместо строки выше
 }
 ~~~
 
@@ -150,7 +163,7 @@ try (AswfReader src = AswfReader.open("samples/demo.aswf")) {
 Для .NET Framework 4.8 добавьте ссылку на DLL через Visual Studio. Для проекта с NuGet укажите локальный источник. Команда выполняется из каталога комплекта, путь к проекту замените своим.
 
 ~~~powershell
-dotnet add .\MyApp\MyApp.csproj package Aswf --version 7.1.0 --source .\packages\csharp
+dotnet add .\MyApp\MyApp.csproj package Aswf --version 8.0.0 --source .\packages\csharp
 ~~~
 
 Добавьте `using Aswf;` и `using System;`. При записи вызовите `Complete()` после последней успешной строки.
@@ -203,7 +216,7 @@ python examples/python/example.py slice my-live.aswf 510 513
 
 Строки 0…3 содержат нули и три варианта RAW. В строке 4 есть все шесть битовых ширин G64, разреженные группы с 8 и 9 значениями, девять каналов в последней группе. В остальных строках один импульс в канале 7. Срез [510, 513) даёт три импульса. Для собственного приложения на Android есть [пример записи со снимком](examples/android/README.md).
 
-[Алгоритм выбора представления](SPEC.md#codec-plan) и [алгоритм чтения среза](SPEC.md#fast-slice) одинаковы для всех платформ по результату. Версия локальных пакетов осталась 7.1.0. Сверяйте поставку по [SHA-256](packages/SHA256SUMS.txt). При замене уже установленного wheel того же номера добавьте к команде установки `--force-reinstall`.
+[Алгоритм выбора представления](SPEC.md#codec-plan) и [алгоритм чтения среза](SPEC.md#fast-slice) одинаковы для всех платформ по результату. Версия локальных пакетов — 8.0.0. Сверяйте поставку по [SHA-256](packages/SHA256SUMS.txt). При замене уже установленного wheel того же номера добавьте к команде установки `--force-reinstall`.
 
 ### Что проверяется при продолжении
 

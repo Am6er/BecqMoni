@@ -6,7 +6,9 @@ from pathlib import Path
 
 NAMES = {"v6": "ASWF v6", "txt": "AtomSpectra TXT", "ios": "RCSPG iOS",
          "android": "RCSPG Android", "v7": "ASWF v7 (маска 15)",
-         "v7-31": "ASWF v7 (маска 31)"}
+         "v7-31": "ASWF v7 (маска 31)",
+         "v8": "ASWF v8 (маска 15, TLV 1, 2, 11–20)",
+         "v8-31": "ASWF v8 (маска 31, TLV 1, 2, 11–20)"}
 SPAN = {60: "Час", 525600: "Год"}
 POSITION = ("Начало", "Середина", "Конец")
 
@@ -39,7 +41,7 @@ def keys(formats, sizes):
             yield f, n, "write", -1
             if (n, f) == (60, "v6"):
                 yield f, n, "record", -1
-            if f in ("v6", "txt", "v7", "v7-31"):
+            if f in ("v6", "txt", "v7", "v7-31", "v8", "v8-31"):
                 yield f, n, "append", n
             for i in (0, (n-10)//2, n-10):
                 for op in ("first", "ready"):
@@ -126,13 +128,15 @@ def main():
         base = load(args.baseline)
         missing = expected - set(base)
         if missing:
-            # Only a complete pre-mask-31 run can establish the old profiles' baseline.
-            legacy = [f for f in NAMES if f != "v7-31"]
-            if (not expected.intersection(base) or missing != set(keys(["v7-31"], sizes))
-                    or set(base) not in (set(keys(legacy, sizes)), set(keys(legacy, SPAN)))):
+            # Permit only complete historical suites, never partial baseline CSVs.
+            legacy = ["v6", "txt", "ios", "android", "v7"]
+            if not expected.intersection(base) or not any(
+                    set(base) == set(keys(profiles, spans))
+                    for profiles in (legacy, legacy + ["v7-31"])
+                    for spans in (sizes, SPAN)):
                 raise ValueError("baseline does not cover this run")
             print(f"Legacy baseline: {len(expected)-len(missing)} trials compared, "
-                  f"{len(missing)} new v7-31 trials without baseline.")
+                  f"{len(missing)} new trials without baseline.")
         with (out/"changes.csv").open("w", newline="", encoding="utf-8") as dst:
             csvout = csv.writer(dst)
             csvout.writerow(["format", "rows", "operation", "first", "metric", "before", "after", "change_percent"])

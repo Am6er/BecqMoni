@@ -188,7 +188,7 @@ static int scan_header(scan_cursor *s, aswf7_writer *w)
     uint8_t raw[32], slots[96] = {0};
     uint8_t *buf = s->scratch->bytes;
     TRY_SCAN(take(s, raw, sizeof raw));
-    if (memcmp(raw, "ASW7", 4) || raw[4] != 7 || raw[5] ||
+    if (memcmp(raw, "ASW7", 4) || raw[4] != ASWF7_FORMAT_MAJOR || raw[5] ||
         (!raw[7] && raw[6] < 4) || aswf7_get_u32(raw + 16) != ASWF7_MASK_APPEND)
         return ASWF7_E_UNSUPPORTED;
     uint32_t json_len = aswf7_get_u32(raw + 8);
@@ -349,7 +349,7 @@ static int check_tail(byte_view v, size_t n)
             !equals(v, end, "STA7", k) && !equals(v, end, "CKP7", k)) continue;
         if (end > budget) return ASWF7_E_UNSUPPORTED;
         budget -= end;
-        uint8_t prefix[8] = {'R','O','W','7'};
+        uint8_t prefix[8] = {'R','O','W',ASWF7_FORMAT_DIGIT};
         aswf7_put_u32(prefix+4, (uint32_t)end);
         TRY_SCAN(record_crc(v, 8, end-12, ASWF7_CRC32(0, prefix, sizeof prefix)));
     }
@@ -395,15 +395,23 @@ static int check_row(byte_view v, const uint8_t *p, uint32_t length, size_t n,
         TRY_SCAN(aswf7_track(w->history, aswf7_get_u32(p+32), aswf7_get_u32(p+36), 0));
     if (n < length) TRY_SCAN(check_tail(v, n));
     if (n <= 40) {
-        uint32_t bytes = length - 48;
-        return !bytes || bytes == w->channels || bytes == 2*w->channels ||
-               bytes == 4*w->channels ? TORN : ASWF7_E_FORMAT;
+        const unsigned codes[] = {0, 1, 2, 4};
+        for (size_t i = 0; i < sizeof codes / sizeof codes[0]; i++) {
+            uint32_t base = 48 + codes[i] * w->channels;
+            if (length == base || (ASWF7_FORMAT_MAJOR == 8 &&
+                length >= base + 4 && length <= base + 65535u)) return TORN;
+        }
+        return ASWF7_E_FORMAT;
     }
     if (n < length - 4) {
         unsigned code = p[40];
+        uint32_t base = 48 + code*w->channels;
         if ((code != 0 && code != 1 && code != 2 && code != 4) ||
-            length != 48 + code*w->channels) return ASWF7_E_FORMAT;
-        for (size_t i = 41; i < n && i < 44; ++i) if (p[i]) return ASWF7_E_FORMAT;
+            length < base || n > base - 4 || (n > 41 && p[41])) return ASWF7_E_FORMAT;
+        uint32_t x = length - base;
+        if (x && (ASWF7_FORMAT_MAJOR != 8 || x < 4 || x > 65535u)) return ASWF7_E_FORMAT;
+        if ((n > 42 && p[42] != (uint8_t)x) || (n > 43 && p[43] != (uint8_t)(x >> 8)))
+            return ASWF7_E_FORMAT;
         return TORN;
     }
     aswf7_put_u32(expected, crc);
@@ -412,7 +420,7 @@ static int check_row(byte_view v, const uint8_t *p, uint32_t length, size_t n,
     if (tlv > length-48) return ASWF7_E_FORMAT;
     aswf7_meta *meta = &v.window->scan->scratch->metadata;
     meta->pending = n < length;
-    TRY_SCAN(parse_fields(meta, subview(v, length-4-tlv), tlv, p[41],
+    TRY_SCAN(parse_fields(meta, subview(v, length-4-tlv), tlv, aswf7_get_u64(p+24), p[41],
                           w->count, &channels, w->history));
     TRY_SCAN(check_payload(subview(v, 44), length-48-tlv, p[40], channels));
     return n < length ? TORN : ASWF7_OK;

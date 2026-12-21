@@ -4,8 +4,8 @@ param(
     [string] $BuildRoot = 'D:\BqMoni_Claude\ASWF7-benchmark',
     [string] $MSBuild = 'C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe',
     [string] $AtomSpectraRoot = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'atomspectra'),
-    [ValidateSet('v6','txt','ios','android','v7','v7-31')]
-    [string[]] $Formats = @('v6','txt','ios','android','v7','v7-31'),
+    [ValidateSet('v6','txt','ios','android','v7','v7-31','v8','v8-31')]
+    [string[]] $Formats = @('v6','txt','ios','android','v7','v7-31','v8','v8-31'),
     [string] $Baseline,
     [switch] $KeepData,
     [switch] $Smoke
@@ -79,7 +79,7 @@ try {
                 Invoke-FormatTrial read $pos
             }
             if ($format -eq 'v6' -and $rows -eq 60) { Invoke-FormatTrial record -1 }
-            if ($format -in 'v6','txt','v7','v7-31') { Invoke-FormatTrial append $rows }
+            if ($format -in 'v6','txt','v7','v7-31','v8','v8-31') { Invoke-FormatTrial append $rows }
             if (!$KeepData) {
                 # Delete only the benchmark fixtures in the freshly created private test directory.
                 $env:TEMP = $env:TMP = $work

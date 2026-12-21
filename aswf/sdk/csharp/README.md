@@ -1,12 +1,32 @@
-# ASWF 7 SDK для C#
+# ASWF 7 и 8 SDK для C#
 
-Для .NET Framework 4.8 можно добавить ссылку на `packages/csharp/Aswf.dll` через Visual Studio. В NuGet-пакете `Aswf.7.1.0.nupkg` находятся сборки для .NET Framework 4.8 и .NET Standard 2.1, в том числе для проектов .NET 5 и новее. Используйте папку `packages/csharp` как локальный источник. Сторонних зависимостей времени выполнения нет.
+Для .NET Framework 4.8 можно добавить ссылку на `packages/csharp/Aswf.dll` через Visual Studio. В NuGet-пакете `Aswf.8.0.0.nupkg` находятся сборки для .NET Framework 4.8 и .NET Standard 2.1, в том числе для проектов .NET 5 и новее. Используйте папку `packages/csharp` как локальный источник. Сторонних зависимостей времени выполнения нет.
 
 ~~~powershell
-dotnet add .\MyApp\MyApp.csproj package Aswf --version 7.1.0 --source .\packages\csharp
+dotnet add .\MyApp\MyApp.csproj package Aswf --version 8.0.0 --source .\packages\csharp
 ~~~
 
 Фрагменты ниже выполняются внутри метода с директивами `using System;` и `using Aswf;`. Пути указаны относительно корня комплекта.
+
+## Создание ASWF 8
+
+`AswfWriter.CreateV8` создаёт экспорт, `CreateLiveV8` и `CreateAppendOnlyV8` — длительную запись с масками 15 и 31. `AswfReader.Open` и `OpenLive` определяют версию по заголовку. `CreateLike`, `Resume` и `Recover` сохраняют значение `Major`. Версия 7 остаётся доступной через прежние методы создания.
+
+~~~csharp
+using (var dst = AswfWriter.CreateLiveV8("dose.aswf", 2))
+{
+    var row = new Spectrum { Counts = new uint[] { 1, 2 }, DurationUs = 1000000, Session = 1 };
+    row.Fields.Add(2, BitConverter.GetBytes(0.125f));
+    row.Fields.Add(11, BitConverter.GetBytes(5f));
+    row.Fields.Add(18, BitConverter.GetBytes(760f));
+    dst.Write(row);
+    dst.Complete();
+}
+using (var src = AswfReader.Open("dose.aswf"))
+    Console.WriteLine(BitConverter.ToSingle(src.ReadRow(0).Fields[18], 0));
+~~~
+
+Передавайте значения полей в little endian. Пример рассчитан на машину с этим порядком байтов. В v7 не интерпретируйте номера 11–20 по правилам v8.
 
 ## Длительная запись и продолжение
 

@@ -1,3 +1,4 @@
+from ._version import magic
 """Streaming ASWF writer that stores data and its final index in one file."""
 import os
 from array import array
@@ -39,11 +40,18 @@ def _header(channels, calibration, grids, metadata, minor, mask, has_base=False)
     return raw, meta, parse_grids(channels, meta, minor, mask, has_base)
 
 
-def _encode_fields(row, minor):
+def _encode_fields(row, minor, major=7):
     if (type(row.fields) is dict and not row.fields and row.grid != 255
             and row.temperature is None and not row.telemetry):
         return b""
     fields = dict(row.fields)
+    if getattr(row, "_source_major", major) != major:
+        require(not any(11 <= (tag & 0x7fff) <= 20 for tag in fields),
+                "map fields 11-20 explicitly into a new Spectrum before changing versions")
+    if major == 8 and 20 in fields:
+        provider = fields[20]
+        require(len(provider) == 1 and (provider[0] <= 2 or
+                provider == getattr(row, "_source_provider", None)), "unknown coordinate provider")
     if row.grid == 255 and 0x8009 not in fields:
         shape(len(row.counts), row.calibration)
         fields[0x8009] = inline_grid(len(row.counts), row.calibration)
@@ -76,12 +84,12 @@ def _write_all(stream, data):
         written += count
 
 
-def _encode_row(encoder, index, row, sequence, extra, prefix=b""):
+def _encode_row(encoder, index, row, sequence, extra, prefix=b"", major=7):
     at = len(prefix)
     code, view = encoder.encode(row.counts, at + ROW.size, len(extra) + 4)
     if prefix:
         view[:at] = prefix
-    ROW.pack_into(view, at, b"ROW7", len(view)-at, index, row.end_ticks,
+    ROW.pack_into(view, at, magic("ROW", major), len(view)-at, index, row.end_ticks,
                   row.duration_us, row.session, sequence, code, row.grid, len(extra))
     if extra:
         view[-4-len(extra):-4] = extra
@@ -131,7 +139,9 @@ class AswfWriter:
         return AswfLiveWriter.recover(path)
 
     def __init__(self, path, channels, *, calibration=(), grids=None, metadata=None,
-                 baseline=None, baseline_type=1, minor=1, mask=None):
+                 baseline=None, baseline_type=1, minor=1, mask=None, major=7):
+        require(major in (7, 8), "major")
+        self.major = major
         self.path = Path(path).absolute()
         self.minor = minor
         self.mask = int(minor > 0) if mask is None else mask
@@ -147,7 +157,7 @@ class AswfWriter:
             else:
                 require(all(type(x) is int and 0 <= x < 2**32 for x in baseline), "baseline u32")
             base = pack("<%d%s" % (channels, "I" if b == 1 else "d"), *baseline)
-        prefix = PREFIX.pack(b"ASW7", 7, minor, len(raw), channels & 65535, b, 0,
+        prefix = PREFIX.pack(magic("ASW", self.major), self.major, minor, len(raw), channels & 65535, b, 0,
                              self.mask, 0, crc32(base), 0)
         self._h = crc32(prefix[:28] + raw)
         self._units = {}
@@ -212,15 +222,16 @@ class AswfWriter:
             require(type(value) is int and low <= value < high, "timestamp/duration/identity range")
         identity = (row.session, seq)
         require(identity not in self._seen, "duplicate session and sequence in new recording")
-        extra = _encode_fields(row, self.minor)
+        extra = _encode_fields(row, self.minor, self.major)
         n, coeff, _, sensors = read_fields(extra, self._metadata, self.minor, self.mask,
-                                           row.grid, self._table)
+                                           row.grid, self._table, self.major)
         units = dict(self._units)
         check_units(units, sensors)
         require(len(row.counts) == n, "row size disagrees with grid")
         if row.calibration:
             require(shape(n, row.calibration)[1] == coeff, "calibration disagrees with grid")
-        body = _encode_row(self._encoder, self.count, row, seq, extra)
+        require(self.major != 8 or 12 not in row.fields or row.duration_us > 0, "dose duration")
+        body = _encode_row(self._encoder, self.count, row, seq, extra, major=self.major)
         start, count = self._good, self.count
         identity_added = False
         offset_added = False
@@ -291,7 +302,7 @@ class AswfWriter:
                 _write_all(self._out, page)
                 index_crc = crc32(page, index_crc)
             self._out.seek(self._good + self.count * 8)
-            tail = END.pack(b"END7", 0, self.count, self._good, index_crc, self._h, 0, 0)
+            tail = END.pack(magic("END", self.major), 0, self.count, self._good, index_crc, self._h, 0, 0)
             _write_all(self._out, tail[:36] + pack("<I", crc32(tail[:36])))
             self._out.flush()
             os.fsync(self._out.fileno())

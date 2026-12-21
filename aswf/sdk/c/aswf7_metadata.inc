@@ -827,13 +827,21 @@ static int parse_metadata(aswf7_meta *meta, byte_view json, size_t len,
   return ASWF7_OK;
 }
 
-static int parse_fields(aswf7_meta *meta, byte_view tlv, size_t len,
+#if ASWF7_FORMAT_MAJOR == 8
+#include "aswf8_fields.h"
+#endif
+static int parse_fields(aswf7_meta *meta, byte_view tlv, size_t len, uint64_t duration,
                         unsigned grid, uint64_t index, uint32_t *channels,
                         aswf7_resume_state *state) {
   size_t p = 0;
   unsigned last = 0;
   uint32_t n, sat_ch = 0;
   int inline_seen = 0, field4 = 0, field10 = 0;
+#if ASWF7_FORMAT_MAJOR == 8
+  uint32_t seen = 0, positive = 0;
+#else
+  (void)duration;
+#endif
   uint16_t flags = 0;
   if (!meta || (!tlv.window && len) || !channels || grid > 255)
     return ASWF7_E_FORMAT;
@@ -921,6 +929,15 @@ static int parse_fields(aswf7_meta *meta, byte_view tlv, size_t len,
                           ((unsigned)byte_at(tlv, p + 3) << 8));
       field4 = 1;
     }
+#if ASWF7_FORMAT_MAJOR == 8
+    if (id >= 11 && id <= 20) {
+      uint8_t buf[8];
+      if (z > sizeof buf || (id == 12 && !duration)) return ASWF7_E_FORMAT;
+      for (unsigned j = 0; j < z; j++) buf[j] = byte_at(tlv, p+j);
+      if (!aswf8_field_value(id, buf, z, &seen, &positive)) return ASWF7_E_FORMAT;
+    }
+    if (id == 1) seen |= 1u << 1;
+#endif
     if (id == 1) {
       double lat, lon;
       uint64_t a = 0, b = 0;
@@ -941,6 +958,9 @@ static int parse_fields(aswf7_meta *meta, byte_view tlv, size_t len,
                    ((uint32_t)byte_at(tlv, p + 2) << 16) |
                    ((uint32_t)byte_at(tlv, p + 3) << 24);
       memcpy(&f, &u, 4);
+#if ASWF7_FORMAT_MAJOR == 8
+      if (id == 2 && f > 0) positive |= 1u << 2;
+#endif
       if (!isfinite(f) || (id == 2 && f < 0))
         return ASWF7_E_FORMAT;
     }
@@ -958,6 +978,9 @@ static int parse_fields(aswf7_meta *meta, byte_view tlv, size_t len,
     }
     p += z;
   }
+#if ASWF7_FORMAT_MAJOR == 8
+  if (!aswf8_field_links(seen, positive)) return ASWF7_E_FORMAT;
+#endif
   if ((grid == 255) != inline_seen || !n || (field4 && field10) ||
       ((field4 || field10) && sat_ch > n) ||
       (meta->segment && index > 0 && (flags & 0x00b0u)))

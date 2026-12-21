@@ -119,6 +119,17 @@ def verify(build, folder):
         check(rows[4].counts[300] == 70004 and rows[3].counts[64] == 3000000064, "channel values")
     invoke([sys.executable, "-B", ROOT/"python"/"by_grid.py"])
     fixtures(folder, data)
+    v8 = (SAMPLES / "v8/demo.aswf").read_bytes()
+    check(v8[:6] == b"ASW8\x08\x00", "v8 demo header")
+    for name, program in programs.items():
+        path = folder / (name+"-v8.aswf")
+        invoke(program, "write8", path)
+        check(path.read_bytes() == v8, name+" output differs from v8/demo.aswf")
+        for peer in programs.values():
+            invoke(peer, "read", path, expected=FULL)
+            invoke(peer, "slice", path, 5, 9, expected=MIDDLE)
+            invoke(peer, "row", path, 3, expected="rows=1 total=195000002080")
+        print(name, "v8 all fields and cross-read OK", flush=True)
     outputs = []
     for name, program in programs.items():
         path = folder / (name+".aswf")

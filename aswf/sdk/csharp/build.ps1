@@ -17,7 +17,7 @@ try {
         "-p:BaseIntermediateOutputPath=$build\base-obj/", "-p:PackageOutputPath=$build",
         "-p:AswfBuild=$build", "-p:RestoreSources=$build", "-p:RestorePackagesPath=$build\cache")
     dotnet pack "$PSScriptRoot\Aswf.csproj" -c Release @argsBuild
-    Copy-Item -LiteralPath $dll,"$build\Aswf.7.1.0.nupkg" -Destination $dest -Force
+    Copy-Item -LiteralPath $dll,"$build\Aswf.8.0.0.nupkg" -Destination $dest -Force
 } finally {
     $env:TEMP = $oldTemp
     $env:TMP = $oldTmp

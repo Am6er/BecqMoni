@@ -8,6 +8,9 @@ namespace Aswf
 {
     public sealed class Spectrum
     {
+        // Preserve a future provider code only when copying the original decoded value.
+        internal byte OriginalProvider;
+        internal int SourceMajor;
         public ulong Index { get; internal set; }
         public long EndTicks { get; set; }
         public ulong DurationUs { get; set; }
@@ -34,6 +37,7 @@ namespace Aswf
         readonly FileStream stream;
         readonly Format.RowEncoder encoder = new Format.RowEncoder();
         static readonly byte[] NoFields = new byte[0];
+        public int Major { get; private set; }
         readonly List<ulong> offsets = new List<ulong>();
         readonly IDictionary<string, object> meta;
         readonly uint headerCrc;
@@ -48,8 +52,10 @@ namespace Aswf
 
         AswfWriter(string filePath, int channels, string metadataJson, uint[] baseline, bool extended,
                    double[] f64 = null, int? profile = null, bool recording = false,
-                   FileStream reservedStream = null, bool appendOnly = false)
+                   FileStream reservedStream = null, bool appendOnly = false, int major = 7)
         {
+            if (major != 7 && major != 8) throw new ArgumentOutOfRangeException("major");
+            Major = major;
             if (channels < (extended ? 1 : 2) || channels > (extended ? 65536 : 8192))
                 throw new ArgumentOutOfRangeException("channels");
             if (metadataJson == null)
@@ -85,8 +91,8 @@ namespace Aswf
                 }
             }
             byte[] h = new byte[32];
-            Encoding.ASCII.GetBytes("ASW7").CopyTo(h, 0);
-            Format.U16(h, 4, 7);
+            Encoding.ASCII.GetBytes(major == 8 ? "ASW8" : "ASW7").CopyTo(h, 0);
+            Format.U16(h, 4, major);
             Format.U16(h, 6, minor);
             Format.U32(h, 8, (uint)j.Length);
             Format.U16(h, 12, channels);
@@ -113,7 +119,7 @@ namespace Aswf
                 dataEnd = stream.Position;
                 if (recording)
                 {
-                    live = LiveLayout.Create(stream, dataEnd, headerCrc, appendOnly);
+                    live = LiveLayout.Create(stream, dataEnd, headerCrc, appendOnly, Major);
                     dataEnd = live.End;
                 }
             }
@@ -137,16 +143,28 @@ namespace Aswf
         public static AswfWriter CreateWithDoubleBaseline(string path, int channels, string metadataJson,
                                                           double[] baseline, bool extended = true)
         {
+            return CreateWithDoubleBaseline(path, channels, metadataJson, baseline, extended, 7);
+        }
+
+        public static AswfWriter CreateWithDoubleBaseline(string path, int channels, string metadataJson,
+                                                          double[] baseline, bool extended, int major)
+        {
             if (baseline == null)
                 throw new ArgumentNullException("baseline");
-            return new AswfWriter(path, channels, metadataJson, null, extended, baseline);
+            return new AswfWriter(path, channels, metadataJson, null, extended, baseline, major: major);
+        }
+
+        public static AswfWriter CreateV8(string path, int channels, string metadataJson = "{\"kind\":\"export\",\"source\":\"native\"}",
+                                          uint[] baseline = null, bool extended = true)
+        {
+            return new AswfWriter(path, channels, metadataJson, baseline, extended, major: 8);
         }
 
         public static AswfWriter CreateLike(string path, AswfReader source)
         {
             return new AswfWriter(path, source.Channels, source.MetadataJson, source.Baseline,
                                   source.Mask != 0, source.BaselineF64, source.Mask >= 3 ? Math.Max(4, source.Minor) : source.Minor, source.Mask >= 3,
-                                  appendOnly: source.Mask == 31);
+                                  appendOnly: source.Mask == 31, major: source.Major);
         }
 
         public static AswfWriter Create(string path, int channels)
@@ -239,7 +257,7 @@ namespace Aswf
             byte code;
             int size;
             byte[] b = encoder.Encode(row.Counts, extensions.Length, out code, out size);
-            Format.U32(b, 0, Format.RowMagic);
+            Format.U32(b, 0, Format.RowMagic(Major));
             Format.U32(b, 4, (uint)size);
             Format.U64(b, 8, RowCount);
             Format.U64(b, 16, unchecked((ulong)row.EndTicks));
@@ -339,6 +357,8 @@ namespace Aswf
             foreach (var pair in fields.Values)
             {
                 int id = pair.Key & 0x7fff;
+                if (id >= 11 && id <= 20 && row.SourceMajor != 0 && row.SourceMajor != Major)
+                    throw new ArgumentException("Map fields 11-20 explicitly into a new Spectrum before changing versions.");
                 byte[] value = pair.Value;
                 if (id == 0 || value == null || value.Length > 65535 - bytes.Count - 4)
                     throw new ArgumentException("Invalid field ID or length.");
@@ -360,6 +380,13 @@ namespace Aswf
                 bytes.AddRange(value);
             }
             Format.CheckFieldSet(row.Fields.Keys, metadata);
+            if (Major == 8)
+            {
+                Format.CheckV8(row);
+                byte[] provider;
+                if (row.Fields.TryGetValue(20, out provider) && provider[0] > 2 && provider[0] != row.OriginalProvider)
+                    throw new ArgumentException("Reserved coordinate source.");
+            }
             return bytes.ToArray();
         }
 
@@ -410,7 +437,7 @@ namespace Aswf
                 crc.Add(b, 0, 8);
             }
             byte[] footer = new byte[40];
-            Encoding.ASCII.GetBytes("END7").CopyTo(footer, 0);
+            Encoding.ASCII.GetBytes((Major == 8 ? "END8" : "END7")).CopyTo(footer, 0);
             Format.U64(footer, 8, (ulong)offsets.Count);
             Format.U64(footer, 16, index);
             Format.U32(footer, 24, crc.Value);
@@ -461,6 +488,7 @@ namespace Aswf
                 return n0;
             }
         }
+        public int Major { get; private set; }
         public int Minor
         {
             get {
@@ -490,8 +518,9 @@ namespace Aswf
                 if (stream.Length < 72)
                     throw new InvalidDataException("File is too short.");
                 byte[] h = At(0, 32);
-                if (Encoding.ASCII.GetString(h, 0, 4) != "ASW7" || Format.R16(h, 4) != 7)
-                    throw new InvalidDataException("Not ASWF 7.");
+                Major = Format.R16(h, 4);
+                if ((Major != 7 && Major != 8) || Encoding.ASCII.GetString(h, 0, 4) != (Major == 8 ? "ASW8" : "ASW7"))
+                    throw new InvalidDataException("Invalid ASWF version.");
                 minor = Format.R16(h, 6);
                 uint jl = Format.R32(h, 8);
                 int encodedN = Format.R16(h, 12);
@@ -569,7 +598,7 @@ namespace Aswf
                         !System.Linq.Enumerable.All(id, c => c >= '0' && c <= '9' || c >= 'a' && c <= 'f'))
                         throw new InvalidDataException("Invalid record_id.");
                     if (snapshot != null && observe && !recovery && !stream.CanWrite)
-                        live = snapshot.Open(stream, (long)dataStart, hc.Value);
+                        live = snapshot.Open(stream, (long)dataStart, hc.Value, Major);
                     else
                     {
                         // Validation needs only the channel count and metadata. No
@@ -584,7 +613,7 @@ namespace Aswf
                                 (i, data, size, row) => DecodeRow(i, data, size, scratch, validateOnly: true, plain: row));
                         live = LiveLayout.OpenAppendOnly(stream, (long)dataStart, hc.Value, observe, recovery,
                             (i, data, size) => DecodeRow(i, data, size, scratch, validateOnly: true),
-                            metadata, n0, checkCancellation, checks, prefix);
+                            metadata, n0, checkCancellation, Major, checks, prefix);
                     }
                     indexStart = (ulong)live.End;
                     rowCount = live.Count;
@@ -592,7 +621,7 @@ namespace Aswf
                 }
                 if (mask == 3 || mask == 7 || mask == 15)
                 {
-                    live = LiveLayout.Open(stream, (long)dataStart, hc.Value, observe, mask >= 7, mask == 15, recovery);
+                    live = LiveLayout.Open(stream, (long)dataStart, hc.Value, observe, mask >= 7, mask == 15, recovery, Major);
                     indexStart = (ulong)live.End;
                     rowCount = live.Count;
                     return;
@@ -604,7 +633,7 @@ namespace Aswf
                 indexStart = Format.R64(f, 16);
                 indexCrc = Format.R32(f, 24);
                 rowCount = footerRows;
-                if (Encoding.ASCII.GetString(f, 0, 4) != "END7" || Format.R32(f, 4) != 0 ||
+                if (Encoding.ASCII.GetString(f, 0, 4) != (Major == 8 ? "END8" : "END7") || Format.R32(f, 4) != 0 ||
                     Format.R32(f, 32) != 0 || Format.Crc(f, 0, 36) != Format.R32(f, 36) ||
                     Format.R32(f, 28) != Format.R32(h, 28) || indexStart < dataStart ||
                     indexStart > (ulong)stream.Length - 40 ||
@@ -897,7 +926,7 @@ namespace Aswf
                            bool validateOnly = false, Spectrum plain = null)
         {
             int x = Format.R16(b, 42), p = size - 4 - x;
-            if (Format.R32(b, 0) != Format.RowMagic || Format.R32(b, 4) != size ||
+            if (Format.R32(b, 0) != Format.RowMagic(Major) || Format.R32(b, 4) != size ||
                 Format.R64(b, 8) != i || p < 44 ||
                 Format.Crc(b, 0, size - 4) != Format.R32(b, size - 4))
                 throw new InvalidDataException("Row CRC/prefix.");
@@ -914,6 +943,7 @@ namespace Aswf
             if (plain != null && (grid != 0 || x != 0 || (!validateOnly && !direct)))
                 plain = null;
             Spectrum r = plain ?? new Spectrum();
+            r.SourceMajor = Major;
             r.Index = i;
             r.EndTicks = unchecked((long)Format.R64(b, 16));
             r.DurationUs = durationUs;
@@ -981,6 +1011,12 @@ namespace Aswf
             // Only ASWF6 requires fields on an otherwise empty row.
             if (r.Fields.Count != 0 || requiresV6Fields)
                 Format.CheckFieldSet(r.Fields.Keys, metadata);
+            if (Major == 8 && x != 0)
+            {
+                Format.CheckV8(r);
+                byte[] provider;
+                if (r.Fields.TryGetValue(20, out provider)) r.OriginalProvider = provider[0];
+            }
             if (p - 44 > 4 * n)
                 throw new InvalidDataException("Spectrum payload too large.");
             if (sum != null)
@@ -1297,7 +1333,41 @@ namespace Aswf
 
     internal static class Format
     {
-        internal const uint RowMagic = 0x37574f52U; // ROW7
+        internal static uint RowMagic(int major) { return major == 8 ? 0x38574f52U : 0x37574f52U; }
+
+        // Only v8 assigns meaning to these IDs. Earlier files may contain opaque data.
+        internal static void CheckV8(Spectrum row)
+        {
+            var fields = row.Fields;
+            foreach (var pair in fields)
+            {
+                int id = pair.Key;
+                if (id < 11 || id > 20) continue;
+                byte[] b = pair.Value;
+                if (b.Length != (id == 14 ? 8 : id == 20 ? 1 : 4))
+                    throw new InvalidDataException("Invalid v8 TLV size.");
+                if ((id == 14 || id == 15 || id == 20) && !fields.ContainsKey(1) ||
+                    id == 19 && !fields.ContainsKey(17) || id == 12 && row.DurationUs == 0)
+                    throw new InvalidDataException("Missing v8 measurement.");
+                if (id == 14)
+                {
+                    if (R64(b, 0) == 0x8000000000000000UL) throw new InvalidDataException("GPS time.");
+                    continue;
+                }
+                if (id == 20) continue; // Preserve reserved provider codes.
+                float value = BitConverter.ToSingle(BitConverter.GetBytes(R32(b, 0)), 0);
+                if (float.IsNaN(value) || float.IsInfinity(value) || (id != 16 && value < 0) ||
+                    (id == 18 && value == 0))
+                    throw new InvalidDataException("Invalid v8 measurement.");
+                if (id == 11 || id == 13)
+                {
+                    byte[] rate;
+                    if (!fields.TryGetValue((ushort)(id == 11 ? 2 : 12), out rate) ||
+                        rate.Length != 4 || (R32(rate, 0) & 0x7fffffffU) == 0)
+                        throw new InvalidDataException("Relative uncertainty requires positive dose rate.");
+                }
+            }
+        }
 
         internal static void CheckPrivate(int id, byte[] value, IDictionary<string, object> meta)
         {

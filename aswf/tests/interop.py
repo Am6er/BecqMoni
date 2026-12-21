@@ -778,7 +778,7 @@ def verify(build, folder):
     programs = {
         "python": [sys.executable, "-I", "-B", ROOT/"examples/python/example.py"],
         "java": ["java", "-Xmx64m", "-cp", os.pathsep.join(map(str, [
-            build/"classes", ROOT/"packages/java/aswf-7.1.0.jar"])), "Example"],
+            build/"classes", ROOT/"packages/java/aswf-8.0.0.jar"])), "Example"],
         "csharp": [build/"Example.exe"],
     }
     if (build/"modern/Consumer.dll").exists():

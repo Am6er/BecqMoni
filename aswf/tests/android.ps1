@@ -11,7 +11,7 @@ $remote = '/data/local/tmp/aswf7sdk_' + [guid]::NewGuid().ToString('N')
 $work = Join-Path $Build 'android'
 $classes = Join-Path $work 'classes'
 $null = New-Item -ItemType Directory -Force -Path $classes
-[IO.Compression.ZipFile]::ExtractToDirectory("$root\packages\android\aswf-7.1.0.aar", "$work\aar")
+[IO.Compression.ZipFile]::ExtractToDirectory("$root\packages\android\aswf-8.0.0.aar", "$work\aar")
 $jar = "$work\aar\classes.jar"
 [xml]$manifest = Get-Content -Raw -LiteralPath "$work\aar\AndroidManifest.xml"
 if ($manifest.manifest.'uses-sdk'.minSdkVersion -ne '26') { throw 'Expected Android API 26 minimum' }

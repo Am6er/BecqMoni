@@ -5,7 +5,7 @@ using System.IO;
 using System.Text;
 using System.Web.Script.Serialization;
 
-// Standalone ASWF 7 teaching example. Build with .NET Framework csc.exe.
+// Standalone ASWF 7/8 teaching example. Build with .NET Framework csc.exe.
 internal static class Program
 {
     const string Json =
@@ -13,7 +13,8 @@ internal static class Program
         "demo\",\"calibration\":[0,3],\"grids\":{\"1\":{\"channels\":65,\"calibration\":[0.25,45]},\"2\":{" +
         "\"channels\":1024,\"calibration\":[1,2.9]}},\"fields\":{\"16384\":\"org.example.humidity.v1\"}}";
 
-    static readonly byte[] JsonBytes = new UTF8Encoding(false, true).GetBytes(Json);
+    static readonly string[] Names = { "doseErrorPct", "compensated", "compensatedErrorPct",
+        "fixTicks", "accuracyM", "heightM", "speedMps", "pressureMmHg", "speedAccuracyMps", "provider" };
 
     static int Main(string[] args)
     {
@@ -22,16 +23,16 @@ internal static class Program
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 
             if (args.Length == 0 ||
-                (args[0] != "write" && args[0] != "read" && args[0] != "slice" && args[0] != "row") ||
+                (args[0] != "write" && args[0] != "write8" && args[0] != "read" && args[0] != "slice" && args[0] != "row") ||
                 (args[0] == "slice" ? args.Length != 4
                  : args[0] == "row" ? args.Length != 3
                                     : args.Length != 2))
                 throw new ArgumentException(
-                    "Usage: AswfDemo write PATH | read PATH | slice PATH START STOP | row PATH I");
+                    "Usage: AswfDemo write PATH | write8 PATH | read PATH | slice PATH START STOP | row PATH I");
 
-            if (args[0] == "write")
+            if (args[0] == "write" || args[0] == "write8")
             {
-                WriteNew(args[1]);
+                WriteNew(args[1], args[0] == "write8");
                 return 0;
             }
             using (Reader reader = new Reader(args[1]))
@@ -60,16 +61,17 @@ internal static class Program
         return v;
     }
 
-    public static void WriteNew(string path)
+    public static void WriteNew(string path, bool v8 = false)
     {
+        byte[] JsonBytes = Encoding.UTF8.GetBytes(v8 ? Json.Replace("ASWF 7", "ASWF 8") : Json);
         byte[] baseBytes = new byte[4096];
         Put32(baseBytes, 0, 17);
 
         using (FileStream f = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
             byte[] h = new byte[32];
-            Encoding.ASCII.GetBytes("ASW7").CopyTo(h, 0);
-            Put16(h, 4, 7);
+            Encoding.ASCII.GetBytes(v8 ? "ASW8" : "ASW7").CopyTo(h, 0);
+            Put16(h, 4, (ushort)(v8 ? 8 : 7));
             Put16(h, 6, 1);
             Put32(h, 8, (uint)JsonBytes.Length);
             Put16(h, 12, 1024);
@@ -124,6 +126,14 @@ internal static class Program
                         a[j] = (uint)((j % 64) % 16);
 
                 tlv.Clear();
+                if (v8)
+                {
+                    byte[] gps = new byte[16];
+                    Put64(gps, 0, (ulong)BitConverter.DoubleToInt64Bits(55.75));
+                    Put64(gps, 8, (ulong)BitConverter.DoubleToInt64Bits(37.625));
+                    AddTlv(tlv, 1, gps);
+                    AddTlv(tlv, 2, FloatBytes(.125f));
+                }
                 AddTlv(tlv, 3, FloatBytes(20f + i * .25f));
                 if (k == 5 || k == 6)
                     AddTlv(tlv, 8,
@@ -138,6 +148,21 @@ internal static class Program
                     Put64(v, 13, unchecked((ulong)BitConverter.DoubleToInt64Bits(3.125)));
                     AddTlv(tlv, 0x8009, v);
                 }
+                if (v8)
+                {
+                    AddTlv(tlv, 11, FloatBytes(5));
+                    AddTlv(tlv, 12, FloatBytes(.25f));
+                    AddTlv(tlv, 13, FloatBytes(4));
+                    byte[] fix = new byte[8];
+                    Put64(fix, 0, 17000000000000000UL + (ulong)i * 12500000);
+                    AddTlv(tlv, 14, fix);
+                    AddTlv(tlv, 15, FloatBytes(3));
+                    AddTlv(tlv, 16, FloatBytes(150 + i));
+                    AddTlv(tlv, 17, FloatBytes(2));
+                    AddTlv(tlv, 18, FloatBytes(760));
+                    AddTlv(tlv, 19, FloatBytes(.5f));
+                    AddTlv(tlv, 20, new byte[] { 1 });
+                }
                 byte[] hum = new byte[2];
                 Put16(hum, 0, (ushort)(5000 + i));
                 AddTlv(tlv, 16384, hum);
@@ -145,7 +170,7 @@ internal static class Program
                 byte code;
                 int size;
                 byte[] row = encoder.Encode(a, tlv.Count, out code, out size);
-                Put32(row, 0, 0x37574f52U); // ROW7
+                Put32(row, 0, v8 ? 0x38574f52U : 0x37574f52U);
                 Put32(row, 4, (uint)size);
                 Put64(row, 8, (ulong)i);
                 Put64(row, 16, unchecked((ulong)(17000000000000000L + (long)(i + 1) * 12500000)));
@@ -169,7 +194,7 @@ internal static class Program
                 ic.Add(b, 0, 8);
             }
             byte[] end = new byte[40];
-            Encoding.ASCII.GetBytes("END7").CopyTo(end, 0);
+            Encoding.ASCII.GetBytes(v8 ? "END8" : "END7").CopyTo(end, 0);
             Put64(end, 8, (ulong)offsets.Count);
             Put64(end, 16, index);
             Put32(end, 24, ic.Value);
@@ -359,6 +384,7 @@ internal static class Program
         readonly Dictionary<int, int> grids = new Dictionary<int, int>();
         readonly uint indexCrc, mask;
         readonly int minor;
+        readonly bool v8;
         readonly Dictionary<string, object> fields = new Dictionary<string, object>();
         readonly bool fromV6;
         public readonly double[] Baseline;
@@ -384,8 +410,9 @@ internal static class Program
                 if (f.Length < 72)
                     throw new InvalidDataException("short file");
                 byte[] h = ReadAt(0, 32);
-                if (Encoding.ASCII.GetString(h, 0, 4) != "ASW7" || U16(h, 4) != 7)
-                    throw new InvalidDataException("bad ASWF 7 header");
+                v8 = U16(h, 4) == 8;
+                if (Encoding.ASCII.GetString(h, 0, 4) != (v8 ? "ASW8" : "ASW7") || (!v8 && U16(h, 4) != 7))
+                    throw new InvalidDataException("bad ASWF header");
                 minor = U16(h, 6);
                 uint jl = U32(h, 8);
                 n0 = U16(h, 12);
@@ -453,7 +480,7 @@ internal static class Program
                     }
                 }
                 byte[] end = ReadAt((ulong)f.Length - 40, 40);
-                if (Encoding.ASCII.GetString(end, 0, 4) != "END7" || U32(end, 4) != 0 || U32(end, 32) != 0 ||
+                if (Encoding.ASCII.GetString(end, 0, 4) != (v8 ? "END8" : "END7") || U32(end, 4) != 0 || U32(end, 32) != 0 ||
                     Crc(end, 0, 36) != U32(end, 36) || U32(end, 28) != hcrc)
                     throw new InvalidDataException("invalid footer");
                 ulong r = U64(end, 8);
@@ -680,7 +707,7 @@ internal static class Program
             byte[] row = ReadAt(start, length, length <= scratch.Length ? scratch : null);
             uint size = U32(row, 4);
             int x = U16(row, 42);
-            if (U32(row, 0) != 0x37574f52U || U64(row, 8) != i || size != length ||
+            if (U32(row, 0) != (v8 ? 0x38574f52U : 0x37574f52U) || U64(row, 8) != i || size != length ||
                 size < 48 + x)
                 throw new InvalidDataException("invalid row bounds or index");
             if (Crc(row, 0, length - 4) != U32(row, length - 4))
@@ -701,7 +728,8 @@ internal static class Program
             byte[] tlvs = new byte[x];
             Buffer.BlockCopy(row, tstart, tlvs, 0, x);
             int inlineCount = 0, previous = 0, sat = -1;
-            bool wide = false;
+            bool wide = false, gps = false, speed = false;
+            float dose = 0, compensated = 0;
             StringBuilder sensors = x == 0 ? null : new StringBuilder();
             double[] calibration = grid == 0
                                        ? baseCalibration
@@ -723,6 +751,34 @@ internal static class Program
                 if (id <= 7 && len != FieldSizes[id])
                     throw new InvalidDataException("TLV size");
                 int data = at + 4;
+                if (id == 1) gps = true;
+                if (id == 2) dose = BitConverter.ToSingle(row, data);
+                if (v8 && id >= 11 && id <= 20)
+                {
+                    if (len != (id == 14 ? 8 : id == 20 ? 1 : 4) ||
+                        ((id == 14 || id == 15 || id == 20) && !gps) ||
+                        (id == 11 && !(dose > 0)) || (id == 13 && !(compensated > 0)) ||
+                        (id == 12 && U64(row, 24) == 0) || (id == 19 && !speed))
+                        throw new InvalidDataException("Invalid v8 field.");
+                    sensors.Append(" ").Append(Names[id - 11]).Append("=");
+                    if (id == 14)
+                    {
+                        long ticks = unchecked((long)U64(row, data));
+                        if (ticks == long.MinValue) throw new InvalidDataException("Missing fix time.");
+                        sensors.Append(ticks);
+                    }
+                    else if (id == 20) sensors.Append(row[data]);
+                    else
+                    {
+                        float value = BitConverter.ToSingle(row, data);
+                        if (float.IsNaN(value) || float.IsInfinity(value) ||
+                            (value < 0 && id != 16) || (value == 0 && id == 18))
+                            throw new InvalidDataException("Invalid v8 measurement.");
+                        if (id == 12) compensated = value;
+                        if (id == 17) speed = true;
+                        sensors.Append(value);
+                    }
+                }
                 if (id == 4)
                     sat = U16(row, data + 2);
                 if (id == 3)

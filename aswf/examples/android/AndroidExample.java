@@ -18,6 +18,22 @@ import org.json.JSONObject;
 public final class AndroidExample {
     private AndroidExample() {}
 
+    /** Use the v8 package in the same AAR for a compensated rate and its uncertainty. */
+    public static File record8(Context context) throws IOException {
+        File target = new File(context.getFilesDir(), UUID.randomUUID() + ".aswf");
+        java.util.Map<Integer, byte[]> fields = new java.util.LinkedHashMap<>();
+        fields.put(12, java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putFloat(.25f).array());
+        fields.put(13, java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putFloat(4f).array());
+        try (aswf8.AswfWriter.WriterSession w = aswf8.AswfWriter.createLive(target.getPath(), 2)) {
+            w.write(aswf8.Spectrum.of(17000000000000000L, 1000000, 1, 0, 0, new long[]{1, 2}, null, fields));
+            w.complete();
+        }
+        try (aswf8.AswfReader r = aswf8.AswfReader.open(target.getPath())) {
+            if (!r.readRow(0).fields.containsKey(13)) throw new IOException("Missing uncertainty");
+        }
+        return target;
+    }
+
     /** Create a file in private app storage. Requires no shared-storage permission. */
     public static File record(Context context) throws IOException, JSONException {
         File target = new File(context.getFilesDir(), UUID.randomUUID() + ".aswf");

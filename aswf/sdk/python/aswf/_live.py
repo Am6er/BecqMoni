@@ -1,3 +1,4 @@
+from ._version import magic as sig
 """ASWF 7 live checkpoints and immutable reader snapshots."""
 import os
 import math
@@ -43,7 +44,8 @@ def _layout(obj):
     f = obj.file
     raw = _read_at(f, 0, 32)
     magic, major, minor, j, n, b, z, mask, z2, bc, h = PREFIX.unpack(raw)
-    require(magic == b"ASW7" and major == 7 and
+    obj.major = major
+    require(magic == b"ASW" + str(major).encode() and major in (7, 8) and
             ((minor >= 4) if mask in (15, 31) else (minor >= 3 if mask == 7 else minor >= 2 if mask == 3 else False)) and
             mask in (3, 7, 15, 31) and not z and not z2,
             "live profile")
@@ -70,12 +72,12 @@ def _layout(obj):
     return h
 
 
-def _slot(f, at, h, slot):
+def _slot(f, at, h, slot, *, major):
     raw = _read_at(f, at, SLOT.size)
     magic, state, generation, count, end, last, saved_h, check = SLOT.unpack(raw)
     if crc32(raw[:44]) != check:
         return None
-    require(magic == b"CKP7" and state in (0, 1) and saved_h == h and
+    require(magic == sig("CKP", major) and state in (0, 1) and saved_h == h and
             generation % 2 == slot and generation < 1 << 63, "invalid checkpoint")
     return generation, state, count, end, last
 
@@ -95,7 +97,7 @@ def _parse_row(f, obj, offset, index, stop, selected=True, prefix=None):
             f.seek(offset+ROW.size)
     magic, size, number = unpack_from("<4sIQ", head)
     extra = unpack_from("<H", head, 42)[0]
-    require(magic == b"ROW7" and number == index and 48+extra <= size <= 327727 and
+    require(magic == sig("ROW", obj.major) and number == index and 48+extra <= size <= 327727 and
             offset+size <= stop, "live row boundary")
     obj.index = stop
     if size <= len(obj._scratch):
@@ -107,11 +109,11 @@ def _parse_row(f, obj, offset, index, stop, selected=True, prefix=None):
     return obj._decode(index, raw, materialize=selected), offset+size
 
 
-def _block(f, address, number, lower, upper):
+def _block(f, address, number, lower, upper, *, major):
     require(lower <= address <= upper-32, "live block boundary")
     raw = _read_at(f, address, 32)
     magic, got, prev, skip, check = BLOCK.unpack(raw)
-    require(magic == b"BLK7" and got == number and crc32(raw[:28]) == check,
+    require(magic == sig("BLK", major) and got == number and crc32(raw[:28]) == check,
             "live block CRC or number")
     if number == 0:
         require(address == lower and prev == skip == 0, "first live block links")
@@ -120,27 +122,27 @@ def _block(f, address, number, lower, upper):
     return prev, skip
 
 
-def _find_block(f, address, number, target, lower, upper, return_previous=False):
+def _find_block(f, address, number, target, lower, upper, return_previous=False, *, major):
     require(0 <= target <= number, "live block number")
     while number > target:
-        prev, skip = _block(f, address, number, lower, upper)
+        prev, skip = _block(f, address, number, lower, upper, major=major)
         skip_number = number & (number-1)
         if skip_number >= target:
             address, number = skip, skip_number
         else:
             address, number = prev, number-1
-    prev, _ = _block(f, address, number, lower, upper)
+    prev, _ = _block(f, address, number, lower, upper, major=major)
     return (address, prev) if return_previous else address
 
 
-def _block_transition(f, address, number, previous, lower, upper):
-    prev, skip = _block(f, address, number, lower, upper)
+def _block_transition(f, address, number, previous, lower, upper, *, major):
+    prev, skip = _block(f, address, number, lower, upper, major=major)
     require(prev == previous, "live block previous link")
     if number == 0:
         require(skip == 0, "first live block skip link")
     else:
         expected = _find_block(f, previous, number-1, number & (number-1),
-                               lower, address)
+                               lower, address, major=major)
         require(skip == expected, "live block skip link")
     return prev, skip
 
@@ -154,12 +156,12 @@ def _validate_checkpoint(obj, slot, file_size, restore):
         require(last == 0 and end == obj.start, "empty checkpoint")
     else:
         require(blocks > 0 and last >= obj.start and last < end, "last block address")
-        prev, skip = _block(obj.file, last, blocks-1, obj.start, end)
+        prev, skip = _block(obj.file, last, blocks-1, obj.start, end, major=obj.major)
         if blocks == 1:
             require(prev == skip == 0, "first live block links")
         else:
             expected = _find_block(obj.file, prev, blocks-2,
-                                   (blocks-1) & (blocks-2), obj.start, last)
+                                   (blocks-1) & (blocks-2), obj.start, last, major=obj.major)
             require(skip == expected, "live block skip link")
         # For a closed mask-7 file, _read_state checks the same rows
         # and boundary while verifying membership and units.
@@ -187,7 +189,7 @@ def _encode_state(obj, generation, count, end, last, identity):
     require(len(intervals) <= 65536 and len(names) <= 65536, "STA7 entry limit")
     if count:
         require(identity.last_session is not None, "missing STA7 last identity")
-    out = bytearray(STATE.pack(b"STA7", 0, obj._header_crc, generation, count, end, last,
+    out = bytearray(STATE.pack(sig("STA", obj.major), 0, obj._header_crc, generation, count, end, last,
                                identity.last_session or 0, identity.last_sequence or 0,
                                len(intervals), len(names)))
     for session, lo, hi in intervals:
@@ -207,11 +209,11 @@ def _read_state(obj, at, slot, raw=None, validate_rows=True):
     if raw is None:
         head = _read_at(obj.file, at, 8)
         magic, length = unpack("<4sI", head)
-        require(magic == b"STA7" and 64 <= length <= STATE_MAX, "missing or invalid STA7")
+        require(magic == sig("STA", obj.major) and 64 <= length <= STATE_MAX, "missing or invalid STA7")
         raw = head + _read_at(obj.file, at+8, length-8)
     else:
         length = len(raw)
-        require(raw[:4] == b"STA7" and 64 <= length <= STATE_MAX,
+        require(raw[:4] == sig("STA", obj.major) and 64 <= length <= STATE_MAX,
                 "invalid reconstructed STA7")
     require(crc32(raw[:-4]) == unpack_from("<I", raw, length-4)[0], "STA7 CRC")
     magic, size, h, gen, count, end, last, last_session, last_seq, ni, nu = STATE.unpack_from(raw)
@@ -263,7 +265,7 @@ def _read_state(obj, at, slot, raw=None, validate_rows=True):
     if count and validate_rows:
         first = (count-1)//BLOCK_ROWS*BLOCK_ROWS
         block_no = first//BLOCK_ROWS
-        address = _find_block(obj.file, last, block_no, block_no, obj.start, end)
+        address = _find_block(obj.file, last, block_no, block_no, obj.start, end, major=obj.major)
         pos = address+32
         unit_check = dict(units)
         prior_session = prior_sequence = None
@@ -299,28 +301,28 @@ def _inline_state(obj, block_at, number, previous, lower, upper, *, return_base=
     magic, length = unpack("<4sI", header)
     require(64 <= length <= STATE_MAX and block_at+32+length <= upper, "inline snapshot length")
     raw = header + _read_at(obj.file, block_at+40, length-8)
-    if magic == b"DIF7":
+    if magic == sig("DIF", obj.major):
         require(number > 1 and length >= 84 and crc32(raw[:-4]) == unpack_from("<I", raw, length-4)[0],
                 "DIF7 CRC or length")
         base_at, prefix, suffix = unpack_from("<QII", raw, 60)
         require(prefix + suffix > 20, "DIF7 common regions")
         prior_magic = _read_at(obj.file, previous+32, 4)
-        if prior_magic == b"STA7":
+        if prior_magic == sig("STA", obj.major):
             expected_base = previous
         else:
-            require(prior_magic == b"DIF7", "previous block has no inline snapshot")
+            require(prior_magic == sig("DIF", obj.major), "previous block has no inline snapshot")
             expected_base = unpack_from("<Q", _read_at(obj.file, previous+32, 68), 60)[0]
         require(base_at == expected_base, "DIF7 does not use previous block base")
         require(lower <= base_at <= block_at-96, "DIF7 base boundary")
         base_number = unpack_from("<Q", _read_at(obj.file, base_at, 32), 4)[0]
         require(0 < base_number < number and
-                _find_block(obj.file, previous, number-1, base_number, lower, block_at) == base_at,
+                _find_block(obj.file, previous, number-1, base_number, lower, block_at, major=obj.major) == base_at,
                 "DIF7 base block number")
-        base_prev, _ = _block(obj.file, base_at, base_number, lower, block_at)
+        base_prev, _ = _block(obj.file, base_at, base_number, lower, block_at, major=obj.major)
         require(base_prev < base_at, "DIF7 base previous link")
         base_head = _read_at(obj.file, base_at+32, 8)
         base_magic, base_len = unpack("<4sI", base_head)
-        require(base_magic == b"STA7" and 64 <= base_len <= STATE_MAX and base_at+32+base_len <= block_at,
+        require(base_magic == sig("STA", obj.major) and 64 <= base_len <= STATE_MAX and base_at+32+base_len <= block_at,
                 "DIF7 base must be full STA7")
         base = base_head + _read_at(obj.file, base_at+40, base_len-8)
         require(crc32(base[:-4]) == unpack_from("<I", base, base_len-4)[0], "DIF7 base CRC")
@@ -331,7 +333,7 @@ def _inline_state(obj, block_at, number, previous, lower, upper, *, return_base=
                 "DIF7 reconstruction bounds")
         full = bytearray(raw[:60] + base[60:60+prefix] + raw[76:76+middle_len] +
                          base[base_len-4-suffix:base_len-4] + raw[-8:-4])
-        full[:4] = b"STA7"
+        full[:4] = sig("STA", obj.major)
         full[4:8] = pack("<I", len(full))
         base_body, current_body = base[60:-4], full[60:-4]
         maximal_prefix = 0
@@ -351,13 +353,13 @@ def _inline_state(obj, block_at, number, previous, lower, upper, *, return_base=
         require(crc32(raw[:-4]) == unpack_from("<I", raw, len(raw)-4)[0], "DIF7 CRC")
         raw = bytes(full)
     else:
-        require(magic == b"STA7" and crc32(raw[:-4]) == unpack_from("<I", raw, length-4)[0],
+        require(magic == sig("STA", obj.major) and crc32(raw[:-4]) == unpack_from("<I", raw, length-4)[0],
                 "inline STA7 CRC")
     identity = _read_state(obj, block_at+32, (number, 0, number*BLOCK_ROWS,
                                                block_at, previous), raw,
                            validate_rows=False)
     if return_base:
-        return (base_at, base) if magic == b"DIF7" else (block_at, raw)
+        return (base_at, base) if magic == sig("DIF", obj.major) else (block_at, raw)
     return identity, length, raw
 
 
@@ -368,7 +370,7 @@ def open_snapshot(obj, strict=False, recovery=False, *, writer=False):
         return _open_append_snapshot(obj, strict=strict, writer=writer)
     f = obj.file
     base_at = obj.start-96
-    slots = [_slot(f, base_at+i*48, obj._header_crc, i) for i in range(2)]
+    slots = [_slot(f, base_at+i*48, obj._header_crc, i, major=obj.major) for i in range(2)]
     size = os.fstat(f.fileno()).st_size
     require(obj.start <= size < (1 << 62), "live file size")
     # Never hide damage in a CRC-valid publication by falling back to an older one.
@@ -397,7 +399,7 @@ def open_snapshot(obj, strict=False, recovery=False, *, writer=False):
             # whether those rows are safe.
             other = slots[1-(obj._generation % 2)]
             prefix = _read_at(f, end, min(4, size-end)) if end < size else b""
-            boundary_magic = (b"BLK7" if count % BLOCK_ROWS == 0 else b"ROW7")
+            boundary_magic = (sig("BLK", obj.major) if count % BLOCK_ROWS == 0 else sig("ROW", obj.major))
             require(recovery and other is None and prefix == boundary_magic,
                     "invalid closed STA7 or unsafe stale checkpoint")
             stale_closed = True
@@ -418,12 +420,12 @@ def open_snapshot(obj, strict=False, recovery=False, *, writer=False):
     while pos < limit:
         if obj.mask in (7, 15) and pos >= end:
             prefix = _read_at(f, pos, min(4, limit-pos))
-            if prefix == b"STA7"[:len(prefix)]:
+            if prefix == sig("STA", obj.major)[:len(prefix)]:
                 obj._state_tail_offset = pos
                 break
         if visible % BLOCK_ROWS == 0:
             bnum = visible//BLOCK_ROWS
-            expected = _new_block(f, bnum, scan_last_block, obj.start, pos)
+            expected = _new_block(f, bnum, scan_last_block, obj.start, pos, major=obj.major)
             partial = _read_at(f, pos, min(32, limit-pos))
             require(partial == expected[:len(partial)], "invalid live block header")
             if len(partial) < 32:
@@ -439,7 +441,7 @@ def open_snapshot(obj, strict=False, recovery=False, *, writer=False):
                     break
                 header = _read_at(f, pos+32, 8)
                 smagic, slen = unpack("<4sI", header)
-                require(smagic in (b"STA7", b"DIF7") and 64 <= slen <= STATE_MAX,
+                require(smagic in (sig("STA", obj.major), sig("DIF", obj.major)) and 64 <= slen <= STATE_MAX,
                         "invalid inline snapshot header")
                 if remain < slen:
                     break
@@ -452,7 +454,7 @@ def open_snapshot(obj, strict=False, recovery=False, *, writer=False):
             else:
                 pos += 32
         head = _read_at(f, pos, min(ROW.size, limit-pos))
-        require(head[:4] == b"ROW7"[:len(head)], "invalid partial row magic")
+        require(head[:4] == sig("ROW", obj.major)[:len(head)], "invalid partial row magic")
         if len(head) < 8:
             if len(head) == 7:
                 require(48 <= int.from_bytes(head[4:], "little") <= 327727, "impossible partial row length")
@@ -465,7 +467,7 @@ def open_snapshot(obj, strict=False, recovery=False, *, writer=False):
             require(48+extra <= length <= 48+extra+4*65536, "invalid partial row fields size")
         if pos+length > limit:
             if recovery and limit-pos >= 48:
-                _check_repair(_read_at(f, pos, limit-pos))
+                _check_repair(_read_at(f, pos, limit-pos), major=obj.major)
             break
         row, pos = _parse_row(f, obj, pos, visible, limit, selected=restore, prefix=head)
         if restore:
@@ -492,13 +494,15 @@ def open_snapshot(obj, strict=False, recovery=False, *, writer=False):
 def _partial_append_row(obj, pos, size, count, ids):
     require(size-pos <= 327727, "partial row too large")
     tail = _read_at(obj.file, pos, size-pos)
-    require(b"ROW7".startswith(tail[:4]), "partial row magic")
+    require(sig("ROW", obj.major).startswith(tail[:4]), "partial row magic")
     if len(tail) < 7:
         return
     length = int.from_bytes(tail[4:8], "little")
     require(48 <= length <= 327727, "partial row length")
+    def possible_x(x):
+        return x == 0 or (obj.major == 8 and 4 <= x <= 65535)
     if len(tail) <= 40:
-        require(length-48 in (0, obj.channels, 2*obj.channels, 4*obj.channels),
+        require(any(possible_x(length-48-c*obj.channels) for c in (0, 1, 2, 4)),
                 "unverified partial row size")
     require(pack("<Q", count).startswith(tail[8:16]), "partial row index")
     if count and obj.metadata.get("kind") == "segment":
@@ -515,9 +519,10 @@ def _partial_append_row(obj, pos, size, count, ids):
         ids.copy().add(row.session, row.sequence, row.telemetry, row.fields)
     elif len(tail) > 40:
         code = tail[40]
-        require(code in (0, 1, 2, 4) and length == 48 + code*obj.channels and
-                not any(tail[41:44]), "unverified partial payload")
-    _check_repair(tail)
+        x = length - 48 - code*obj.channels
+        require(code in (0, 1, 2, 4) and possible_x(x) and len(tail) <= 44 + code*obj.channels and
+                pack("<BH", 0, x).startswith(tail[41:44]), "unverified partial payload")
+    _check_repair(tail, major=obj.major)
 
 
 def _open_append_snapshot(obj, *, strict=False, writer=False):
@@ -532,7 +537,7 @@ def _open_append_snapshot(obj, *, strict=False, writer=False):
         return len(part) == len(expected)
 
     def publication(state, gen, rows, end, block):
-        raw = SLOT.pack(b"CKP7", state, gen, rows, end, block, obj._header_crc, 0)
+        raw = SLOT.pack(sig("CKP", obj.major), state, gen, rows, end, block, obj._header_crc, 0)
         return raw[:44]+pack("<I", crc32(raw[:44]))
 
     accept(obj.start-96, publication(0, 0, 0, obj.start, 0) + bytes(48))
@@ -566,7 +571,7 @@ def _open_append_snapshot(obj, *, strict=False, writer=False):
             at, block = pos, last_block
             if count % BLOCK_ROWS == 0:
                 number = count//BLOCK_ROWS
-                if not accept(at, _new_block(f, number, last_block, obj.start, pos)):
+                if not accept(at, _new_block(f, number, last_block, obj.start, pos, major=obj.major)):
                     break
                 block = at
                 at += 32
@@ -615,7 +620,7 @@ def _check_state_size(identity):
     require(size <= STATE_MAX, "STA7 size limit")
 
 
-def _check_repair(tail):
+def _check_repair(tail, *, major):
     # A damaged length can hide a full row followed by a partial next record.
     view = memoryview(tail)
     for end in range(48, len(tail)+1):
@@ -623,19 +628,19 @@ def _check_repair(tail):
             if tail[end] not in b"RBSC":
                 continue
             prefix = tail[end:end+4]
-            if not any(magic.startswith(prefix) for magic in (b"ROW7", b"BLK7", b"STA7", b"CKP7")):
+            if not any(magic.startswith(prefix) for magic in (sig("ROW", major), sig("BLK", major), sig("STA", major), sig("CKP", major))):
                 continue
         checksum = crc32(view[8:end-4], crc32(tail[:4] + pack("<I", end)))
         require(checksum != unpack_from("<I", tail, end-4)[0],
                 "ambiguous final row length")
-    at = tail.find(b"ROW7", 1)
+    at = tail.find(sig("ROW", major), 1)
     while 0 < at <= len(tail)-48:
         size = unpack_from("<I", tail, at+4)[0]
         if 48 <= size <= len(tail)-at:
             end = at + size - 4
             require(crc32(tail[at:end]) != unpack_from("<I", tail, end)[0],
                     "ambiguous nested ROW7 in recovery tail")
-        at = tail.find(b"ROW7", at+1)
+        at = tail.find(sig("ROW", major), at+1)
 
 
 def _all_rows(obj, derived):
@@ -650,7 +655,7 @@ def _all_rows(obj, derived):
     while index < obj.count:
         if index % BLOCK_ROWS == 0:
             _block_transition(f, pos, index//BLOCK_ROWS, previous_block,
-                              obj.start, obj._snapshot_end)
+                              obj.start, obj._snapshot_end, major=obj.major)
             prior_block = previous_block
             previous_block = pos
             if obj.mask == 15 and index:
@@ -680,7 +685,7 @@ def _iter_append_rows(obj, start, stop):
     f = obj.file
     number = start//BLOCK_ROWS
     pos = _find_block(f, obj._last_visible_block, (obj.count-1)//BLOCK_ROWS,
-                      number, obj.start, obj._snapshot_end)
+                      number, obj.start, obj._snapshot_end, major=obj.major)
     index = number*BLOCK_ROWS
     while index < stop:
         if index % BLOCK_ROWS == 0:
@@ -709,14 +714,14 @@ def _rows_from(obj, start, stop):
     block_no = start//BLOCK_ROWS
     pos, initial_previous = _find_block(
         f, obj._last_visible_block, (obj.count-1)//BLOCK_ROWS,
-        block_no, obj.start, obj._snapshot_end, return_previous=True)
+        block_no, obj.start, obj._snapshot_end, return_previous=True, major=obj.major)
     index = block_no*BLOCK_ROWS
     while index < stop:
         if index % BLOCK_ROWS == 0:
             if index == block_no*BLOCK_ROWS:
                 prev = initial_previous
             else:
-                prev, _ = _block(f, pos, index//BLOCK_ROWS, obj.start, obj._snapshot_end)
+                prev, _ = _block(f, pos, index//BLOCK_ROWS, obj.start, obj._snapshot_end, major=obj.major)
             if obj.mask == 15 and index:
                 _, length, _ = _inline_state(obj, pos, index//BLOCK_ROWS, prev,
                                               obj.start, obj._snapshot_end)
@@ -743,7 +748,7 @@ def _check_recovered_state(obj, identity):
         size = os.fstat(obj.file.fileno()).st_size
         at = obj._snapshot_end
         prefix = _read_at(obj.file, at, min(32, size-at))
-        if len(prefix) == 32 and prefix[:4] == b"BLK7":
+        if len(prefix) == 32 and prefix[:4] == sig("BLK", obj.major):
             number = unpack_from("<Q", prefix, 4)[0]
             require(number == count//BLOCK_ROWS and count % BLOCK_ROWS == 0,
                     "torn block does not follow checkpoint boundary")
@@ -843,10 +848,10 @@ def _lock_file(f):
         return None
 
 
-def _new_block(f, number, previous, start, end):
-    skip = (_find_block(f, previous, number-1, number & (number-1), start, end)
+def _new_block(f, number, previous, start, end, *, major):
+    skip = (_find_block(f, previous, number-1, number & (number-1), start, end, major=major)
             if number else 0)
-    block = BLOCK.pack(b"BLK7", number, previous, skip, 0)
+    block = BLOCK.pack(sig("BLK", major), number, previous, skip, 0)
     return block[:28] + pack("<I", crc32(block[:28]))
 
 
@@ -882,10 +887,10 @@ def _encode_inline(obj, number, block_at, previous, identity):
     full = _encode_state(obj, number, number*BLOCK_ROWS, block_at, previous, identity)
     if number == 1:
         return full, block_at, full
-    prevprev, _ = _block(obj.file, previous, number-1, obj.start, block_at)
+    prevprev, _ = _block(obj.file, previous, number-1, obj.start, block_at, major=obj.major)
     base_at, base = _inline_state(obj, previous, number-1, prevprev,
                                   obj.start, block_at, return_base=True)
-    require(base_at < block_at and base[:4] == b"STA7", "missing full snapshot base")
+    require(base_at < block_at and base[:4] == sig("STA", obj.major), "missing full snapshot base")
     body, base_body = full[60:-4], base[60:-4]
     prefix = 0
     while prefix < min(len(body), len(base_body)) and body[prefix] == base_body[prefix]:
@@ -897,7 +902,7 @@ def _encode_inline(obj, number, block_at, previous, identity):
     if prefix+suffix <= 20:
         return full, block_at, full
     middle = body[prefix:len(body)-suffix]
-    raw = bytearray(b"DIF7"+bytes(4)+full[8:60]+pack("<QII", base_at, prefix, suffix)+middle+full[-4:])
+    raw = bytearray(sig("DIF", obj.major)+bytes(4)+full[8:60]+pack("<QII", base_at, prefix, suffix)+middle+full[-4:])
     raw[4:8] = pack("<I", len(raw)+4)
     raw.extend(pack("<I", crc32(raw)))
     require(len(raw) == len(full)+20-prefix-suffix and len(raw) <= STATE_MAX,
@@ -909,20 +914,22 @@ class AswfLiveWriter:
     """Append-only writer with two durable checkpoint slots."""
 
     @classmethod
-    def create(cls, path, channels, *, calibration=(), grids=None, metadata=None,
+    def create(cls, path, channels, *, major=7, calibration=(), grids=None, metadata=None,
                baseline=None, baseline_type=1):
-        return cls._create(path, channels, calibration, grids, metadata, baseline, baseline_type, 15)
+        return cls._create(path, channels, calibration, grids, metadata, baseline, baseline_type, 15, major)
 
     @classmethod
-    def create_append_only(cls, path, channels, *, calibration=(), grids=None, metadata=None,
+    def create_append_only(cls, path, channels, *, major=7, calibration=(), grids=None, metadata=None,
                            baseline=None, baseline_type=1):
         """Create mask 31, using fresh record identity and immutable CKP slots."""
         meta = _replace_record_id(metadata, uuid.uuid4().hex)
-        return cls._create(path, channels, calibration, grids, meta, baseline, baseline_type, 31)
+        return cls._create(path, channels, calibration, grids, meta, baseline, baseline_type, 31, major)
 
     @classmethod
-    def _create(cls, path, channels, calibration, grids, metadata, baseline, baseline_type, mask):
+    def _create(cls, path, channels, calibration, grids, metadata, baseline, baseline_type, mask, major=7):
+        require(major in (7, 8), "major")
         self = cls.__new__(cls)
+        self.major = major
         self.path = os.fspath(path)
         self._encoder = _g64.Encoder()
         self._simple_row = Spectrum(())
@@ -938,7 +945,7 @@ class AswfLiveWriter:
             else:
                 require(all(type(x) is int and 0 <= x < 2**32 for x in baseline), "baseline u32")
             base = pack("<%d%s" % (channels, "I" if b == 1 else "d"), *baseline)
-        prefix = PREFIX.pack(b"ASW7", 7, 4, len(raw), channels & 65535, b, 0, mask, 0,
+        prefix = PREFIX.pack(sig("ASW", major), self.major, 4, len(raw), channels & 65535, b, 0, mask, 0,
                              crc32(base), 0)
         self.h = crc32(prefix[:28] + raw)
         self._header_crc = self.h
@@ -949,7 +956,7 @@ class AswfLiveWriter:
             self._lock = _lock_file(self._out)
             _write_all(self._out, prefix[:28] + pack("<I", self.h) + raw + base)
             self.start = self._out.tell()+96
-            slot = SLOT.pack(b"CKP7", 0, 0, 0, self.start, 0, self.h, 0)
+            slot = SLOT.pack(sig("CKP", major), 0, 0, 0, self.start, 0, self.h, 0)
             _write_all(self._out, slot[:44] + pack("<I", crc32(slot[:44])))
             _write_all(self._out, bytes(48))
             self._out.flush()
@@ -1045,9 +1052,9 @@ class AswfLiveWriter:
                 "end ticks")
         require(type(spectrum.duration_us) is int and 0 <= spectrum.duration_us < (1 << 64),
                 "duration")
-        extra = _encode_fields(spectrum, 3)
+        extra = _encode_fields(spectrum, 3, self.major)
         n, coeff, fields, sensors = read_fields(extra, self.metadata, self.minor, self.mask,
-                                                 spectrum.grid, self.table)
+                                                 spectrum.grid, self.table, self.major)
         identity = self._identity.copy()
         identity.add(spectrum.session, seq, sensors, fields)
         require(len(spectrum.counts) == n, "row size disagrees with grid")
@@ -1059,11 +1066,12 @@ class AswfLiveWriter:
         inline = b""
         if self.count % BLOCK_ROWS == 0:
             number = self.count//BLOCK_ROWS
-            block = _new_block(self._out, number, self._last_block, self.start, pos)
+            block = _new_block(self._out, number, self._last_block, self.start, pos, major=self.major)
             if self.mask in (15, 31) and number:
                 inline, _, _ = _encode_inline(
                     self, number, pos, self._last_block, self._identity)
-        body = _encode_row(self._encoder, self.count, spectrum, seq, extra, block + inline)
+        require(self.major != 8 or 12 not in fields or spectrum.duration_us > 0, "dose duration")
+        body = _encode_row(self._encoder, self.count, spectrum, seq, extra, block + inline, major=self.major)
         require(pos + len(body) < 1 << 62, "live recording size")
         if self.mask in (7, 15, 31):
             _check_state_size(identity)
@@ -1107,7 +1115,7 @@ class AswfLiveWriter:
             require(self.generation < (1 << 63)-1, "checkpoint generation overflow")
             self.generation += 1
             slot = 1-self._active_slot
-            raw = SLOT.pack(b"CKP7", state, self.generation, self.count, self._good,
+            raw = SLOT.pack(sig("CKP", self.major), state, self.generation, self.count, self._good,
                             self._last_block, self.h, 0)
             raw = raw[:44]+pack("<I", crc32(raw[:44]))
             self._out.seek(self.start-96+slot*48)
@@ -1136,7 +1144,7 @@ class AswfLiveWriter:
             self._out.flush(); os.fsync(self._out.fileno())
             require(self.generation < (1 << 63)-1, "checkpoint generation overflow")
             generation = self.generation + 1
-            raw = SLOT.pack(b"CKP7", state, generation, self.count, self._good,
+            raw = SLOT.pack(sig("CKP", self.major), state, generation, self.count, self._good,
                             self._last_block, self.h, 0)
             raw = raw[:44]+pack("<I", crc32(raw[:44]))
             self._out.seek(0, os.SEEK_END); _write_all(self._out, raw)
@@ -1215,6 +1223,7 @@ def _restore_writer(cls, path, recover):
         self._encoder = _g64.Encoder()
         self._simple_row = Spectrum(())
         self.h, self.start, self.channels = reader._header_crc, reader.start, reader.channels
+        self.major = reader.major
         self.minor, self.mask = reader.minor, reader.mask
         self.metadata, self.table = reader.metadata, reader.table
         self.count = reader.count

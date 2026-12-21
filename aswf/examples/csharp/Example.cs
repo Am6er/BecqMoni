@@ -42,12 +42,50 @@ internal static class Example
         }
     }
 
+    private static void Demo8(string path)
+    {
+        var row = new Spectrum { Counts = new uint[] { 1, 2 }, DurationUs = 1000000,
+                                 Session = 1, EndTicks = 17000000000000000L };
+        var gps = new byte[16];
+        BitConverter.GetBytes(55.75).CopyTo(gps, 0);
+        BitConverter.GetBytes(37.625).CopyTo(gps, 8);
+        var fields = row.Fields;
+        fields.Add(1, gps);
+        fields.Add(2, BitConverter.GetBytes(.125f));
+        fields.Add(11, BitConverter.GetBytes(5f));
+        fields.Add(12, BitConverter.GetBytes(.25f));
+        fields.Add(13, BitConverter.GetBytes(4f));
+        fields.Add(14, BitConverter.GetBytes(row.EndTicks - 5000000L));
+        fields.Add(15, BitConverter.GetBytes(3f));
+        fields.Add(16, BitConverter.GetBytes(150f));
+        fields.Add(17, BitConverter.GetBytes(2f));
+        fields.Add(18, BitConverter.GetBytes(760f));
+        fields.Add(19, BitConverter.GetBytes(.5f));
+        fields.Add(20, new byte[] { 1 });
+        using (var dst = AswfWriter.CreateLiveV8(path, 2))
+        {
+            dst.Write(row);
+            dst.Complete();
+        }
+        using (var src = AswfReader.Open(path))
+        {
+            var data = src.ReadRow(0).Fields;
+            Console.WriteLine("ASWF {0} pressure={1} mmHg provider={2}",
+                src.Major, BitConverter.ToSingle(data[18], 0), data[20][0]);
+        }
+    }
+
     private static int Main(string[] args)
     {
         try
         {
             if (args.Length < 2)
-                throw new ArgumentException("demo|write|read|live|live31|peek|status|recover PATH | resume PATH [CHANNELS] | slice PATH START STOP | row PATH I | copy INPUT OUTPUT");
+                throw new ArgumentException("demo|demo8|write|read|live|live31|peek|status|recover PATH | resume PATH [CHANNELS] | slice PATH START STOP | row PATH I | copy INPUT OUTPUT");
+            if (args[0] == "demo8" && args.Length == 2)
+            {
+                Demo8(args[1]);
+                return 0;
+            }
             if (args[0] == "demo" && args.Length == 2)
             {
                 Demo(args[1]);

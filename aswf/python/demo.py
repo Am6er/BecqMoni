@@ -41,6 +41,16 @@ def example_rows():
         yield Row(17_000_000_000_000_000+(i+1)*12_500_000, 1_250_000, 7, i, grid, counts, fields)
 
 
+def example_v8_rows():
+    for i, row in enumerate(example_rows()):
+        row.fields.update({1: pack("<dd", 55.75, 37.625), 2: pack("<f", .125),
+                           11: pack("<f", 5), 12: pack("<f", .25), 13: pack("<f", 4),
+                           14: pack("<q", 17000000000000000+i*12500000), 15: pack("<f", 3),
+                           16: pack("<f", 150+i), 17: pack("<f", 2), 18: pack("<f", 760),
+                           19: pack("<f", .5), 20: pack("<B", 1)})
+        yield row
+
+
 def describe(i, r, reader):
     sensors = []
     if 3 in r.fields:
@@ -48,6 +58,11 @@ def describe(i, r, reader):
     if reader.minor and 8 in r.fields:
         for name, measurement in json.loads(r.fields[8]).items():
             sensors.append("%s=%s %s" % (name, measurement["value"], measurement["unit"]))
+    if reader.major == 8:
+        for tag in range(11, 21):
+            if tag in r.fields:
+                fmt = "<q" if tag == 14 else "<B" if tag == 20 else "<f"
+                sensors.append("TLV%d=%s" % (tag, unpack(fmt, r.fields[tag])[0]))
     names = reader.metadata.get("fields", {})
     for tag, value in r.fields.items():
         if names.get(str(tag)) == "org.example.humidity.v1":
@@ -60,7 +75,7 @@ def describe(i, r, reader):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    for action in ("write", "read", "slice", "row"):
+    for action in ("write", "write8", "read", "slice", "row"):
         p = commands.add_parser(action)
         p.add_argument("path")
         if action in ("row", "slice"):
@@ -68,6 +83,10 @@ def main():
         if action == "slice":
             p.add_argument("stop", type=int)
     args = parser.parse_args()
+    if args.action == "write8":
+        write(args.path, 1024, {**META, "title":"ASWF 8 demo"}, example_v8_rows(), baseline=[17]+[0]*1023, major=8)
+        print("Created", args.path)
+        return
     if args.action == "write":
         write(args.path, 1024, META, example_rows(), baseline=[17]+[0]*1023)
         print("Created", args.path)

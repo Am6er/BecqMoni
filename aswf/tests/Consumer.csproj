@@ -4,5 +4,5 @@
     <TargetFramework>net9.0</TargetFramework>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
-  <ItemGroup><PackageReference Include="Aswf" Version="7.1.0" /></ItemGroup>
+  <ItemGroup><PackageReference Include="Aswf" Version="8.0.0" /></ItemGroup>
 </Project>

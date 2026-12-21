@@ -91,7 +91,7 @@ def main():
         return
     with AswfReader(args.path) as reader:
         if args.action == "copy":
-            options = dict(metadata=reader.metadata_json, baseline=reader.baseline,
+            options = dict(major=reader.major, metadata=reader.metadata_json, baseline=reader.baseline,
                            baseline_type=reader.baseline_type)
             if reader.mask == 31:
                 target = AswfWriter.create_append_only(args.output, reader.channels, **options)

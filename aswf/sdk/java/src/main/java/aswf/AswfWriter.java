@@ -208,7 +208,7 @@ public final class AswfWriter {
             }
             byte[] prefix = new byte[32];
             System.arraycopy("ASW7".getBytes(StandardCharsets.US_ASCII), 0, prefix, 0, 4);
-            put16(prefix, 4, 7);
+            put16(prefix, 4, Codec.MAJOR);
             put16(prefix, 6, header.minor);
             put32(prefix, 8, json.length);
             int channels = header.grids.get(0);
@@ -345,9 +345,16 @@ public final class AswfWriter {
             long identity = (row.session << 32) | row.sequence;
             if (live ? state.contains(row.session, row.sequence) : identities.contains(identity))
                 throw new IllegalArgumentException("duplicate session/sequence");
+            if (Codec.MAJOR == 8) {
+                byte[] source = row.fields.get(20);
+                if (source != null && source.length == 1 && (source[0] & 255) > 2 &&
+                    (source[0] & 255) != row.originalProvider)
+                    throw new IllegalArgumentException("reserved coordinate source");
+            }
             byte[] tlv = encodeFields(row.fields);
             Codec.Row checked = new Codec.Row();
             checked.grid = row.grid;
+            checked.durationUs = row.durationUs;
             if (row.grid != 255) {
                 Integer n = header.grids.get(row.grid);
                 if (n == null) throw new IllegalArgumentException("undeclared grid");

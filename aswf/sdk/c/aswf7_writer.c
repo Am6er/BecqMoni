@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only OR MIT */
 #include "aswf7_writer.h"
+#if ASWF7_FORMAT_MAJOR == 8
+#include "aswf8_fields.h"
+#endif
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -97,7 +100,7 @@ int aswf7_read_block(FILE *f, uint64_t data_start, uint64_t addr,
     int rc = aswf7_read_at(f, addr, buf, 32);
     if (rc != ASWF7_OK) return rc;
 
-    if (buf[0] != 'B' || buf[1] != 'L' || buf[2] != 'K' || buf[3] != '7')
+    if (buf[0] != 'B' || buf[1] != 'L' || buf[2] != 'K' || buf[3] != ASWF7_FORMAT_DIGIT)
         return ASWF7_E_FORMAT;
 
     uint64_t num  = aswf7_get_u64(buf + 4);
@@ -164,7 +167,7 @@ int aswf7_make_block(FILE *f, uint64_t data_start, uint64_t number,
         prev = 0;
     }
 
-    out[0] = 'B'; out[1] = 'L'; out[2] = 'K'; out[3] = '7';
+    out[0] = 'B'; out[1] = 'L'; out[2] = 'K'; out[3] = ASWF7_FORMAT_DIGIT;
     aswf7_put_u64(out + 4,  number);
     aswf7_put_u64(out + 12, prev);
     aswf7_put_u64(out + 20, sk);
@@ -185,7 +188,7 @@ size_t aswf7_make_state(uint8_t *out, uint32_t hdr_crc, uint64_t generation, uin
     uint32_t ni = !count ? 0u : first_seq <= last_seq ? 1u : 2u;
     uint32_t L  = 64u + ni * 12u;
 
-    out[0] = 'S'; out[1] = 'T'; out[2] = 'A'; out[3] = '7';
+    out[0] = 'S'; out[1] = 'T'; out[2] = 'A'; out[3] = ASWF7_FORMAT_DIGIT;
     aswf7_put_u32(out + 4,  L);
     aswf7_put_u32(out + 8,  hdr_crc);
     aswf7_put_u64(out + 12, generation);
@@ -343,8 +346,8 @@ int aswf7_create(aswf7_writer *w, FILE *f,
     w->sync_context = sync_context;
 
     uint8_t prefix[32];
-    prefix[0] = 'A'; prefix[1] = 'S'; prefix[2] = 'W'; prefix[3] = '7';
-    aswf7_put_u16(prefix + 4,  7u);
+    prefix[0] = 'A'; prefix[1] = 'S'; prefix[2] = 'W'; prefix[3] = ASWF7_FORMAT_DIGIT;
+    aswf7_put_u16(prefix + 4, ASWF7_FORMAT_MAJOR);
     aswf7_put_u16(prefix + 6,  4u);
     aswf7_put_u32(prefix + 8,  json_len);
     aswf7_put_u16(prefix + 12, channels);
@@ -524,9 +527,23 @@ static int write_part(aswf7_writer *w, const uint8_t *p, size_t n)
     return 1;
 }
 
-int aswf7_append(aswf7_writer *w, const aswf7_row *row,
-                 uint8_t *work, size_t work_cap)
+#if ASWF7_FORMAT_MAJOR == 8
+int aswf7_append(aswf7_writer *w, const aswf7_row *row, uint8_t *work, size_t work_cap)
 {
+    return aswf7_append_fields(w, row, NULL, 0, work, work_cap);
+}
+
+int aswf7_append_fields(aswf7_writer *w, const aswf7_row *row,
+                        const uint8_t *fields, size_t fields_len,
+                        uint8_t *work, size_t work_cap)
+#else
+int aswf7_append(aswf7_writer *w, const aswf7_row *row, uint8_t *work, size_t work_cap)
+#endif
+{
+#if ASWF7_FORMAT_MAJOR == 7
+    const size_t fields_len = 0;
+    const uint8_t *fields = NULL;
+#endif
     if (!w || !w->f) return ASWF7_E_ARG;
     if (w->broken)   return ASWF7_E_BROKEN;
 
@@ -536,7 +553,10 @@ int aswf7_append(aswf7_writer *w, const aswf7_row *row,
 
     /* --- validation (no file mutation) --- */
     if (!work || !aswf7_valid_row(row, w->channels)) return ASWF7_E_ARG;
-    size_t required = 48u + row->payload_len;
+#if ASWF7_FORMAT_MAJOR == 8
+    if (!aswf8_valid_measurements(fields, fields_len, row->d_us)) return ASWF7_E_ARG;
+#endif
+    size_t required = 48u + row->payload_len + fields_len;
     if (w->count % ASWF7_BLOCK_ROWS == 0) {
         required += 32u;
         if (w->count) required += w->history ? 64 + w->history->body_size :
@@ -561,7 +581,7 @@ int aswf7_append(aswf7_writer *w, const aswf7_row *row,
 
     /* --- build piece in work --- */
     uint32_t P = row->payload_len;
-    uint32_t S = 48u + P;
+    uint32_t S = 48u + P + (uint32_t)fields_len;
     uint32_t piece_len = 0;
     uint8_t *wp = work;
     int had_block = 0;
@@ -591,7 +611,7 @@ int aswf7_append(aswf7_writer *w, const aswf7_row *row,
     }
 
     /* ROW7 */
-    wp[0] = 'R'; wp[1] = 'O'; wp[2] = 'W'; wp[3] = '7';
+    wp[0] = 'R'; wp[1] = 'O'; wp[2] = 'W'; wp[3] = ASWF7_FORMAT_DIGIT;
     aswf7_put_u32(wp + 4,  S);
     aswf7_put_u64(wp + 8,  w->count);
     aswf7_put_u64(wp + 16, (uint64_t)row->t);
@@ -600,12 +620,17 @@ int aswf7_append(aswf7_writer *w, const aswf7_row *row,
     aswf7_put_u32(wp + 36, row->seq);
     wp[40] = row->code;
     wp[41] = 0;
-    aswf7_put_u16(wp + 42, 0u);
+    aswf7_put_u16(wp + 42, (uint16_t)fields_len);
     if (split) {
         uint32_t crc = ASWF7_CRC32(0, wp, 44);
-        aswf7_put_u32(wp + 44, ASWF7_CRC32(crc, row->payload, P));
+        crc = ASWF7_CRC32(crc, row->payload, P);
+        if (fields_len) crc = ASWF7_CRC32(crc, fields, fields_len);
+        aswf7_put_u32(wp + 44, crc);
     } else {
         if (P > 0) memcpy(wp + 44, row->payload, P);
+#if ASWF7_FORMAT_MAJOR == 8
+        if (fields_len) memcpy(wp + 44 + P, fields, fields_len);
+#endif
         aswf7_put_u32(wp + S - 4, ASWF7_CRC32(0, wp, S - 4));
     }
     piece_len += S;
@@ -619,6 +644,7 @@ int aswf7_append(aswf7_writer *w, const aswf7_row *row,
             (snapshot_size && !write_part(w, w->history->image, snapshot_size)) ||
             !write_part(w, wp, 44) ||
             (P && !write_part(w, row->payload, P)) ||
+            (fields_len && !write_part(w, fields, fields_len)) ||
             !write_part(w, wp+44, 4)) return ASWF7_E_IO;
     } else if (!write_part(w, work, piece_len)) {
         return ASWF7_E_IO;

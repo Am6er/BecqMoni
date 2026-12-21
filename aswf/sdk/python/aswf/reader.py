@@ -1,3 +1,4 @@
+from ._version import magic
 """Random access and bounded page streaming for closed ASWF files."""
 import math
 import os
@@ -43,13 +44,15 @@ class AswfReader:
     def _open(self):
         raw = self._at(0, 32)
         magic, major, minor, j, n, b, z, mask, z2, bc, h = PREFIX.unpack(raw)
+        self.major = major
+        require((magic == b"ASW7" and major == 7) or (magic == b"ASW8" and major == 8), "prefix")
         # Mask 3 is the explicitly selected live v7 layout.  Keep the legacy
         # footer reader unchanged for every existing profile.
-        if magic == b"ASW7" and major == 7 and ((minor >= 2 and mask in (3, 7)) or (minor >= 4 and mask in (15, 31))):
+        if magic == b"ASW" + str(self.major).encode() and major in (7, 8) and ((minor >= 2 and mask in (3, 7)) or (minor >= 4 and mask in (15, 31))):
             from ._live import open_snapshot
             open_snapshot(self, strict=True)
             return
-        require(magic == b"ASW7" and major == 7 and not z and not z2, "prefix")
+        require(magic == b"ASW" + str(self.major).encode() and major in (7, 8) and not z and not z2, "prefix")
         require(mask in (0, 1) and (minor >= 1 if mask else 2 <= n <= 8192), "profile")
         require(2 <= j <= MAX_JSON and b <= 2, "header lengths")
         self.minor, self.mask, self.n = minor, mask, n or 65536
@@ -71,7 +74,7 @@ class AswfReader:
         require(self.start+40 <= size <= 2**63-1, "file length")
         end = self._at(size-40, 40)
         magic, z, r, ix, self.index_crc, saved_h, z2, c = END.unpack(end)
-        require(magic == b"END7" and not z and not z2 and h == saved_h and
+        require(magic == b"END" + str(self.major).encode() and not z and not z2 and h == saved_h and
                 crc32(end[:36]) == c, "footer")
         require(self.start <= ix <= size-40 and size-40-ix == 8*r and
                 48*r <= ix-self.start, "index size")
@@ -91,23 +94,27 @@ class AswfReader:
 
     def _decode(self, i, raw, materialize=True):
         magic, size, number, t, d, session, seq, code, grid, x = ROW.unpack_from(raw)
-        require(magic == b"ROW7" and size == len(raw) and number == i and size >= 48+x, "row")
+        require(magic == b"ROW" + str(self.major).encode() and size == len(raw) and number == i and size >= 48+x, "row")
         require(crc32(raw[:-4]) == unpack_from("<I", raw, size-4)[0], "row CRC %d" % i)
         p = size-4-x
         try:
             # A returned spectrum owns its TLV bytes, even after the next live read.
             extra = bytes(raw[p:-4]) if x else b""
             n, coeff, fields, sensors = read_fields(extra, self.metadata, self.minor,
-                                                   self.mask, grid, self.table)
+                                                   self.mask, grid, self.table, self.major)
+            require(self.major != 8 or 12 not in fields or d > 0, "dose duration")
             counts = _g64.decode(code, raw[44:p], n, materialize)
         except ValueError as exc:
             raise AswfError("row %d: %s" % (i, exc)) from exc
         if not materialize:
             return None
-        return Spectrum(counts=counts, end_ticks=t, duration_us=d, session=session, sequence=seq,
+        result = Spectrum(counts=counts, end_ticks=t, duration_us=d, session=session, sequence=seq,
                         grid=grid, fields=fields, calibration=coeff, code=code, index=i,
                         temperature=unpack("<f", fields[3])[0] if 3 in fields else None,
                         telemetry=sensors)
+        result._source_major = self.major
+        result._source_provider = fields.get(20) if self.major == 8 else None
+        return result
 
     def __len__(self):
         return self.count
