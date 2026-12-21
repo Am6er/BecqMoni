@@ -497,33 +497,80 @@ namespace BecquerelMonitor
         static string TransformLabel(WaterfallComparison pair)
         {
             var s=pair.Study;
-            if (s==null) return Get("StudyNoCal");
-            double gain=s.CanAlign ? s.Gain : pair.Aligned ? pair.SampleCenter/pair.BackgroundCenter : double.NaN;
-            double offset=s.CanAlign ? s.Offset : pair.Aligned ? 0 : double.NaN;
-            return "c′ = "+N(offset)+" + c ×"+N(gain);
+            if(s==null || !s.CanAlign) return Get("FlowRaw");
+            return "c′ = "+N(s.Offset)+" + c ×"+N(s.Gain);
+        }
+
+        static string ScaleReason(WaterfallComparison pair)
+        {
+            var s=pair.Study;
+            if(s==null) return Get("StudyNoCal");
+            if(s.SearchDrift) return Get("ScaleSearch");
+            if(s.SidesDisagree) return Get("ScaleSides");
+            if(s.WidthChange) return Get("ScaleWidth");
+            if(s.ProfileWidth && !s.Suspect) return Get("ScaleProfileWidth");
+            if(s.Suspect) return Get(s.CenterMismatch?"ScaleIncompatible":"ScaleShapeChanged");
+            if(s.UnresolvedShape || s.Limited) return Get("ScaleUnresolved");
+            if(!s.CanAlign) return Get("ScaleInsufficient");
+            if(s.OffCenter) return Get("ScaleOffCenter");
+            if(s.SingleAnchor) return Get("StudyAnchorOne");
+            return Get(s.State==WaterfallCalibrationStudy.Decision.Stable?"ScaleStable":"ScaleCompensable");
+        }
+
+        static string ModelScores(WaterfallCalibrationStudy.Result s)
+        {
+            if(double.IsNaN(s.ValidationDeviance)) return Get("StudyWeak");
+            var text=Format("ScaleScores",N(s.ValidationDeviance),N(s.DriftDeviance),N(s.MixtureDeviance));
+            if(s.IsMixture) return text+" "+Get("StudyMixWarning");
+            if(s.Model==WaterfallCalibrationStudy.ResponseModel.Continuous) return text+" "+Get("ScaleContinuous");
+            return text+(s.AmbiguousShape?" "+Get("ScaleAmbiguous"):"");
         }
 
         static string ScaleSummary(WaterfallComparison pair)
         {
             var s=pair.Study;
-            if (s==null) return Get("StudyNoCal");
-            return (pair.Suspect ? Get("AnalysisMixed") : Get(pair.Aligned ? "AnalysisCorrected" : "AnalysisUncorrected"))+
-                Environment.NewLine+TransformLabel(pair)+(s.SingleAnchor ? "  "+Get("StudyAnchorOne") : "")+
-                Environment.NewLine+Format("StudyFit",N(s.Offset),N(s.Gain),N(s.PeakValidationDeviance))+
-                Environment.NewLine+Format("StudyMix",N(s.ValidationDeviance),N(s.MixtureDeviance),N(s.Broadening),N(s.MixtureGain),N(s.MixtureFraction))+
-                Environment.NewLine+Format("StudyMixLine",N(s.AddedLineChannel),N(s.AddedLineCounts),N(s.AddedLineValidationDeviance))+
-                (s.IsMixture ? Environment.NewLine+Get("StudyMixWarning") : "");
+            if(s==null) return Get("StudyNoCal");
+            var lines=new List<string> { ScaleReason(pair)+" "+Get(pair.Aligned?"AnalysisCorrected":"AnalysisUncorrected") };
+            if(s.CanAlign) lines.Add(TransformLabel(pair)+"   u(g) = "+N(s.GainError));
+            if(s.Limited) lines.Add(Get("ScaleLimited"));
+            lines.Add(Format("ScaleTimeline",N(s.TimeEnergy),s.TimeBlocks,s.Timeline.Count,
+                Format("Trend"+s.TimePattern,N(100*s.TimeSpanGain))));
+            if(!double.IsNaN(s.SideDifference)) lines.Add(Format("ScaleOffsetCheck",N(s.SideDifference),N(s.SideError)));
+            lines.Add(Format("EdgeRates",Get("Edge"+s.Edge),N(s.EdgeSample),N(s.EdgeReference))+
+                (s.OverflowLike && s.Edge!=WaterfallCalibrationStudy.EdgeRole.Overflow?" "+Get("EdgeWarning"):""));
+            if(s.EdgeSensitive) lines.Add(Get("EdgeEffect"));
+            lines.Add(ModelScores(s));
+            if(s.IsMixture || s.AmbiguousShape)
+                lines.Add(Format("ScaleMixFit",N(s.MixtureBase),N(s.MixtureGain),N(s.MixtureFraction)));
+            if(!double.IsNaN(s.AddedLineChannel))
+                lines.Add(Format("StudyMixLine",N(s.AddedLineChannel),N(s.AddedLineCounts)));
+            return string.Join(Environment.NewLine,lines);
+        }
+
+        static StudyTable TimeTable(WaterfallComparison pair)
+        {
+            var t=new StudyTable(Get("ScaleTime"),Get("ScaleTimeStart"),"s",Get("AnalysisKeV"),
+                Get("DriftChannel"),"u(c)",Get("ScaleEdge")+" · "+Get("Cps"));
+            if(pair.Study!=null)
+                foreach(var p in pair.Study.Timeline)
+                    t.Add(-1,-1,p.Midpoint-p.Seconds/2,p.Seconds,pair.Study.TimeEnergy,p.Center,p.Error,p.EdgeRate);
+            return t;
         }
 
         static StudyTable PeakTable(WaterfallComparison pair)
         {
             var table=new StudyTable(Get("StudyScales"),Get("AnalysisKeV"),Get("StudyAnchorRole"),
-                Get("AnalysisSample")+" · "+Get("StudyPeakLabel"),"FWHM", Get("Background")+" · "+Get("StudyPeakLabel"),"FWHM","Δ c");
-            if (pair.Study!=null)
+                Get("AnalysisSample")+" · "+Get("StudyPeakLabel"),"FWHM", Get("Background")+" · "+Get("StudyPeakLabel"),
+                "FWHM","Δ c",Get("ScaleWidthQuality"));
+            string WithError(double value,double error)=>double.IsNaN(value)||double.IsNaN(error)?"—":N(value)+" ± "+N(error);
+            if(pair.Study!=null)
                 foreach(var p in pair.Study.Peaks)
                     table.Add(-1,-1,p.Energy,Get(!p.Accepted ? "StudyAnchorWeak":p.Validation ? "StudyAnchorTest":"StudyAnchorFit"),
-                        N(p.SampleCenter)+" ± "+N(p.SampleError),p.SampleFwhm,N(p.BackgroundCenter)+" ± "+N(p.BackgroundError),
-                        p.BackgroundFwhm,p.SampleCenter-p.BackgroundCenter);
+                        WithError(p.SampleCenter,p.SampleError),WithError(p.SampleFwhm,p.SampleWidthError),
+                        WithError(p.BackgroundCenter,p.BackgroundError),WithError(p.BackgroundFwhm,p.BackgroundWidthError),
+                        p.Accepted?p.SampleCenter-p.BackgroundCenter:double.NaN,
+                        Get(!p.WidthUsable || double.IsNaN(pair.Study.GainError) ? "StudyWeak" :
+                            p.WidthChanged ? "ScaleWidthDifferent" : "ScaleWidthOk"));
             return table;
         }
 
@@ -531,7 +578,7 @@ namespace BecquerelMonitor
         {
             var pair=comparison;
             if(pair==null) { reviewValue.Text=Get("StudyInspect");return; }
-            using(var dialog=StudyDialog("StudyScales",910,490))
+            using(var dialog=StudyDialog("StudyScales",1100,680))
             {
                 var footer=Section();
                 footer.Dock=DockStyle.Bottom;
@@ -542,10 +589,20 @@ namespace BecquerelMonitor
                 Line(footer,LabelFor("FlowFileHint"));
                 Line(footer,label);
                 Line(footer,anchors);
+                var edge=Options("EdgeUnknown","EdgeRegular","EdgeOverflow");
+                edge.SelectedIndex=(int)choice.Edge;
+                Line(footer,LabelFor("ScaleEdge"),edge);
                 Line(footer,enabled,apply);
                 var info=new TextBox { Text=ScaleSummary(pair),Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,
-                    BackColor=SystemColors.Window,Height=136,Dock=DockStyle.Top };
-                dialog.Controls.Add(PeakTable(pair).Grid()); dialog.Controls.Add(info);dialog.Controls.Add(footer);
+                    BackColor=SystemColors.Window,Height=158,Dock=DockStyle.Top };
+                var pages=new TabControl {Dock=DockStyle.Fill};
+                foreach(var table in new[]{PeakTable(pair),TimeTable(pair)})
+                {
+                    var tab=new TabPage(table.Title);
+                    tab.Controls.Add(table.Grid());
+                    pages.TabPages.Add(tab);
+                }
+                dialog.Controls.Add(pages); dialog.Controls.Add(info);dialog.Controls.Add(footer);
                 double[] values=null;
                 apply.Click+=(sender,e)=>
                 {
@@ -559,6 +616,7 @@ namespace BecquerelMonitor
                 };
                 if(dialog.ShowDialog(this)!=DialogResult.OK || comparison!=pair || closed) return;
                 choice.Anchors=values; choice.Align=enabled.Checked;
+                choice.Edge=(WaterfallCalibrationStudy.EdgeRole)edge.SelectedIndex;
                 SetReference();
             }
         }

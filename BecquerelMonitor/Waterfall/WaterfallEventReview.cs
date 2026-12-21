@@ -122,19 +122,18 @@ namespace BecquerelMonitor
         // Match integer presets at their displayed precision, exact transitions at their own energy.
         sealed class LibraryEntry
         {
-            internal double Energy;
+            internal double Energy, Intensity;
             internal string Name, Chain;
         }
 
         static LibraryEntry[] LibraryTransitions() =>
             NuclideDefinitionManager.GetInstance().NuclideDefinitions
                 .Where(n => n != null && n.Visible && n.Energy > 0 && !string.IsNullOrWhiteSpace(n.NuclideName))
-                .Select(n => new LibraryEntry { Energy=n.Energy, Name=n.NuclideName, Chain=n.Chain }).ToArray();
+                .Select(n => new LibraryEntry { Energy=n.Energy, Name=n.NuclideName, Chain=n.Chain, Intensity=n.Intencity }).ToArray();
 
-        static string[] LibraryLabels(WaterfallComparison pair, LibraryEntry[] library = null)
+        static string[] LibraryLabels(WaterfallComparison pair, LibraryEntry[] library)
         {
             if (pair == null || pair.Lines.Count == 0) return Array.Empty<string>();
-            if (library == null) library = LibraryTransitions();
             return pair.Lines.Select(line => string.Join(", ", library
                 .Where(n => line.Energy == Math.Truncate(line.Energy)
                     ? Math.Round(n.Energy, MidpointRounding.AwayFromZero) == line.Energy : n.Energy == line.Energy)
@@ -142,35 +141,67 @@ namespace BecquerelMonitor
                 .Distinct(StringComparer.OrdinalIgnoreCase))).ToArray();
         }
 
-        static bool WindowOverlap(WaterfallComparison pair, PeakLine line) =>
-            pair.Lines.Any(other => other != line && Math.Abs(other.Energy-line.Energy) > 0.6 &&
-                other.B < line.D && other.C > line.A);
+        static LibraryEntry[] Matches(double energy, LibraryEntry[] library) =>
+            library.Where(n => Math.Round(n.Energy,MidpointRounding.AwayFromZero)==energy)
+                .GroupBy(n=>new { n.Energy,n.Name,n.Chain }).Select(g=>g.First()).ToArray();
+
+        // Only a unique library match links an exact transition to its preset.
+        // Overlap is evaluated before applying the two-error display threshold.
+        static string WindowStatus(WaterfallComparison pair, PeakLine line, LibraryEntry[] library)
+        {
+            double nominal=Math.Round(line.Energy,MidpointRounding.AwayFromZero);
+            bool preset=WaterfallComparison.Presets.Contains(nominal) && pair.Lines.Any(l=>l.Energy==nominal);
+            var matches=preset ? Matches(nominal,library) : Array.Empty<LibraryEntry>();
+            if(matches.Length>1) return "Ambiguous";
+            if(matches.Length==1 && line.Energy!=nominal && matches[0].Energy==line.Energy) return "Variant";
+            if(pair.Lines.Any(other=>other!=line && other.A<line.D && other.D>line.A &&
+                !(matches.Length==1 && line.Energy==nominal && other.Energy==matches[0].Energy)))
+                return "Overlap";
+            return "";
+        }
+
+        static string WindowNote(string status) => status=="Variant" ? Get("EventVariant") :
+            status=="Ambiguous" ? Get("EventAmbiguous") : status=="Overlap" ? Get("StudyOverlap") : "";
+
+        static bool Independent(WaterfallComparison pair, PeakLine line) =>
+            !pair.Lines.Any(other => other != line && WaterfallComparison.Presets.Contains(other.Energy) &&
+                other.A < line.D && other.D > line.A);
 
         static string LineLabel(PeakLine l, string name) =>
             (string.IsNullOrEmpty(name) ? "" : name + " ") + NumberText(l.Energy);
 
+        static IGrouping<string,LibraryEntry> Family(WaterfallComparison pair, LibraryEntry[] library)
+        {
+            if(!pair.CanInterpret) return null;
+            return pair.Lines.Where(l=>WaterfallComparison.Presets.Contains(l.Energy) && Independent(pair,l) &&
+                    l.Error>0 && l.Difference>=2*l.Error)
+                .Select(l=>Matches(l.Energy,library)).Where(m=>m.Length==1).Select(m=>m[0])
+                .Where(n=>!string.IsNullOrWhiteSpace(n.Chain) &&
+                    !library.Any(x=>x.Name==n.Name && x.Chain!=n.Chain))
+                .GroupBy(n=>n.Name,StringComparer.OrdinalIgnoreCase).Select(g=>g.First())
+                .GroupBy(n=>n.Chain).FirstOrDefault(g=>g.Count()>=2);
+        }
+
         static string SignalSummary(WaterfallComparison pair, string[] names, LibraryEntry[] library)
         {
-            if (pair.Suspect) return Get("FlowUnresolved") + " " + Get("AnalysisMixed");
+            if (pair.Suspect) return Get("FlowUnresolved") + " " + ScaleReason(pair);
+            if (pair.Lines.Count>0 && !pair.CanInterpret)
+                return Get("ScaleTempRaw") + " · " + ScaleReason(pair);
             if (pair.Lines.Count == 0) return Get("FlowNoLines");
+            // The common conclusion always uses the same eight regions. Looking
+            // up a candidate only adds diagnostic rows to the detailed table.
             var strong = pair.Lines.Select((line,i) => new { line, name = names[i] })
-                .Where(x => x.line.Error > 0 && Math.Abs(x.line.Difference) >= 2*x.line.Error)
+                .Where(x => WaterfallComparison.Presets.Contains(x.line.Energy) &&
+                    x.line.Error > 0 && Math.Abs(x.line.Difference) >= 2*x.line.Error)
                 .OrderByDescending(x => Math.Abs(x.line.Difference / x.line.Error)).ToArray();
-            // A library transition may also be present as a rounded preset.
-            // Count the same integration window only once in the summary.
-            var distinct = strong.GroupBy(x => new { x.line.B, x.line.C }).Select(g => g.First()).ToArray();
-            var separate = distinct.Where(x => !WindowOverlap(pair,x.line)).ToArray();
+            var separate = strong.Where(x => Independent(pair,x.line)).ToArray();
             var independent = separate.Take(3)
                 .Select(x => (x.line.Difference > 0 ? "↑ " : "↓ ") + LineLabel(x.line,x.name)).ToArray();
-            var overlap = distinct.Where(x => WindowOverlap(pair,x.line)).Select(x => NumberText(x.line.Energy)).Take(3).ToArray();
+            var overlap = strong.Where(x => !Independent(pair,x.line)).Select(x => NumberText(x.line.Energy)).Take(3).ToArray();
             var text = independent.Length == 0 ? Get("FlowWeak") : Format("FlowSignals", string.Join(" · ", independent));
-            // Only describe a library relationship between unambiguous names in
-            // distinct rising windows. No isotope identification or activity fit.
-            var rising = separate.Where(x => x.line.Difference > 0).Select(x => x.name).Distinct().ToArray();
-            var family = library.Where(n => rising.Contains(n.Name))
-                .GroupBy(n => n.Name).Where(g => g.Select(n => n.Chain).Distinct().Count() == 1)
-                .Select(g => g.First()).Where(n => !string.IsNullOrWhiteSpace(n.Chain))
-                .GroupBy(n => n.Chain).FirstOrDefault(g => g.Count() >= 2);
+            if(separate.Any(x=>Matches(x.line.Energy,library).Length>1))
+                text+=" "+Get("EventAmbiguous");
+            var family=Family(pair,library);
             if (family != null)
                 text = Format("FlowFamily",string.Join(", ",family.Select(n => n.Name)),family.Key) +
                     Environment.NewLine + text;
@@ -185,24 +216,5 @@ namespace BecquerelMonitor
             return Get(pair.CanAlign ? "FlowOff" : "FlowRaw");
         }
 
-        string EventResult(Hit h)
-        {
-            double sample = analysisSample.Total / analysisSample.Seconds;
-            double background = analysisBackground.Total / analysisBackground.Seconds;
-            string Rates(string band, double a, double b) =>
-                Format("FlowRates", band, RateChange(a,b), a, b);
-            string total = Rates(Get("FlowTotal"), sample, background);
-            if (manualReview) return total;
-            string initial = Format("FlowSearchDelta", RateChange(h.Observed,h.Expected));
-            if (h.Low < 0 || comparison.Suspect) return total + Environment.NewLine + initial;
-            double x=0, y=0;
-            for (int i=h.Low; i<=h.High; i++)
-            {
-                x += analysisSample.Counts[i];
-                y += comparison.Reference[i];
-            }
-            return Rates(EventBand(h), x/analysisSample.Seconds, y/analysisBackground.Seconds) +
-                Environment.NewLine + total + Environment.NewLine + initial;
-        }
     }
 }

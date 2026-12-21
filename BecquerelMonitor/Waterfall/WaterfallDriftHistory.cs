@@ -88,7 +88,7 @@ namespace BecquerelMonitor
                         p.Percent=100*((scale==null ? center : p.EnergyCenter)-energy)/energy;
                         p.Error=Math.Sqrt(noise)/sum;
                         double half=axis==null ? double.NaN : WaterfallCalibrationStudy.HalfHeight(slice.Counts,axis,center,p.EnergyCenter);
-                        p.Fwhm=Finite(half) && half>=2 ? half : 2.35482*sigma;
+                        p.Fwhm=Finite(half) && half>=2 ? half : double.NaN;
                         p.AreaRate=sum/slice.Seconds;
                         p.AreaError=Math.Sqrt(totalNoise)/slice.Seconds;
                         p.Skew=skew/(sum*sigma*sigma*sigma);

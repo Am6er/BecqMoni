@@ -269,6 +269,8 @@ namespace BecquerelMonitor
             reviewValue.Padding = new Padding(5);
             Line(result, reviewValue);
             Line(result, referenceSummary);
+            Line(result, concludeBand);
+            concludeBand.Click += (s,e) => ConcludeBand();
             Line(result, findingSummary);
             Line(result, correctionSummary);
             Line(result, openScale);
@@ -518,10 +520,11 @@ namespace BecquerelMonitor
                 bool hasLines = comparison != null && !comparison.Suspect && comparison.Lines.Count > 0;
                 lineTitle.Visible = libraryHint.Visible = linesView.Visible = lineHistory.Visible = hasLines;
                 reviewNuclide.Visible = comparison != null && !comparison.Suspect && calibration != null;
-                openScale.Visible = comparison?.Suspect == true || comparison == null && issue != Get("Reading");
+                openScale.Visible = comparison?.CanAlign == false || comparison == null && issue != Get("Reading");
                 samplePeriod.Text = Format("AnalysisRows",First+1,Last+1);
                 showEvidence.Enabled = saveEvent.Enabled = comparison != null;
                 reviewNuclide.Enabled = comparison != null && calibration != null && !comparison.Suspect;
+                concludeBand.Visible = manualReview && comparison!=null;
                 reviewValue.Text = issue ?? "";
                 if (comparison == null)
                 {
@@ -533,11 +536,13 @@ namespace BecquerelMonitor
                 referenceSummary.Text = referenceInfo.Text = Format("AnalysisBackground", RangeText(), analysisBackground.Seconds);
                 correctionSummary.Text = ScaleState(comparison);
                 correctionDetails.Text = correctionSummary.Text +
+                    Environment.NewLine + ScaleReason(comparison) +
                     (comparison.Aligned ? Environment.NewLine + TransformLabel(comparison) : "") +
                     Environment.NewLine + Get("FlowTransfer");
-                var library = LibraryTransitions();
+                var library = eventLibrary;
                 var names = LibraryLabels(comparison, library);
-                findingSummary.Text = SignalSummary(comparison, names, library);
+                findingSummary.Text = Conclusion();
+                libraryHint.Text=Get(comparison.CanInterpret ? "FlowLibraryHint" : "ScaleTempRaw");
                 if (comparison.Suspect || comparison.Lines.Count == 0) return;
                 lineInfo.Text = Get("FlowPick");
                 for (int i=0; i<comparison.Lines.Count; i++)
@@ -547,7 +552,7 @@ namespace BecquerelMonitor
                         string.IsNullOrEmpty(names[i]) ? "—" : names[i], NumberText(l.SampleRate),
                         NumberText(l.BackgroundRate), NumberText(l.Percent) });
                     item.ToolTipText = LineLabel(l,names[i]) + " " + Get("AnalysisKeV") +
-                        (WindowOverlap(comparison,l) ? " · " + Get("StudyOverlap") : "");
+                        WindowNote(WindowStatus(comparison,l,library));
                     if (choice.Companions.Contains(l.Energy) && !SystemInformation.HighContrast)
                         item.BackColor = Color.LightCyan;
                     linesView.Items.Add(item);
@@ -575,8 +580,9 @@ namespace BecquerelMonitor
             string name = linesView.Items[choice.Line].SubItems[1].Text;
             scaleLine.Text = lineInfo.Text = (name == "—" ? "" : name + " · ") +
                 Format("AnalysisDifference", line.Energy, line.Difference, line.Error) +
-                (double.IsNaN(line.Percent) ? Get("AnalysisWeak") : NumberText(line.Percent) + "%") +
-                (WindowOverlap(comparison,line) ? Environment.NewLine + Get("StudyOverlap") : "");
+                (!comparison.CanInterpret ? Get("ScaleTempRaw") :
+                    double.IsNaN(line.Percent) ? Get("AnalysisWeak") : NumberText(line.Percent) + "%") +
+                Environment.NewLine + WindowNote(WindowStatus(comparison,line,eventLibrary));
         }
 
         void FocusLine(int index)

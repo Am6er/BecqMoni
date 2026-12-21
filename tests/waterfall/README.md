@@ -210,7 +210,7 @@ $w=Join-Path $root 'BecquerelMonitor/Waterfall'
 $t=Join-Path $root 'tests/waterfall'
 $csc='C:/Program Files/Microsoft Visual Studio/2022/Community/MSBuild/Current/Bin/Roslyn/csc.exe'
 New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null
-& $csc /nologo "/out:$d/CalibrationProbe.exe" "$t/CalibrationProbe.cs" "$w/WaterfallCalibrationStudy.cs"
+& $csc /nologo "/out:$d/CalibrationProbe.exe" "$t/CalibrationProbe.cs" "$w/WaterfallCalibrationStudy.cs" "$w/WaterfallScaleModels.cs" "$w/WaterfallScaleTime.cs"
 if ($LASTEXITCODE) { throw 'Calibration compilation' }
 & "$d/CalibrationProbe.exe"
 if ($LASTEXITCODE) { throw 'Calibration' }
@@ -241,3 +241,90 @@ try {
     }
 } finally { Pop-Location }
 ```
+
+<a id="scale-audit"></a>
+### Повторная проверка диагностики шкалы
+
+[Методика и результаты](../../docs/spectrogram-analysis/scale-audit-repeat.md). Для прогона нужны Python с NumPy, .NET Framework 4.8, три исходные записи из аудита и отдельная тестовая сборка. Перед запуском задайте `$app` как полный путь к собранному EXE, `$aug16`, `$aug22`, `$dec10` как пути к файлам. Новые каталоги создаются вне проекта. Извлечение использует индексы с нуля включительно. В описании эпизодов и Python-драйвере нумерация с единицы.
+
+```powershell
+$t = Join-Path $PWD 'tests/waterfall'
+$d = Join-Path 'D:/BqMoni_Claude' ('scale-audit-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $d -ErrorAction Stop | Out-Null
+$csc = 'C:/Program Files/Microsoft Visual Studio/2022/Community/MSBuild/Current/Bin/Roslyn/csc.exe'
+foreach ($name in 'ScaleAuditExtract','ScaleAuditRunner') {
+    & $csc /nologo /platform:x64 "/out:$d/$name.exe" "$t/$name.cs"
+    if ($LASTEXITCODE) { throw $name }
+}
+& "$d/ScaleAuditExtract.exe" $app $aug22 "$d/left.bin" 0 21 55 63
+if ($LASTEXITCODE) { throw 'Read background' }
+python -B -c "import numpy as np,sys; x=np.fromfile(sys.argv[1],dtype='<i8').reshape(2,8192); x.sum(axis=0).astype('<i8').tofile(sys.argv[2])" "$d/left.bin" "$d/rate.bin"
+if ($LASTEXITCODE) { throw 'Combine background' }
+$common = @('--assembly',$app,'--runner',"$d/ScaleAuditRunner.exe",'--extract',"$d/ScaleAuditExtract.exe")
+python -B "$t/ScaleAuditDriver.py" --stage all --output "$d/pairs" --results "$d/results" @common --rate-pair "$d/rate.bin" --rate-seconds 18600 --rate-side sample --aug16 $aug16 --aug25 $aug22 --dec10 $dec10
+if ($LASTEXITCODE) { throw 'Audit' }
+python -B "$t/ScaleAuditCheck.py" "$d/results"
+if ($LASTEXITCODE) { throw 'Scale acceptance' }
+```
+
+При наличии декабрьского файла из раздела 8 аудита проверьте SHA-256, извлеките `0 16177 0 16177` в отдельный файл пар и передайте его с `--rate-side sample --rate-seconds 81020`. Коэффициенты файла находятся в последней строке сопутствующего текста. Для собственной калибровки укажите их через `--coefficients`. Для дополнительных 100 шестёрок используйте `--short-recording` и `--short-sha256`. Для запуска только шестёрок предусмотрен `--short-only`. Для сравнения версий используйте `--stage evaluate` и те же `--output`, но новый каталог `--results` и путь к другой сборке. Не применяйте приёмочный тест новой версии к старой сборке.
+
+Проверка контролирует полноту сценариев, инвариантность решений при маскировании, число предупреждений, совмещения и отказы. Допуск для стабильных серий 5% по каждому из двух флагов, для одиночного сдвига максимум 3 ложные смеси из 60. При 1200 и 6660 с минимум 80% стабильных и одиночных пар должны совмещаться с ошибкой коэффициента до 0,01. Для сильной смеси при 6660 с минимум 54 из 60 и ни одного совмещения, для непрерывного дрейфа минимум 54 предупреждения и максимум 3 смеси. Это диагностические критерии тестового набора. Связь со всем поиском событий проверяется отдельно через AnalysisProbe.
+
+Для точного модельного повтора исходного декабрьского опыта после компиляции задайте `$dec` как путь к записи 19–20 декабря. Обе исходные записи декабря должны быть разными. Для `$dec10` используется запись с событием в строке 155.
+
+```powershell
+$sha = 'd36ed566fb973cd3ab7c5d26fc8f26f162e22426e23f39e27dbb76a20bb295bf'
+if ((Get-FileHash -LiteralPath $dec).Hash -ne $sha) { throw 'Unexpected recording' }
+& "$d/ScaleAuditExtract.exe" $app $dec "$d/dec-total.bin" 0 16177 0 16177
+if ($LASTEXITCODE) { throw 'Read December' }
+$coef = Get-Content "$d/dec-total.bin.txt" -Tail 1
+& "$d/ScaleAuditExtract.exe" grid $app $dec "$d/grid.txt"
+if ($LASTEXITCODE) { throw 'Select six-row blocks' }
+python -B "$t/ScaleAuditDriver.py" --stage all --output "$d/dec-pairs" --results "$d/dec-results" @common --rate-pair "$d/dec-total.bin" --rate-seconds 81020 --rate-side sample --aug16 $aug16 --aug25 $aug22 --dec10 $dec10 --short-recording $dec --short-sha256 $sha --short-starts "$d/grid.txt" "--coefficients=$coef"
+if ($LASTEXITCODE) { throw 'December audit' }
+python -B "$t/ScaleAuditCheck.py" "$d/dec-results"
+if ($LASTEXITCODE) { throw 'December acceptance' }
+& "$d/ScaleAuditExtract.exe" $app $dec "$d/day.bin" 5741 10055 0 2872
+if ($LASTEXITCODE) { throw 'Read long windows' }
+& "$d/ScaleAuditRunner.exe" $app "$d/day.bin" "$d/day-raw.csv" 21575 14398 $coef --raw --lines
+if ($LASTEXITCODE) { throw 'Compare long windows' }
+& "$d/ScaleAuditRunner.exe" $app "$d/day.bin" "$d/day-aligned.csv" 21575 14398 $coef --lines
+if ($LASTEXITCODE) { throw 'Compare aligned windows' }
+```
+
+Команда `grid` создаёт сетку со второй строки и с шагом шесть, выбирает 100 равномерно распределённых индексов с включением концов. Команда `blocks` возобновляет отбор после каждого разрыва и берёт начало каждой сотой доли массива пригодных шестёрок. При отсутствии `--short-starts` действует второй способ. Для сравнения натурных эпизодов в интерфейсе запустите AnalysisProbe с номерами 6318, 9389, 10133, 11087 без пятого аргумента. Сводки `summary.csv` не содержат исходных спектров. Файлы пар и протоколы со сведениями об источниках оставляйте в измерительном каталоге.
+
+## Event audit
+
+[Приёмка AMBER346/2](../../docs/spectrogram-analysis/event-audit-repeat.md) использует отдельную Release-сборку с копией поставочного справочника и конфигурации. До запуска задайте абсолютные пути в `$bin`, `$out` (новый каталог в полосе задачи), `$aug` (22 августа), `$aug16` (16 августа), `$dec11` (11 декабря), `$snapshot` (декабрьский снимок на 262650 строк) и `$dec` (19–20 декабря). Запускайте из корня проекта через PowerShell 7. Проверка X/Y меняет снимок справочника только в памяти формы.
+
+```powershell
+$probe = (Resolve-Path tests/waterfall/AnalysisProbe.cs).Path
+$audit = (Resolve-Path tests/waterfall/EventAuditProbe.cs).Path
+$csc = 'C:/Program Files/Microsoft Visual Studio/2022/Community/MSBuild/Current/Bin/Roslyn/csc.exe'
+New-Item $out -ItemType Directory -ErrorAction Stop | Out-Null
+& $csc /nologo /target:exe "/out:$out/Trend.exe" BecquerelMonitor/Waterfall/WaterfallEventTrend.cs tests/waterfall/EventTrendProbe.cs
+if ($LASTEXITCODE) { throw 'Trend compile' }
+& "$out/Trend.exe"
+if ($LASTEXITCODE) { throw 'Trend control' }
+Push-Location $bin
+try {
+    & $csc /nologo /target:exe /platform:x64 /define:EVENT_AUDIT /r:BecquerelMonitor.exe /r:WeifenLuo.WinFormsUI.Docking.dll /out:Events.exe $probe $audit
+    if ($LASTEXITCODE) { throw 'Probe compile' }
+    foreach ($case in @(
+        @($aug, '23', 'audit'), @($aug, '525'), @($aug16, '621', 'audit'),
+        @($dec11, '155'), @($dec11, 'manual155'), @($snapshot, 'snapshot'),
+        @($dec, '6318'), @($dec, '9389', 'audit'), @($dec, '10133'), @($dec, '11087', 'audit')
+    )) {
+        $mode = $case[1]
+        $options = $case[1..($case.Length - 1)]
+        & ./Events.exe $case[0] "$out/$mode" ru-RU @options
+        if ($LASTEXITCODE) { throw "Event $mode" }
+    }
+    & ./Events.exe $aug "$out/english" en-US 23 aligned library
+    if ($LASTEXITCODE) { throw 'English UI' }
+} finally { Pop-Location }
+```
+
+Запуск без `EVENT_AUDIT` по-прежнему требует только `AnalysisProbe.cs`. Сохраняйте выгрузки и снимки интерфейса вне git. К параметрам `--pulse`, `--steady`, `--live` применяются обычные проверки из этого документа.

@@ -441,7 +441,7 @@
   <data name="AnalysisPercent" xml:space="preserve"><value>Δ, %</value></data>
   <data name="AnalysisLibrary" xml:space="preserve"><value>Library line…</value></data>
   <data name="AnalysisLineHint" xml:space="preserve"><value>Choose a nominal energy to inspect its window. Blue sides estimate continuum. The error covers counting only. For a library line, select it under Graphs, then press Library line again. A single window cannot identify a nuclide.</value></data>
-  <data name="AnalysisMixed" xml:space="preserve"><value>Possible scale instability. Alignment and line estimates disabled. Check peak shapes.</value></data>
+  <data name="AnalysisMixed" xml:space="preserve"><value>Scale check required. Correction and line interpretation are disabled.</value></data>
   <data name="AnalysisCorrected" xml:space="preserve"><value>Aligned background · spectrum</value></data>
   <data name="AnalysisUncorrected" xml:space="preserve"><value>Original channels · no alignment</value></data>
   <data name="AnalysisNetPlot" xml:space="preserve"><value>Sample − background · counts/s/channel</value></data>
@@ -569,8 +569,8 @@
   <data name="StudyAnchorOne" xml:space="preserve"><value>Single peak. Zero offset assumed, no independent validation.</value></data>
   <data name="StudyFit" xml:space="preserve"><value>Background → sample. Offset {0} ch, gain {1}. Peak validation {2}.</value></data>
   <data name="StudyMix" xml:space="preserve"><value>Holdout deviance · single {0}, mixture {1}, broadening {2} channels. Second scale {3}, fraction {4}.</value></data>
-  <data name="StudyMixWarning" xml:space="preserve"><value>Possible mixture. Do not assign individual counts to the two states.</value></data>
-  <data name="StudyMixLine" xml:space="preserve"><value>Extra line, fit only · channel {0}, excess {1}. No independent validation.</value></data>
+  <data name="StudyMixWarning" xml:space="preserve"><value>A two-scale model fits better. A gain switch is not proven.</value></data>
+  <data name="StudyMixLine" xml:space="preserve"><value>Largest local residual in the fit · channel {0}, excess {1} counts. Unconfirmed.</value></data>
   <data name="StudyPeakLabel" xml:space="preserve"><value>Center ± error, ch</value></data>
   <data name="StudyInspect" xml:space="preserve"><value>Choose a background first.</value></data>
   <data name="ResearchTotal" xml:space="preserve"><value>Total</value></data>
@@ -761,7 +761,7 @@
   <data name="FlowAligned" xml:space="preserve"><value>Background aligned for comparison. File unchanged.</value></data>
   <data name="FlowOff" xml:space="preserve"><value>Alignment off. Original spectra compared. File unchanged.</value></data>
   <data name="FlowRaw" xml:space="preserve"><value>Alignment unavailable. The file is unchanged.</value></data>
-  <data name="FlowLibraryHint" xml:space="preserve"><value>Library matches by energy only. Arrows mark changes of at least two counting errors. Source unconfirmed.</value></data>
+  <data name="FlowLibraryHint" xml:space="preserve"><value>The conclusion uses eight fixed windows. Extra lines are checked separately. Arrows mark changes of at least two counting errors. Source unconfirmed.</value></data>
   <data name="FlowLineTitle" xml:space="preserve"><value>Above continuum · counts/s · possible matches</value></data>
   <data name="FlowPick" xml:space="preserve"><value>Select a line to see the difference below the map.</value></data>
   <data name="FlowNeedReference" xml:space="preserve"><value>Open Background and scale to check the reference interval.</value></data>
@@ -781,4 +781,75 @@
   <data name="FlowUnavailable" xml:space="preserve"><value>{0} · no usable energy windows in this spectrum.</value></data>
   <data name="FlowUnresolved" xml:space="preserve"><value>Cause unknown.</value></data>
   <data name="FlowCancelReport" xml:space="preserve"><value>Cancel export</value></data>
+  <data name="ScaleInsufficient" xml:space="preserve"><value>Too few reliable anchors to assess the scale.</value></data>
+  <data name="ScaleStable" xml:space="preserve"><value>No significant shift between the summed spectra.</value></data>
+  <data name="ScaleCompensable" xml:space="preserve"><value>The peak positions allow a single correction.</value></data>
+  <data name="ScaleIncompatible" xml:space="preserve"><value>Peaks disagree. Check the scale.</value></data>
+  <data name="ScaleShapeChanged" xml:space="preserve"><value>Peak shapes changed. Mechanism unknown.</value></data>
+  <data name="ScaleSearch" xml:space="preserve"><value>Search flagged a possible drift.</value></data>
+  <data name="ScaleSides" xml:space="preserve"><value>The reference peaks before and after the event disagree.</value></data>
+  <data name="ScaleWidth" xml:space="preserve"><value>The peak width changed beyond its uncertainty.</value></data>
+  <data name="ScaleUnresolved" xml:space="preserve"><value>A single correction has insufficient support.</value></data>
+  <data name="ScaleLimited" xml:space="preserve"><value>The fit reached a search limit.</value></data>
+  <data name="ScaleEdge" xml:space="preserve"><value>Last channel</value></data>
+  <data name="EdgeUnknown" xml:space="preserve"><value>Unknown · keep separate</value></data>
+  <data name="EdgeRegular" xml:space="preserve"><value>Ordinary energy channel</value></data>
+  <data name="EdgeOverflow" xml:space="preserve"><value>Overflow counter · keep separate</value></data>
+  <data name="EdgeRates" xml:space="preserve"><value>{0}. Sample {1}, reference {2} counts/s.</value></data>
+  <data name="EdgeWarning" xml:space="preserve"><value>Outlier relative to neighbouring channels. Check the detector settings.</value></data>
+  <data name="EdgeEffect" xml:space="preserve"><value>The last group affects the model scores. It does not confirm drift.</value></data>
+  <data name="ScaleScores" xml:space="preserve"><value>Validation score, lower is better · single {0}, continuous drift {1}, two scales {2}.</value></data>
+  <data name="ScaleContinuous" xml:space="preserve"><value>A continuous range of gains fits better. Time order requires separate evidence.</value></data>
+  <data name="ScaleAmbiguous" xml:space="preserve"><value>The cause of the shape change is uncertain.</value></data>
+  <data name="ScaleMixFit" xml:space="preserve"><value>Two-scale fit · factors {0} and {1}, second fraction {2}.</value></data>
+  <data name="ScaleTime" xml:space="preserve"><value>Time blocks</value></data>
+  <data name="ScaleTimeline" xml:space="preserve"><value>{0} keV · usable blocks {1}/{2}. {3}</value></data>
+  <data name="TrendInsufficient" xml:space="preserve"><value>Insufficient data for a time trend.</value></data>
+  <data name="TrendConstant" xml:space="preserve"><value>No significant movement of this peak.</value></data>
+  <data name="TrendLinear" xml:space="preserve"><value>Gradual peak shift of {0}%.</value></data>
+  <data name="TrendStep" xml:space="preserve"><value>Step-like peak shift of {0}%.</value></data>
+  <data name="TrendIrregular" xml:space="preserve"><value>Peak position varies. Pattern unresolved.</value></data>
+  <data name="ScaleTimeStart" xml:space="preserve"><value>Live time from start, s</value></data>
+  <data name="ScaleWidthQuality" xml:space="preserve"><value>FWHM check</value></data>
+  <data name="ScaleWidthOk" xml:space="preserve"><value>Consistent</value></data>
+  <data name="ScaleWidthDifferent" xml:space="preserve"><value>Changed</value></data>
+  <data name="ScaleTempRaw" xml:space="preserve"><value>Window sums are for checking only. Energy identification is disabled.</value></data>
+  <data name="ScaleOffsetCheck" xml:space="preserve"><value>Before vs after · Δ {0} ± {1} channels.</value></data>
+  <data name="ScaleOffCenter" xml:space="preserve"><value>The sample peaks are outside nominal windows. Check the sample calibration.</value></data>
+  <data name="ScaleProfileWidth" xml:space="preserve"><value>Smoothing improves the fit. There is too little evidence for one correction.</value></data>
+  <data name="EventBandAction" xml:space="preserve"><value>Use selected band for conclusion</value></data>
+  <data name="EventQuality" xml:space="preserve"><value>Line assessment</value></data>
+  <data name="EventWeak" xml:space="preserve"><value>Below two counting errors or no estimate</value></data>
+  <data name="EventIndicator" xml:space="preserve"><value>Review indicator only</value></data>
+  <data name="EventUnavailable" xml:space="preserve"><value>Cannot evaluate window on this scale</value></data>
+  <data name="EventNoSides" xml:space="preserve"><value>Insufficient clean references to check sensitivity.</value></data>
+  <data name="EventDelta" xml:space="preserve"><value>{0:+0.#####;-0.#####;0} ± {1:0.#####}</value></data>
+  <data name="EventDiagnostic" xml:space="preserve"><value>diagnostic only</value></data>
+  <data name="EventSensitivity" xml:space="preserve"><value>{0} keV, Δ ± u in cps · {1}.</value></data>
+  <data name="EventDependent" xml:space="preserve"><value>The evidence depends on the background.</value></data>
+  <data name="EventLimited" xml:space="preserve"><value>Some backgrounds cannot be interpreted.</value></data>
+  <data name="EventSame" xml:space="preserve"><value>This indicator persists with either background.</value></data>
+  <data name="EventNoStrong" xml:space="preserve"><value>No independent window reaches two counting errors.</value></data>
+  <data name="EventNoTrend" xml:space="preserve"><value>Insufficient context to separate a step from a trend.</value></data>
+  <data name="EventTrend" xml:space="preserve"><value>Total rate after a linear trend, rows {0}. Step {1:+0.000;-0.000;0} ± {2:0.000} cps.</value></data>
+  <data name="EventNoStep" xml:space="preserve"><value>No distinct step established.</value></data>
+  <data name="EventStep" xml:space="preserve"><value>A step remains above the two-error threshold. Check the trend model.</value></data>
+  <data name="EventOther" xml:space="preserve"><value>This interval includes other events.</value></data>
+  <data name="EventRaw" xml:space="preserve"><value>Original channels · {0} counts, background {1}, expected {2:0.##} ({3} by rate).</value></data>
+  <data name="EventShare" xml:space="preserve"><value>Share {0:G5}% vs {1:G5}% ({2}).</value></data>
+  <data name="EventChosen" xml:space="preserve"><value>Selected band ·</value></data>
+  <data name="EventSearch" xml:space="preserve"><value>Search · {5:G7} s · {0}, {1} · {2:G7} vs expected {3:G7} ({4}).</value></data>
+  <data name="EventP" xml:space="preserve"><value>Search p = {0:G3}, Bonferroni ({1}) = {2:G3}.</value></data>
+  <data name="EventNotConfirmed" xml:space="preserve"><value>Not confirmed after correction at 0.05.</value></data>
+  <data name="EventScreen" xml:space="preserve"><value>Below 0.05 after correction. Exploratory search only.</value></data>
+  <data name="EventNoP" xml:space="preserve"><value>No adjusted p for this search metric.</value></data>
+  <data name="EventVariant" xml:space="preserve"><value>Alternative integration of the same preset transition</value></data>
+  <data name="EventAmbiguous" xml:space="preserve"><value>Alternative labels for one unresolved region</value></data>
+  <data name="EventShared" xml:space="preserve"><value>{0} keV increases (Δ ± u, cps) · {1}. Overlap prevents identification.</value></data>
+  <data name="EventFamilyChange" xml:space="preserve"><value>The {0} hypothesis depends on the background. Support with {1}.</value></data>
+  <data name="EventLive" xml:space="preserve"><value>Live time · sample {0:0.###} s, background {1:0.###} s.</value></data>
+  <data name="EventFloor" xml:space="preserve"><value>Counting error {0:G3} cps. The threshold is twice this value.</value></data>
+  <data name="EventNoEnergy" xml:space="preserve"><value>Energy alignment unverified.</value></data>
+  <data name="EventNoShare" xml:space="preserve"><value>Cannot compare shares with zero total.</value></data>
+  <data name="EventAligned" xml:space="preserve"><value>After alignment</value></data>
 </root>

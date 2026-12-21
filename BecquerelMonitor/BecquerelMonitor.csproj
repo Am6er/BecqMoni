@@ -36,7 +36,7 @@
     <CreateWebPageOnPublish>true</CreateWebPageOnPublish>
     <WebPage>index.html</WebPage>
     <ApplicationRevision>2</ApplicationRevision>
-    <ApplicationVersion>2026.12.18.02</ApplicationVersion>
+    <ApplicationVersion>2026.12.21.02</ApplicationVersion>
     <UseApplicationTrust>true</UseApplicationTrust>
     <PublishWizardCompleted>true</PublishWizardCompleted>
     <BootstrapperEnabled>true</BootstrapperEnabled>
@@ -550,11 +550,15 @@
     <Compile Include="Waterfall\WaterfallStudyPanel.cs" />
     <Compile Include="Waterfall\WaterfallForecast.cs" />
     <Compile Include="Waterfall\WaterfallCalibrationStudy.cs" />
+    <Compile Include="Waterfall\WaterfallScaleModels.cs" />
+    <Compile Include="Waterfall\WaterfallScaleTime.cs" />
     <Compile Include="Waterfall\WaterfallComparison.cs" />
     <Compile Include="Waterfall\WaterfallAnalysisMap.cs" />
     <Compile Include="Waterfall\WaterfallAnalysis.cs" />
     <Compile Include="Waterfall\WaterfallAnalysisPanel.cs" />
     <Compile Include="Waterfall\WaterfallEventReview.cs" />
+    <Compile Include="Waterfall\WaterfallEventOutcome.cs" />
+    <Compile Include="Waterfall\WaterfallEventTrend.cs" />
     <Compile Include="Waterfall\WaterfallAnalysisPlot.cs" />
     <Compile Include="Waterfall\WaterfallLineHistory.cs" />
     <Compile Include="Waterfall\WaterfallShell.cs" />

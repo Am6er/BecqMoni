@@ -28,8 +28,9 @@ namespace BecquerelMonitor
 
         sealed class ViewChoice
         {
-            internal int Reference, Plot, Layer, Line = -1;
+            internal int Reference, Plot, Layer, Line = -1, BandLow, BandHigh;
             internal bool Align = true;
+            internal WaterfallCalibrationStudy.EdgeRole Edge;
             internal double Energy;
             internal double[] Anchors;
             internal string Candidate;
@@ -229,6 +230,7 @@ namespace BecquerelMonitor
             SaveReview();
             StopComparison();
             activeHit = hit;
+            eventLibrary = LibraryTransitions();
             manualReview = manual;
             if (!choices.TryGetValue(hit, out choice))
             {
@@ -307,7 +309,8 @@ namespace BecquerelMonitor
         {
             if (slices.Length == 1) return slices[0];
             var result = new AswfSlice { Counts = new long[slices[0].Counts.Length], Start = slices[0].Start,
-                End = slices[slices.Length - 1].End };
+                End = slices[slices.Length - 1].End, EstimatedStart = slices[0].EstimatedStart,
+                SourceSize = slices[0].SourceSize, WriterSession = slices[0].WriterSession };
             foreach (var part in slices)
             {
                 result.Rows += part.Rows;
@@ -328,6 +331,23 @@ namespace BecquerelMonitor
             return part;
         }
 
+        static bool SearchDrift(Hit sample, WaterfallSearch.Result coverage) =>
+            sample.Drift || coverage.Hits.Any(h => h.Drift && h.First <= sample.Last &&
+                Math.Max(h.Last,h.EpisodeLast) >= sample.First);
+
+        static AswfSlice[] TimeBlocks(IWaterfallReader file, long start, long end, CancellationToken token)
+        {
+            long rows=end-start+1;
+            int count=(int)Math.Min(12,rows);
+            var blocks=new AswfSlice[count];
+            for(int i=0;i<count;i++)
+            {
+                token.ThrowIfCancellationRequested();
+                blocks[i]=CleanSum(file,start+rows*i/count,start+rows*(i+1)/count-1,token);
+            }
+            return blocks;
+        }
+
         async void SetReference(bool transfer = false, int command = 0)
         {
             if (activeHit == null || closed || stamp == null) return;
@@ -341,10 +361,9 @@ namespace BecquerelMonitor
             analysisWriter = writer;
             var scaleSnapshot = calibration;
             var search = found;
-            bool apply = choice.Align;
-            double extra = choice.Energy;
-            var companions = choice.Companions;
-            var pickedAnchors = choice.Anchors;
+            var options = new PairOptions(choice);
+            int reference = choice.Reference;
+            bool live = RecordingNow;
             var known = searched;
             var prior = analysisSample;
             var priorBg = analysisBackground;
@@ -374,17 +393,27 @@ namespace BecquerelMonitor
                 {
                     using (var file = version.OpenForExport(token))
                     {
-                        var coverage = known != null && known.First <= lo && known.Last >= hi ? search :
-                            WaterfallSearch.Run(file, lo, hi, -1, -1, token, null);
+                        // Use the same search mask for manual before, after and both.
+                        long start=lo,end=hi;
+                        if(reference!=3 && sample.BeforeFirst>=0 && sample.AfterFirst>=0 && !live)
+                        {
+                            start=sample.BeforeFirst;
+                            end=sample.AfterLast;
+                        }
+                        var coverage = search!=null && known!=null && known.First<=start && known.Last>=end ? search :
+                            WaterfallSearch.Run(file,start,end,-1,-1,token,null);
                         if (coverage.Hits.Any(e => ranges.Any(r => e.First <= r.Last && Math.Max(e.Last, e.EpisodeLast) >= r.First)))
                             throw new InvalidDataException(Get("AnalysisBusyRange"));
                         if (!coverage.Parts.Any(p => p.First <= lo && p.Last >= hi))
                             throw new InvalidDataException(Get("AnalysisIncomplete"));
-                        bool suspect = sample.Drift || coverage.Hits.Any(h => h.Drift && h.First <= sample.Last && Math.Max(h.Last, h.EpisodeLast) >= sample.First);
-                        var a = CleanSum(file, sample.First, sample.Last, token);
-                        var b = Combine(ranges.Select(r => CleanSum(file, r.First, r.Last, token)).ToArray());
-                        var calculated = WaterfallComparison.Build(a, b, scaleSnapshot, apply, suspect, extra, pickedAnchors);
-                        calculated.AddLines(a, b, scaleSnapshot, companions);
+                        bool suspect = SearchDrift(sample, coverage);
+                        var blocks = TimeBlocks(file, sample.First, sample.Last, token);
+                        var a = Combine(blocks);
+                        var sides = ranges.Select(r => CleanSum(file, r.First, r.Last, token)).ToArray();
+                        var b = Combine(sides);
+                        var calculated = options.Build(a,b,scaleSnapshot,suspect,blocks,sides);
+                        var checks = CheckEvent(file,coverage,sample,reference,options,a,blocks,calculated,sides,
+                            scaleSnapshot,suspect,live,token);
                         ValidateSource(version, writer);
                         if(coverage!=search && !transfer)
                         {
@@ -393,7 +422,7 @@ namespace BecquerelMonitor
                             coverage.Digest=StudyHash(version,token);
                             ValidateSource(version,writer);
                         }
-                        return new { a, b, calculated, coverage };
+                        return new { a, b, calculated, coverage, checks };
                     }
                 }, token);
                 token.ThrowIfCancellationRequested();
@@ -403,6 +432,7 @@ namespace BecquerelMonitor
                 analysisBackground = pair.b;
                 analysisRanges = ranges;
                 comparison = pair.calculated;
+                eventChecks = pair.checks;
                 if(!transfer) manualCoverage=pair.coverage!=search ? pair.coverage : null;
                 UpdateReview(null);
                 if (transfer)

@@ -441,7 +441,7 @@
   <data name="AnalysisPercent" xml:space="preserve"><value>Δ, %</value></data>
   <data name="AnalysisLibrary" xml:space="preserve"><value>Из библиотеки…</value></data>
   <data name="AnalysisLineHint" xml:space="preserve"><value>Выберите номинал линии. Боковые окна оценивают континуум. Ошибка только счётная. Для своей линии выберите её в «Графиках» и повторите «Из библиотеки». Одной области недостаточно для идентификации.</value></data>
-  <data name="AnalysisMixed" xml:space="preserve"><value>Возможна нестабильность шкалы. Поправка и оценки линий отключены. Сравните форму пиков.</value></data>
+  <data name="AnalysisMixed" xml:space="preserve"><value>Нужна проверка шкалы. Поправка и интерпретация линий отключены.</value></data>
   <data name="AnalysisCorrected" xml:space="preserve"><value>Спектр фона выровнен по опорам</value></data>
   <data name="AnalysisUncorrected" xml:space="preserve"><value>Исходные каналы без поправки</value></data>
   <data name="AnalysisNetPlot" xml:space="preserve"><value>Проба − фон · имп/с на канал</value></data>
@@ -569,8 +569,8 @@
   <data name="StudyAnchorOne" xml:space="preserve"><value>Одна опора. Ноль зафиксирован, нет независимой проверки.</value></data>
   <data name="StudyFit" xml:space="preserve"><value>Фон → проба. Сдвиг {0} кан., масштаб {1}. Проверка по пикам {2}.</value></data>
   <data name="StudyMix" xml:space="preserve"><value>Девианс на контроле · одна шкала {0}, смесь {1}, уширение {2} кан. Второй масштаб {3}, доля {4}.</value></data>
-  <data name="StudyMixWarning" xml:space="preserve"><value>Возможна смесь шкал. Принадлежность отдельных импульсов состояниям не определена.</value></data>
-  <data name="StudyMixLine" xml:space="preserve"><value>Дополнительная линия при подгонке · канал {0}, избыток {1}. Независимой проверки нет.</value></data>
+  <data name="StudyMixWarning" xml:space="preserve"><value>Модель двух шкал подходит лучше. Переключение усиления не доказано.</value></data>
+  <data name="StudyMixLine" xml:space="preserve"><value>Наибольший локальный остаток при подгонке · канал {0}, избыток {1} имп. Требует проверки.</value></data>
   <data name="StudyPeakLabel" xml:space="preserve"><value>Центр ± ошибка, кан.</value></data>
   <data name="StudyInspect" xml:space="preserve"><value>Сначала выберите пригодный фон.</value></data>
   <data name="ResearchTotal" xml:space="preserve"><value>Общий счёт</value></data>
@@ -761,7 +761,7 @@
   <data name="FlowAligned" xml:space="preserve"><value>Фон выровнен для сравнения. Файл не изменён.</value></data>
   <data name="FlowOff" xml:space="preserve"><value>Выравнивание выключено. Сравнение исходных спектров. Файл не изменён.</value></data>
   <data name="FlowRaw" xml:space="preserve"><value>Выравнивание недоступно. Файл не изменён.</value></data>
-  <data name="FlowLibraryHint" xml:space="preserve"><value>Имена подобраны по энергии. Стрелка означает изменение от двух счётных ошибок. Источник не подтверждён.</value></data>
+  <data name="FlowLibraryHint" xml:space="preserve"><value>Итог по доступным окнам из восьми заданных. Добавленные линии проверяются отдельно. Стрелка означает изменение от двух счётных ошибок. Источник не подтверждён.</value></data>
   <data name="FlowLineTitle" xml:space="preserve"><value>Над континуумом · имп/с · возможные совпадения</value></data>
   <data name="FlowPick" xml:space="preserve"><value>Выберите строку, чтобы увидеть разность под картой.</value></data>
   <data name="FlowNeedReference" xml:space="preserve"><value>Откройте «Фон и шкала» и проверьте интервал фона.</value></data>
@@ -781,4 +781,75 @@
   <data name="FlowUnavailable" xml:space="preserve"><value>{0} · в этом спектре нет пригодных окон для проверки.</value></data>
   <data name="FlowUnresolved" xml:space="preserve"><value>Причина не установлена.</value></data>
   <data name="FlowCancelReport" xml:space="preserve"><value>Отменить экспорт</value></data>
+  <data name="ScaleInsufficient" xml:space="preserve"><value>Надёжных опор мало. Устойчиво оценить шкалу не удалось.</value></data>
+  <data name="ScaleStable" xml:space="preserve"><value>Между суммарными спектрами значимого сдвига нет.</value></data>
+  <data name="ScaleCompensable" xml:space="preserve"><value>По положениям пиков можно рассчитать общую поправку.</value></data>
+  <data name="ScaleIncompatible" xml:space="preserve"><value>Положения пиков не согласуются. Проверьте шкалу.</value></data>
+  <data name="ScaleShapeChanged" xml:space="preserve"><value>Изменилась форма пиков. Механизм не установлен.</value></data>
+  <data name="ScaleSearch" xml:space="preserve"><value>Поиск отметил возможный дрейф.</value></data>
+  <data name="ScaleSides" xml:space="preserve"><value>Положения опорного пика до и после события различаются.</value></data>
+  <data name="ScaleWidth" xml:space="preserve"><value>Ширина пика изменилась сильнее погрешности.</value></data>
+  <data name="ScaleUnresolved" xml:space="preserve"><value>Данных для единой поправки недостаточно.</value></data>
+  <data name="ScaleLimited" xml:space="preserve"><value>Оценка на границе диапазона подбора.</value></data>
+  <data name="ScaleEdge" xml:space="preserve"><value>Последний канал</value></data>
+  <data name="EdgeUnknown" xml:space="preserve"><value>Назначение неизвестно · учитывать отдельно</value></data>
+  <data name="EdgeRegular" xml:space="preserve"><value>Обычный энергетический канал</value></data>
+  <data name="EdgeOverflow" xml:space="preserve"><value>Счётчик переполнения · учитывать отдельно</value></data>
+  <data name="EdgeRates" xml:space="preserve"><value>{0}. Проба {1}, фон {2} имп/с.</value></data>
+  <data name="EdgeWarning" xml:space="preserve"><value>Выброс относительно соседних каналов. Проверьте настройки прибора.</value></data>
+  <data name="EdgeEffect" xml:space="preserve"><value>Последняя группа влияет на сравнение моделей. Это не подтверждает дрейф.</value></data>
+  <data name="ScaleScores" xml:space="preserve"><value>Оценка на проверочных данных, меньше — лучше · одна шкала {0}, плавный дрейф {1}, две шкалы {2}.</value></data>
+  <data name="ScaleContinuous" xml:space="preserve"><value>Модель непрерывного изменения усиления подходит лучше. Порядок во времени проверяется отдельно.</value></data>
+  <data name="ScaleAmbiguous" xml:space="preserve"><value>Причина изменения формы не установлена.</value></data>
+  <data name="ScaleMixFit" xml:space="preserve"><value>Модель двух шкал · коэффициенты {0} и {1}, доля второй {2}.</value></data>
+  <data name="ScaleTime" xml:space="preserve"><value>Блоки во времени</value></data>
+  <data name="ScaleTimeline" xml:space="preserve"><value>{0} кэВ · пригодно блоков {1} из {2}. {3}</value></data>
+  <data name="TrendInsufficient" xml:space="preserve"><value>Данных для проверки хода во времени мало.</value></data>
+  <data name="TrendConstant" xml:space="preserve"><value>Значимого движения этого пика не видно.</value></data>
+  <data name="TrendLinear" xml:space="preserve"><value>Плавное смещение пика на {0}%.</value></data>
+  <data name="TrendStep" xml:space="preserve"><value>Ступенчатое смещение пика на {0}%.</value></data>
+  <data name="TrendIrregular" xml:space="preserve"><value>Положение пика меняется. Характер изменения неясен.</value></data>
+  <data name="ScaleTimeStart" xml:space="preserve"><value>От начала по времени набора, с</value></data>
+  <data name="ScaleWidthQuality" xml:space="preserve"><value>Проверка FWHM</value></data>
+  <data name="ScaleWidthOk" xml:space="preserve"><value>Согласуется</value></data>
+  <data name="ScaleWidthDifferent" xml:space="preserve"><value>Изменилась</value></data>
+  <data name="ScaleTempRaw" xml:space="preserve"><value>Оконные суммы приведены для проверки. Идентификация по энергии отключена.</value></data>
+  <data name="ScaleOffsetCheck" xml:space="preserve"><value>До и после · Δ {0} ± {1} кан.</value></data>
+  <data name="ScaleOffCenter" xml:space="preserve"><value>Пики пробы вне номинальных окон. Проверьте калибровку пробы.</value></data>
+  <data name="ScaleProfileWidth" xml:space="preserve"><value>Сглаживание улучшает совпадение. Данных для единой поправки мало.</value></data>
+  <data name="EventBandAction" xml:space="preserve"><value>Заключение по выбранной полосе</value></data>
+  <data name="EventQuality" xml:space="preserve"><value>Оценка линии</value></data>
+  <data name="EventWeak" xml:space="preserve"><value>Менее двух счётных ошибок или нет оценки</value></data>
+  <data name="EventIndicator" xml:space="preserve"><value>Индикатор для просмотра</value></data>
+  <data name="EventUnavailable" xml:space="preserve"><value>Окно нельзя оценить на этой шкале</value></data>
+  <data name="EventNoSides" xml:space="preserve"><value>Не хватает пригодных фонов для проверки устойчивости.</value></data>
+  <data name="EventDelta" xml:space="preserve"><value>{0:+0.#####;-0.#####;0} ± {1:0.#####}</value></data>
+  <data name="EventDiagnostic" xml:space="preserve"><value>только диагностика</value></data>
+  <data name="EventSensitivity" xml:space="preserve"><value>{0} кэВ, Δ ± u в имп/с · {1}.</value></data>
+  <data name="EventDependent" xml:space="preserve"><value>Вывод зависит от выбора фона.</value></data>
+  <data name="EventLimited" xml:space="preserve"><value>Часть фонов непригодна для интерпретации.</value></data>
+  <data name="EventSame" xml:space="preserve"><value>Для этой области признак сохраняется с обоими фонами.</value></data>
+  <data name="EventNoStrong" xml:space="preserve"><value>Независимые окна не достигают порога двух счётных ошибок.</value></data>
+  <data name="EventNoTrend" xml:space="preserve"><value>Недостаточно данных, чтобы отделить скачок от тренда.</value></data>
+  <data name="EventTrend" xml:space="preserve"><value>Общий счёт за вычетом линейного тренда, строки {0}. Скачок {1:+0.000;-0.000;0} ± {2:0.000} имп/с.</value></data>
+  <data name="EventNoStep" xml:space="preserve"><value>Отдельный скачок не установлен.</value></data>
+  <data name="EventStep" xml:space="preserve"><value>Скачок достигает порога двух ошибок. Проверьте модель тренда.</value></data>
+  <data name="EventOther" xml:space="preserve"><value>В интервале есть другие события.</value></data>
+  <data name="EventRaw" xml:space="preserve"><value>Исходные каналы · {0} имп., фон {1}, ожидалось {2:0.##} ({3} по скорости).</value></data>
+  <data name="EventShare" xml:space="preserve"><value>Доля {0:G5}% против {1:G5}% ({2}).</value></data>
+  <data name="EventChosen" xml:space="preserve"><value>Выбранная полоса ·</value></data>
+  <data name="EventSearch" xml:space="preserve"><value>Поиск · {5:G7} с · {0}, {1} · {2:G7} имп. при ожидании {3:G7} ({4}).</value></data>
+  <data name="EventP" xml:space="preserve"><value>Поиск p = {0:G3}, Бонферрони ({1}) = {2:G3}.</value></data>
+  <data name="EventNotConfirmed" xml:space="preserve"><value>После поправки подтверждения на уровне 0.05 нет.</value></data>
+  <data name="EventScreen" xml:space="preserve"><value>После поправки ниже 0.05. Поиск диагностический.</value></data>
+  <data name="EventNoP" xml:space="preserve"><value>Для этого показателя поиска p с поправкой не рассчитано.</value></data>
+  <data name="EventVariant" xml:space="preserve"><value>Вариант интегрирования того же перехода</value></data>
+  <data name="EventAmbiguous" xml:space="preserve"><value>Альтернативные подписи одной неразрешённой области</value></data>
+  <data name="EventShared" xml:space="preserve"><value>{0} кэВ, рост (Δ ± u, имп/с) · {1}. Перекрытие мешает идентификации.</value></data>
+  <data name="EventFamilyChange" xml:space="preserve"><value>Гипотеза о цепочке {0} зависит от фона. Поддержка при выборе «{1}».</value></data>
+  <data name="EventLive" xml:space="preserve"><value>Экспозиция пробы {0:0.###} с, фона {1:0.###} с.</value></data>
+  <data name="EventFloor" xml:space="preserve"><value>Для проверки взята счётная ошибка {0:G3} имп/с. Порог равен двум ошибкам.</value></data>
+  <data name="EventNoEnergy" xml:space="preserve"><value>Энергетическая привязка не подтверждена.</value></data>
+  <data name="EventNoShare" xml:space="preserve"><value>При нулевом общем счёте сравнение долей невозможно.</value></data>
+  <data name="EventAligned" xml:space="preserve"><value>После выравнивания</value></data>
 </root>

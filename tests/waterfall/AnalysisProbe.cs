@@ -12,7 +12,7 @@ using BecquerelMonitor;
 
 // Run next to a private Release build. Arguments: recording, empty screenshot folder,
 // UI culture and (optionally) the 1-based selection to inspect.
-static class AnalysisProbe
+static partial class AnalysisProbe
 {
     const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
     static readonly Type Doc = typeof(MainForm).Assembly.GetType("BecquerelMonitor.DocWaterfall", true);
@@ -198,7 +198,22 @@ static class AnalysisProbe
             }
             Check(Math.Abs(moment / total - center) < 0.1, "wrong shift direction");
         }
-        Console.WriteLine("PASS both gain directions, count conservation and centroid");
+        var last=Field<long[]>(reference,"Counts");
+        last[1023]=1000000;
+        var detailed=comparison.GetMethod("BuildDetailed",All);
+        foreach(string role in new[]{"Unknown","Overflow","Regular"})
+        {
+            object mode=Enum.Parse(detailed.GetParameters()[7].ParameterType,role);
+            object pair=detailed.Invoke(null,new object[]{Spectrum(482),reference,scale,true,false,0d,null,mode,null,null});
+            var counts=Field<double[]>(pair,"Reference");
+            Check(Field<bool>(pair,"Aligned") && Field<bool>(Field<object>(pair,"Study"),"OverflowLike"),"edge controls");
+            Check(Math.Abs(counts.Sum()+Field<double>(pair,"LostLow")+Field<double>(pair,"LostHigh")-last.Sum())<1e-5,
+                "edge count conservation");
+            if(role=="Regular") Check(counts[1023]==0 && counts[1012]+counts[1013]>990000,"ordinary edge");
+            else Check(counts[1023]==1000000 && counts[1012]+counts[1013]<50,"edge leaked into physical bins");
+        }
+        Check(last[1023]==1000000,"original background changed");
+        Console.WriteLine("PASS both gain directions, count conservation, centroid and edge roles");
     }
 
     static void Run(string[] args)
@@ -290,12 +305,34 @@ static class AnalysisProbe
                     var measured=Field<long[]>(F<object>("analysisSample"),"Counts");
                     Check(measured.Skip(7695).Take(7973-7695).Sum()==324 &&
                         measured.Skip(7695).Take(8147-7695).Sum()==353,"mismatched tail counts");
+                    foreach(int edge in new[]{7973,8147})
+                    {
+                        Invoke("SetBand",7695,edge,false,false);
+                        F<Button>("concludeBand").PerformClick();
+                        var outcome=F<Label>("reviewValue").Text;
+                        Console.WriteLine(outcome);
+                        Check(outcome.Contains(edge==7973 ? "324" : "353") &&
+                            (edge!=8147 || outcome.Contains("271.66")), "band conclusion");
+                    }
                     Shot("03-manual");
                     var report=Doc.GetMethod("ReportSnapshot",All).Invoke(doc,null);
                     Doc.GetMethod("WriteReport",All).Invoke(null,new object[]{report,Path.Combine(dir,"event.html"),CancellationToken.None});
                     Doc.GetMethod("WriteReport",All).Invoke(null,new object[]{report,Path.Combine(dir,"event.csv"),CancellationToken.None});
                 }
                 Console.WriteLine("PASS snapshot search");
+                return;
+            }
+            if(args.Length>3 && args[3]=="manual155")
+            {
+                Invoke("SelectRows",154L,154L,true); Ready();
+                Invoke("CompareSelection"); Ready();
+                Shot("manual155");
+                Console.WriteLine(F<Label>("reviewValue").Text+" "+F<Label>("referenceInfo").Text);
+                Check(F<Label>("reviewValue").Text.Contains("+0.25%"),"manual 155 rate");
+#if EVENT_AUDIT
+                Check(F<object>("found")==null,"expected manual comparison before search");
+                AuditEvent(doc,dir,Ready,Shot,args[3]);
+#endif
                 return;
             }
             find.PerformClick();
@@ -347,6 +384,13 @@ static class AnalysisProbe
                 }
                 F<Button>("detail").PerformClick();
                 Shot("03-review");
+#if EVENT_AUDIT
+                if(args.Length>4 && args[4]=="audit")
+                {
+                    AuditEvent(doc,dir,Ready,Shot,args[3]);
+                    return;
+                }
+#endif
                 var pages = F<TabControl>("reviewPages");
                 Check(pages.SelectedIndex == 0 && pages.TabCount == 3, "missing event result");
                 Check(F<Label>("findingSummary").Text.Length > 0, "missing summary");
@@ -396,6 +440,11 @@ static class AnalysisProbe
                 {
                     if (args.Length > 4)
                     {
+                        var study=Field<object>(cmp,"Study");
+                        if(study!=null)
+                            foreach(string key in new[]{"State","Model","IsMixture","ValidationDeviance","MixtureDeviance","DriftDeviance",
+                                "TimePattern","TimeBlocks","TimeSpanGain","SideDifference","SideError","EdgeSensitive","SearchDrift","UnresolvedShape"})
+                                Console.WriteLine(key+"="+Field<object>(study,key));
                         Check(args[4] == "mixed" ? Field<bool>(cmp, "Suspect") : Field<bool>(cmp, "Aligned"), "scale state");
                         void CaptureDialog(string method, string name)
                         {
@@ -469,6 +518,11 @@ static class AnalysisProbe
                                 if (++ticks < 150 && !status.Text.Any(char.IsDigit)) return;
                                 timer.Stop();
                                 CheckAnalysisIcon(dialog);
+                                // Hover can replace the initial range with any row. Exercise
+                                // the last column explicitly without moving the system cursor.
+                                var chart=dialog.Controls.Cast<Control>().Single(c=>c.Dock==DockStyle.Fill);
+                                typeof(Control).GetMethod("OnMouseMove",All).Invoke(chart,new object[]{
+                                    new MouseEventArgs(MouseButtons.None,0,chart.ClientSize.Width-9,1,0)});
                                 Console.WriteLine("History " + status.Text);
                                 using (var image = new Bitmap(dialog.Width, dialog.Height))
                                 {

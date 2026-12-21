@@ -6,9 +6,13 @@ namespace BecquerelMonitor
 {
     internal sealed class WaterfallComparison
     {
+        internal static readonly double[] Presets = { 352, 609, 662, 1120, 1461, 1764, 2204, 2615 };
+        internal double RequestedEnergy;
         public double[] Reference;
         public WaterfallCalibrationStudy.Result Study;
         public bool Aligned, Suspect, CanAlign;
+        public bool CanInterpret => CanAlign && !Study.SingleAnchor && !Study.OffCenter &&
+            (Aligned || Study.State==WaterfallCalibrationStudy.Decision.Stable);
         public double LostLow, LostHigh;
         public double SampleCenter = double.NaN, BackgroundCenter = double.NaN;
         public double SampleFwhm = double.NaN, BackgroundFwhm = double.NaN;
@@ -101,6 +105,22 @@ namespace BecquerelMonitor
         public static WaterfallComparison Build(AswfSlice sample, AswfSlice background,
             PolynomialEnergyCalibration scale, bool align, bool suspect, double extraEnergy = 0, double[] selectedAnchors = null)
         {
+            return BuildDetailed(sample, background, scale, align, suspect, extraEnergy, selectedAnchors,
+                WaterfallCalibrationStudy.EdgeRole.Unknown);
+        }
+
+        static bool EdgeOutlier(long[] counts)
+        {
+            var tail = counts.Skip(Math.Max(0, counts.Length - OverflowChannel.NeighbourWindow - 2))
+                .Select(x => (int)Math.Min(int.MaxValue, x)).ToArray();
+            return OverflowChannel.IsOverflow(tail, tail.Length - 1);
+        }
+
+        internal static WaterfallComparison BuildDetailed(AswfSlice sample, AswfSlice background,
+            PolynomialEnergyCalibration scale, bool align, bool suspect, double extraEnergy,
+            double[] selectedAnchors, WaterfallCalibrationStudy.EdgeRole role,
+            AswfSlice[] blocks = null, AswfSlice[] sides = null)
+        {
             var result = new WaterfallComparison { Suspect = suspect };
             if (sample == null || background == null || sample.Counts == null || background.Counts == null ||
                 sample.Counts.Length != background.Counts.Length || !Finite(sample.Seconds) ||
@@ -114,47 +134,46 @@ namespace BecquerelMonitor
             }
             var e = Energies(scale, n);
             if (e == null) return result;
+            // The historical K-40 width defines integration bands only.
+            if (role != WaterfallCalibrationStudy.EdgeRole.Regular) Array.Resize(ref e, n);
             double sc, bc, sw, bw;
             bool sx, bx;
             bool sp = Peak(sample.Counts, e, out sc, out sw, out sx);
             bool bp = Peak(background.Counts, e, out bc, out bw, out bx);
-            // Legacy single-line diagnostics are used only for the single-line control.
-            if (sp && bp && (Math.Abs(sc - bc) >= Math.Max(sw, bw) * 0.6 || Math.Abs(sw - bw) >= Math.Max(sw, bw) * 0.4)) result.Suspect = true;
             if (sp) { result.SampleCenter = sc; result.SampleFwhm = sw; }
             if (bp) { result.BackgroundCenter = bc; result.BackgroundFwhm = bw; }
-            result.Study = WaterfallCalibrationStudy.Analyze(sample, background, scale, selectedAnchors);
-            result.Suspect |= result.Study.Suspect;
-            result.CanAlign = result.Study.CanAlign && !result.Suspect;
-            // Keep the historical single-line control for spectra with one measurable line.
-            // User-selected anchors always require independent validation.
-            bool single = selectedAnchors == null && !result.Study.CanAlign && !result.Study.Suspect
-                && result.Study.Peaks.Count(p => p.Accepted) <= 1;
-            if (single) result.CanAlign = sp && bp && !result.Suspect && !sx && !bx
-                && Math.Abs(sc - bc) < Math.Max(sw, bw) * 0.6
-                && Math.Abs(sw - bw) < Math.Max(sw, bw) * 0.4 && Math.Abs(bc) > 1;
+            var study = result.Study = WaterfallCalibrationStudy.Assess(sample, background, scale, selectedAnchors, role);
+            study.OverflowLike = EdgeOutlier(sample.Counts) || EdgeOutlier(background.Counts);
+            study.SearchDrift = suspect;
+            WaterfallCalibrationStudy.CheckTime(study, blocks, sides, scale);
+            if (suspect && !study.Suspect) study.Block(WaterfallCalibrationStudy.Decision.Incompatible);
+            result.Suspect = study.Suspect;
+            result.CanAlign = study.CanAlign;
             if (align && result.CanAlign)
             {
                 // Map each background bin to the sample channel scale about channel zero.
                 // Distribute by overlap so counts are conserved within the recorded range.
-                double ratio = result.Study.CanAlign ? result.Study.Gain : sc / bc;
-                double offset = result.Study.CanAlign ? result.Study.Offset : 0;
+                double ratio = result.Study.Gain;
+                double offset = result.Study.Offset;
                 var mapped = new double[n];
-                for (int i = 0; i < n; i++)
+                int limit = role == WaterfallCalibrationStudy.EdgeRole.Regular ? n : n - 1;
+                if (limit < n) mapped[limit] = background.Counts[limit];
+                for (int i = 0; i < limit; i++)
                 {
                     double l = (i - 0.5) * ratio + offset + 0.5, r = (i + 0.5) * ratio + offset + 0.5;
                     double span = r - l;
                     double low = Math.Max(0, Math.Min(r, 0) - l);
-                    double high = Math.Max(0, r - Math.Max(l, n));
+                    double high = Math.Max(0, r - Math.Max(l, limit));
                     result.LostLow += background.Counts[i] * low / span;
                     result.LostHigh += background.Counts[i] * high / span;
-                    for (int j = Math.Max(0, (int)Math.Floor(l)); j < n && j < r; j++)
+                    for (int j = Math.Max(0, (int)Math.Floor(l)); j < limit && j < r; j++)
                         mapped[j] += background.Counts[i] * Math.Max(0, Math.Min(r, j + 1) - Math.Max(l, j)) / span;
                 }
                 result.Reference = mapped;
                 result.Aligned = true;
             }
-            double[] energies = { 352, 609, 662, 1120, 1461, 1764, 2204, 2615 };
-            var requested = new List<double>(energies);
+            result.RequestedEnergy = extraEnergy;
+            var requested = new List<double>(Presets);
             if (Finite(extraEnergy) && extraEnergy > 0 && !requested.Contains(extraEnergy)) requested.Add(extraEnergy);
             result.AddLines(sample, background, scale, requested);
             return result;
@@ -203,9 +222,10 @@ namespace BecquerelMonitor
                 }
                 if (result.Aligned)
                 {
-                    double ratio = result.Study.CanAlign ? result.Study.Gain : sc / bc;
-                    double offset = result.Study.CanAlign ? result.Study.Offset : 0;
-                    for (int i = 0; i < n; i++)
+                    double ratio = result.Study.Gain;
+                    double offset = result.Study.Offset;
+                    int limit = result.Study.Edge == WaterfallCalibrationStudy.EdgeRole.Regular ? n : n - 1;
+                    for (int i = 0; i < limit; i++)
                     {
                         double l = (i - 0.5) * ratio + offset + 0.5;
                         double r = (i + 0.5) * ratio + offset + 0.5;
@@ -226,14 +246,14 @@ namespace BecquerelMonitor
                 // One-sided normal approximation at alpha=beta=0.05, fixed
                 // windows and known response shape confined to the center.
                 // Count uncertainty only; do not extrapolate to activity.
-                if (!result.Suspect && line.BackgroundAreas.All(x=>x>=25))
+                if (result.CanInterpret && line.BackgroundAreas.All(x=>x>=25))
                 {
                     const double k = 1.64485362695147;
                     double v0 = (line.BackgroundAreas[1] + weight*weight*(line.BackgroundAreas[0]+line.BackgroundAreas[2]))
                         / background.Seconds / sample.Seconds + line.BackgroundVariance;
                     line.DetectionLimit = 2*k*Math.Sqrt(v0)+k*k/sample.Seconds;
                 }
-                line.Percent = !result.Suspect && bg > 3 * Math.Sqrt(bv) ? 100 * line.Difference / line.BackgroundRate : double.NaN;
+                line.Percent = result.CanInterpret && bg > 3 * Math.Sqrt(bv) ? 100 * line.Difference / line.BackgroundRate : double.NaN;
                 result.Lines.Add(line);
             }
         }

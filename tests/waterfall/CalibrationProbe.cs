@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using BecquerelMonitor;
 namespace BecquerelMonitor {
 internal class AswfSlice { public long[] Counts; public double Seconds; }
@@ -58,6 +59,41 @@ for(int i=0;i<s.Counts.Length;i++) s.Counts[i]+=(long)(1500*Math.Exp(-0.5*Math.P
 var added=WaterfallCalibrationStudy.Analyze(s,b,scale);
 Console.WriteLine("shift with extra line: gain="+added.Gain+" extra ch="+added.AddedLineChannel);
 if(double.IsNaN(added.AddedLineChannel) || !double.IsNaN(added.AddedLineValidationDeviance) || Math.Abs(added.AddedLineChannel-280)>32) return 6;
+var weak=WaterfallCalibrationStudy.Analyze(new AswfSlice {Counts=new long[1024],Seconds=1},b,scale);
+if(weak.Suspect || weak.CanAlign || weak.IsMixture) return 8;
+var quality=WaterfallCalibrationStudy.Analyze(K(487),K(487),scale,new[]{1461d});
+if(!quality.CanAlign || !quality.SingleAnchor) return 9;
+void CheckTime(string kind,AswfSlice[] blocks,WaterfallCalibrationStudy.Trend expected,bool blocked) {
+    var r=WaterfallCalibrationStudy.Analyze(K(487),K(487),scale,new[]{1461d});
+    for(int i=0;i<blocks.Length;i++) blocks[i].Counts[1023]=100000*i;
+    WaterfallCalibrationStudy.CheckTime(r,blocks,null,scale);
+    Console.WriteLine(kind+" pattern="+r.TimePattern+" span="+r.TimeSpanGain+" blocked="+r.Suspect);
+    if(r.TimePattern!=expected || r.Suspect!=blocked || r.CanAlign==blocked || r.Timeline.Count!=blocks.Length ||
+       r.Timeline.Last().EdgeRate!=100000*(blocks.Length-1)/120.0) throw new Exception(kind);
+}
+CheckTime("constant",Enumerable.Range(0,12).Select(i=>K(487)).ToArray(),WaterfallCalibrationStudy.Trend.Constant,false);
+CheckTime("linear",Enumerable.Range(0,12).Select(i=>K(481+i)).ToArray(),WaterfallCalibrationStudy.Trend.Linear,true);
+CheckTime("step",Enumerable.Range(0,12).Select(i=>K(i<6?480:494)).ToArray(),WaterfallCalibrationStudy.Trend.Step,true);
+CheckTime("one row",new[]{K(487)},WaterfallCalibrationStudy.Trend.Insufficient,false);
+WaterfallCalibrationStudy.CheckTime(quality,new[]{K(487)},new[]{K(480),K(494)},scale);
+if(!quality.SidesDisagree || !quality.Suspect || quality.CanAlign) return 10;
+var ramp=Spectrum(0,1);
+var smooth=Enumerable.Range(0,65).Select(i=>Spectrum(0,1+i*0.08/64)).ToArray();
+for(int i=0;i<1024;i++) ramp.Counts[i]=(long)Math.Round(smooth.Average(v=>(double)v.Counts[i]));
+var drift=WaterfallCalibrationStudy.Analyze(ramp,b,scale);
+Console.WriteLine("drift="+drift.Model+" D="+drift.DriftDeviance+" mix="+drift.MixtureDeviance);
+if(!drift.Suspect || drift.IsMixture || drift.CanAlign || drift.Model!=WaterfallCalibrationStudy.ResponseModel.Continuous) return 11;
+var shifted=Enumerable.Range(0,12).Select(i=>Spectrum(0,1.078)).ToArray();
+foreach(var block in shifted)
+    for(int i=0;i<1024;i++) block.Counts[i]+=(long)Math.Round(300*Math.Exp(-0.5*Math.Pow((i-525)/10.0,2)));
+var sum=new AswfSlice{Seconds=shifted.Sum(v=>v.Seconds),
+    Counts=Enumerable.Range(0,1024).Select(i=>shifted.Sum(v=>v.Counts[i])).ToArray()};
+var moved=WaterfallCalibrationStudy.Analyze(sum,b,scale);
+WaterfallCalibrationStudy.CheckTime(moved,shifted,new[]{b,b},scale);
+Console.WriteLine("shifted K "+moved.TimeBlocks+" blocks off centre="+moved.OffCenter+" align="+moved.CanAlign);
+if(!moved.OffCenter || moved.TimeBlocks!=12 || moved.TimePattern!=WaterfallCalibrationStudy.Trend.Constant ||
+    moved.SidesDisagree || !moved.CanAlign || Math.Abs(moved.Gain-1.078)>0.005) return 12;
+if(Math.Abs(WaterfallCalibrationStudy.JointScore(4,0,0.5)-8*Math.Log(3))>1e-10) return 13;
 Console.WriteLine("PASS calibration controls");
 return 0;
 }

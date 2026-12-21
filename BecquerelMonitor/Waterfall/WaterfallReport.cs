@@ -28,27 +28,42 @@ namespace BecquerelMonitor
             internal PolynomialEnergyCalibration Scale;
             internal double[] Companions, Anchors;
             internal string[] LineNames;
-            internal string Outcome;
+            internal LibraryEntry[] Library;
+            internal string Outcome, LibraryFingerprint;
+            internal EventChecks Checks;
+            internal int BandLow, BandHigh;
             internal WaterfallResearch.Result Research;
             internal WaterfallExternal.Result External;
         }
 
         // All referenced arrays and study results have finished calculation.
         // Capture document state on the UI thread, never read controls on the worker.
+        static string LibraryFingerprint(LibraryEntry[] library)
+        {
+            using(var sha=System.Security.Cryptography.SHA256.Create())
+            {
+                var entries=library.Select(e=>e.Energy.ToString("R",Inv)+"\t"+e.Name+"\t"+e.Chain+"\t"+e.Intensity.ToString("R",Inv))
+                    .OrderBy(x=>x,StringComparer.Ordinal);
+                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(string.Join("\n",entries)))).Replace("-","");
+            }
+        }
+
         ReportData ReportSnapshot()
         {
             var search=manualCoverage??found;
             if (search==null) throw new InvalidOperationException(Get("StudyChoose"));
-            var library = LibraryTransitions();
+            var library = eventLibrary;
             var names = LibraryLabels(comparison, library);
             return new ReportData {
                 Drift=manualCoverage==null ? driftResult : null,File=Path.GetFileName(SourcePath),
                 Range=manualCoverage==null ? searched.ToString() : RowSpan(search.Parts.First().First,search.Parts.Last().Last),
                 Summary=manualCoverage==null ? StudySummary(found) : Get("StudyManualScope"),
                 Outcome=comparison==null ? null : string.Join(Environment.NewLine,
-                    EventResult(activeHit), SignalSummary(comparison,names,library), ScaleState(comparison),
-                    comparison.Suspect || comparison.Lines.Count == 0 ? "" : Get("FlowLibraryHint")),
-                LineNames=names,Search=search,Hit=activeHit,Pair=comparison,Sample=analysisSample,Reference=analysisBackground,
+                    EventResult(activeHit), Conclusion(), ScaleState(comparison),
+                    !comparison.CanInterpret || comparison.Lines.Count == 0 ? "" : Get("FlowLibraryHint")),
+                LibraryFingerprint=LibraryFingerprint(library),Checks=eventChecks,
+                BandLow=choice?.BandLow??0,BandHigh=choice?.BandHigh??0,
+                LineNames=names,Library=library,Search=search,Hit=activeHit,Pair=comparison,Sample=analysisSample,Reference=analysisBackground,
                 Scale=calibration,Companions=choice?.Companions,Candidate=choice?.Candidate,Anchors=choice?.Anchors,
                 Background=analysisRanges==null ? "" : RangeText(),Research=manualCoverage==null ? researchResult : null,External=manualCoverage==null ? externalResult : null
             };
@@ -97,7 +112,7 @@ namespace BecquerelMonitor
             var meta=new StudyTable(Get("StudyReportSettings"),Get("StudyConfigure"),Get("StudyReportValue"));
             void Property(string name,object value) => meta.Add(-1,-1,name,value);
             Property("BecqMoni",typeof(DocWaterfall).Assembly.GetName().Version);
-            Property("Algorithm","AMBER346/1");
+            Property("Algorithm","AMBER346/2");
             Property("File",d.File);Property("SHA-256",r.Digest);Property("Bytes",r.Bytes);Property("Grid",r.Grid);
             Property(Get("StudyRows"),d.Range);Property("Live",options.Live);Property("Channels",r.Channels);
             Property("E(c) [keV], c^0…",JoinValues(r.Calibration));Property("Groups",r.Groups);
@@ -124,12 +139,53 @@ namespace BecquerelMonitor
             if(d.Pair!=null)
             {
                 Property(Get("FlowResult"),d.Outcome);
+                Property("Visible transitions SHA-256",d.LibraryFingerprint);
+                if(d.BandHigh>d.BandLow)
+                {
+                    Property("Selected channels [start,end)",d.BandLow.ToString(Inv)+"–"+d.BandHigh.ToString(Inv));
+                    long x=0,y=0;
+                    for(int i=d.BandLow;i<d.BandHigh;i++) { x+=d.Sample.Counts[i]; y+=d.Reference.Counts[i]; }
+                    Property("Selected counts",x); Property("Selected reference counts",y);
+                    Property("Selected expected counts",y*d.Sample.Seconds/d.Reference.Seconds);
+                }
+                if(d.Checks?.Trend!=null)
+                {
+                    Property("Trend rows",RowSpan(d.Checks.Low,d.Checks.High));
+                    Property("Trend blocks",d.Checks.Trend.Blocks);
+                    Property("Newey-West lags",d.Checks.Trend.Lags);
+                    Property("Step [cps]",d.Checks.Trend.Difference);
+                    Property("Step uncertainty [cps]",d.Checks.Trend.Error);
+                    Property("Step counting error [cps]",d.Checks.Trend.CountingError);
+                }
                 Property(Get("AnalysisSample"),RowSpan(d.Hit.First,d.Hit.Last));Property(Get("Background"),d.Background);
                 Property("Live [s], sample",d.Sample.Seconds);Property("Live [s], reference",d.Reference.Seconds);
                 Property("Anchors [keV]",d.Anchors==null ? "auto" : JoinValues(d.Anchors));
                 Property("Applied",d.Pair.Aligned);Property("Lost, low",d.Pair.LostLow);Property("Lost, high",d.Pair.LostHigh);
-                Property("Gain",d.Pair.Aligned ? (d.Pair.Study.CanAlign ? d.Pair.Study.Gain : d.Pair.SampleCenter/d.Pair.BackgroundCenter) : 1);
+                Property("Gain",d.Pair.Aligned ? d.Pair.Study.Gain : 1);
                 Property("Offset",d.Pair.Aligned && d.Pair.Study.CanAlign ? d.Pair.Study.Offset : 0);
+                var study=d.Pair.Study;
+                if(study!=null)
+                {
+                    Property("Scale decision",study.State);Property("Model",study.Model);
+                    Property("Suspect",study.Suspect);Property("CanAlign",study.CanAlign);
+                    Property("Single anchor",study.SingleAnchor);Property("IsMixture",study.IsMixture);
+                    Property("Search drift",study.SearchDrift);Property("Centre mismatch",study.CenterMismatch);
+                    Property("Width change",study.WidthChange);Property("Unresolved shape",study.UnresolvedShape);
+                    Property("Last channel",study.Edge);Property("Edge outlier",study.OverflowLike);
+                    Property("Edge sample [cps]",study.EdgeSample);Property("Edge reference [cps]",study.EdgeReference);
+                    Property("Edge score change",study.EdgeEffect);Property("Edge sensitive",study.EdgeSensitive);
+                    Property("Single gain",study.SingleGain);Property("Single offset",study.SingleOffset);
+                    Property("Additional sigma at full scale [ch]",study.Broadening);
+                    Property("Can interpret lines",d.Pair.CanInterpret);Property("Off-centre sample",study.OffCenter);
+                    Property("Profile broadening",study.ProfileWidth);Property("D stable",study.StableScore);
+                    Property("D gain",study.GainScore);Property("D affine",study.AffineScore);
+                    Property("D single",study.ValidationDeviance);Property("D drift",study.DriftDeviance);
+                    Property("D mixture",study.MixtureDeviance);Property("D anchors",study.PeakValidationDeviance);
+                    Property("Gain A",study.MixtureBase);Property("Gain B",study.MixtureGain);
+                    Property("Fraction B",study.MixtureFraction);Property("Drift min",study.DriftFrom);
+                    Property("Drift max",study.DriftTo);Property("Time pattern",study.TimePattern);
+                    Property("Time shift, relative",study.TimeSpanGain);Property("Reference sides disagree",study.SidesDisagree);
+                }
                 Property(Get("StudyScales"),ScaleSummary(d.Pair));Property(Get("StudyEvidence"),Get("StudyEvidenceHint"));Property(Get("StudyLimit"),Get("StudyLimitHint"));
             }
             var ext=d.External;
@@ -163,7 +219,7 @@ namespace BecquerelMonitor
             yield return events;
             if(d.Pair!=null)
             {
-                foreach(var t in Evidence(d.Pair,d.Sample,d.Reference,d.Scale,d.Hit,r,d.Candidate,d.Companions,ext!=null,d.LineNames)) yield return t;
+                foreach(var t in Evidence(d.Pair,d.Sample,d.Reference,d.Scale,d.Hit,r,d.Candidate,d.Companions,ext!=null,d.LineNames,d.Library)) yield return t;
                 var spectrum=new StudyTable(Get("StudyReportNet"),"ch","keV",Get("AnalysisSample"),Get("Background"),
                     Get("StudyReportFit"),"Δ raw [cps]","Δ [cps]","u raw [cps]");
                 for(int i=0;i<d.Sample.Counts.Length;i++)
