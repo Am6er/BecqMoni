@@ -4,6 +4,13 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="StudyConfidence" xml:space="preserve"><value>Доверие при сравнении с измеренным фоном, % (не влияет на отбор)</value></data>
+  <data name="RateInterval" xml:space="preserve"><value>Отношение скоростей счёта в окне события и на опорном участке. Локальный точный условный ДИ {0}% [{1}, {2}].</value></data>
+  <data name="RateP" xml:space="preserve"><value>Локальное двустороннее p = {0}. После поправки Бонферрони p = {1} (проверок {2}).</value></data>
+  <data name="RatePass" xml:space="preserve"><value>После поправки различие значимо (p ≤ {0}).</value></data>
+  <data name="RateFail" xml:space="preserve"><value>После поправки различие незначимо (p > {0}).</value></data>
+  <data name="RateMissing" xml:space="preserve"><value>Значимость после поправки не определена.</value></data>
+  <data name="RateCaveat" xml:space="preserve"><value>При адаптивном выборе окон уровень доверия и частота ошибок не гарантированы.</value></data>
   <data name="OpenFilter" xml:space="preserve"><value>Спектры и спектрограммы (*.xml, *.aswf, *.rcspg, *.rcpg)|*.xml;*.aswf;*.rcspg;*.rcpg|AtomSpectra (*.aswf)|*.aswf|RadiaCode (*.rcspg, *.rcpg)|*.rcspg;*.rcpg|BecqMoni (*.xml)|*.xml|Все файлы (*.*)|*.*</value></data>
   <data name="Title" xml:space="preserve"><value>Спектрограмма</value></data>
   <data name="Reading" xml:space="preserve"><value>Чтение спектрограммы…</value></data>
@@ -495,6 +502,13 @@
   <data name="StudyDuration" xml:space="preserve"><value>Нет измеренной экспозиции</value></data>
   <data name="StudyTime" xml:space="preserve"><value>Нет времени</value></data>
   <data name="StudyRead" xml:space="preserve"><value>Ошибка чтения, повтор или другая сетка</value></data>
+  <data name="StudySessionBreak" xml:space="preserve"><value>Смена сессии перед строкой</value></data>
+  <data name="StudyArchiveWindow" xml:space="preserve"><value>Конец окна не означает возврата к фону.</value></data>
+  <data name="StudySessionCount" xml:space="preserve"><value>Смен сессии в области поиска — {0}.</value></data>
+  <data name="StudyStrongest" xml:space="preserve"><value>Окно наибольшего отличия · строки {0}. Исходный фон · строки {1}.</value></data>
+  <data name="StudySessionEdge" xml:space="preserve"><value>На границе сравнения между строками {0} и {1} произошла смена сессии.</value></data>
+  <data name="StudyPauseEdge" xml:space="preserve"><value>На границе сравнения между строками {0} и {1} была пауза {2:0.#######} с.</value></data>
+  <data name="StudySessionPause" xml:space="preserve"><value>На границе сравнения между строками {0} и {1} отмечены смена сессии и пауза {2:0.#######} с.</value></data>
   <data name="StudyBreak" xml:space="preserve"><value>Разрыв перед строкой</value></data>
   <data name="StudyPartial" xml:space="preserve"><value>Сохранена часть подробных данных. Сузьте период.</value></data>
   <data name="StudyUnstable" xml:space="preserve"><value>Проверьте начальную опору на примесь сигнала или нестабильность.</value></data>
@@ -773,7 +787,7 @@
   <data name="FlowCandidate" xml:space="preserve"><value>По справочнику</value></data>
   <data name="FlowFileHint" xml:space="preserve"><value>Поправка действует только на фон в этом сравнении. Калибровка ASWF не меняется.</value></data>
   <data name="FlowDriftInfo" xml:space="preserve"><value>Проверка положения пика. Расчёт не изменяет калибровку записи.</value></data>
-  <data name="FlowBasis" xml:space="preserve"><value>Изменение относительно ожидания. Откройте событие для сравнения с выбранным фоном.</value></data>
+  <data name="FlowBasis" xml:space="preserve"><value>Откройте событие, чтобы посмотреть интервал и основание для сравнения.</value></data>
   <data name="FlowFamily" xml:space="preserve"><value>Возможен рост вклада цепочки {1}. Совпадения по справочнику — {0}.</value></data>
   <data name="FlowTotal" xml:space="preserve"><value>Общий счёт</value></data>
   <data name="FlowSearchDelta" xml:space="preserve"><value>При поиске {0} к ожидаемому числу импульсов</value></data>
@@ -856,4 +870,24 @@
   <data name="EventNoEnergy" xml:space="preserve"><value>Энергетическая привязка не подтверждена.</value></data>
   <data name="EventNoShare" xml:space="preserve"><value>При нулевом общем счёте сравнение долей невозможно.</value></data>
   <data name="EventAligned" xml:space="preserve"><value>После выравнивания</value></data>
+  <data name="CpsRise" xml:space="preserve"><value>Длительный подъём</value></data>
+  <data name="CpsRiseRates" xml:space="preserve"><value>Все каналы · {0:F2} → {1:F2} имп/с ({2}). Шаг {3} ч.</value></data>
+  <data name="CpsRiseRows" xml:space="preserve"><value>Рост и повышенный уровень, строки {0}. Предыдущий уровень, строки {1}. Смен сессии за время подъёма и на его границе — {2}.</value></data>
+  <data name="CpsRiseHint" xml:space="preserve"><value>Границы приблизительные. Конец интервала не означает возврата к фону. Проверьте условия измерения при смене сессий. Значимость подъёма не оценивалась.</value></data>
+  <data name="CpsRiseCount" xml:space="preserve"><value>Длительных подъёмов — {0}. Они могут пересекать окна поиска и границы сессий.</value></data>
+  <data name="CpsStep" xml:space="preserve"><value>Шаг, ч</value></data>
+  <data name="CpsPrevious" xml:space="preserve"><value>Предыдущий уровень, имп/с</value></data>
+  <data name="CpsRestarts" xml:space="preserve"><value>Смены сессии</value></data>
+  <data name="CpsLimit" xml:space="preserve"><value>Поиск подъёмов ограничен первыми 8192 пригодными интервалами для шагов (ч) — {0}.</value></data>
+  <data name="CpsReference" xml:space="preserve"><value>Строки опоры</value></data>
+  <data name="CpsFallback" xml:space="preserve"><value>На части записи оценка разброса ограничена снизу уровнем счётного шума.</value></data>
+  <data name="CpsStatistics" xml:space="preserve"><value>Интервал и значимость</value></data>
+  <data name="CpsInsufficient" xml:space="preserve"><value>Для поиска длительных подъёмов не хватает четырёх последовательных интервалов с достаточной экспозицией.</value></data>
+  <data name="ReviewDelta" xml:space="preserve"><value>Изменение</value></data>
+  <data name="ReviewPrior" xml:space="preserve"><value>До подъёма</value></data>
+  <data name="ReviewExpand" xml:space="preserve"><value>Показать расчёт и границы</value></data>
+  <data name="ReviewCollapse" xml:space="preserve"><value>Скрыть подробности</value></data>
+  <data name="ReviewRise" xml:space="preserve"><value>Длительный подъём   ·   имп/с   ·   шаг {0} ч</value></data>
+  <data name="ReviewAdjusted" xml:space="preserve"><value>p с поправкой {0}</value></data>
+  <data name="ReviewExpected" xml:space="preserve"><value>Ожидание поиска</value></data>
 </root>

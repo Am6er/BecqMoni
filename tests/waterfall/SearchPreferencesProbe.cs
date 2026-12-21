@@ -80,6 +80,9 @@ static class SearchPreferencesProbe
             Check(Field<double>(oldRun,"Threshold")==5 && Field<double>(Options(b,true),"Threshold")==5.5 &&
                 settings.Search.Model==0 && !File.Exists(file),"live fallback or initial write");
             Edit(a,f=>{
+                var confidence=Get<NumericUpDown>(f,"confidence");
+                Check(confidence.Value==95m && confidence.Enabled, "confidence default");
+                confidence.Value=99.5m;
                 Shot(f,"criteria");
                 var detect=Get<NumericUpDown>(f,"detection");
                 detect.Focus();
@@ -107,6 +110,8 @@ static class SearchPreferencesProbe
                 Get<Button>(f,"apply").PerformClick();
             });
             var saved=Read().Spectrogram;
+            Check(saved.Search.ConfidencePercent==99.5m && Field<decimal>(Options(b),"ConfidencePercent")==99.5m &&
+                Field<decimal>(oldRun,"ConfidencePercent")==95m, "confidence snapshot");
             Check(saved.IntervalSeconds==9 && saved.Search.Model==4 && saved.Search.DetectionPercent==85 &&
                 saved.Search.FalseEpisodesPerHour==0.1m && saved.Search.Extended && saved.Search.FastHours==1.2m &&
                 saved.Search.BlockSeconds==180 && saved.Search.GatedThreshold==5 && saved.Search.ArchiveThreshold==4.5m,
@@ -135,7 +140,7 @@ static class SearchPreferencesProbe
                 Edit(reopened,f=>{ Get<Button>(f,"defaults").PerformClick(); Get<Button>(f,"apply").PerformClick(); },true);
                 Check(Field<int>(Options(a),"Model")==0,"live reset affected archive");
                 var reset=Read().Spectrogram;
-                Check(reset.Search.DetectionPercent==90 && reset.Search.FalseEpisodesPerHour==0.04m &&
+                Check(reset.Search.ConfidencePercent==95m && reset.Search.DetectionPercent==90 && reset.Search.FalseEpisodesPerHour==0.04m &&
                     reset.Search.ByCriteria && reset.Search.Model==0 && reset.Search.GatedThreshold==5.5m &&
                     reset.IntervalSeconds==9 && !reset.Search.Extended,"reset");
             }

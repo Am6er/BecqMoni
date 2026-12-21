@@ -58,6 +58,7 @@ namespace BecquerelMonitor
 
         string EventBand(Hit h)
         {
+            if (h.StepHours > 0) return Get("CpsRise");
             if (h.Low < 0) return Get("AnalysisTotal");
             if (calibration == null) return Format("AnalysisChannels", h.Low, h.High);
             return Format("FlowBand", calibration.ChannelToEnergy(h.Low), calibration.ChannelToEnergy(h.High));
@@ -109,8 +110,16 @@ namespace BecquerelMonitor
             };
         }
 
+        static string RiseText(Hit h) => Format("CpsRiseRates", h.ReferenceCounts/h.ReferenceSeconds,
+            h.Observed/h.Exposure, RateChange(h.Observed,h.Expected), h.StepHours);
+
         void DescribeSelection(Hit h)
         {
+            if (h.StepHours > 0)
+            {
+                hitPreview.Text = RiseText(h);
+                return;
+            }
             string kind = Get(h.Shape ? "FlowShape" : h.Model != 0 ? "FlowForecast" : "FlowNeighbour");
             hitPreview.Text = Format("FlowCounts", h.Observed, h.Expected) + Environment.NewLine +
                 Format("FlowExposure", h.Exposure, kind);

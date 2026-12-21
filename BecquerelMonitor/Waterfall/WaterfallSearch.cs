@@ -21,6 +21,8 @@ namespace BecquerelMonitor
             internal readonly List<Block> Blocks = new List<Block>();
             internal readonly List<Band> Bands = new List<Band>();
             internal readonly List<Gap> Gaps = new List<Gap>();
+            // First row after a positive time gap; session changes remain independent.
+            internal readonly Dictionary<long, double> Pauses = new Dictionary<long, double>();
             internal string Digest = "";
             internal long Bytes;
             internal int Grid;
@@ -28,8 +30,12 @@ namespace BecquerelMonitor
             internal double[] Calibration;
             public List<Anchor> Anchors = new List<Anchor>();
             public List<Hit> Hits = new List<Hit>();
-            public long Valid, Skipped;
+            public long Valid, Skipped, SessionChanges;
             public int Segments;
+            internal WaterfallCpsOverview Overview;
+            internal readonly List<Hit> Rises = new List<Hit>();
+            internal int EventCount => Hits.Count + Rises.Count;
+            internal List<WaterfallCpsOverview.Period> Periods;
         }
         internal sealed class Segment { public long First, Last; public double Rate; }
         internal sealed class Anchor { public long First, Last; public double Center = double.NaN, Fwhm = double.NaN; internal bool Split; }
@@ -42,6 +48,7 @@ namespace BecquerelMonitor
             public double Exposure, ReferenceSeconds, ReferenceCounts, LocalP = double.NaN;
             public long SearchLeft, SearchRight;
             public int Model;
+            internal int StepHours, Restarts;
             public long EpisodeLast = -1;
             internal List<Evidence> Support = new List<Evidence>();
             public DateTime Start, End;
@@ -118,6 +125,7 @@ namespace BecquerelMonitor
             long rowsInBlock = 0;
             int segmentStart = 0;
             var online = settings.Model > 0;
+            if (!online) result.Overview = new WaterfallCpsOverview();
             var monitor = online ? new Monitor(result, dimensions, token) : null;
             var recent = new List<Block>(5);
             void FinishBlock()
@@ -194,9 +202,17 @@ namespace BecquerelMonitor
                 bool broken = previousEnd != DateTime.MinValue &&
                     (end <= previousEnd || Math.Abs((start - previousEnd).TotalSeconds) > tolerance ||
                      (previousSession != 0 && row.Session != 0 && (row.Session != previousSession || row.Sequence != unchecked(previousSequence + 1))) || (row.RowFlags & 0xB0) != 0);
+                bool sessionChanged = !online && previousEnd != DateTime.MinValue &&
+                    previousSession != 0 && row.Session != 0 && row.Session != previousSession;
                 if (broken)
                 {
-                    RecordGap(result, i, "StudyBreak");
+                    if (sessionChanged) result.SessionChanges++;
+                    if (!online && (start - previousEnd).TotalSeconds > tolerance)
+                    {
+                        if (result.Pauses.Count < 16384) result.Pauses.Add(i, (start - previousEnd).TotalSeconds);
+                        else result.Limited = true;
+                    }
+                    RecordGap(result, i, sessionChanged ? "StudySessionBreak" : "StudyBreak");
                     EndPart();
                 }
                 if (minuteGrid && !online)
@@ -246,6 +262,16 @@ namespace BecquerelMonitor
                     var band = result.Bands[j];
                     current.Counts[groups + 1 + j] += prefix[band.High + 1] - prefix[band.Low];
                 }
+                if (!online)
+                {
+                    // Only the overview may retain a short pause across a session restart.
+                    // The detector and its reference always respect the original breaks.
+                    double pause = (start - previousEnd).TotalSeconds;
+                    bool restart = sessionChanged && end > previousEnd && pause >= -2 && pause <= 60 &&
+                        (row.RowFlags & 0xB0) == 0;
+                    bool split = previousEnd == DateTime.MinValue || (broken && !restart);
+                    result.Overview.Add(i, start, end, seconds, prefix[channels], sessionChanged, split);
+                }
                 if (settings.SingleChannels) CheckChannels(result, i, prefix, seconds, start, end, broken || previousEnd == DateTime.MinValue);
                 result.Valid++;
                 rowsInBlock++;
@@ -260,6 +286,13 @@ namespace BecquerelMonitor
                 current = null;
             }
             EndPart();
+            if (!online)
+            {
+                result.Periods = result.Overview.Finish(token);
+                // These can span several search windows. Keep the disjoint
+                // reference mask and the calibration of the local tests intact.
+                result.Rises.AddRange(result.Overview.Rises);
+            }
             FinalizeSearch(result, token);
             result.Hits.Sort((a,b) => a.First.CompareTo(b.First));
             progress?.Invoke(100);

@@ -201,7 +201,7 @@ namespace BecquerelMonitor
             try
             {
                 hitList.Items.Clear();
-                foreach (var hit in found.Hits)
+                foreach (var hit in found.Hits.Concat(found.Rises).OrderBy(h => h.First))
                     if ((filterHits.SelectedIndex == 0 || hit.Drift == (filterHits.SelectedIndex == 2)) && (hitFilter == null || hitFilter(hit)))
                         hitList.Items.Add(DescribeHit(hit));
             }
@@ -210,7 +210,9 @@ namespace BecquerelMonitor
             detail.Enabled = hitList.Items.Count > 0;
             if (detail.Enabled)
             {
-                resultSummary.Text = Format("FlowFound",hitList.Items.Count,found.Hits.Count) + " · " + ModelName(found.Settings.Model);
+                resultSummary.Text = Format("FlowFound",hitList.Items.Count,found.EventCount) + " · " + ModelName(found.Settings.Model);
+                if (found.Settings.Model == 0 && (found.Overview?.Limited == true || found.Overview?.Available == false))
+                    resultSummary.Text += Environment.NewLine + ArchiveWindowNote(found, null);
                 if (found.Limited) resultSummary.Text += Environment.NewLine + Get("StudyPartial");
                 if (found.InitialUnstable) resultSummary.Text += Environment.NewLine + Get("StudyUnstable");
                 hitList.SelectedIndex = 0;
@@ -218,10 +220,57 @@ namespace BecquerelMonitor
             else
             {
                 StopComparison();
-                resultSummary.Text = searchSummary.Text + Environment.NewLine +
-                    Get(found.Hits.Count > 0 ? "AnalysisFiltered" : found.Valid == 0 ? "AnalysisIncomplete" : "AnalysisNone");
+                string summary = searchSummary.Text;
+                if (found.Settings.Model == 0 && !summary.Contains(Get("StudyArchiveWindow")))
+                    summary += Environment.NewLine + ArchiveWindowNote(found, null);
+                resultSummary.Text = summary + Environment.NewLine +
+                    Get(found.EventCount > 0 ? "AnalysisFiltered" : found.Valid == 0 ? "AnalysisIncomplete" : "AnalysisNone");
                 RequestFrame();
             }
+        }
+
+        readonly Panel riseDetails = new Panel { AutoScroll = true, Dock = DockStyle.Fill, Visible = false };
+        readonly WaterfallCpsChart riseChart = new WaterfallCpsChart { Height = 162 };
+        readonly Label riseRows = Caption(), riseStep = Caption(), windowDetails = Caption(), brief = Caption();
+        readonly Button detailsToggle = ButtonFor("ReviewExpand");
+        readonly Label[] values = { Caption(), Caption(), Caption() };
+        readonly Label[] riseValues = { Caption(), Caption(), Caption() };
+
+        TableLayoutPanel Metrics(Label[] labels, string reference)
+        {
+            var group = Section(3);
+            group.BackColor = SystemColors.Window;
+            group.Padding = new Padding(6, 8, 6, 8);
+            string[] keys = { "ReviewDelta", "AnalysisSample", reference };
+            for (int i = 0; i < keys.Length; i++)
+            {
+                var title = LabelFor(keys[i]);
+                title.TextAlign = ContentAlignment.MiddleCenter;
+                title.Dock = DockStyle.Fill;
+                title.Margin = new Padding(1);
+                group.Controls.Add(title, i, 0);
+                var value = labels[i];
+                value.Font = new Font(Font.FontFamily, Font.Size * 1.35f, FontStyle.Bold);
+                value.TextAlign = ContentAlignment.MiddleCenter;
+                value.Dock = DockStyle.Fill;
+                if (i == 0 && !SystemInformation.HighContrast) value.ForeColor = Color.FromArgb(0, 93, 114);
+                group.Controls.Add(value, i, 1);
+            }
+            return group;
+        }
+
+        static void ShowRates(Label[] labels, double sample, double reference)
+        {
+            labels[0].Text = RateChange(sample, reference);
+            labels[1].Text = sample.ToString(sample >= 1 ? "F2" : "G4", Inv);
+            labels[2].Text = reference.ToString(reference >= 1 ? "F2" : "G4", Inv);
+        }
+
+        void ExpandReview(bool expand)
+        {
+            windowDetails.Visible = expand && windowDetails.Text.Length > 0;
+            reviewValue.Visible = findingSummary.Visible = expand;
+            detailsToggle.Text = Get(expand ? "ReviewCollapse" : "ReviewExpand");
         }
 
         void BuildReviewCard()
@@ -232,6 +281,16 @@ namespace BecquerelMonitor
             var footer = Actions(showEvidence, saveEvent);
             showEvidence.Click += (s,e) => ShowHypotheses();
             footer.Dock = DockStyle.Bottom;
+            reviewTitle.Font = new Font(Font, FontStyle.Bold);
+            var trend = Section();
+            trend.Padding = new Padding(6);
+            riseDetails.Controls.Add(trend);
+            Line(trend, riseStep);
+            Line(trend, Metrics(riseValues, "ReviewPrior"));
+            Line(trend, riseChart);
+            Line(trend, riseRows);
+            Line(trend, LabelFor("CpsRiseHint"));
+            card.Controls.Add(riseDetails);
             card.Controls.Add(reviewPages);
             card.Controls.Add(head);
             card.Controls.Add(footer);
@@ -264,14 +323,20 @@ namespace BecquerelMonitor
             var result = ReviewPage("FlowResult");
             var body = ReviewPage("FlowReference");
             var extra = ReviewPage("FlowMore");
-            reviewValue.ForeColor = Color.MidnightBlue;
-            reviewValue.BackColor = Color.AliceBlue;
-            reviewValue.Padding = new Padding(5);
-            Line(result, reviewValue);
-            Line(result, referenceSummary);
+            Line(result, brief);
+            Line(result, Metrics(values, "ReviewExpected"));
+            Line(result, detailsToggle);
+            foreach (Label label in new[] { windowDetails, reviewValue, findingSummary })
+            {
+                label.BackColor = SystemColors.Window;
+                label.Padding = new Padding(7);
+                Line(result, label);
+            }
+            detailsToggle.Click += (s,e) => ExpandReview(!reviewValue.Visible);
+            ExpandReview(false);
             Line(result, concludeBand);
             concludeBand.Click += (s,e) => ConcludeBand();
-            Line(result, findingSummary);
+            Line(result, referenceSummary);
             Line(result, correctionSummary);
             Line(result, openScale);
             openScale.Click += (s,e) => reviewPages.SelectedIndex = 1;
@@ -500,6 +565,31 @@ namespace BecquerelMonitor
                 nextHit.Enabled = !manualReview && hitList.SelectedIndex + 1 < hitList.Items.Count;
                 reviewTitle.Text = (manualReview ? Format("AnalysisRows", First + 1, Last + 1) : EventTime(h)) +
                     (manualReview ? "" : "   ·   " + (hitList.SelectedIndex + 1).ToString(Inv) + " / " + hitList.Items.Count.ToString(Inv));
+                if (!manualReview) reviewTitle.Text += "   ·   " + ExposureText(h.Exposure);
+                bool rise = h.StepHours > 0;
+                reviewPages.Visible = !rise;
+                riseDetails.Visible = rise;
+                showEvidence.Parent.Visible = !rise;
+                if (rise)
+                {
+                    riseStep.Text = Format("ReviewRise", h.StepHours);
+                    ShowRates(riseValues, h.Observed/h.Exposure, h.ReferenceCounts/h.ReferenceSeconds);
+                    riseChart.Bind(found, h);
+                    riseRows.Text = Format("CpsRiseRows", RowSpan(h.First,h.Last), RowSpan(h.SearchLeft,h.First-1), h.Restarts);
+                    return;
+                }
+                windowDetails.Text = manualReview ? "" : ArchiveWindowDetails(found, h);
+                detailsToggle.Visible = comparison != null;
+                values[0].Parent.Visible = !manualReview && h.Exposure > 0;
+                if (!manualReview && h.Exposure > 0)
+                    ShowRates(values, h.Observed/h.Exposure, h.Expected/h.Exposure);
+                brief.Text = manualReview ? "" : DescribeHit(h).Subject + "   ·   " + Get("Cps");
+                if (!manualReview && h.Model == 0 && !h.Shape && found?.Settings != null &&
+                    h.LocalP > 0 && h.LocalP <= 1 && found.Tests > 0)
+                    brief.Text += "   ·   " + Format("ReviewAdjusted",
+                        Math.Min(1, h.LocalP * found.Tests).ToString("G3", Inv));
+                brief.Visible = !manualReview;
+                ExpandReview(manualReview || comparison == null);
                 before.Enabled = h.BeforeFirst >= 0;
                 after.Enabled = h.AfterFirst >= 0 && !RecordingNow;
                 both.Enabled = before.Enabled && after.Enabled;

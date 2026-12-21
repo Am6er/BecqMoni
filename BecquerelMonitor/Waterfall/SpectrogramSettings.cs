@@ -63,6 +63,7 @@ namespace BecquerelMonitor
     {
         public int Model { get; set; }
         public bool ByCriteria { get; set; } = true;
+        public decimal ConfidencePercent { get; set; } = 95m;
         public int DetectionPercent { get; set; } = 90;
         public decimal FalseEpisodesPerHour { get; set; } = 0.040m;
         public decimal ArchiveThreshold { get; set; } = 5m;
@@ -108,6 +109,7 @@ namespace BecquerelMonitor
             decimal Valid(decimal x, decimal min, decimal max, decimal fallback, int places = 1) =>
                 x < min || x > max ? fallback : decimal.Round(x, places, System.MidpointRounding.AwayFromZero);
             FalseEpisodesPerHour = Valid(FalseEpisodesPerHour, 0.001m, 100m, 0.040m, 3);
+            ConfidencePercent = Valid(ConfidencePercent, 0.1m, 99.9m, 95m);
             ArchiveThreshold = Valid(ArchiveThreshold, 2, 20, 5);
             GatedThreshold = Valid(GatedThreshold, 2, 20, 5.5m);
             OtherThreshold = Valid(OtherThreshold, 2, 20, 5);

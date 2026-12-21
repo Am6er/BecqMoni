@@ -13,6 +13,7 @@ namespace BecquerelMonitor
             // 0 retrospective, 1 frozen, 2 fast, 3 slow, 4 gated cell, 5 gated row.
             public int Model = 0, Warmup = 60, Restart = 30;
             public double Threshold = 5, BlockSeconds = 60, FastHours = 1, SlowHours = 20;
+            public decimal ConfidencePercent = 95m;
             public int DetectionPercent;
             public decimal FalseEpisodesPerHour;
             public bool ByCriteria;

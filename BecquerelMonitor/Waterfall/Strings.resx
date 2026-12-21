@@ -4,6 +4,13 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="StudyConfidence" xml:space="preserve"><value>Confidence for measured background, % (does not affect selection)</value></data>
+  <data name="RateInterval" xml:space="preserve"><value>Event/reference count rate ratio. Local {0}% exact conditional CI [{1}, {2}].</value></data>
+  <data name="RateP" xml:space="preserve"><value>Local two-sided p = {0}. Bonferroni p = {1} ({2} tests).</value></data>
+  <data name="RatePass" xml:space="preserve"><value>Significant after correction (p ≤ {0}).</value></data>
+  <data name="RateFail" xml:space="preserve"><value>Not significant after correction (p > {0}).</value></data>
+  <data name="RateMissing" xml:space="preserve"><value>Adjusted significance unavailable.</value></data>
+  <data name="RateCaveat" xml:space="preserve"><value>Adaptive window selection can affect coverage and error rates.</value></data>
   <data name="OpenFilter" xml:space="preserve"><value>Spectra and spectrograms (*.xml, *.aswf, *.rcspg, *.rcpg)|*.xml;*.aswf;*.rcspg;*.rcpg|AtomSpectra (*.aswf)|*.aswf|RadiaCode (*.rcspg, *.rcpg)|*.rcspg;*.rcpg|BecqMoni (*.xml)|*.xml|All files (*.*)|*.*</value></data>
   <data name="Title" xml:space="preserve"><value>Spectrogram</value></data>
   <data name="Reading" xml:space="preserve"><value>Reading spectrogram…</value></data>
@@ -495,6 +502,13 @@
   <data name="StudyDuration" xml:space="preserve"><value>Invalid or nominal exposure</value></data>
   <data name="StudyTime" xml:space="preserve"><value>Invalid time</value></data>
   <data name="StudyRead" xml:space="preserve"><value>Read error, duplicate or wrong grid</value></data>
+  <data name="StudySessionBreak" xml:space="preserve"><value>Session change before row</value></data>
+  <data name="StudyArchiveWindow" xml:space="preserve"><value>The end of the window does not indicate a return to background.</value></data>
+  <data name="StudySessionCount" xml:space="preserve"><value>Session changes in the search range: {0}.</value></data>
+  <data name="StudyStrongest" xml:space="preserve"><value>Window of greatest difference · rows {0}. Original background · rows {1}.</value></data>
+  <data name="StudySessionEdge" xml:space="preserve"><value>The comparison boundary coincides with a session change between rows {0} and {1}.</value></data>
+  <data name="StudyPauseEdge" xml:space="preserve"><value>The comparison boundary coincides with a {2:0.#######} s pause between rows {0} and {1}.</value></data>
+  <data name="StudySessionPause" xml:space="preserve"><value>A session change and a {2:0.#######} s pause occurred at the comparison boundary between rows {0} and {1}.</value></data>
   <data name="StudyBreak" xml:space="preserve"><value>Continuity break before row</value></data>
   <data name="StudyPartial" xml:space="preserve"><value>Only part of the detail was retained. Narrow the time range.</value></data>
   <data name="StudyUnstable" xml:space="preserve"><value>Check the initial reference for possible signal or instability.</value></data>
@@ -773,7 +787,7 @@
   <data name="FlowCandidate" xml:space="preserve"><value>Library match</value></data>
   <data name="FlowFileHint" xml:space="preserve"><value>Alignment changes only the background in this comparison. The ASWF calibration stays unchanged.</value></data>
   <data name="FlowDriftInfo" xml:space="preserve"><value>Diagnostic only. Choosing a peak does not recalibrate the recording.</value></data>
-  <data name="FlowBasis" xml:space="preserve"><value>Change vs expected counts. Open an event to compare with the selected background.</value></data>
+  <data name="FlowBasis" xml:space="preserve"><value>Open an event to inspect the interval and its reference.</value></data>
   <data name="FlowFamily" xml:space="preserve"><value>Possible increase from the {1} chain. Library matches · {0}.</value></data>
   <data name="FlowTotal" xml:space="preserve"><value>Total rate</value></data>
   <data name="FlowSearchDelta" xml:space="preserve"><value>Search {0} vs expected counts</value></data>
@@ -856,4 +870,24 @@
   <data name="EventNoEnergy" xml:space="preserve"><value>Energy alignment unverified.</value></data>
   <data name="EventNoShare" xml:space="preserve"><value>Cannot compare shares with zero total.</value></data>
   <data name="EventAligned" xml:space="preserve"><value>After alignment</value></data>
+  <data name="CpsRise" xml:space="preserve"><value>Sustained rise</value></data>
+  <data name="CpsRiseRates" xml:space="preserve"><value>All channels · {0:F2} → {1:F2} cps ({2}). Step {3} h.</value></data>
+  <data name="CpsRiseRows" xml:space="preserve"><value>Rise and elevated level, rows {0}. Previous level, rows {1}. Session changes during the rise or at its start: {2}.</value></data>
+  <data name="CpsRiseHint" xml:space="preserve"><value>Boundaries are approximate. The end does not imply a return to background. Check conditions at session changes. Significance was not tested.</value></data>
+  <data name="CpsRiseCount" xml:space="preserve"><value>Sustained rises: {0}. They can overlap local windows and span sessions.</value></data>
+  <data name="CpsStep" xml:space="preserve"><value>Step, h</value></data>
+  <data name="CpsPrevious" xml:space="preserve"><value>Previous level, cps</value></data>
+  <data name="CpsRestarts" xml:space="preserve"><value>Session changes</value></data>
+  <data name="CpsLimit" xml:space="preserve"><value>Trend search limited to the first 8192 eligible bins at these steps (h): {0}.</value></data>
+  <data name="CpsReference" xml:space="preserve"><value>Previous rows</value></data>
+  <data name="CpsFallback" xml:space="preserve"><value>Counting noise sets the lower bound on dispersion for part of the record.</value></data>
+  <data name="CpsStatistics" xml:space="preserve"><value>Interval and significance</value></data>
+  <data name="CpsInsufficient" xml:space="preserve"><value>Sustained rises could not be assessed. Four consecutive bins with sufficient exposure are required.</value></data>
+  <data name="ReviewDelta" xml:space="preserve"><value>Change</value></data>
+  <data name="ReviewPrior" xml:space="preserve"><value>Previous</value></data>
+  <data name="ReviewExpand" xml:space="preserve"><value>Show calculations and boundaries</value></data>
+  <data name="ReviewCollapse" xml:space="preserve"><value>Hide details</value></data>
+  <data name="ReviewRise" xml:space="preserve"><value>Sustained rise   ·   cps   ·   step {0} h</value></data>
+  <data name="ReviewAdjusted" xml:space="preserve"><value>adjusted p {0}</value></data>
+  <data name="ReviewExpected" xml:space="preserve"><value>Search estimate</value></data>
 </root>

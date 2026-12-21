@@ -78,6 +78,7 @@ namespace BecquerelMonitor
             {
                 Live=live, Model=m, Warmup=searchDefaults.Warmup, Restart=searchDefaults.Restart,
                 BlockSeconds=searchDefaults.BlockSeconds, FastHours=(double)searchDefaults.FastHours, SlowHours=(double)searchDefaults.SlowHours,
+                ConfidencePercent=searchDefaults.ConfidencePercent,
                 Threshold=(double)searchDefaults.ThresholdFor(m), DetectionPercent=searchDefaults.DetectionPercent,
                 FalseEpisodesPerHour=searchDefaults.FalseEpisodesPerHour, ByCriteria=searchDefaults.ByCriteria && (m==0 || m==4),
                 Extended=searchDefaults.Extended, SingleChannels=searchDefaults.SingleChannels,
@@ -107,10 +108,61 @@ namespace BecquerelMonitor
             }
         }
 
+        static string ArchiveWindowNote(Scan.Result r, Scan.Hit h)
+        {
+            if (r?.Settings == null || r.Settings.Model != 0 || (h != null && h.Model != 0)) return "";
+            string note = Get("StudyArchiveWindow");
+            if (h == null)
+            {
+                if (r.Rises.Count > 0) note += " " + Format("CpsRiseCount",r.Rises.Count);
+                var overview = r.Overview;
+                if (overview != null && !overview.Available) note += " " + Get("CpsInsufficient");
+                if (overview != null && overview.Limited)
+                {
+                    var steps = new List<string>();
+                    if (overview.HourlyLimited) steps.Add("1");
+                    if (overview.DailyLimited) steps.Add("24");
+                    if (overview.WeeklyLimited) steps.Add("168");
+                    note += " " + Format("CpsLimit",string.Join(", ",steps));
+                }
+                if (overview?.PoissonFallback == true) note += " " + Get("CpsFallback");
+                if (r.SessionChanges > 0) note += " " + Format("StudySessionCount", r.SessionChanges);
+            }
+            else if (r.SessionChanges > 0 || r.Pauses.Count > 0)
+            {
+                // RecordGap coalesces consecutive breaks. Each row in a run starts a new session.
+                foreach (long row in new[] { h.SearchLeft, h.SearchRight + 1 })
+                {
+                    bool session = r.Gaps.Any(g => g.Reason == "StudySessionBreak" && g.First <= row && row <= g.Last);
+                    if (r.Pauses.TryGetValue(row, out double pause))
+                        note += Environment.NewLine + Format(session ? "StudySessionPause" : "StudyPauseEdge", row, row + 1, pause);
+                    else if (session)
+                        note += Environment.NewLine + Format("StudySessionEdge", row, row + 1);
+                }
+            }
+            return note;
+        }
+
+        static string ArchiveWindowDetails(Scan.Result r, Scan.Hit h)
+        {
+            if (h == null || h.StepHours > 0) return "";
+            string note = ArchiveWindowNote(r, h);
+            if (note.Length == 0) return "";
+            // The later review can trim or replace the reference. Reconstruct the
+            // original comparison from the search bounds, not Before/After.
+            var reference = new List<string>();
+            if (h.SearchLeft < h.First) reference.Add(RowSpan(h.SearchLeft, h.First - 1));
+            if (h.Last < h.SearchRight) reference.Add(RowSpan(h.Last + 1, h.SearchRight));
+            if (reference.Count == 0) return note;
+            return Format("StudyStrongest", RowSpan(h.First, h.Last), string.Join(", ", reference)) +
+                Environment.NewLine + note;
+        }
+
         string StudySummary(Scan.Result r)
         {
             string s = ModelName(r.Settings.Model) + " · " +
-                Format("AnalysisCoverage", searched, r.Valid, r.Skipped, r.Segments, r.Hits.Count);
+                Format("AnalysisCoverage", searched, r.Valid, r.Skipped, r.Segments, r.EventCount);
+            if (r.Settings.Model == 0) s += Environment.NewLine + ArchiveWindowNote(r, null);
             if(r.Settings.Model>0) s += Environment.NewLine+Format("StudySummary",r.Trained,r.TrainingTime/3600,r.Ready,r.ReadyTime/3600,r.Rejected,r.Pending);
             if(r.Settings.Model>0 && r.Ready==0) s+=Environment.NewLine+Get("StudyStillCold");
             long windows = r.Hits.Sum(h => (long)h.Support.Count);
@@ -174,6 +226,7 @@ namespace BecquerelMonitor
                 }
                 var detection = Field("detection", "StudyDetection", s.DetectionPercent, 1, 100, 0);
                 var rate = Field("rate", "StudyFalseRate", s.FalseEpisodesPerHour, 0.001m, 100, 3);
+                var confidence = Field("confidence", "StudyConfidence", s.ConfidencePercent, 0.1m, 99.9m);
                 var archive = Field("archive", "StudyArchiveThreshold", s.ArchiveThreshold, 2, 20);
                 var gated = Field("gated", "StudyGatedThreshold", s.GatedThreshold, 2, 20);
                 var other = Field("other", "StudyOtherThreshold", s.OtherThreshold, 2, 20);
@@ -217,6 +270,7 @@ namespace BecquerelMonitor
                 Line(criteria, LabelFor("StudyArchiveThreshold"), archive);
                 Line(criteria, LabelFor("StudyGatedThreshold"), gated);
                 Line(criteria, LabelFor("StudyOtherThreshold"), other);
+                Line(criteria, LabelFor("StudyConfidence"), confidence);
                 Line(criteria, message);
                 Line(criteria, LabelFor("StudyCriteriaNote"));
                 Line(criteria, LabelFor("StudyReferenceResult"));
@@ -243,6 +297,7 @@ namespace BecquerelMonitor
                 {
                     bool predictive = models.SelectedIndex > 0;
                     seed.Enabled = warm.Enabled = restart.Enabled = block.Enabled = fast.Enabled = slow.Enabled = predictive;
+                    confidence.Enabled = !predictive || singles.Checked;
                     archive.Enabled = gated.Enabled = !automatic.Checked;
                     var a = SpectrogramSearchSettings.Recommend(0, (int)detection.Value, rate.Value);
                     var g = SpectrogramSearchSettings.Recommend(4, (int)detection.Value, rate.Value);
@@ -273,6 +328,7 @@ namespace BecquerelMonitor
                     var defaults = new SpectrogramSearchSettings();
                     models.SelectedIndex = live ? 4 : defaults.Model;
                     resetModel = true;
+                    confidence.Value = defaults.ConfidencePercent;
                     detection.Value = defaults.DetectionPercent;
                     rate.Value = defaults.FalseEpisodesPerHour;
                     automatic.Checked = defaults.ByCriteria;
@@ -292,6 +348,7 @@ namespace BecquerelMonitor
                 else if (!live || s.Model != 0 || models.SelectedIndex != 4) s.Model = models.SelectedIndex;
                 useSeed = seed.Checked;
                 s.ByCriteria = automatic.Checked;
+                s.ConfidencePercent = confidence.Value;
                 s.DetectionPercent = (int)detection.Value;
                 s.FalseEpisodesPerHour = rate.Value;
                 s.ArchiveThreshold = archive.Value;
@@ -370,6 +427,7 @@ namespace BecquerelMonitor
             internal readonly string Title;
             internal readonly string[] Columns;
             internal readonly List<string[]> Rows = new List<string[]>();
+            internal Scan.Hit[] RiseItems;
             internal readonly List<long[]> Source = new List<long[]>();
             internal StudyTable(string title,params string[] columns) { Title=title; Columns=columns; }
             internal void Add(long first,long last,params object[] fields)
@@ -421,12 +479,33 @@ namespace BecquerelMonitor
                     grid.CellDoubleClick+=(s,e)=>
                     {
                         if(e.RowIndex<0 || table.Source[e.RowIndex][0]<0) return;
-                        dialog.Tag=table.Source[e.RowIndex]; dialog.Close();
+                        dialog.Tag = table.RiseItems == null ? (object)table.Source[e.RowIndex] : table.RiseItems[e.RowIndex];
+                        dialog.Close();
                     };
                     tab.Controls.Add(grid);pages.TabPages.Add(tab);
                 }
                 dialog.ShowDialog(this);
-                if(dialog.Tag is long[] rows && !closed && snapshot==found && rows[1]<count)
+                if (closed || snapshot != found) return;
+                if (dialog.Tag is Scan.Hit rise && rise.Last < count)
+                {
+                    // Select the actual candidate, including when the journal was filtered.
+                    if (!hitList.Items.Cast<HitItem>().Any(x => x.Hit == rise))
+                    {
+                        hitFilter = null;
+                        updatingReview = true;
+                        filterHits.SelectedIndex = 0;
+                        updatingReview = false;
+                        FillHits();
+                    }
+                    var item = hitList.Items.Cast<HitItem>().FirstOrDefault(x => x.Hit == rise);
+                    if (item == null) return;
+                    Tools.SelectedTab = eventPage;
+                    ShowJournal(false);
+                    hitList.SelectedItem = item;
+                    ShowHit();
+                    return;
+                }
+                if(dialog.Tag is long[] rows && rows[1]<count)
                 {
                     SaveReview(); SelectRows(rows[0],rows[1]); FitRows();
                 }
@@ -459,7 +538,20 @@ namespace BecquerelMonitor
             foreach(var g in r.Gaps) gaps.Add(g.First,g.Last,RowSpan(g.First,g.Last),Get(g.Reason));
             var parts=new StudyTable(Get("AnalysisRegimes"),Get("StudyRows"),Get("Cps"));
             foreach(var p in r.Regimes) parts.Add(p.First,p.Last,RowSpan(p.First,p.Last),p.Rate);
+            if (r.Rises.Count > 0) return new[] { forecast,shape,gaps,parts,RiseTable(r.Rises) };
             return new[] { forecast,shape,gaps,parts };
+        }
+
+        static StudyTable RiseTable(IEnumerable<Scan.Hit> rises)
+        {
+            var table = new StudyTable(Get("CpsRise"), "UTC start", "UTC end", Get("StudyRows"), Get("CpsStep"),
+                Get("StudyExposure"), Get("Cps"), Get("CpsReference"), Get("CpsPrevious"), Get("CpsRestarts"));
+            table.RiseItems = rises.ToArray();
+            foreach (var h in table.RiseItems)
+                table.Add(h.First,h.Last,UTC(h.Start),UTC(h.End),RowSpan(h.First,h.Last),h.StepHours,
+                    h.Exposure,N(h.Observed/h.Exposure),RowSpan(h.SearchLeft,h.First-1),
+                    N(h.ReferenceCounts/h.ReferenceSeconds),h.Restarts);
+            return table;
         }
 
         void ShowAudit()
@@ -473,9 +565,12 @@ namespace BecquerelMonitor
         {
             string text=Format("StudyOriginal",ModelName(h.Model),h.SearchLeft+1,h.SearchRight+1,
                 h.Exposure,h.ReferenceSeconds,h.Observed,h.Expected);
+            if (h.Model == 0) text += Environment.NewLine + ArchiveWindowDetails(r, h);
             if(h.Expected==0 && h.Observed>0) text+=Environment.NewLine+Get("StudyUnsupported");
             if(h.Model!=0) text+=Environment.NewLine+Get("StudyForecastOnly");
-            if(!double.IsNaN(h.LocalP))
+            string confidence = WaterfallConfidence.Describe(r,h);
+            if (!string.IsNullOrEmpty(confidence)) text += Environment.NewLine + confidence;
+            else if(!double.IsNaN(h.LocalP))
                 text+=Environment.NewLine+Format("StudyTest",N(h.LocalP),N(Math.Min(1,r.Tests*h.LocalP)),r.Tests);
             return text;
         }
@@ -484,6 +579,11 @@ namespace BecquerelMonitor
         {
             if(found==null || !(hitList.SelectedItem is HitItem item)) return;
             var h=item.Hit;
+            if (h.StepHours > 0)
+            {
+                Tables("CpsRise", RiseText(h) + Environment.NewLine + Get("CpsRiseHint"), RiseTable(new[] { h }));
+                return;
+            }
             var table=new StudyTable(Get("StudyWindows"),Get("StudyRows"),Get("StudyExposure"),Get("Band"),Get("StudyCounts"),
                 Get("StudyExpected"),"√D",Get("StudyMode"),Get("StudyRows")+" ±");
             string Band(int a,int b)=>a<0 ? Get("AnalysisTotal") : Format("AnalysisChannels",a,b);

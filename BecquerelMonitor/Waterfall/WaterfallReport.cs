@@ -113,6 +113,14 @@ namespace BecquerelMonitor
             void Property(string name,object value) => meta.Add(-1,-1,name,value);
             Property("BecqMoni",typeof(DocWaterfall).Assembly.GetName().Version);
             Property("Algorithm","AMBER346/2");
+            if (options.Model == 0 || options.SingleChannels)
+                Property("ConfidencePercent", options.ConfidencePercent);
+            if (options.Model == 0)
+            {
+                Property("CPS trend", "1/24/168 h · v1");
+                Property(Get("CpsRise"), r.Rises.Count);
+                Property(Get("CpsStatistics"), Get("CpsRiseHint"));
+            }
             Property("File",d.File);Property("SHA-256",r.Digest);Property("Bytes",r.Bytes);Property("Grid",r.Grid);
             Property(Get("StudyRows"),d.Range);Property("Live",options.Live);Property("Channels",r.Channels);
             Property("E(c) [keV], c^0…",JoinValues(r.Calibration));Property("Groups",r.Groups);
@@ -200,7 +208,7 @@ namespace BecquerelMonitor
             yield return meta;
             var events=new StudyTable(Get("AnalysisFound"),"ID","UTC start","UTC end",Get("StudyRows"),Get("StudyEpisode"),
                 "ch min","ch max","X","μ","s","X ref","s ref","√D","p","p × N",Get("StudyMode"),Get("StudyQuality"),
-                "Search ±","Before","After");
+                "Search ±","Before","After",Get("CpsStatistics"));
             var proof=new StudyTable(Get("StudyWindows"),"ID",Get("StudyRows"),"ch min","ch max","s","X","μ","√D","Search ±","Shape");
             int id=0;
             foreach(var h in r.Hits)
@@ -212,7 +220,8 @@ namespace BecquerelMonitor
                     h.Score,h.LocalP,Math.Min(1,h.LocalP*r.Tests),h.Shape ? Get("AnalysisByShape") : ModelName(h.Model),
                     h.Drift ? Get("AnalysisShift") : h.Expected==0 && h.Observed>0 ? Get("StudyUnsupported") : Get("StudyEstimate"),
                     RowSpan(h.SearchLeft,h.SearchRight),h.BeforeFirst<0 ? "—" : RowSpan(h.BeforeFirst,h.BeforeLast),
-                    h.AfterFirst<0 ? "—" : RowSpan(h.AfterFirst,h.AfterLast));
+                    h.AfterFirst<0 ? "—" : RowSpan(h.AfterFirst,h.AfterLast),
+                    WaterfallConfidence.Describe(r,h));
                 foreach(var e in h.Support) proof.Add(e.First,e.Last,id,RowSpan(e.First,e.Last),e.Low,e.High,e.Seconds,e.Observed,
                     e.Expected,Math.Sign(e.Observed-e.Expected)*Math.Abs(e.Score),RowSpan(e.Left,e.Right),e.Shape);
             }

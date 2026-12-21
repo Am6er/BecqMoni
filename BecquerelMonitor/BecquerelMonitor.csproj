@@ -540,6 +540,9 @@
     <Compile Include="Waterfall\WaterfallOverview.cs" />
     <Compile Include="Waterfall\WaterfallWorkers.cs" />
     <Compile Include="Waterfall\WaterfallSearch.cs" />
+    <Compile Include="Waterfall\WaterfallCpsChart.cs" />
+    <Compile Include="Waterfall\WaterfallConfidence.cs" />
+    <Compile Include="Waterfall\WaterfallCpsOverview.cs" />
     <Compile Include="Waterfall\WaterfallDriftHistory.cs" />
     <Compile Include="Waterfall\WaterfallEvidence.cs" />
     <Compile Include="Waterfall\WaterfallReport.cs" />

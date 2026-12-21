@@ -192,13 +192,8 @@ namespace BecquerelMonitor
                 string kind=Get(h.Shape ? "FlowShape" : h.Model!=0 ? "FlowForecast" : "FlowNeighbour");
                 string subject=h.Low<0 ? Get("AnalysisTotal") : Format("AnalysisChannels",h.Low,h.High);
                 lines.Add(Format("EventSearch",subject,kind,h.Observed,h.Expected,RateChange(h.Observed,h.Expected),h.Exposure));
-                if(!double.IsNaN(h.LocalP) && found!=null && found.Tests>0)
-                {
-                    double adjusted=Math.Min(1,h.LocalP*found.Tests);
-                    lines.Add(Format("EventP",h.LocalP,found.Tests,adjusted)+" "+
-                        Get(adjusted>=0.05 ? "EventNotConfirmed" : "EventScreen"));
-                }
-                else lines.Add(Get("EventNoP"));
+                string confidence = WaterfallConfidence.Describe(found,h);
+                lines.Add(string.IsNullOrEmpty(confidence) ? Get("EventNoP") : confidence);
                 if(h.Low>=0) lines.Add(RawBand(h.Low,h.High+1,h.Shape));
             }
             if(choice.BandHigh>choice.BandLow)

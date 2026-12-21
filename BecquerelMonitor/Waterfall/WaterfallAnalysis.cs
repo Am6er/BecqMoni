@@ -248,7 +248,8 @@ namespace BecquerelMonitor
                 SelectRows(hit.First, hit.Last, false);
             }
             spectrum.Checked = true;
-            SetReference();
+            if (hit.StepHours > 0) UpdateReview(null);
+            else SetReference();
             RequestFrame();
         }
 
@@ -350,7 +351,7 @@ namespace BecquerelMonitor
 
         async void SetReference(bool transfer = false, int command = 0)
         {
-            if (activeHit == null || closed || stamp == null) return;
+            if (activeHit == null || activeHit.StepHours > 0 || closed || stamp == null) return;
             comparing?.Cancel();
             var job = comparing = new CancellationTokenSource();
             var token = job.Token;
