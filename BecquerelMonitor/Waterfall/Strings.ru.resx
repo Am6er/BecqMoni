@@ -730,4 +730,55 @@
   <data name="StudyCancel" xml:space="preserve"><value>Отмена</value></data>
   <data name="StudyMergedWindows" xml:space="preserve"><value>Внутри эпизодов ещё {0} срабатываний. Выберите эпизод и нажмите «Другие окна».</value></data>
   <data name="StudyReferenceResult" xml:space="preserve"><value>При порогах 5.0 и 5.5 на модельном фоне обнаружены 99 и 98 из 100 добавок. На изменяющемся фоне короткий сигнал может попасть внутрь длинного эпизода. Проверьте «Другие окна».</value></data>
+  <data name="FlowSeconds" xml:space="preserve"><value>{0:0.###} с</value></data>
+  <data name="FlowMinutes" xml:space="preserve"><value>{0} мин {1} с</value></data>
+  <data name="FlowHours" xml:space="preserve"><value>{0} ч {1} мин</value></data>
+  <data name="FlowNoRate" xml:space="preserve"><value>Без прогноза</value></data>
+  <data name="FlowBand" xml:space="preserve"><value>{0:0.##}–{1:0.##} кэВ</value></data>
+  <data name="FlowFraction" xml:space="preserve"><value>Доля · {0}</value></data>
+  <data name="FlowShape" xml:space="preserve"><value>по доле в спектре</value></data>
+  <data name="FlowForecast" xml:space="preserve"><value>прогноз по прошлым данным</value></data>
+  <data name="FlowNeighbour" xml:space="preserve"><value>по соседнему фону</value></data>
+  <data name="FlowCounts" xml:space="preserve"><value>Получено {0:0} имп. · ожидалось {1:0.##}</value></data>
+  <data name="FlowExposure" xml:space="preserve"><value>Живое время {0:0.###} с · {1}</value></data>
+  <data name="FlowContinues" xml:space="preserve"><value>Связанные окна до строки {0}</value></data>
+  <data name="FlowFound" xml:space="preserve"><value>Показано событий {0} из {1}</value></data>
+  <data name="FlowResult" xml:space="preserve"><value>Итог</value></data>
+  <data name="FlowReference" xml:space="preserve"><value>Фон и шкала</value></data>
+  <data name="FlowMore" xml:space="preserve"><value>Инструменты</value></data>
+  <data name="FlowName" xml:space="preserve"><value>Справочник</value></data>
+  <data name="FlowNuclide" xml:space="preserve"><value>Проверить нуклид…</value></data>
+  <data name="FlowSave" xml:space="preserve"><value>Сохранить отчёт…</value></data>
+  <data name="FlowPlot" xml:space="preserve"><value>Спектр под картой</value></data>
+  <data name="FlowMap" xml:space="preserve"><value>Вид карты</value></data>
+  <data name="FlowTransfer" xml:space="preserve"><value>Параметры выравнивания попадут в отчёт. Пара и разность открываются по исходным спектрам.</value></data>
+  <data name="FlowControlPeaks" xml:space="preserve"><value>Сравнить пики K-40 и Tl-208…</value></data>
+  <data name="FlowRates" xml:space="preserve"><value>{0} {1} к фону · {2:G5} против {3:G5} имп/с</value></data>
+  <data name="FlowSignals" xml:space="preserve"><value>Изменения в отдельных окнах (кэВ) · {0}</value></data>
+  <data name="FlowOverlap" xml:space="preserve"><value>Есть пересечение окон ({0} кэВ). Проверьте соседние линии.</value></data>
+  <data name="FlowWeak" xml:space="preserve"><value>В отдельных неперекрытых окнах нет явного изменения. Причина не установлена.</value></data>
+  <data name="FlowNoLines" xml:space="preserve"><value>Нет пригодных окон линий. Доступно сравнение скоростей счёта.</value></data>
+  <data name="FlowAligned" xml:space="preserve"><value>Фон выровнен для сравнения. Файл не изменён.</value></data>
+  <data name="FlowOff" xml:space="preserve"><value>Выравнивание выключено. Сравнение исходных спектров. Файл не изменён.</value></data>
+  <data name="FlowRaw" xml:space="preserve"><value>Выравнивание недоступно. Файл не изменён.</value></data>
+  <data name="FlowLibraryHint" xml:space="preserve"><value>Имена подобраны по энергии. Стрелка означает изменение от двух счётных ошибок. Источник не подтверждён.</value></data>
+  <data name="FlowLineTitle" xml:space="preserve"><value>Над континуумом · имп/с · возможные совпадения</value></data>
+  <data name="FlowPick" xml:space="preserve"><value>Выберите строку, чтобы увидеть разность под картой.</value></data>
+  <data name="FlowNeedReference" xml:space="preserve"><value>Откройте «Фон и шкала» и проверьте интервал фона.</value></data>
+  <data name="FlowStart" xml:space="preserve"><value>Поиск выделит изменения. Откройте событие, чтобы сравнить его с фоном и сохранить итог.</value></data>
+  <data name="FlowCandidate" xml:space="preserve"><value>По справочнику</value></data>
+  <data name="FlowFileHint" xml:space="preserve"><value>Поправка действует только на фон в этом сравнении. Калибровка ASWF не меняется.</value></data>
+  <data name="FlowDriftInfo" xml:space="preserve"><value>Проверка положения пика. Расчёт не изменяет калибровку записи.</value></data>
+  <data name="FlowBasis" xml:space="preserve"><value>Изменение относительно ожидания. Откройте событие для сравнения с выбранным фоном.</value></data>
+  <data name="FlowFamily" xml:space="preserve"><value>Возможен рост вклада цепочки {1}. Совпадения по справочнику — {0}.</value></data>
+  <data name="FlowTotal" xml:space="preserve"><value>Общий счёт</value></data>
+  <data name="FlowSearchDelta" xml:space="preserve"><value>При поиске {0} к ожидаемому числу импульсов</value></data>
+  <data name="FlowEvidence" xml:space="preserve"><value>Проверить вывод…</value></data>
+  <data name="FlowBackground" xml:space="preserve"><value>Выберите фон. Итог пересчитается автоматически.</value></data>
+  <data name="FlowCheckScale" xml:space="preserve"><value>Проверить фон и шкалу…</value></data>
+  <data name="FlowAdded" xml:space="preserve"><value>{0} · для сравнения доступно {1} из {2} линий. Выберите строку.</value></data>
+  <data name="FlowChoose" xml:space="preserve"><value>Выберите нуклид для проверки до 32 его самых интенсивных линий. В скобках указано число линий в справочнике.</value></data>
+  <data name="FlowUnavailable" xml:space="preserve"><value>{0} · в этом спектре нет пригодных окон для проверки.</value></data>
+  <data name="FlowUnresolved" xml:space="preserve"><value>Причина не установлена.</value></data>
+  <data name="FlowCancelReport" xml:space="preserve"><value>Отменить экспорт</value></data>
 </root>

@@ -1,0 +1,49 @@
+/* Scoped to the event walkthrough and its spectrum controls. */
+.event-guide .ev-steps,.event-guide .ev-stage,.event-guide .ev-lab{display:grid;gap:16px}
+.event-guide .ev-steps{grid-template-columns:repeat(4,1fr);margin:24px 0 12px;gap:8px;counter-reset:stage}
+.ev-steps button{display:flex;align-items:center;text-align:left;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px;cursor:pointer;background:var(--panel);color:var(--soft);font:inherit;font-weight:650;line-height:1.3}
+.ev-steps button:before{content:counter(stage);counter-increment:stage;display:grid;place-items:center;flex:none;width:26px;height:26px;border-radius:50%;background:var(--panel2);color:var(--muted);font-size:14px}
+.event-guide button[aria-pressed=true],.ev-steps button:hover{border-color:var(--gold);color:var(--goldink)}
+.ev-steps button[aria-pressed=true]:before{background:var(--gold);color:#171509}
+.event-guide .ev-stage{grid-template-columns:minmax(0,4fr) minmax(0,6fr);padding:20px;align-items:center}
+.event-guide .ev-lab{grid-template-columns:minmax(0,1.8fr) minmax(290px,1fr);margin:16px 0 12px;align-items:center}
+.event-guide .ev-row,.event-guide .ev-check,.event-guide .ev-slide{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.event-guide .ev-between{justify-content:space-between}
+.ev-paper,.ev-lab .ev-read{padding:16px;border:1px solid var(--line);background:var(--bg);border-radius:14px;font-variant-numeric:tabular-nums}
+.event-guide canvas{display:block;width:100%;height:220px;touch-action:pan-y}
+#ev-time{cursor:crosshair;height:188px}
+.ev-read h3{font-size:21px;line-height:1.25;color:var(--ink)}
+.event-guide .ev-slide{font-size:14px;color:var(--soft);margin:6px 0}
+.ev-slide input{flex:1;min-width:72px;margin:0}
+.ev-slide output{color:var(--goldink);font-weight:650}
+.event-guide .ev-check{flex-wrap:nowrap;align-items:baseline;margin:14px 0;cursor:pointer}
+.event-guide input{accent-color:var(--goldink)}
+.ev-read .ev-row{margin-top:14px}
+.ev-read .ev-row:first-child{margin-top:0}
+#ev-formats label{display:inline-block;margin:4px 20px 4px 0;cursor:pointer}
+#ev-observation,#ev-measure{border-top:1px solid var(--line);padding-top:10px;margin-top:12px;font-size:15px;color:var(--soft)}
+#ev-status:empty{display:none}
+.event-guide .ev-big{display:block;font-size:clamp(23px,2.4vw,32px);font-weight:750;color:var(--goldink);line-height:1.3}
+.event-guide .ev-keys{font-size:14px;color:var(--soft)}
+.ev-keys b:before{content:'';display:inline-block;vertical-align:middle;width:19px;border-top:3px solid var(--ok);margin-right:6px}
+.ev-keys b.ev-bg:before{border-top:3px dashed var(--blue)}
+.ev-keys b.ev-net:before{border-color:var(--goldink)}
+.ev-more{margin-top:22px}
+.ev-more details{border-bottom:1px solid var(--line)}
+.ev-more summary{cursor:pointer;padding:14px 0;font-weight:650}
+.ev-more summary::marker{color:var(--goldink)}
+.ev-more p{margin:0 0 16px;max-width:84ch;color:var(--soft)}
+.event-guide :focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+@media(max-width:850px){
+  .event-guide .ev-steps{grid-template-columns:repeat(2,1fr)}
+  .event-guide .ev-stage,.event-guide .ev-lab{grid-template-columns:minmax(0,1fr)}
+  .ev-lab .ev-read{grid-row:1}
+}
+@media(max-width:520px){
+  .event-guide .ev-steps button{font-size:14px;padding:9px 6px;gap:6px}
+  .ev-steps button:before{width:21px;height:21px;font-size:12px}
+  .event-guide .ev-stage,.event-guide .ev-paper,.ev-lab .ev-read{padding:10px}
+  .event-guide .btn{font-size:13px;padding:8px 10px}
+  .event-guide .ev-slide output{flex-basis:100%}
+  #ev-lines{display:grid;grid-template-columns:1fr 1fr;width:100%}
+}

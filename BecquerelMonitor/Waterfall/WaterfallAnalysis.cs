@@ -71,12 +71,15 @@ namespace BecquerelMonitor
             updatingReview = true;
             variability.Checked = false;
             hitList.Items.Clear();
+            hitPreview.Text = "";
             regimes.Items.Clear();
             goRegime.Enabled = regimes.Enabled = false;
             updatingReview = false;
             ShowJournal(false, true);
             detail.Enabled = false;
-            searchSummary.Text = resultSummary.Text = Get("AnalysisIdle");
+            archiveTools.Visible = false;
+            searchSummary.Text = "";
+            resultSummary.Text = Get("AnalysisIdle");
             findButton.Text = Get("FindChanges");
             searchProgress.Visible = false;
         }
@@ -181,6 +184,7 @@ namespace BecquerelMonitor
                 ClearResearch();
                 hitFilter = null;
                 found = result;
+                archiveTools.Visible = true;
                 driftResult = null;
                 ShowScope();
                 regimes.Items.Clear();

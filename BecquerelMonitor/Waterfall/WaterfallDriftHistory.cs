@@ -142,7 +142,9 @@ namespace BecquerelMonitor
                 var status=new Label { Text=Get(scale==null ? "DriftRawHint":"StudyDriftHint"), Dock=DockStyle.Bottom, AutoSize=false, Height=25 };
                 bar.Controls.Add(new Label { Text=Get(scale==null ? "DriftChannel" : "AnalysisKeV"),AutoSize=true });
                 bar.Controls.Add(energy); bar.Controls.Add(run); bar.Controls.Add(quick);
-                dialog.Controls.Add(grid); dialog.Controls.Add(status); dialog.Controls.Add(bar);
+                var scope = LabelFor("FlowDriftInfo");
+                scope.Dock = DockStyle.Top;
+                dialog.Controls.Add(grid); dialog.Controls.Add(status); dialog.Controls.Add(scope); dialog.Controls.Add(bar);
                 WaterfallDriftPoint[] points=null;
                 quick.Enabled=scale!=null;
                 quick.Click+=(s,e)=>ShowQuickStability();

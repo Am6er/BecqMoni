@@ -27,6 +27,8 @@ namespace BecquerelMonitor
             internal AswfSlice Sample, Reference;
             internal PolynomialEnergyCalibration Scale;
             internal double[] Companions, Anchors;
+            internal string[] LineNames;
+            internal string Outcome;
             internal WaterfallResearch.Result Research;
             internal WaterfallExternal.Result External;
         }
@@ -37,11 +39,16 @@ namespace BecquerelMonitor
         {
             var search=manualCoverage??found;
             if (search==null) throw new InvalidOperationException(Get("StudyChoose"));
+            var library = LibraryTransitions();
+            var names = LibraryLabels(comparison, library);
             return new ReportData {
                 Drift=manualCoverage==null ? driftResult : null,File=Path.GetFileName(SourcePath),
                 Range=manualCoverage==null ? searched.ToString() : RowSpan(search.Parts.First().First,search.Parts.Last().Last),
                 Summary=manualCoverage==null ? StudySummary(found) : Get("StudyManualScope"),
-                Search=search,Hit=activeHit,Pair=comparison,Sample=analysisSample,Reference=analysisBackground,
+                Outcome=comparison==null ? null : string.Join(Environment.NewLine,
+                    EventResult(activeHit), SignalSummary(comparison,names,library), ScaleState(comparison),
+                    comparison.Suspect || comparison.Lines.Count == 0 ? "" : Get("FlowLibraryHint")),
+                LineNames=names,Search=search,Hit=activeHit,Pair=comparison,Sample=analysisSample,Reference=analysisBackground,
                 Scale=calibration,Companions=choice?.Companions,Candidate=choice?.Candidate,Anchors=choice?.Anchors,
                 Background=analysisRanges==null ? "" : RangeText(),Research=manualCoverage==null ? researchResult : null,External=manualCoverage==null ? externalResult : null
             };
@@ -64,6 +71,7 @@ namespace BecquerelMonitor
             {
                 var token=job.Token;
                 searchSummary.Text=Get("StudyReportBusy");
+                saveEvent.Text=Get("FlowCancelReport");
                 try
                 {
                     await Task.Run(()=>WriteReport(snapshot,path,token),token);
@@ -74,6 +82,7 @@ namespace BecquerelMonitor
                 finally
                 {
                     reporting=null;
+                    if(!closed) saveEvent.Text=Get("FlowSave");
                     if(!closed && searchSummary.Text==Get("StudyReportBusy")) searchSummary.Text=savedSummary;
                 }
             }
@@ -114,6 +123,7 @@ namespace BecquerelMonitor
             Property("Truncated",r.Limited);Property("Rows pending",r.Pending);
             if(d.Pair!=null)
             {
+                Property(Get("FlowResult"),d.Outcome);
                 Property(Get("AnalysisSample"),RowSpan(d.Hit.First,d.Hit.Last));Property(Get("Background"),d.Background);
                 Property("Live [s], sample",d.Sample.Seconds);Property("Live [s], reference",d.Reference.Seconds);
                 Property("Anchors [keV]",d.Anchors==null ? "auto" : JoinValues(d.Anchors));
@@ -153,7 +163,7 @@ namespace BecquerelMonitor
             yield return events;
             if(d.Pair!=null)
             {
-                foreach(var t in Evidence(d.Pair,d.Sample,d.Reference,d.Scale,d.Hit,r,d.Candidate,d.Companions,ext!=null)) yield return t;
+                foreach(var t in Evidence(d.Pair,d.Sample,d.Reference,d.Scale,d.Hit,r,d.Candidate,d.Companions,ext!=null,d.LineNames)) yield return t;
                 var spectrum=new StudyTable(Get("StudyReportNet"),"ch","keV",Get("AnalysisSample"),Get("Background"),
                     Get("StudyReportFit"),"Δ raw [cps]","Δ [cps]","u raw [cps]");
                 for(int i=0;i<d.Sample.Counts.Length;i++)
@@ -239,6 +249,7 @@ namespace BecquerelMonitor
                             "</style><h1>"+H(title)+"</h1><p>"+H(d.Summary)+"</p><p>"+H(Get("StudyReportNote"))+"</p>");
                         if(d.Pair!=null)
                         {
+                            output.WriteLine("<h2>"+H(Get("FlowResult"))+"</h2><p>"+H(d.Outcome)+"</p>");
                             int n=d.Sample.Counts.Length;
                             var delta=Enumerable.Range(0,n).Select(i=>d.Sample.Counts[i]/d.Sample.Seconds-d.Pair.Reference[i]/d.Reference.Seconds).ToArray();
                             double peak=Math.Max(1e-12,delta.Max(x=>Math.Abs(x)));

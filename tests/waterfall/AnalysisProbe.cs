@@ -241,6 +241,11 @@ static class AnalysisProbe
                     right.DrawToBitmap(image, new Rectangle(doc.Width,0,right.Width,right.Height));
                     image.Save(Path.Combine(dir,name+".png"));
                 }
+                using (var panel = new Bitmap(right.Width, right.Height))
+                {
+                    right.DrawToBitmap(panel, new Rectangle(0,0,right.Width,right.Height));
+                    panel.Save(Path.Combine(dir,name+"-panel.png"));
+                }
             }
             right.Text = "BecqMoni";
             foreach (var form in new[] { doc, right })
@@ -323,6 +328,8 @@ static class AnalysisProbe
                     Check(Field<int>(p,"Low") <= 588 && Field<int>(p,"High") >= 588, "pulse band");
                 }
             }
+            Check(!list.HorizontalScrollbar && list.DrawMode == DrawMode.OwnerDrawFixed, "wide journal");
+            Check(F<Label>("hitPreview").Text.Length > 0 == (n > 0), "missing or stale event counts");
             Shot("02-events");
             if (n > 0)
             {
@@ -340,6 +347,14 @@ static class AnalysisProbe
                 }
                 F<Button>("detail").PerformClick();
                 Shot("03-review");
+                var pages = F<TabControl>("reviewPages");
+                Check(pages.SelectedIndex == 0 && pages.TabCount == 3, "missing event result");
+                Check(F<Label>("findingSummary").Text.Length > 0, "missing summary");
+                pages.SelectedIndex = 1;
+                Shot("20-background");
+                pages.SelectedIndex = 2;
+                Shot("21-tools");
+                pages.SelectedIndex = 0;
                 Console.WriteLine(F<Label>("reviewValue").Text + " " + F<Label>("referenceInfo").Text + " " + F<Label>("lineInfo").Text);
                 var cmp = F<object>("comparison");
                 if (args.Length > 4) Check(cmp != null, "missing comparison");
@@ -475,6 +490,8 @@ static class AnalysisProbe
                     Export(html,CancellationToken.None); Export(csv,CancellationToken.None);
                     Check(File.ReadAllText(html).Contains("<svg") && File.ReadAllText(csv).Contains(Field<string>(found,"Digest")) &&
                         Field<string>(found,"Digest").Length==64,"report missing input or spectrum");
+                    Check(System.Net.WebUtility.HtmlDecode(File.ReadAllText(html)).Contains(F<Label>("findingSummary").Text) &&
+                        File.ReadAllText(csv).Contains(F<Label>("findingSummary").Text.Split('\r','\n')[0]), "report missing outcome");
                     Check(File.ReadAllText(csv).Contains("3%") && File.ReadAllText(html).Contains("3%"),
                         "report missing detection reference");
                     long bytes=new FileInfo(html).Length;
@@ -511,6 +528,9 @@ static class AnalysisProbe
                     Console.WriteLine(F<Label>("lineInfo").Text);
                     Check(Field<int>(Field<object>(F<object>("frame"),"View"),"Layer") == 1, "difference layer");
                     Check(F<object>("Background") == null, "overwrote user background");
+                    Check(lines.Columns.Count == 5, "library column missing");
+                    Check(F<Button>("saveEvent").Enabled, "report unavailable");
+                    pages.SelectedIndex = 2;
                     var manager = DocumentManager.GetInstance();
                     object[] pair = null;
                     Action<object,object,string,BackgroundMode> transferred = (sample, reference, note, mode) =>
@@ -558,6 +578,32 @@ static class AnalysisProbe
                     }
                     finally {AppUi.Probe=previousProbe;}
                     Console.WriteLine("PASS sample, difference and separate original spectra");
+                }
+                pages.SelectedIndex = 0;
+                if (args.Length > 5 && args[5] == "library")
+                {
+                    using (var choose = new System.Windows.Forms.Timer { Interval = 60 })
+                    {
+                        choose.Tick += (s,e) =>
+                        {
+                            var window = Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.Modal);
+                            if (window == null) return;
+                            choose.Stop();
+                            var library = window.Controls.OfType<ListBox>().Single();
+                            library.SelectedIndex = library.FindString("Co-60 ");
+                            window.Controls.OfType<Button>().Single().PerformClick();
+                        };
+                        choose.Start();
+                        F<Button>("reviewNuclide").PerformClick();
+                    }
+                    Shot("22-co60");
+                    var updated = F<ListView>("linesView");
+                    foreach (var energy in new[] { "1173", "1332" })
+                        Check(updated.Items.Cast<ListViewItem>().Any(item => item.Text == energy &&
+                            item.SubItems[1].Text.Contains("Co-60") && updated.ClientRectangle.IntersectsWith(item.Bounds)),
+                            "missing or hidden Co-60 transition at " + energy);
+                    Check(F<Label>("lineInfo").Text.Contains("Co-60"), "missing candidate");
+                    Console.WriteLine("PASS Co-60 library choice");
                 }
                 right.ClientSize = new Size(326,440);
                 Shot("05-narrow");

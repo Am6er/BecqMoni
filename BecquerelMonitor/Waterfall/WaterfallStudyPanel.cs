@@ -539,6 +539,7 @@ namespace BecquerelMonitor
                 var label=LabelFor("StudyTune");
                 var enabled=Check("AnalysisAlign",choice.Align);
                 var apply=ButtonFor("StudyOK");
+                Line(footer,LabelFor("FlowFileHint"));
                 Line(footer,label);
                 Line(footer,anchors);
                 Line(footer,enabled,apply);

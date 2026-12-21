@@ -81,26 +81,30 @@ namespace BecquerelMonitor
                 var apply=ButtonFor("StudyOK"); apply.Dock=DockStyle.Bottom;
                 apply.DialogResult=DialogResult.OK;
                 list.DoubleClick+=(s,e)=>form.DialogResult=DialogResult.OK;
-                form.Controls.Add(list);form.Controls.Add(apply);
+                var help = LabelFor("FlowChoose");
+                help.Dock = DockStyle.Top;
+                form.Controls.Add(list);form.Controls.Add(apply);form.Controls.Add(help);
                 if (form.ShowDialog(this)!=DialogResult.OK || closed || choice==null || list.SelectedIndex<0) return;
                 var selected=library[list.SelectedIndex];
                 choice.Candidate=selected.Key;
                 choice.Companions=selected.OrderByDescending(x=>x.Intencity).Select(x=>x.Energy).Distinct().Take(32).ToArray();
                 choice.Line=-1;
+                reviewPages.SelectedIndex=0;
                 SetReference();
             }
         }
 
-        static StudyTable LineTable(string title, WaterfallComparison pair, string candidate, double[] companions)
+        static StudyTable LineTable(string title, WaterfallComparison pair, string candidate, double[] companions, string[] names)
         {
-            var t=new StudyTable(title,Get("StudyNuclide"),Get("AnalysisKeV"),"A/B/C/D [ch)",Get("AnalysisSample"),
+            var t=new StudyTable(title,Get("FlowCandidate"),Get("AnalysisKeV"),"A/B/C/D [ch)",Get("AnalysisSample"),
                 Get("Background"),"Δ "+Get("Cps"),"u(Δ)","%",Get("StudyBandsA"),Get("StudyBandsB"),Get("StudyQuality"),Get("StudyLimit"));
-            foreach(var l in pair.Lines)
+            for (int i=0; i<pair.Lines.Count; i++)
             {
-                bool overlap=pair.Lines.Any(other=>other!=l && Math.Abs(other.Energy-l.Energy)>0.6 && other.B<l.D && other.C>l.A);
+                var l=pair.Lines[i];
+                bool overlap=WindowOverlap(pair,l);
                 string quality=pair.Suspect ? Get("AnalysisMixed") : overlap ? Get("StudyOverlap") :
                     l.Error<=0 || Math.Abs(l.Difference)<2*l.Error ? Get("StudyWeak") : Get("StudyEstimate");
-                t.Add(-1,-1,companions.Contains(l.Energy) ? candidate : "",l.Energy,
+                t.Add(-1,-1,names[i],l.Energy,
                     string.Join("/",new[]{l.A,l.B,l.C,l.D}),l.SampleRate,l.BackgroundRate,l.Difference,l.Error,l.Percent,
                     string.Join(" / ",l.SampleAreas.Select(N)),string.Join(" / ",l.BackgroundAreas.Select(N)),quality,overlap ? double.NaN : l.DetectionLimit);
             }
@@ -110,7 +114,7 @@ namespace BecquerelMonitor
         }
 
         static StudyTable[] Evidence(WaterfallComparison pair,AswfSlice a,AswfSlice b,
-            PolynomialEnergyCalibration scale,Scan.Hit hit,Scan.Result scan,string candidate,double[] companions,bool external)
+            PolynomialEnergyCalibration scale,Scan.Hit hit,Scan.Result scan,string candidate,double[] companions,bool external,string[] names)
         {
             var t=new StudyTable(Get("StudyHypotheses"),Get("StudyHypotheses"),Get("StudyEvidence"),Get("StudyCaution"));
             var bands=new StudyTable(Get("Band"),Get("Band"),"ch [a,b)",Get("AnalysisSample"),Get("Background"),
@@ -168,14 +172,14 @@ namespace BecquerelMonitor
             CheckCause("Pile","Δ "+Get("Cps")+"   Σ "+total+"   2750–2900  "+tail+"   2750–3000  "+wide);
             CheckCause("Cosmic","Δ "+Get("Cps")+"   ch "+(n-1).ToString(Inv)+"  "+last+"  "+Get(external?"StudyExternal":"ExternalNone"));
             CheckCause("Shape","L₁ "+N(f.L1)+"   H "+N(f.Hellinger)+"   JS "+N(f.JensenShannon)+"   D "+N(f.Deviance));
-            return new[]{t,LineTable(Get("AnalysisLines"),pair,candidate,companions),bands,PeakTable(pair)};
+            return new[]{t,LineTable(Get("AnalysisLines"),pair,candidate,companions,names),bands,PeakTable(pair)};
         }
 
         void ShowHypotheses()
         {
             if(comparison==null) {reviewValue.Text=Get("StudyInspect");return;}
             Tables("StudyHypotheses",Get("StudyEvidenceHint")+Environment.NewLine+Get("StudyLimitHint")+Environment.NewLine+ScaleSummary(comparison),
-                Evidence(comparison,analysisSample,analysisBackground,calibration,activeHit,found,choice.Candidate,choice.Companions,externalResult!=null));
+                Evidence(comparison,analysisSample,analysisBackground,calibration,activeHit,found,choice.Candidate,choice.Companions,externalResult!=null,LibraryLabels(comparison)));
         }
 
         async void CompareNeighbors()
@@ -184,6 +188,7 @@ namespace BecquerelMonitor
             if(h==null || h.BeforeFirst<0 || h.AfterFirst<0 || RecordingNow || comparison==null || comparing!=null)
             { MessageBox.Show(this,Get("StudySideMissing"));return; }
             var scan=found; var version=stamp; var a=analysisSample; var scale=calibration; var current=choice;
+            var labels = LibraryTransitions();
             bool align=current.Align;
             var anchors=current.Anchors; var companions=current.Companions;
             using(var job=comparing=new CancellationTokenSource())
@@ -209,7 +214,7 @@ namespace BecquerelMonitor
                                 var pair=WaterfallComparison.Build(x,y,scale,align,h.Drift,0,anchors);
                                 pair.AddLines(x,y,scale,companions);
                                 return LineTable(Get(title)+" · "+Get(pair.Aligned?"AnalysisCorrected":"AnalysisUncorrected"),
-                                    pair,current.Candidate,companions);
+                                    pair,current.Candidate,companions,LibraryLabels(pair,labels));
                             }
                             var all=new[]{Lines(a,left,"AnalysisBefore"),Lines(a,right,"AnalysisAfter"),
                                 Lines(a,Combine(new[]{left,right}),"AnalysisBoth"),Lines(right,left,"StudySides")};

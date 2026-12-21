@@ -30,7 +30,7 @@ namespace BecquerelMonitor
         readonly NumericUpDown pickFirst = Number(), pickLast = Number();
         readonly ComboBox regimes = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         readonly Button goRegime = ButtonFor("AnalysisGoRegime");
-        readonly ListBox hitList = new ListBox { Height = 245, IntegralHeight = false, HorizontalScrollbar = true };
+        readonly ListBox hitList = new ListBox { Height = 245, IntegralHeight = false, HorizontalScrollbar = false };
         readonly ListView linesView = new ListView { View = System.Windows.Forms.View.Details, FullRowSelect = true,
             HideSelection = false, MultiSelect = false, Height = 165, HeaderStyle = ColumnHeaderStyle.Nonclickable };
 
@@ -86,20 +86,27 @@ namespace BecquerelMonitor
             hitsTable = Section();
             hitsTable.Visible = false;
             eventPage.Controls.Add(hitsTable);
+            SetUpJournal();
             Line(hitsTable, resultSummary);
             resultSummary.Text = Get("AnalysisIdle");
             Line(hitsTable, filterHits, AnalysisButton("AnalysisMarks", () => ShowJournal(false, true)));
+            Line(hitsTable, LabelFor("FlowBasis"));
             Line(hitsTable, hitList);
+            Line(hitsTable, hitPreview);
             Line(hitsTable, detail);
+            detail.BackColor = Color.LightBlue;
+            detail.UseVisualStyleBackColor = false;
             Line(hitsTable, newSearch, AnalysisButton("AnalysisReturn", ReturnToSelection));
             Line(hitsTable, AnalysisButton("StudyWindows", ShowWindows), AnalysisButton("StudyFilter", FilterJournal));
-            Line(hitsTable, LabelFor("StudyEstimate"));
             newSearch.Click += (s,e) => Tools.SelectedTab = analysisPage;
             detail.Click += (s,e) => ShowHit();
             hitList.SelectedIndexChanged += (s,e) =>
             {
                 if (!updatingReview && hitList.SelectedItem is HitItem item)
+                {
+                    DescribeSelection(item.Hit);
                     PreviewHit(item.Hit, false);
+                }
             };
             hitList.DoubleClick += (s,e) => ShowHit();
             hitList.KeyDown += (s,e) =>
@@ -111,22 +118,28 @@ namespace BecquerelMonitor
             BuildReviewCard();
             var page = Page("Analysis");
             analysisPage = (TabPage)page.Parent;
+            findButton.BackColor = Color.LightBlue;
+            findButton.UseVisualStyleBackColor = false;
+            Line(page, findButton);
+            Line(page, searchProgress);
             Line(page, scopeInfo);
+            Line(page, LabelFor("FlowStart"));
             Line(page, LabelFor("AnalysisScope"), searchScope);
             Line(page, LabelFor("StudyWhat"), searchKind);
             Line(page, includeBand);
             Line(page, LabelFor("StudyMode"), studyModel);
             Line(page, AnalysisButton("StudyConfigure", ConfigureStudy));
-            Line(page, findButton);
-            Line(page, searchProgress);
             Line(page, searchSummary);
-            Line(page, AnalysisButton("StudyReview", ShowAudit), AnalysisButton("StudyMethods", ShowResearch));
-            Line(page, AnalysisButton("StudyExternal", ShowExternal), AnalysisButton("StudyReport", ExportStudy));
-            Line(page, AnalysisButton("AnalysisFound", () => { ShowJournal(false); Tools.SelectedTab = eventPage; }),
+            Line(page, AnalysisButton("AnalysisManual", CompareSelection));
+            Line(page, archiveTools);
+            archiveTools.Visible = false;
+            Line(archiveTools, AnalysisButton("StudyReview", ShowAudit), AnalysisButton("StudyMethods", ShowResearch));
+            Line(archiveTools, AnalysisButton("StudyExternal", ShowExternal), AnalysisButton("StudyReport", ExportStudy));
+            Line(archiveTools, AnalysisButton("AnalysisFound", () => { ShowJournal(false); Tools.SelectedTab = eventPage; }),
                 AnalysisButton("AnalysisStability", ShowStability));
-            Line(page, LabelFor("AnalysisRegimes"));
-            Line(page, regimes);
-            Line(page, goRegime);
+            Line(archiveTools, LabelFor("AnalysisRegimes"));
+            Line(archiveTools, regimes);
+            Line(archiveTools, goRegime);
             goRegime.Enabled = regimes.Enabled = false;
             goRegime.Click += (s,e) =>
             {
@@ -137,10 +150,8 @@ namespace BecquerelMonitor
                 FitRows();
                 searchScope.SelectedIndex = 1;
             };
-            Line(page, AnalysisButton("AnalysisManual", CompareSelection));
             Line(page, variability);
             Line(page, LabelFor("AnalysisVariabilityHint"));
-            Line(page, LabelFor("StudyEstimate"));
             findButton.Click += (s,e) => FindChanges();
             variability.CheckedChanged += (s,e) =>
             {
@@ -148,7 +159,8 @@ namespace BecquerelMonitor
                 if (variability.Checked) spectrum.Checked = true;
                 RequestFrame();
             };
-            searchSummary.Text = resultSummary.Text = Get("AnalysisIdle");
+            searchSummary.Text = "";
+            resultSummary.Text = Get("AnalysisIdle");
             detail.Enabled = false;
             void Stale(object s, EventArgs e)
             {
@@ -181,24 +193,6 @@ namespace BecquerelMonitor
             };
         }
 
-        sealed class HitItem
-        {
-            internal Hit Hit;
-            public override string ToString()
-            {
-                var h = Hit;
-                string band = h.Low < 0 ? Get("AnalysisTotal") : Format("AnalysisChannels", h.Low, h.High);
-                var start = h.Start.ToLocalTime();
-                var end = h.End.ToLocalTime();
-                string clock = (h.End - h.Start).TotalMinutes < 2 ? "HH:mm:ss" : "HH:mm";
-                return start.ToString("dd.MM " + clock, Inv) + "–" +
-                    end.ToString(start.Date == end.Date ? clock : "dd.MM " + clock, Inv) + "   " +
-                    N(h.Exposure) + " s   " +
-                    (h.Drift ? Get("AnalysisShift") : band) + "   " +
-                    h.Observed.ToString("0", Inv) + " / " + h.Expected.ToString("0.##", Inv);
-            }
-        }
-
         void FillHits()
         {
             if (found == null) return;
@@ -209,13 +203,16 @@ namespace BecquerelMonitor
                 hitList.Items.Clear();
                 foreach (var hit in found.Hits)
                     if ((filterHits.SelectedIndex == 0 || hit.Drift == (filterHits.SelectedIndex == 2)) && (hitFilter == null || hitFilter(hit)))
-                        hitList.Items.Add(new HitItem { Hit = hit });
+                        hitList.Items.Add(DescribeHit(hit));
             }
             finally { hitList.EndUpdate(); updatingReview = false; }
+            hitPreview.Text = "";
             detail.Enabled = hitList.Items.Count > 0;
             if (detail.Enabled)
             {
-                resultSummary.Text = StudySummary(found) + (hitFilter == null ? "" : Environment.NewLine + Format("StudyFiltered",hitList.Items.Count));
+                resultSummary.Text = Format("FlowFound",hitList.Items.Count,found.Hits.Count) + " · " + ModelName(found.Settings.Model);
+                if (found.Limited) resultSummary.Text += Environment.NewLine + Get("StudyPartial");
+                if (found.InitialUnstable) resultSummary.Text += Environment.NewLine + Get("StudyUnstable");
                 hitList.SelectedIndex = 0;
             }
             else
@@ -232,15 +229,12 @@ namespace BecquerelMonitor
             card.Visible = false;
             eventPage.Controls.Add(card);
             var head = Section();
-            var scroll = new Panel { AutoScroll = true, Dock = DockStyle.Fill };
-            var body = Section();
-            var footer = Actions(AnalysisButton("AnalysisReturn", ReturnToSelection),
-                AnalysisButton("AnalysisDetails", ShowCalculations), openPair);
+            var footer = Actions(showEvidence, saveEvent);
+            showEvidence.Click += (s,e) => ShowHypotheses();
             footer.Dock = DockStyle.Bottom;
-            card.Controls.Add(scroll);
+            card.Controls.Add(reviewPages);
             card.Controls.Add(head);
             card.Controls.Add(footer);
-            scroll.Controls.Add(body);
             Line(head, Actions(backHit, prevHit, nextHit));
             Line(head, reviewTitle);
             Line(head, latestRow);
@@ -251,13 +245,44 @@ namespace BecquerelMonitor
                 follow.Checked=true;
                 if(count>0) SelectRows(count-1,count-1,false);
             };
-            reviewValue.ForeColor = Color.MidnightBlue;
-            reviewValue.BackColor = Color.AliceBlue;
-            Line(head, reviewValue);
-            Line(head, lineInfo);
             prevHit.Click += (s,e) => MoveHit(-1);
             nextHit.Click += (s,e) => MoveHit(1);
             backHit.Click += (s,e) => LeaveHit();
+            saveEvent.Click += (s,e) => ExportStudy();
+            saveEvent.BackColor = Color.LightBlue;
+            saveEvent.UseVisualStyleBackColor = false;
+
+            TableLayoutPanel ReviewPage(string key)
+            {
+                var tab = new TabPage(Get(key)) { AutoScroll = true, Padding = new Padding(3), BackColor = SystemColors.Control };
+                var table = Section();
+                tab.Controls.Add(table);
+                reviewPages.TabPages.Add(tab);
+                return table;
+            }
+
+            var result = ReviewPage("FlowResult");
+            var body = ReviewPage("FlowReference");
+            var extra = ReviewPage("FlowMore");
+            reviewValue.ForeColor = Color.MidnightBlue;
+            reviewValue.BackColor = Color.AliceBlue;
+            reviewValue.Padding = new Padding(5);
+            Line(result, reviewValue);
+            Line(result, referenceSummary);
+            Line(result, findingSummary);
+            Line(result, correctionSummary);
+            Line(result, openScale);
+            openScale.Click += (s,e) => reviewPages.SelectedIndex = 1;
+            Line(result, lineTitle);
+            Line(result, linesView);
+            Line(result, lineInfo);
+            Line(result, LabelFor("FlowPlot"), plotMode);
+            Line(result, reviewNuclide, lineHistory);
+            reviewNuclide.Click += (s,e) => SelectCompanions();
+            Line(result, libraryHint);
+
+            Line(body, samplePeriod);
+            Line(body, LabelFor("FlowBackground"));
             Line(body, Actions(before, both, after));
             Line(body, referenceInfo);
             Line(body, AnalysisButton("AnalysisPick", PickReference), AnalysisButton("AnalysisFit", FitComparison));
@@ -270,13 +295,24 @@ namespace BecquerelMonitor
             before.Click += (s,e) => ChangeReference(0);
             both.Click += (s,e) => ChangeReference(1);
             after.Click += (s,e) => ChangeReference(2);
-            Line(body, mapMode);
-            Line(body, plotMode);
+            Line(body, AnalysisButton("StudySidesAction", CompareNeighbors));
             Line(body, alignReference);
-            Line(body, AnalysisButton("StudyScales", ShowCalibration), AnalysisButton("StudyHypotheses", ShowHypotheses));
-            Line(body, AnalysisButton("StudySidesAction", CompareNeighbors), AnalysisButton("StudyNuclide", SelectCompanions));
-            Line(body, AnalysisButton("StudySample", () => TransferStudy(1)), AnalysisButton("StudyNet", () => TransferStudy(2)));
-            Line(body, AnalysisButton("StudyFsa", () => TransferStudy(3)), AnalysisButton("StudyReport", ExportStudy));
+            Line(body, correctionDetails);
+            Line(body, scaleLine);
+            Line(body, AnalysisButton("StudyScales", ShowCalibration), AnalysisButton("AnalysisStability", ShowStability));
+            Line(body, AnalysisButton("FlowControlPeaks", ShowPeaks));
+
+            Line(extra, LabelFor("FlowMap"), mapMode);
+            Line(extra, AnalysisButton("AnalysisLibrary", AddLibraryLine), AnalysisButton("FitX", FitChannels));
+            Line(extra, LabelFor("AnalysisLineHint"));
+            Line(extra, AnalysisButton("AnalysisDetails", ShowCalculations), openPair);
+            Line(extra, LabelFor("FlowTransfer"));
+            Line(extra, AnalysisButton("StudySample", () => TransferStudy(1)), AnalysisButton("StudyNet", () => TransferStudy(2)));
+            Line(extra, AnalysisButton("StudyFsa", () => TransferStudy(3)), AnalysisButton("AnalysisReturn", ReturnToSelection));
+            reviewPages.SelectedIndexChanged += (s,e) =>
+            {
+                if (reviewPages.SelectedIndex != 1 && pickingReference) CancelPicking();
+            };
             mapDisplay.SelectedIndexChanged += (s,e) =>
             {
                 if (updatingReview || choice == null) return;
@@ -307,25 +343,24 @@ namespace BecquerelMonitor
                 choice.Align = alignReference.Checked;
                 SetReference();
             };
-            Line(body, AnalysisButton("AnalysisPeaks", ShowPeaks), AnalysisButton("AnalysisStability", ShowStability));
-            lineHistory.AutoSize = false;
-            lineHistory.Height = lineHistory.Font.Height + 14;
-            Line(body, LabelFor("AnalysisLines"), lineHistory);
             lineHistory.Click += (s,e) => ShowHistory();
-            foreach (var key in new[] { "AnalysisEnergy", "AnalysisSample", "Background", "AnalysisPercent" })
-                linesView.Columns.Add(Get(key), 73, HorizontalAlignment.Right);
+            foreach (var key in new[] { "AnalysisEnergy", "FlowName", "AnalysisSample", "Background", "AnalysisPercent" })
+                linesView.Columns.Add(Get(key), 60, key == "FlowName" ? HorizontalAlignment.Left : HorizontalAlignment.Right);
+            linesView.ShowItemToolTips = true;
             linesView.Resize += (s,e) =>
             {
-                int w = Math.Max(55, (linesView.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 3) / 4);
-                foreach (ColumnHeader column in linesView.Columns) column.Width = w;
+                int w = Math.Max(225, linesView.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 3);
+                int normal = w / 5;
+                int small = w / 6;
+                int referenceWidth = Math.Max(normal, Math.Min(w * 27 / 100,
+                    TextRenderer.MeasureText(linesView.Columns[3].Text, linesView.Font).Width + 18));
+                int[] widths = { small, w - normal - referenceWidth - 2*small, normal, referenceWidth, small };
+                for (int i=0; i<widths.Length; i++) linesView.Columns[i].Width = widths[i];
             };
             linesView.SelectedIndexChanged += (s,e) =>
             {
                 if (!updatingReview && linesView.SelectedIndices.Count != 0) FocusLine(linesView.SelectedIndices[0]);
             };
-            Line(body, linesView);
-            Line(body, AnalysisButton("AnalysisLibrary", AddLibraryLine), AnalysisButton("FitX", FitChannels));
-            Line(body, LabelFor("AnalysisLineHint"));
             openPair.Click += (s,e) => SetReference(true);
             void AttachEscape(Control parent)
             {
@@ -347,13 +382,18 @@ namespace BecquerelMonitor
             hitsTable.Visible = !marks && !review;
             card.Visible = review;
             eventPage.AutoScroll = !review;
-            if (review) card.BringToFront();
+            if (review)
+            {
+                reviewPages.SelectedIndex = 0;
+                card.BringToFront();
+            }
         }
 
         void MoveHit(int delta)
         {
             int index = hitList.SelectedIndex + delta;
             if (index < 0 || index >= hitList.Items.Count) return;
+            reviewPages.SelectedIndex = 0;
             hitList.SelectedIndex = index;
             FocusHit();
         }
@@ -456,7 +496,7 @@ namespace BecquerelMonitor
                 backHit.Text = Get(manualReview ? "AnalysisBackManual" : "AnalysisBack");
                 prevHit.Enabled = !manualReview && hitList.SelectedIndex > 0;
                 nextHit.Enabled = !manualReview && hitList.SelectedIndex + 1 < hitList.Items.Count;
-                reviewTitle.Text = Format("AnalysisRows", First + 1, Last + 1) +
+                reviewTitle.Text = (manualReview ? Format("AnalysisRows", First + 1, Last + 1) : EventTime(h)) +
                     (manualReview ? "" : "   ·   " + (hitList.SelectedIndex + 1).ToString(Inv) + " / " + hitList.Items.Count.ToString(Inv));
                 before.Enabled = h.BeforeFirst >= 0;
                 after.Enabled = h.AfterFirst >= 0 && !RecordingNow;
@@ -473,25 +513,58 @@ namespace BecquerelMonitor
                 openPair.Enabled = false;
                 lineHistory.Enabled = comparison != null && !comparison.Suspect && comparison.Lines.Count > 0;
                 linesView.Items.Clear();
-                lineInfo.Text = referenceInfo.Text = "";
+                lineInfo.Text = referenceInfo.Text = referenceSummary.Text = findingSummary.Text = "";
+                correctionSummary.Text = correctionDetails.Text = scaleLine.Text = "";
+                bool hasLines = comparison != null && !comparison.Suspect && comparison.Lines.Count > 0;
+                lineTitle.Visible = libraryHint.Visible = linesView.Visible = lineHistory.Visible = hasLines;
+                reviewNuclide.Visible = comparison != null && !comparison.Suspect && calibration != null;
+                openScale.Visible = comparison?.Suspect == true || comparison == null && issue != Get("Reading");
+                samplePeriod.Text = Format("AnalysisRows",First+1,Last+1);
+                showEvidence.Enabled = saveEvent.Enabled = comparison != null;
+                reviewNuclide.Enabled = comparison != null && calibration != null && !comparison.Suspect;
                 reviewValue.Text = issue ?? "";
-                if (comparison == null) return;
-                double x = analysisSample.Total / analysisSample.Seconds, y = analysisBackground.Total / analysisBackground.Seconds;
-                reviewValue.Text = Format("AnalysisRates", x, y, x - y, y > 0 ? NumberText(100 * (x / y - 1)) + "%" : "—");
-                referenceInfo.Text = Format("AnalysisBackground", RangeText(), analysisBackground.Seconds);
-                if (comparison.Suspect)
+                if (comparison == null)
                 {
-                    lineInfo.Text = Get("AnalysisMixed");
+                    referenceInfo.Text = issue;
+                    if (issue != Get("Reading")) findingSummary.Text = Get("FlowNeedReference");
                     return;
                 }
-                lineInfo.Text = Get(comparison.Aligned ? "AnalysisCorrected" : "AnalysisUncorrected");
-                foreach (var l in comparison.Lines)
-                    linesView.Items.Add(new ListViewItem(new[] { NumberText(l.Energy), NumberText(l.SampleRate),
-                        NumberText(l.BackgroundRate), NumberText(l.Percent) }));
+                reviewValue.Text = EventResult(h);
+                referenceSummary.Text = referenceInfo.Text = Format("AnalysisBackground", RangeText(), analysisBackground.Seconds);
+                correctionSummary.Text = ScaleState(comparison);
+                correctionDetails.Text = correctionSummary.Text +
+                    (comparison.Aligned ? Environment.NewLine + TransformLabel(comparison) : "") +
+                    Environment.NewLine + Get("FlowTransfer");
+                var library = LibraryTransitions();
+                var names = LibraryLabels(comparison, library);
+                findingSummary.Text = SignalSummary(comparison, names, library);
+                if (comparison.Suspect || comparison.Lines.Count == 0) return;
+                lineInfo.Text = Get("FlowPick");
+                for (int i=0; i<comparison.Lines.Count; i++)
+                {
+                    var l = comparison.Lines[i];
+                    var item = new ListViewItem(new[] { NumberText(l.Energy),
+                        string.IsNullOrEmpty(names[i]) ? "—" : names[i], NumberText(l.SampleRate),
+                        NumberText(l.BackgroundRate), NumberText(l.Percent) });
+                    item.ToolTipText = LineLabel(l,names[i]) + " " + Get("AnalysisKeV") +
+                        (WindowOverlap(comparison,l) ? " · " + Get("StudyOverlap") : "");
+                    if (choice.Companions.Contains(l.Energy) && !SystemInformation.HighContrast)
+                        item.BackColor = Color.LightCyan;
+                    linesView.Items.Add(item);
+                }
                 if (choice.Line >= 0 && choice.Line < linesView.Items.Count)
                 {
                     linesView.Items[choice.Line].Selected = true;
+                    linesView.EnsureVisible(choice.Line);
                     ShowLineValue(comparison.Lines[choice.Line]);
+                }
+                else if (choice.Companions.Length > 0)
+                {
+                    var indices = choice.Companions.Select(en => comparison.Lines.FindIndex(l => l.Energy == en))
+                        .Where(i => i >= 0).ToArray();
+                    lineInfo.Text = indices.Length == 0 ? Format("FlowUnavailable", choice.Candidate) :
+                        Format("FlowAdded", choice.Candidate, indices.Length, choice.Companions.Length);
+                    if (indices.Length > 0) linesView.TopItem = linesView.Items[indices[0]];
                 }
             }
             finally { updatingReview = false; }
@@ -499,8 +572,11 @@ namespace BecquerelMonitor
 
         void ShowLineValue(WaterfallComparison.Line line)
         {
-            lineInfo.Text = Format("AnalysisDifference", line.Energy, line.Difference, line.Error) +
-                (double.IsNaN(line.Percent) ? Get("AnalysisWeak") : NumberText(line.Percent) + "%");
+            string name = linesView.Items[choice.Line].SubItems[1].Text;
+            scaleLine.Text = lineInfo.Text = (name == "—" ? "" : name + " · ") +
+                Format("AnalysisDifference", line.Energy, line.Difference, line.Error) +
+                (double.IsNaN(line.Percent) ? Get("AnalysisWeak") : NumberText(line.Percent) + "%") +
+                (WindowOverlap(comparison,line) ? Environment.NewLine + Get("StudyOverlap") : "");
         }
 
         void FocusLine(int index)

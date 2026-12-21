@@ -554,6 +554,7 @@
     <Compile Include="Waterfall\WaterfallAnalysisMap.cs" />
     <Compile Include="Waterfall\WaterfallAnalysis.cs" />
     <Compile Include="Waterfall\WaterfallAnalysisPanel.cs" />
+    <Compile Include="Waterfall\WaterfallEventReview.cs" />
     <Compile Include="Waterfall\WaterfallAnalysisPlot.cs" />
     <Compile Include="Waterfall\WaterfallLineHistory.cs" />
     <Compile Include="Waterfall\WaterfallShell.cs" />

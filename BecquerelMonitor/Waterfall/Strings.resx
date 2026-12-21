@@ -730,4 +730,55 @@
   <data name="StudyCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="StudyMergedWindows" xml:space="preserve"><value>{0} additional detections were grouped into episodes. Select an episode and open Supporting windows.</value></data>
   <data name="StudyReferenceResult" xml:space="preserve"><value>At thresholds 5.0 and 5.5 the two models detected 99 and 98 of 100 injected signals on simulated background. On changing backgrounds short signals may be grouped into longer episodes. Check Supporting windows.</value></data>
+  <data name="FlowSeconds" xml:space="preserve"><value>{0:0.###} s</value></data>
+  <data name="FlowMinutes" xml:space="preserve"><value>{0} min {1} s</value></data>
+  <data name="FlowHours" xml:space="preserve"><value>{0} h {1} min</value></data>
+  <data name="FlowNoRate" xml:space="preserve"><value>No baseline</value></data>
+  <data name="FlowBand" xml:space="preserve"><value>{0:0.##}–{1:0.##} keV</value></data>
+  <data name="FlowFraction" xml:space="preserve"><value>Share · {0}</value></data>
+  <data name="FlowShape" xml:space="preserve"><value>share of total counts</value></data>
+  <data name="FlowForecast" xml:space="preserve"><value>forecast from earlier data</value></data>
+  <data name="FlowNeighbour" xml:space="preserve"><value>nearby background</value></data>
+  <data name="FlowCounts" xml:space="preserve"><value>Observed {0:0} counts · expected {1:0.##}</value></data>
+  <data name="FlowExposure" xml:space="preserve"><value>Live time {0:0.###} s · {1}</value></data>
+  <data name="FlowContinues" xml:space="preserve"><value>Related windows through row {0}</value></data>
+  <data name="FlowFound" xml:space="preserve"><value>Events shown {0} of {1}</value></data>
+  <data name="FlowResult" xml:space="preserve"><value>Result</value></data>
+  <data name="FlowReference" xml:space="preserve"><value>Background and scale</value></data>
+  <data name="FlowMore" xml:space="preserve"><value>Tools</value></data>
+  <data name="FlowName" xml:space="preserve"><value>Library</value></data>
+  <data name="FlowNuclide" xml:space="preserve"><value>Check nuclide…</value></data>
+  <data name="FlowSave" xml:space="preserve"><value>Save report…</value></data>
+  <data name="FlowPlot" xml:space="preserve"><value>Spectrum below map</value></data>
+  <data name="FlowMap" xml:space="preserve"><value>Map display</value></data>
+  <data name="FlowTransfer" xml:space="preserve"><value>The report includes the alignment settings. Open pair and Open difference use original spectra.</value></data>
+  <data name="FlowControlPeaks" xml:space="preserve"><value>Compare K-40 and Tl-208 peaks…</value></data>
+  <data name="FlowRates" xml:space="preserve"><value>{0} {1} vs background · {2:G5} vs {3:G5} counts/s</value></data>
+  <data name="FlowSignals" xml:space="preserve"><value>Largest changes in separate windows (keV) · {0}</value></data>
+  <data name="FlowOverlap" xml:space="preserve"><value>Check overlapping windows separately ({0} keV).</value></data>
+  <data name="FlowWeak" xml:space="preserve"><value>No clear change in independent windows. Cause unknown.</value></data>
+  <data name="FlowNoLines" xml:space="preserve"><value>No usable line windows. Only count rates are available.</value></data>
+  <data name="FlowAligned" xml:space="preserve"><value>Background aligned for comparison. File unchanged.</value></data>
+  <data name="FlowOff" xml:space="preserve"><value>Alignment off. Original spectra compared. File unchanged.</value></data>
+  <data name="FlowRaw" xml:space="preserve"><value>Alignment unavailable. The file is unchanged.</value></data>
+  <data name="FlowLibraryHint" xml:space="preserve"><value>Library matches by energy only. Arrows mark changes of at least two counting errors. Source unconfirmed.</value></data>
+  <data name="FlowLineTitle" xml:space="preserve"><value>Above continuum · counts/s · possible matches</value></data>
+  <data name="FlowPick" xml:space="preserve"><value>Select a line to see the difference below the map.</value></data>
+  <data name="FlowNeedReference" xml:space="preserve"><value>Open Background and scale to check the reference interval.</value></data>
+  <data name="FlowStart" xml:space="preserve"><value>Search highlights changes. Open an event to compare it with background and save the result.</value></data>
+  <data name="FlowCandidate" xml:space="preserve"><value>Library match</value></data>
+  <data name="FlowFileHint" xml:space="preserve"><value>Alignment changes only the background in this comparison. The ASWF calibration stays unchanged.</value></data>
+  <data name="FlowDriftInfo" xml:space="preserve"><value>Diagnostic only. Choosing a peak does not recalibrate the recording.</value></data>
+  <data name="FlowBasis" xml:space="preserve"><value>Change vs expected counts. Open an event to compare with the selected background.</value></data>
+  <data name="FlowFamily" xml:space="preserve"><value>Possible increase from the {1} chain. Library matches · {0}.</value></data>
+  <data name="FlowTotal" xml:space="preserve"><value>Total rate</value></data>
+  <data name="FlowSearchDelta" xml:space="preserve"><value>Search {0} vs expected counts</value></data>
+  <data name="FlowEvidence" xml:space="preserve"><value>Review evidence…</value></data>
+  <data name="FlowBackground" xml:space="preserve"><value>Choose the intervals to compare. The result updates automatically.</value></data>
+  <data name="FlowCheckScale" xml:space="preserve"><value>Check background and scale…</value></data>
+  <data name="FlowAdded" xml:space="preserve"><value>{0} · {1} of {2} lines available. Select a row to compare.</value></data>
+  <data name="FlowChoose" xml:space="preserve"><value>Select a nuclide to check up to 32 of its strongest lines. Parentheses show library counts.</value></data>
+  <data name="FlowUnavailable" xml:space="preserve"><value>{0} · no usable energy windows in this spectrum.</value></data>
+  <data name="FlowUnresolved" xml:space="preserve"><value>Cause unknown.</value></data>
+  <data name="FlowCancelReport" xml:space="preserve"><value>Cancel export</value></data>
 </root>
