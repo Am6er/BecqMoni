@@ -361,7 +361,11 @@ namespace BecquerelMonitor
                 for (int i = 0; i < diff.Length; i++) diff[i] = rates[i + 1] - rates[i];
                 double center = Median(diff);
                 for (int i = 0; i < diff.Length; i++) diff[i] = Math.Abs(diff[i] - center);
-                double scale = 1.4826 * Median(diff) / Math.Sqrt(2);
+                // Two opposite edges can occupy half the differences in five bins.
+                // Use the lower median in that tie so the step cannot set its own noise floor.
+                double mad = Median(diff);
+                if (diff.Length == 4) mad = diff[1]; // Median sorts in place.
+                double scale = 1.4826 * mad / Math.Sqrt(2);
                 // A short or quantized series can underestimate ordinary counting noise.
                 double noise = Math.Sqrt(counts / seconds / stepSeconds);
                 if (scale < noise)

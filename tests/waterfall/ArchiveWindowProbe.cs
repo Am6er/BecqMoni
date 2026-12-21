@@ -170,6 +170,17 @@ static class ArchiveWindowProbe
 
     static void CheckRiseCases(string dir)
     {
+        // Appending one background bin must not erase a sustained two-bin step.
+        foreach (int hours in new[] { 4, 6, 5 })
+        {
+            var shortRun = RateSeries(dir, "short-rise-" + hours, hours, 3600,
+                i => i == 2 || i == 3 ? 172 : 165);
+            var marks = Field<IList>(shortRun, "Rises");
+            Check(marks.Count == 1 && Field<long>(marks[0], "First") == 2 &&
+                Field<long>(marks[0], "Last") == 3, "two-hour step in " + hours + " hours");
+        }
+        Console.WriteLine("PASS two-hour step with zero, one or two background hours appended");
+
         var uneven = RateSeries(dir, "eight-minute", 90, 480, i => i < 45 ? 165 : 172);
         var rise = Field<IList>(uneven, "Rises").Cast<object>().Single();
         Check(Field<long>(rise, "First") == 45 && Field<long>(rise, "Last") == 89 &&
