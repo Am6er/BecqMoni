@@ -430,6 +430,15 @@ namespace BecquerelMonitor
             };
         }
 
+        static readonly string[] IntensityModes = { "LIN", "LOG", "POW" };
+
+        void ChooseIntensityScale(string mode)
+        {
+            SpectrogramSettings.Current.IntensityScale = mode;
+            SetIntensityScale(mode);
+            UpdateOtherToolbars(other => other.SetIntensityScale(mode));
+        }
+
         void SetIntensityScale(string mode)
         {
             if (scale.Text == mode) return;
@@ -445,13 +454,8 @@ namespace BecquerelMonitor
             cps.CheckedChanged += (s, e) => { cps.Text = Get(cps.Checked ? "Cps" : "Counts"); canvas.Invalidate(); };
             cps.Checked = settings.ShowCountRate;
             scale.Text = settings.IntensityScale;
-            foreach (string mode in new[] { "LIN", "LOG", "POW" })
-                SetItemTip(scale.DropDownItems.Add(mode, null, (s, e) =>
-                {
-                    SpectrogramSettings.Current.IntensityScale = mode;
-                    SetIntensityScale(mode);
-                    UpdateOtherToolbars(other => other.SetIntensityScale(mode));
-                }), mode + "Tip");
+            foreach (string mode in IntensityModes)
+                SetItemTip(scale.DropDownItems.Add(mode, null, (s, e) => ChooseIntensityScale(mode)), mode + "Tip");
             scale.DropDown.ShowItemToolTips = true;
             AddTool(scale, "Scale");
             AddTool(kev, "Units");

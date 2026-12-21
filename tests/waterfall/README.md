@@ -328,3 +328,23 @@ try {
 ```
 
 Запуск без `EVENT_AUDIT` по-прежнему требует только `AnalysisProbe.cs`. Сохраняйте выгрузки и снимки интерфейса вне git. К параметрам `--pulse`, `--steady`, `--live` применяются обычные проверки из этого документа.
+
+## Проверка шкал спектра и карты
+
+Соберите `PlotScaleProbe.cs` вместе с `AnalysisProbe.cs` в отдельном каталоге приложения с копией конфигурации. Переменные `$bin`, `$out`, `$aug`, `$snapshot` и `$csc` соответствуют разделу Event audit. Команды запускаются из корня проекта.
+
+```powershell
+$analysis = (Resolve-Path tests/waterfall/AnalysisProbe.cs).Path
+$plots = (Resolve-Path tests/waterfall/PlotScaleProbe.cs).Path
+Push-Location $bin
+try {
+    & $csc /nologo /target:exe /platform:x64 /define:PLOT_SCALE /r:BecquerelMonitor.exe /r:WeifenLuo.WinFormsUI.Docking.dll /out:Scale.exe $analysis $plots
+    if ($LASTEXITCODE) { throw 'Plot probe compile' }
+    & ./Scale.exe $aug "$out/aug-plots" ru-RU scales
+    if ($LASTEXITCODE) { throw 'Archive plots' }
+    & ./Scale.exe $snapshot "$out/dec-plots" en-US scales forecast
+    if ($LASTEXITCODE) { throw 'Forecast plots' }
+} finally { Pop-Location }
+```
+
+Проба сравнивает пиксели внутри графика при LOG → POW → LIN → LOG. Заголовки и кнопки в сравнение не входят. Для нулевой разности ожидается неизменное изображение. Для карты положительных отклонений требуется 300 предшествующих ячеек без разрыва. Её проверяют также на участке декабрьской записи и на искусственном ряду. В окне K-40 и Tl-208 отдельно сверяются обе панели и синхронизация выбора с основной панелью.

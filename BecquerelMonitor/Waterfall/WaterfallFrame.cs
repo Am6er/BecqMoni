@@ -95,6 +95,15 @@ namespace BecquerelMonitor
             return mode == "POW" ? Math.Sqrt(value) : value;
         }
 
+        // Apply the display scale after subtraction. Zero stays on the baseline
+        // and equal positive and negative deviations have equal heights.
+        static double PlotFraction(double value, double maximum, string mode)
+        {
+            if (!(maximum > 0) || value == 0) return 0;
+            double height = Transfer(Math.Min(1, Math.Abs(value) / maximum), mode);
+            return value < 0 ? -height : height;
+        }
+
         static Frame Raster(View view, WaterfallOverview data, CancellationToken token)
         {
             int w = view.Width, h = data.Rate.Length;
@@ -110,13 +119,20 @@ namespace BecquerelMonitor
             // those weak signals to zero before the log transform.
             bool wideLog = view.Scale == "LOG" && limit > 10;
             double range = limit * 100;
-            int[] colors = new int[4096];
-            for (int i = 0; i < colors.Length; i++)
+            const int levels = 4095;
+            bool signed = AnalysisSigned(view.Layer);
+            int center = signed ? levels : 0;
+            int[] colors = new int[center + levels + 1];
+            for (int i = 0; i <= levels; i++)
             {
-                double x = i / 4095.0;
+                double x = (double)i / levels;
                 double mapped = wideLog ? Math.Log(1 + range * x * x) / Math.Log(1 + range) : Transfer(x, view.Scale);
-                colors[i] = !AnalysisSigned(view.Layer) ? Ramp(view.Palette, Math.Pow(mapped, 1 / view.Gamma)).ToArgb()
-                    : SignedColor(2 * x - 1).ToArgb();
+                if (signed)
+                {
+                    colors[center + i] = SignedColor(mapped).ToArgb();
+                    colors[center - i] = SignedColor(-mapped).ToArgb();
+                }
+                else colors[i] = Ramp(view.Palette, Math.Pow(mapped, 1 / view.Gamma)).ToArgb();
             }
             int[] pixels = new int[w * h];
             for (int y = 0; y < h; y++)
@@ -140,14 +156,9 @@ namespace BecquerelMonitor
                         float v = values[j * w + x];
                         if (!float.IsNaN(v)) { total += v; n++; }
                     }
-                    if (AnalysisSigned(view.Layer))
-                    {
-                        double signed = Math.Max(-1, Math.Min(1, total / n / limit));
-                        pixels[i] = colors[(int)((1 + signed) * 2047.5)];
-                        continue;
-                    }
-                    double level = Math.Min(1, total / n / limit);
-                    pixels[i] = colors[(int)((wideLog ? Math.Sqrt(level) : level) * 4095)];
+                    double level = Math.Min(1, Math.Abs(total / n / limit));
+                    int step = (int)((wideLog ? Math.Sqrt(level) : level) * levels);
+                    pixels[i] = colors[center + (signed && total < 0 ? -step : step)];
                 }
             }
             var bitmap = new Bitmap(w, h, PixelFormat.Format32bppArgb);

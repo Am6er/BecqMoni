@@ -31,12 +31,12 @@ namespace BecquerelMonitor
                     Side(line.A, line.B); Side(line.C, line.D);
                 }
             }
-            DrawPair(g, plot, v.Left, v.Right, choice.Plot, analysisSample, analysisBackground, comparison.Reference);
+            DrawPair(g, plot, v.Left, v.Right, choice.Plot, v.Scale, analysisSample, analysisBackground, comparison.Reference);
         }
 
         // A shared vertical scale for sample and background. Each point is a rate
         // per original channel, even when several channels fit in a screen pixel.
-        void DrawPair(Graphics g, Rectangle area, int lo, int hi, int mode,
+        void DrawPair(Graphics g, Rectangle area, int lo, int hi, int mode, string intensity,
             AswfSlice sample, AswfSlice reference, double[] aligned)
         {
             int n = Math.Min(hi - lo, area.Width);
@@ -53,18 +53,21 @@ namespace BecquerelMonitor
                     x += sample.Counts[j];
                     y += aligned == null ? reference.Counts[j] : aligned[j];
                 }
-                x /= sample.Seconds * (h - l); y /= reference.Seconds * (h - l);
+                x /= sample.Seconds;
+                y /= reference.Seconds;
                 if (mode == 2) x -= y;
+                x /= h - l;
+                y /= h - l;
                 max = Math.Max(max, Math.Max(Math.Abs(x), mode == 1 ? y : 0));
                 a[i] = new PointF(area.Left + (i + 0.5f) * area.Width / n, (float)x);
                 b[i] = new PointF(a[i].X, (float)y);
             }
             int baseY = mode == 2 ? area.Top + area.Height / 2 : area.Bottom;
-            double factor = (baseY - area.Top) / (max > 0 ? max : 1);
+            float Y(float value) => baseY - (float)((baseY - area.Top) * PlotFraction(value, max, intensity));
             for (int i = 0; i < n; i++)
             {
-                a[i].Y = baseY - (float)(a[i].Y * factor);
-                b[i].Y = baseY - (float)(b[i].Y * factor);
+                a[i].Y = Y(a[i].Y);
+                if (mode == 1) b[i].Y = Y(b[i].Y);
             }
             g.DrawLine(Pens.SlateGray, area.Left, baseY, area.Right, baseY);
             TextAt(g, NumberText(max), Ink, 0, area.Top, area.Left - 3, TextFormatFlags.Right);
@@ -124,6 +127,14 @@ namespace BecquerelMonitor
             {
                 var plot = new Canvas { Dock = DockStyle.Fill, BackColor = canvas.BackColor };
                 dialog.Controls.Add(plot);
+                var intensity = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = Get("ScaleTip") };
+                intensity.Items.AddRange(IntensityModes);
+                intensity.SelectedItem = scale.Text;
+                intensity.SelectedIndexChanged += (s,e) =>
+                {
+                    ChooseIntensityScale((string)intensity.SelectedItem);
+                    plot.Invalidate();
+                };
                 int Index(double energy)
                 {
                     int l = 0, h = sample.Counts.Length;
@@ -146,11 +157,11 @@ namespace BecquerelMonitor
                         TextAt(e.Graphics, label + "   " + (b > a ? Format("AnalysisChannels", a, b - 1) : "—") +
                             "   " + Get("AnalysisOverlayPlot"), Ink, 9, y + 6, plot.Width - 16);
                         DrawPair(e.Graphics, new Rectangle(70, y + 2 * LineHeight, plot.Width - 82, plot.Height / 2 - 3 * LineHeight),
-                            a, b, 1, sample, reference, null);
+                            a, b, 1, intensity.Text, sample, reference, null);
                     }
                 };
                 var bar = Actions(AnalysisButton("AnalysisK", () => { dialog.Tag = 0; dialog.Close(); }),
-                    AnalysisButton("AnalysisTl", () => { dialog.Tag = 2; dialog.Close(); }));
+                    AnalysisButton("AnalysisTl", () => { dialog.Tag = 2; dialog.Close(); }), intensity);
                 bar.Dock = DockStyle.Bottom;
                 dialog.Controls.Add(bar);
                 dialog.ShowDialog(this);

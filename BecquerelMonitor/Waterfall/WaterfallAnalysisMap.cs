@@ -151,14 +151,15 @@ namespace BecquerelMonitor
             var profile=frame.Profile;
             double max=1;
             foreach(double value in profile) if(value>max) max=value;
-            int y=plot.Bottom-(int)(plot.Height/max);
+            int Y(double value) => plot.Bottom-(int)(plot.Height*PlotFraction(value,max,frame.View.Scale));
+            int y=Y(1);
             g.DrawLine(Pens.SlateGray,plot.Left,y,plot.Right,y);
             TextAt(g,WaterfallText.Get("MapSdiqScope"),Ink,plot.Left,plot.Top,Math.Min(plot.Width,170));
             for(int i=0;i<profile.Length;i++)
             {
                 if(double.IsNaN(profile[i])) continue;
                 int x=plot.Left+(int)((i+0.5)*plot.Width/profile.Length);
-                int topY=plot.Bottom-(int)(profile[i]*plot.Height/max);
+                int topY=Y(profile[i]);
                 g.DrawLine(Pens.Gold,x,plot.Bottom,x,topY);
             }
         }

@@ -275,6 +275,13 @@ static partial class AnalysisProbe
             doc.Show(); right.Show(); Ready();
             Console.WriteLine("Opened {0} rows, {1} tabs", F<long>("count"), tabs.TabCount);
             Check(tabs.TabCount == 5, "tab count");
+#if PLOT_SCALE
+            if (args.Length > 3 && args[3] == "scales")
+            {
+                CheckPlotScales(doc,dir,Ready,Wait,args.Length > 4 && args[4]=="forecast");
+                return;
+            }
+#endif
             tabs.SelectedIndex = 4;
             Shot("01-analysis");
             var find = F<Button>("findButton");

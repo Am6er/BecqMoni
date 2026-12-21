@@ -388,7 +388,9 @@ namespace BecquerelMonitor
             var displayGrid = v.Grid;
             int bins = displayGrid == null ? Math.Min(plot.Width, v.Right - v.Left) : v.Width;
             bool subtract = Subtract, overlay = Background != null && preview.SelectedIndex == 0;
-            double norm = cps.Checked ? 1.0 / Selection.Seconds : 1;
+            double sampleTime = Selection.Seconds;
+            double backgroundTime = Background == null ? 1 : BackgroundTime;
+            double displayTime = cps.Checked ? 1 : sampleTime;
             var sample = new double[bins];
             var bg = new double[bins];
             double max = 0;
@@ -398,12 +400,14 @@ namespace BecquerelMonitor
                 int b = displayGrid == null ? v.Left + (i + 1) * (v.Right - v.Left) / bins : displayGrid.End[i];
                 for (int c = a; c < b; c++)
                 {
-                    double n = (displayGrid?.Sum(c, Selection.Counts) ?? Selection.Counts[c]) * norm;
-                    double back = Background == null ? 0 :
-                        (displayGrid?.Sum(c, Background.Counts) ?? Background.Counts[c]) * norm * Selection.Seconds / BackgroundTime;
-                    if (subtract) sample[i] += (n - back) / (b - a);
-                    else sample[i] = Math.Max(sample[i], n);
-                    if (overlay) bg[i] = Math.Max(bg[i], back);
+                    double n = displayGrid?.Sum(c, Selection.Counts) ?? Selection.Counts[c];
+                    double backRate = Background == null ? 0 :
+                        (displayGrid?.Sum(c, Background.Counts) ?? Background.Counts[c]) / backgroundTime;
+                    // Divide both measurements independently before subtraction.
+                    // A rounded time ratio could turn equal rates into a full-height spike.
+                    if (subtract) sample[i] += (n / sampleTime - backRate) * displayTime / (b - a);
+                    else sample[i] = Math.Max(sample[i], cps.Checked ? n / sampleTime : n);
+                    if (overlay) bg[i] = Math.Max(bg[i], backRate * displayTime);
                 }
                 max = Math.Max(max, Math.Max(Math.Abs(sample[i]), bg[i]));
             }
@@ -424,8 +428,8 @@ namespace BecquerelMonitor
             for (int i = 0; i < bins; i++)
             {
                 float x = plot.Left + (i + 0.5f) * plot.Width / bins;
-                points[i + 1] = new PointF(x, zero - (float)(half * (subtract ? sample[i] / max : Transfer(sample[i] / max, v.Scale))));
-                over[i] = new PointF(x, zero - (float)(half * Transfer(bg[i] / max, v.Scale)));
+                points[i + 1] = new PointF(x, zero - (float)(half * PlotFraction(sample[i], max, v.Scale)));
+                over[i] = new PointF(x, zero - (float)(half * PlotFraction(bg[i], max, v.Scale)));
             }
             points[0] = new PointF(plot.Left, zero);
             points[bins + 1] = new PointF(plot.Right, zero);
