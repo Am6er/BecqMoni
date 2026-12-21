@@ -62,8 +62,8 @@ namespace BecquerelMonitor
                     else if (sourceReader.Count > AswfV7Reader.IdentityLimit)
                         throw new InvalidDataException(Get("IdentityLimit"));
                     using (var writer = resumable
-                        ? Aswf.AswfWriter.CreateLive(temporary, channels, metadata, baseline)
-                        : Aswf.AswfWriter.Create(temporary, channels, metadata, baseline, true))
+                        ? Aswf.AswfWriter.CreateLiveV8(temporary, channels, metadata, baseline)
+                        : Aswf.AswfWriter.CreateV8(temporary, channels, metadata, baseline, true))
                     {
                         var bins = new ushort[8192];
                         var counts = new uint[channels];

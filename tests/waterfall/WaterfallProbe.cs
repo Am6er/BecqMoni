@@ -584,9 +584,10 @@ class WaterfallProbe
                 scale.DropDownItems[2].PerformClick();
                 Check(!prefs.ShowCountRate && !prefs.UseEnergy && !prefs.Follow && !prefs.ShowSpectrum &&
                     !prefs.ShowGraphs && prefs.IntensityScale == "POW", "explicit toolbar changes");
-                var tracks = Field<CheckBox[]>(doc, "tracks");
-                Check(!tracks[2].Checked && !tracks[3].Checked, "no sensor columns before load");
-                tracks[0].Checked = tracks[1].Checked = false;
+                var tracks = Field<System.Collections.Generic.List<string>>(doc, "selectedTracks");
+                Check(tracks.SequenceEqual(new[] { "Band", "Total" }), "no sensor columns before load");
+                foreach (string key in new[] { "Band", "Total" })
+                    type.GetMethod("ToggleTrack", All).Invoke(doc, new object[] { key });
                 Field<CheckBox>(doc, "common").Checked = true;
                 var zero = Field<CheckBox>(doc, "graphsFromZero");
                 Check(!zero.Checked, "default graph scales fit visible data");
@@ -618,8 +619,8 @@ class WaterfallProbe
             using (var doc = NewDoc())
             {
                 type.GetMethod("SetSensorAvailability", All).Invoke(doc, new object[] { true, true });
-                Check(Field<CheckBox[]>(doc, "tracks").Select(c => c.Checked).SequenceEqual(
-                    new[] { false, false, false, true }) && Field<CheckBox>(doc, "common").Checked &&
+                Check(Field<System.Collections.Generic.List<string>>(doc, "selectedTracks").SequenceEqual(
+                    new[] { "Dose" }) && Field<CheckBox>(doc, "common").Checked &&
                     Field<CheckBox>(doc, "graphsFromZero").Checked, "saved graph choices");
                 Check((int)Field<ComboBox>(doc, "displayChannels").SelectedItem == 3072, "saved channel count");
                 Check(Field<ComboBox>(doc, "palette").SelectedIndex == 2 && Field<ComboBox>(doc, "aggregate").SelectedIndex == 1 &&

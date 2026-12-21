@@ -244,6 +244,8 @@ static partial class BoardProbe
         {
             c.Add(1, true, ExtensionSegment(false), 1);
             Check((int)Get(c.Run(), "Rows") == 1, "TLV: first row");
+            using (var file = Aswf.AswfReader.OpenLive(c.TargetPath))
+                Check(file.Major == 7, "TLV: keep opaque v7 fields");
             byte[] before = File.ReadAllBytes(c.TargetPath);
             c.Add(2, true, ExtensionSegment(false), 1);
             Check(((List<string>)Get(c.Run(), "Rejected")).Count == 0, "TLV: identical repeat");

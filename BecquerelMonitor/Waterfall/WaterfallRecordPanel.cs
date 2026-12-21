@@ -281,7 +281,7 @@ namespace BecquerelMonitor
             }
             else if (conversion)
             {
-                stem += "_v7";
+                stem += "_v8";
                 title = WaterfallText.Get("ConvertTitle");
             }
             else if (recovery)

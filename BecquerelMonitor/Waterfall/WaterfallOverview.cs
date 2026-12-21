@@ -72,6 +72,7 @@ namespace BecquerelMonitor
     {
         internal readonly float[] Values;
         internal readonly double[] Rate, Band, Temperature, Dose;
+        internal readonly WaterfallMeasurements[] Measurements;
         internal readonly long[] Times, Bounds;
         readonly long[] recordedUs;
         internal readonly double[] Exposure;
@@ -105,6 +106,7 @@ namespace BecquerelMonitor
             Values = new float[checked(width * height)];
             Rate = new double[height];
             Band = new double[height];
+            Measurements = new WaterfallMeasurements[height];
             Temperature = new double[height];
             Dose = new double[height];
             Times = new long[height];
@@ -289,6 +291,7 @@ namespace BecquerelMonitor
                     result.Band[y] = prior.Band[old];
                     result.Temperature[y] = prior.Temperature[old];
                     result.Dose[y] = prior.Dose[old];
+                    result.Measurements[y] = prior.Measurements[old];
                     result.Times[y] = prior.Times[old];
                     result.recordedUs[y] = prior.recordedUs[old];
                     result.Exposure[y] = prior.Exposure[old];
@@ -364,6 +367,7 @@ namespace BecquerelMonitor
             WaterfallDisplayGrid grid, float[] peaks)
         {
             Events[y] = b.Event;
+            Measurements[y] = b.Measurements;
             Times[y] = b.Time;
             recordedUs[y] = b.RecordedUs;
             Exposure[y] = b.Live;
@@ -409,7 +413,8 @@ namespace BecquerelMonitor
             {
                 internal AswfRow Row;
                 internal uint[] Pairs;
-                internal int Cost => 256 + (Pairs?.Length ?? 0) * sizeof(uint);
+                internal int FieldBytes;
+                internal int Cost => 256 + FieldBytes + (Pairs?.Length ?? 0) * sizeof(uint);
             }
 
             const int Budget = 64 * 1024 * 1024;
@@ -462,9 +467,15 @@ namespace BecquerelMonitor
                         if (n <= ushort.MaxValue) scratch[used++] = (n << 16) | (uint)c;
                         else { scratch[used++] = (uint)c; scratch[used++] = n; }
                     }
-                if (bytes + 256 + used * sizeof(uint) > Budget) return;
+                int fieldBytes = 0;
+                if (row.Fields != null)
+                {
+                    fieldBytes = 128;
+                    foreach (var field in row.Fields) fieldBytes += 128 + field.Value.Length;
+                }
+                if (bytes + 256 + fieldBytes + used * sizeof(uint) > Budget) return;
                 if (row.Warning != null) row.Warning = string.Empty; // Only presence is needed for event markers.
-                var entry = new Entry { Row = row };
+                var entry = new Entry { Row = row, FieldBytes = fieldBytes };
                 if (counts != null)
                 {
                     entry.Pairs = new uint[used];
@@ -661,13 +672,16 @@ namespace BecquerelMonitor
                     if (i == start) first = marker;
                     run.Append(ref row, marker, i == start);
                     line.Mark(marker);
-                    line.AddTime(row);
+                    WaterfallMeasurements.AddRow(ref run.Measurements, row);
+                    row.Fields = null;
+                    line.AddTime(row, false);
                     if (!added) part.Add(row, bins, wide, channelPeaks);
                     previous = i;
                     prior = row;
                 }
                 source.FinishPart();
                 run.Tail = prior;
+                WaterfallMeasurements.Merge(ref line.Measurements, run.Measurements);
                 return first;
             }
 

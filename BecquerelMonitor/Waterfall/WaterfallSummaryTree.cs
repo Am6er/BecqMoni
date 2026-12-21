@@ -41,12 +41,13 @@ namespace BecquerelMonitor
         internal sealed class Run
         {
             internal AswfRow Head, Tail;
+            internal WaterfallMeasurements Measurements;
             internal string Interior;
             internal bool Valid = true;
 
             internal void Append(ref AswfRow row, string marker, bool first)
             {
-                if (first) Head = row;
+                if (first) { Head = row; Head.Fields = null; }
                 else
                 {
                     if (Interior == null) Interior = marker;
@@ -57,6 +58,7 @@ namespace BecquerelMonitor
 
             internal void Join(Run child, string marker, bool first)
             {
+                WaterfallMeasurements.Merge(ref Measurements, child.Measurements);
                 Valid &= child.Valid;
                 Append(ref child.Head, marker, first);
                 if (Interior == null) Interior = child.Interior;
@@ -65,6 +67,7 @@ namespace BecquerelMonitor
 
             internal void Replay(Block line, long length, CancellationToken token)
             {
+                WaterfallMeasurements.Merge(ref line.Measurements, Measurements);
                 double live = Head.LiveSeconds;
                 if (double.IsNaN(Head.Temperature) && double.IsNaN(Head.Dose) &&
                     live == Math.Truncate(live) && line.Live == Math.Truncate(line.Live) &&
@@ -101,7 +104,7 @@ namespace BecquerelMonitor
             byte[] widths;
             uint[] packed;
             internal bool HasPeaks { get; private set; }
-            internal long Size => 1024L + (literals?.Length ?? 0) * 4L +
+            internal long Size => 1024L + (Run.Measurements?.Bytes ?? 0L) + (literals?.Length ?? 0) * 4L +
                 (packed != null ? widths.Length + packed.Length * 4L :
                     counts.Length * 2L + (large?.Length ?? 0) * 8L + (codes?.Length ?? 0));
 

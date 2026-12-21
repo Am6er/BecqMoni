@@ -148,13 +148,14 @@ static partial class BoardProbe
         }
     }
 
-    static byte[] Segment(uint session, uint first, int rows, bool closed = true, int channels = 1024, uint extra = 0, string cal = "1.5,0.25", long endShift = 0, string serial = null)
+    static byte[] Segment(uint session, uint first, int rows, bool closed = true, int channels = 1024, uint extra = 0, string cal = "1.5,0.25", long endShift = 0, string serial = null, bool pressure = false, bool v8 = false)
     {
         int n = Interlocked.Increment(ref _segCounter);
         string path = Path.Combine(Dir, "seg" + n + ".aswf");
         string device = serial == null ? "" : ",\"serial\":\"" + serial + "\"";
-        Aswf.AswfWriter writer = Aswf.AswfWriter.CreateAppendOnly(path, channels,
-            "{\"kind\":\"segment\",\"source\":\"native\",\"calibration\":[" + cal + "]" + device + "}");
+        string metadata = "{\"kind\":\"segment\",\"source\":\"native\",\"calibration\":[" + cal + "]" + device + "}";
+        Aswf.AswfWriter writer = v8 ? Aswf.AswfWriter.CreateAppendOnlyV8(path, channels, metadata)
+                                    : Aswf.AswfWriter.CreateAppendOnly(path, channels, metadata);
         for (int i = 0; i < rows; i++)
         {
             uint[] counts = new uint[channels];
@@ -168,6 +169,7 @@ static partial class BoardProbe
                 EndTicks = (long)(first + (uint)i + 1u) * 50000000L + endShift,
                 Counts = counts
             };
+            if (pressure && i == rows - 1) row.Fields.Add(18, BitConverter.GetBytes(760f));
             writer.Write(row);
         }
         if (closed) writer.Complete();

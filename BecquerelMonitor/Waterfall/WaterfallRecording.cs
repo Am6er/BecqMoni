@@ -205,7 +205,7 @@ namespace BecquerelMonitor
 
         internal FileStream VerifyForResume(string source, CancellationToken token, Func<long> verifiedTime)
         {
-            if (AswfV7Reader.IsV7(source))
+            if (AswfV7Reader.IsSdkFile(source))
             {
                 var handle = new VerifiedV7(source);
                 try
@@ -506,7 +506,7 @@ namespace BecquerelMonitor
                     {
                         if (v7Writer == null)
                             v7Writer = global::Aswf.AswfWriter.CreateLive(output, sample.Delta.Length,
-                                Metadata(sample.Calibration, serial, interval));
+                                Metadata(sample.Calibration, serial, interval), major: 8);
                         var counts = Array.ConvertAll(sample.Delta, value => checked((uint)value));
                         if (inlineCalibration)
                             v7Writer.Write(new global::Aswf.Spectrum {
@@ -530,9 +530,9 @@ namespace BecquerelMonitor
                 {
                     if (v7Writer == null)
                         v7Writer = global::Aswf.AswfWriter.CreateLive(output, previous.Length,
-                            Metadata(calibration, serial, interval));
+                            Metadata(calibration, serial, interval), major: 8);
                     v7Writer.Complete();
-                    headerCrc = V7Header(path);
+                    headerCrc = SdkHeader(path);
                     Interlocked.Exchange(ref rows, checked((long)v7Writer.RowCount));
                 }
             }
@@ -609,7 +609,7 @@ namespace BecquerelMonitor
                     using (var reserved = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read))
                     {
                         created = true;
-                        using (var writer = global::Aswf.AswfWriter.CreateLive(reserved, file.Channels, json))
+                        using (var writer = global::Aswf.AswfWriter.CreateLive(reserved, file.Channels, json, major: file.Major))
                         {
                             foreach (var row in file.ReadAll())
                             {
@@ -692,7 +692,7 @@ namespace BecquerelMonitor
                 global::Aswf.Format.R32(bytes, 60) == global::Aswf.Format.Crc(bytes, 0, 60);
         }
 
-        static uint V7Header(string source)
+        static uint SdkHeader(string source)
         {
             using (var file = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             {
@@ -704,7 +704,8 @@ namespace BecquerelMonitor
                     if (n == 0) throw new EndOfStreamException();
                     read += n;
                 }
-                if (b[0] != 'A' || b[1] != 'S' || b[2] != 'W' || b[3] != '7')
+                if (b[0] != 'A' || b[1] != 'S' || b[2] != 'W' || (b[3] != '7' && b[3] != '8') ||
+                    b[4] != b[3] - '0' || b[5] != 0)
                     throw new InvalidDataException(Get("RecordIncomplete"));
                 return (uint)(b[28] | b[29] << 8 | b[30] << 16 | b[31] << 24);
             }
@@ -715,7 +716,7 @@ namespace BecquerelMonitor
         internal void SaveCompleted(string source, string destination)
         {
             if (!HasSavedRows) throw new IOException(Get("RecordIncomplete"));
-            if (AswfV7Reader.IsV7(source))
+            if (AswfV7Reader.IsSdkFile(source))
             {
                 using (var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
                 using (var file = global::Aswf.AswfReader.OpenLive(source))
@@ -746,7 +747,7 @@ namespace BecquerelMonitor
         internal static void Recover(string source, string destination, long size, long modified, long header,
             CancellationToken token)
         {
-            if (AswfV7Reader.IsV7(source))
+            if (AswfV7Reader.IsSdkFile(source))
             {
                 RecoverV7Copy(source, destination, size, modified, checked((uint)header), token);
                 return;
@@ -821,8 +822,10 @@ namespace BecquerelMonitor
                             ",\"recovered\":true,\"recovery_reason\":\"" + reason + "\"");
                     }
                     using (var writer = file.BaselineF64 != null
-                        ? global::Aswf.AswfWriter.CreateLiveWithDoubleBaseline(temp, file.Channels, json, file.BaselineF64)
-                        : global::Aswf.AswfWriter.CreateLive(temp, file.Channels, json, file.Baseline))
+                        ? global::Aswf.AswfWriter.CreateLiveWithDoubleBaseline(temp, file.Channels, json, file.BaselineF64, file.Major)
+                        : file.Major == 8
+                            ? global::Aswf.AswfWriter.CreateLiveV8(temp, file.Channels, json, file.Baseline)
+                            : global::Aswf.AswfWriter.CreateLive(temp, file.Channels, json, file.Baseline))
                     {
                         created = true;
                         foreach (var row in file.VerifyLive(ids, units))

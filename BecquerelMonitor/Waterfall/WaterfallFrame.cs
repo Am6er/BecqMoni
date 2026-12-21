@@ -180,6 +180,7 @@ namespace BecquerelMonitor
             frame?.Bitmap.Dispose();
             frame = next;
             if (closed) return;
+            if (next != null) DiscoverTracks(next.Data);
             if (scaleChanged || next!=null) UpdatePaletteScale();
             mapWarning.Text=Get("StudyFallback");
             mapWarning.Visible=next!=null && next.View.Layer==0 && mapDisplay.SelectedIndex>0;

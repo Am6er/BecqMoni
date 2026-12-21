@@ -44,6 +44,7 @@ namespace BecquerelMonitor
                 else RecordedUs += (long)us * length;
             }
             internal long Time;
+            internal WaterfallMeasurements Measurements;
             internal double DoseTime, TempTime;
             internal double Temp, Dose;
             internal string Event;
@@ -55,6 +56,7 @@ namespace BecquerelMonitor
                 Time = RecordedUs = 0;
                 Live = DoseTime = TempTime = 0;
                 Temp = Dose = 0;
+                Measurements = null;
                 Event = null;
             }
 
@@ -63,8 +65,9 @@ namespace BecquerelMonitor
                 if (Event == null || code == "WaterfallEventCrcError") Event = code;
             }
 
-            internal double AddTime(AswfRow row)
+            internal double AddTime(AswfRow row, bool collect = true)
             {
+                if (collect) WaterfallMeasurements.AddRow(ref Measurements, row);
                 Time = row.HasDate ? row.Timestamp : 0;
                 double duration = row.LiveSeconds;
                 if (duration <= 0) return 0;
@@ -114,6 +117,7 @@ namespace BecquerelMonitor
                 DoseTime += next.DoseTime;
                 Temp += next.Temp;
                 Dose += next.Dose;
+                WaterfallMeasurements.Merge(ref Measurements, next.Measurements);
                 AddChannels(next);
             }
 

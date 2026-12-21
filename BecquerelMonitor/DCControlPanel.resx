@@ -5532,7 +5532,7 @@
     <value>Choose the duration of each row from 1 to 65535 seconds. BecqMoni remembers this interval for future recordings.</value>
   </data>
   <data name="WaterfallRecordPathTip" xml:space="preserve">
-    <value>Create a new ASWF v7 file. Existing files are not overwritten.</value>
+    <value>Create a new ASWF v8 file. Existing files are not overwritten.</value>
   </data>
   <data name="WaterfallRecordExists" xml:space="preserve">
     <value>This file already exists. Choose a new file to preserve its contents.</value>

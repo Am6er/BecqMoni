@@ -56,7 +56,7 @@ namespace BecquerelMonitor
         long next = -1;
         public int ChannelCount => grid.Channels;
         public long Count => checked((long)file.RowCount);
-        public string FormatName => Format("AswfName", 7);
+        public string FormatName => Format("AswfName", file.Major);
         public string Serial { get; }
         public string Warning { get; }
         public double[] Calibration => grid.Calibration;
@@ -67,7 +67,6 @@ namespace BecquerelMonitor
         internal bool Recording { get; }
         internal bool RequiresNativeHistory { get; }
         internal bool CanChangeGrid { get; }
-        internal bool HasSensors { get; }
         internal Grid SelectedGrid => grid;
 
         static string Join(string first, string next) => string.IsNullOrEmpty(first) ? next : first + " " + next;
@@ -159,7 +158,7 @@ namespace BecquerelMonitor
             return lost == 0 && flags == 0 ? null : Format("V7Loss", lost, flags);
         }
 
-        internal static bool IsV7(string path) => Probe(path, out _);
+        internal static bool IsSdkFile(string path) => Probe(path, out _);
 
         internal static bool Probe(string path, out bool appendOnly)
         {
@@ -167,7 +166,11 @@ namespace BecquerelMonitor
             using (var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             {
                 if (stream.ReadByte() != 'A' || stream.ReadByte() != 'S' ||
-                    stream.ReadByte() != 'W' || stream.ReadByte() != '7') return false;
+                    stream.ReadByte() != 'W') return false;
+                int digit = stream.ReadByte();
+                if (digit != '7' && digit != '8') return false;
+                if (stream.ReadByte() != digit - '0' || stream.ReadByte() != 0)
+                    throw new InvalidDataException(Get("V7Metadata"));
                 stream.Position = 16;
                 appendOnly = stream.ReadByte() == 31;
                 return true;
@@ -396,9 +399,6 @@ namespace BecquerelMonitor
                 Warning = ValidateMetadata(file, meta, out history);
                 segment = (string)meta["kind"] == "segment";
                 Serial = meta.TryGetValue("serial", out var serial) ? (string)serial : null;
-                var details = meta.TryGetValue("original", out var original) ? original as IDictionary<string, object> : null;
-                bool own = details != null && details.TryGetValue("becqmoni_recording", out var marker) && true.Equals(marker);
-                HasSensors = !own;
                 bool device = WaterfallRecording.IsDeviceSegment(file, meta);
                 Recording = live && WaterfallRecording.IsRecording(file, meta);
                 RequiresNativeHistory = Recording && Equals(meta["source"], "aswf6");
@@ -519,6 +519,10 @@ namespace BecquerelMonitor
                 Temperature = double.NaN, Dose = double.NaN
             };
             var fields = value.Fields;
+            // Keep the validated raw values with the version that defines their meaning.
+            // In ASW7, ids 11-20 are opaque even if their lengths match ASW8.
+            row.SourceMajor = value.SourceMajor;
+            if (fields.Count != 0) row.Fields = fields;
             if (fields.TryGetValue(5, out var startField))
                 row.StartUtcTicks = Utc(BitConverter.ToInt64(startField, 0));
             else if (fields.TryGetValue(7, out var realField))
@@ -614,6 +618,7 @@ namespace BecquerelMonitor
                 batch, totals == null ? -1 : groupLimit);
             added = !single && overviewSum != null && overviewSum.Added;
             row = Decode(value, history);
+            row.HasTelemetry = file.Minor > 0 && value.Fields.ContainsKey(8);
             duplicate = ids != null && Duplicate(ids, value);
             if (duplicate || added) return null;
             if (grid.Matches(value)) return value.Counts;
@@ -655,6 +660,7 @@ namespace BecquerelMonitor
                 token.ThrowIfCancellationRequested();
                 liveIds?.Add(value, segment);
                 var row = Decode(value, history);
+            row.HasTelemetry = file.Minor > 0 && value.Fields.ContainsKey(8);
                 if (ids != null && Duplicate(ids, value))
                 {
                     warnings.Add(Get("V7Duplicate"));

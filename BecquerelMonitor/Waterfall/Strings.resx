@@ -34,6 +34,30 @@
   <data name="Ocean" xml:space="preserve"><value>Blue-green</value></data>
   <data name="Heat" xml:space="preserve"><value>Heat</value></data>
   <data name="Gray" xml:space="preserve"><value>Grayscale</value></data>
+  <data name="IncompatibleFields" xml:space="preserve"><value>ASWF fields 11–20 need explicit mapping between v7 and v8. The segment was not appended.</value></data>
+  <data name="GraphPicker" xml:space="preserve"><value>▼  Graphs  {0}/{1}</value></data>
+  <data name="GraphPickerTip" xml:space="preserve"><value>Select up to four graphs. Click a selected item to hide it. Unavailable measurements are disabled.</value></data>
+  <data name="GraphDoseComp" xml:space="preserve"><value>Compensated dose rate</value></data>
+  <data name="GraphGpsTime" xml:space="preserve"><value>Fix time</value></data>
+  <data name="GraphHeightGps" xml:space="preserve"><value>Altitude</value></data>
+  <data name="GraphGroundSpeed" xml:space="preserve"><value>Speed</value></data>
+  <data name="GraphPressure" xml:space="preserve"><value>Pressure</value></data>
+  <data name="GraphProvider" xml:space="preserve"><value>Position source</value></data>
+  <data name="GraphProviderUnit" xml:space="preserve"><value>Code</value></data>
+  <data name="GraphProviderTip" xml:space="preserve"><value>0 — other, 1 — GPS, 2 — network. Other codes are reserved.</value></data>
+  <data name="GraphRowStart" xml:space="preserve"><value>Interval start</value></data>
+  <data name="GraphElapsed" xml:space="preserve"><value>Elapsed time</value></data>
+  <data name="GraphLegacyTime" xml:space="preserve"><value>ASWF v6 time</value></data>
+  <data name="GraphRowFlags" xml:space="preserve"><value>Row flags</value></data>
+  <data name="GraphSatChannels" xml:space="preserve"><value>Saturated channels</value></data>
+  <data name="GraphSatLost" xml:space="preserve"><value>Lost counts</value></data>
+  <data name="GraphGridChannels" xml:space="preserve"><value>Grid size</value></data>
+  <data name="GraphCoefficient" xml:space="preserve"><value>Coefficient a{0}</value></data>
+  <data name="GraphChannelsUnit" xml:space="preserve"><value>ch</value></data>
+  <data name="GraphSeconds" xml:space="preserve"><value>s</value></data>
+  <data name="GraphMetres" xml:space="preserve"><value>m</value></data>
+  <data name="GraphSpeedUnit" xml:space="preserve"><value>m/s</value></data>
+  <data name="GraphPressureUnit" xml:space="preserve"><value>mmHg</value></data>
   <data name="Band" xml:space="preserve"><value>Band</value></data>
   <data name="Total" xml:space="preserve"><value>All channels</value></data>
   <data name="Temp" xml:space="preserve"><value>Temp.</value></data>
@@ -348,12 +372,12 @@
   <data name="AtomInvalid" xml:space="preserve"><value>Invalid AtomSpectra TXT spectrogram at file line {0}. Check the FORMAT: 3 header and the time intervals.</value></data>
   <data name="AtomNoRows" xml:space="preserve"><value>No time intervals follow the initial spectrum. For a single spectrum, use File → Import → Atom Spectra v3 format.</value></data>
   <data name="RcFractionalTime" xml:space="preserve"><value>Row {0} has a fractional duration. RCSPG export requires whole seconds.</value></data>
-  <data name="NativeHistoryTitle" xml:space="preserve"><value>Continue recording in a new ASWF v7 file with a copy of the history</value></data>
-  <data name="NativeHistoryRequired" xml:space="preserve"><value>To continue recording, create a native ASWF v7 file with a copy of the history. The archive will remain unchanged.</value></data>
-  <data name="ConvertTitle" xml:space="preserve"><value>Convert to ASWF v7</value></data>
-  <data name="ConvertQuestion" xml:space="preserve"><value>Convert {0} from ASWF v{1} to ASWF v7 and open the new copy?&#10;&#10;The original file will remain unchanged. Choose No to open it as is.</value></data>
-  <data name="Converting" xml:space="preserve"><value>Converting to ASWF v7…</value></data>
-  <data name="ConvertError" xml:space="preserve"><value>Could not convert to ASWF v7. The original file will open instead.&#10;{0}</value></data>
+  <data name="NativeHistoryTitle" xml:space="preserve"><value>Continue recording in a new ASWF file with a copy of the history</value></data>
+  <data name="NativeHistoryRequired" xml:space="preserve"><value>To continue recording, create a native ASWF file with a copy of the history. The archive will remain unchanged.</value></data>
+  <data name="ConvertTitle" xml:space="preserve"><value>Convert to ASWF v8</value></data>
+  <data name="ConvertQuestion" xml:space="preserve"><value>Convert {0} from ASWF v{1} to ASWF v8 and open the new copy?&#10;&#10;The original file will remain unchanged. Choose No to open it as is.</value></data>
+  <data name="Converting" xml:space="preserve"><value>Converting to ASWF v8…</value></data>
+  <data name="ConvertError" xml:space="preserve"><value>Could not convert to ASWF v8. The original file will open instead.&#10;{0}</value></data>
   <data name="ConvertSamePath" xml:space="preserve"><value>The converted file must use a different path from the source.</value></data>
   <data name="ConvertExists" xml:space="preserve"><value>The destination already exists.</value></data>
   <data name="ConvertDirectory" xml:space="preserve"><value>The destination folder does not exist.</value></data>
@@ -362,8 +386,8 @@
   <data name="ConvertTail" xml:space="preserve"><value>The source contains an incomplete or unexpected trailing part.</value></data>
   <data name="ConvertRowIntegrity" xml:space="preserve"><value>Row {0} failed its integrity check.</value></data>
   <data name="ConvertOutputRows" xml:space="preserve"><value>The row count changed during conversion.</value></data>
-  <data name="ConvertOutputOrder" xml:space="preserve"><value>The ASWF v7 row numbers are inconsistent.</value></data>
-  <data name="ConvertOutputIncomplete" xml:space="preserve"><value>Not all ASWF v7 rows passed validation.</value></data>
+  <data name="ConvertOutputOrder" xml:space="preserve"><value>The ASWF v8 row numbers are inconsistent.</value></data>
+  <data name="ConvertOutputIncomplete" xml:space="preserve"><value>Not all ASWF v8 rows passed validation.</value></data>
   <data name="ConvertChanged" xml:space="preserve"><value>The source file changed during conversion.</value></data>
   <data name="ConvertCalibration" xml:space="preserve"><value>The calibration contains a nonfinite value.</value></data>
   <data name="ConvertASWT" xml:space="preserve"><value>The original ASWF v6 closing block could not be preserved.</value></data>
@@ -388,7 +412,7 @@
   <data name="V7Estimated" xml:space="preserve"><value>The start time is estimated from the end time and duration.</value></data>
   <data name="V7Sensors" xml:space="preserve"><value>Invalid sensor readings in the original v6 row were ignored.</value></data>
   <data name="V7Loss" xml:space="preserve"><value>Original v6 file lost {0} rows, closing flags 0x{1:X8}.</value></data>
-  <data name="V7Metadata" xml:space="preserve"><value>Invalid ASWF v7 metadata.</value></data>
+  <data name="V7Metadata" xml:space="preserve"><value>Invalid ASWF metadata.</value></data>
   <data name="V7Duplicate" xml:space="preserve"><value>Duplicate rows were counted once.</value></data>
   <data name="V7Unverified" xml:space="preserve"><value>The v6 segment journal was missing or could not confirm all source segments.</value></data>
   <data name="ConvertGps" xml:space="preserve"><value>The legacy row contains an incomplete or invalid coordinate pair.</value></data>

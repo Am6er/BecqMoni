@@ -93,7 +93,11 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
     {
         bool v7;
         using (var probe = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-            v7 = probe.ReadByte() == 'A' && probe.ReadByte() == 'S' && probe.ReadByte() == 'W' && probe.ReadByte() == '7';
+        {
+            bool prefix = probe.ReadByte() == 'A' && probe.ReadByte() == 'S' && probe.ReadByte() == 'W';
+            int digit = probe.ReadByte();
+            v7 = prefix && (digit == '7' || digit == '8');
+        }
         if (v7)
         {
             using (var file = Aswf.AswfReader.OpenLive(path))
@@ -487,6 +491,12 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
                 }
                 Check(Field<string[]>(control, "Events").SequenceEqual(Field<string[]>(actual, "Events")),
                     "summary tree changed events");
+                double[] Pressure(object data) => Field<Array>(data, "Measurements").Cast<System.Collections.IDictionary>()
+                    .Select(x => x != null && x.Contains("Pressure") ? Field<double>(x["Pressure"], "Value") : double.NaN).ToArray();
+                var expectedPressure = Pressure(control);
+                var actualPressure = Pressure(actual);
+                Check(expectedPressure.Zip(actualPressure, (x, y) => x.Equals(y) || Math.Abs(x - y) < 1e-8).All(x => x),
+                    "summary tree changed pressure");
                 return Field<long>(actual, "SummaryHits");
             }
             long covered = rows - uncached;
@@ -525,10 +535,10 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
     static void CheckSummaryScalars(string dir)
     {
         const int channels = 128, rows = 8192;
-        // A general v7 fixture with zero exposure is not a device recording.
+        // A general v8 fixture with zero exposure is not a device recording.
         string fixtures = Directory.CreateDirectory(Path.Combine(dir, "overview")).FullName;
         string path = Path.Combine(fixtures, "summary-scalars.aswf");
-        using (var writer = Aswf.AswfWriter.CreateLive(path, channels))
+        using (var writer = Aswf.AswfWriter.CreateLiveV8(path, channels))
         {
             var bins = new uint[channels];
             for (int i = 0; i < rows; i++)
@@ -546,6 +556,7 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
                 };
                 row.Fields.Add(2, BitConverter.GetBytes(0.13f + group));
                 row.Fields.Add(3, BitConverter.GetBytes(-8.2f + group));
+                row.Fields.Add(18, BitConverter.GetBytes(700f + i % 87));
                 writer.Write(row);
             }
             writer.Complete();
@@ -899,7 +910,7 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         var binding = Reader.Assembly.GetType("BecquerelMonitor.AswfV7Reader", true);
         using (var file = Aswf.AswfReader.Open(path))
         {
-            Check(file.Minor == 4 && file.Mask == 15 && file.RowCount == 3 && file.IsComplete, "working profile");
+            Check(file.Major == 8 && file.Minor == 4 && file.Mask == 15 && file.RowCount == 3 && file.IsComplete, "working profile");
             Check((string)file.Metadata["source"] == "native" && file.Metadata.ContainsKey("org.becqmoni.history") &&
                 !file.Metadata.ContainsKey("aswt_hex") && !file.Metadata.ContainsKey("org.becqmoni.v6_rows"),
                 "conversion must produce a single native document");
@@ -1057,22 +1068,27 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         Console.WriteLine("PASS v6 fractional compatibility, recovery and continuation through reflection");
     }
 
-    static void CheckV7Recovery(string dir)
+    static void CheckSdkRecovery(string dir, int major)
     {
-        string source = Path.Combine(dir, "v7-interrupted.aswf");
-        string target = Path.Combine(dir, "v7-recovered.aswf");
+        string source = Path.Combine(dir, "v" + major + "-interrupted.aswf");
+        string target = Path.Combine(dir, "v" + major + "-recovered.aswf");
         string metadata = "{\"kind\":\"export\",\"source\":\"native\",\"calibration\":[0.1,0.5]," +
             "\"serial\":\"Test\\\"01\",\"original\":{\"becqmoni_recording\":true,\"interval_sec\":5}}";
-        using (var writer = Aswf.AswfWriter.CreateLive(source, 1024, metadata))
+        byte[] pressure = major == 8 ? BitConverter.GetBytes(760f) : new byte[] { 42 };
+        using (var writer = major == 8 ? Aswf.AswfWriter.CreateLiveV8(source, 1024, metadata)
+                                       : Aswf.AswfWriter.CreateLive(source, 1024, metadata))
         {
             var counts = new uint[1024];
             counts[1023] = 17;
-            writer.Write(counts, 5730000, 1800000000L * TimeSpan.TicksPerSecond);
+            var row = new Aswf.Spectrum { Counts = counts, DurationUs = 5730000,
+                EndTicks = 1800000000L * TimeSpan.TicksPerSecond, Session = 1 };
+            row.Fields.Add(18, pressure);
+            writer.Write(row);
         }
         byte[] before = File.ReadAllBytes(source);
         var type = Reader.Assembly.GetType("BecquerelMonitor.AswfV7Reader", true);
         using (var file = (IDisposable)Activator.CreateInstance(type, All, null, new object[] { source }, null))
-            Check((bool)type.GetMethod("CanOfferRecovery", All).Invoke(file, null), "v7 recovery offer");
+            Check((bool)type.GetMethod("CanOfferRecovery", All).Invoke(file, null), "v" + major + " recovery offer");
         var info = new FileInfo(source);
         uint header;
         using (var file = (IDisposable)Activator.CreateInstance(type, All, null, new object[] { source }, null))
@@ -1083,13 +1099,24 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         Verify(target, 1024, 1, 5.73, 17, true);
         using (var recovered = Aswf.AswfReader.Open(target))
         {
+            Check(recovered.Major == major && recovered.ReadRow(0).Fields[18].SequenceEqual(pressure),
+                "version and pressure/opaque bytes preserved");
             Check(recovered.Metadata.TryGetValue("recovered", out var recoveredFlag) &&
-                recoveredFlag is bool && (bool)recoveredFlag, "v7 recovery metadata flag");
+                recoveredFlag is bool && (bool)recoveredFlag, "v" + major + " recovery metadata flag");
             Check(recovered.Metadata.TryGetValue("recovery_reason", out var reason) &&
-                reason is string && !string.IsNullOrWhiteSpace((string)reason), "v7 recovery metadata reason");
+                reason is string && !string.IsNullOrWhiteSpace((string)reason), "v" + major + " recovery metadata reason");
         }
-        Check(before.SequenceEqual(File.ReadAllBytes(source)), "v7 recovery preserves original");
-        Console.WriteLine("PASS v7 interrupted recording recovery copy");
+        using (var view = (IDisposable)Activator.CreateInstance(type, All, null, new object[] { target }, null))
+        {
+            object[] args = { 0L, new int[1024], null };
+            type.GetMethod("ReadRow", All).Invoke(view, args);
+            Check(Get<string>(view, "FormatName").Contains(major.ToString()) &&
+                  Field<int>(args[2], "SourceMajor") == major &&
+                  Field<System.Collections.Generic.IDictionary<ushort, byte[]>>(args[2], "Fields")[18].SequenceEqual(pressure),
+                  "application version and field");
+        }
+        Check(before.SequenceEqual(File.ReadAllBytes(source)), "v" + major + " recovery preserves original");
+        Console.WriteLine("PASS v" + major + " interrupted recording recovery copy");
     }
 
     static void CheckAppendOnly(string dir, string fixture)
@@ -1263,7 +1290,8 @@ public sealed class RecordingProbe : DeviceController, IDeviceLiveTimeSource
         CheckSummaryIndex();
         CheckSummaryScalars(dir);
         CheckParallelOverview(dir);
-        CheckV7Recovery(dir);
+        CheckSdkRecovery(dir, 7);
+        CheckSdkRecovery(dir, 8);
         CheckV6Compatibility(dir);
         foreach (int n in new[] { 1024, 2048, 4096, 8192 })
         {

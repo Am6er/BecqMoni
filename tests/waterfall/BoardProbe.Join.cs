@@ -9,6 +9,20 @@ static partial class BoardProbe
     static void CheckJoin()
     {
         {
+            string p = Path.Combine(Dir, "versions.aswf");
+            var f = NewFile(p, new double[] { 1.5, 0.25 });
+            Append(f, Segment(1, 0, 1));
+            byte[] original = File.ReadAllBytes(p);
+            bool rejected = false;
+            try { Append(f, Segment(1, 1, 3, pressure: true)); }
+            catch (Exception e) when (e.GetType().Name == "BoardWaterfallRejected") { rejected = true; }
+            Check(rejected && System.Linq.Enumerable.SequenceEqual(original, File.ReadAllBytes(p)),
+                "v7 opaque field in final row must reject whole segment");
+            Check(Append(f, Segment(1, 1, 3, pressure: true, v8: true)) == 3, "v8 segment");
+            using (var r = AswfReader.OpenLive(p))
+                Check(r.Major == 8 && BitConverter.ToSingle(r.ReadRow(3).Fields[18], 0) == 760, "v8 pressure");
+        }
+        {
             // a segment recorded under another calibration must not get the scale of this file
             string p = Path.Combine(Dir, "othercal.aswf");
             var f = NewFile(p, new double[] { 1.5, 0.25 });

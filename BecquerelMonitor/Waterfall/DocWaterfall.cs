@@ -563,8 +563,8 @@ namespace BecquerelMonitor
                             Grid = v7?.SelectedGrid, CanChangeGrid = v7?.CanChangeGrid == true,
                             ResumeInterval = file is AswfReader native && native.RecordingTrailer != null
                                 ? native.IntervalSeconds : v7?.ResumeInterval ?? 0,
-                            file.FormatName, Temperature = v7 != null ? v7.HasSensors : (file as AswfReader)?.HasTemperature == true,
-                            Dose = v7 != null ? v7.HasSensors : (file as AswfReader)?.HasDose == true, Scale = Scale(file.Calibration, file.ChannelCount) };
+                            file.FormatName, Temperature = (file as AswfReader)?.HasTemperature == true,
+                            Dose = (file as AswfReader)?.HasDose == true, Scale = Scale(file.Calibration, file.ChannelCount) };
                     }
                 });
                 token.ThrowIfCancellationRequested();

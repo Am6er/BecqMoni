@@ -14,7 +14,10 @@ static class ScaleAuditExtract
         bool v7;
         using (var stream = File.OpenRead(path))
         using (var input = new BinaryReader(stream))
-            v7 = input.ReadUInt32() == 0x37575341; // ASW7
+        {
+            uint magic = input.ReadUInt32();
+            v7 = magic == 0x37575341 || magic == 0x38575341;
+        }
         Type type = assembly.GetType("BecquerelMonitor." + (v7 ? "AswfV7Reader" : "AswfReader"), true);
         return (IDisposable)Activator.CreateInstance(type, BindingFlags.Instance | BindingFlags.NonPublic |
             BindingFlags.Public, null, new object[] {path}, CultureInfo.InvariantCulture);

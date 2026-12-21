@@ -34,7 +34,7 @@ namespace BecquerelMonitor
         }
 
         bool HasPlot => spectrum.Checked && canvas.Height >= 16 * LineHeight;
-        int TrackCount => graphs.Checked ? tracks.Count(c => c.Checked) + studyTracks.Count(c => c.Checked) : 0;
+        int TrackCount => graphs.Checked ? selectedTracks.Count : 0;
 
         Rectangle MapBounds()
         {
@@ -334,21 +334,25 @@ namespace BecquerelMonitor
         void DrawTracks(Graphics g, Rectangle map)
         {
             var d = frame.Data;
-            double[][] series = { d.Band, d.Rate, d.Temperature, d.Dose, null, null, null };
             int index = 0;
-            var visibleTracks=tracks.Concat(studyTracks).ToArray();
-            for (int k = 0; k < visibleTracks.Length; k++)
+            foreach (string key in selectedTracks)
             {
-                if (!visibleTracks[k].Checked) continue;
-                if (k >= 4) series[k] = BlockTrack(k);
+                int k = Array.IndexOf(BaseTracks, key);
+                var series = TrackValues(d, key, k);
+                var color = k >= 0 ? Lines[k] : Lines[2 + index];
                 int width = (ChartRight - TracksLeft(map)) / TrackCount;
                 int x = TracksLeft(map) + width * index++ + 6;
                 width -= 10;
                 if (width < 10) continue;
-                TextAt(g, visibleTracks[k].Text, Lines[k], x, 0, width, TextFormatFlags.HorizontalCenter);
-                TextAt(g, k < 2 || k == 6 ? Get("Cps") : k == 2 ? "°C" : k == 3 ? Get("DoseUnit") : k == 4 ? "%" : "ch", Ink, x, LineHeight, width, TextFormatFlags.HorizontalCenter);
-                var range = common.Checked && k < 2 ? d.Band.Concat(d.Rate) : series[k];
-                var values = range.Where(v => !double.IsNaN(v) && !double.IsInfinity(v)).DefaultIfEmpty(0);
+                TextAt(g, TrackLabel(key), color, x, 0, width, TextFormatFlags.HorizontalCenter);
+                TextAt(g, TrackUnit(key), Ink, x, LineHeight, width, TextFormatFlags.HorizontalCenter);
+                if (!series.Any(value => !double.IsNaN(value) && !double.IsInfinity(value)))
+                {
+                    TextAt(g, "—", color, x, map.Bottom + 2, width, TextFormatFlags.HorizontalCenter);
+                    continue;
+                }
+                var range = common.Checked && (k == 0 || k == 1) ? d.Band.Concat(d.Rate) : series;
+                var values = range.Where(v => !double.IsNaN(v) && !double.IsInfinity(v));
                 double min = values.Min(), max = values.Max();
                 if (graphsFromZero.Checked)
                 {
@@ -357,13 +361,13 @@ namespace BecquerelMonitor
                     max = Math.Max(0, max);
                 }
                 using (var grid = new Pen(Grid))
-                using (var pen = new Pen(Lines[k], 1.5f))
+                using (var pen = new Pen(color, 1.5f))
                 {
                     for (int j = 0; j <= 2; j++) g.DrawLine(grid, x + width * j / 2, map.Top, x + width * j / 2, map.Bottom);
                     PointF? prior = null;
                     for (int i = 0; i < frame.Height; i++)
                     {
-                        double value = series[k][i];
+                        double value = series[i];
                         if (double.IsNaN(value) || double.IsInfinity(value)) { prior = null; continue; }
                         double fraction = max != min ? (value - min) / (max - min) : graphsFromZero.Checked ? 0 : 0.5;
                         var point = new PointF(x + (float)(fraction * width),
@@ -373,8 +377,8 @@ namespace BecquerelMonitor
                         prior = point;
                     }
                 }
-                TextAt(g, min.ToString("G4", Inv) + (min == max ? "" : " – " + max.ToString("G4", Inv)),
-                    Lines[k], x, map.Bottom + 2, width, TextFormatFlags.HorizontalCenter);
+                TextAt(g, TrackRange(key, min, max),
+                    color, x, map.Bottom + 2, width, TextFormatFlags.HorizontalCenter);
             }
         }
 

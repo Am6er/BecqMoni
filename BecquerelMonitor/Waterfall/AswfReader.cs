@@ -19,6 +19,9 @@ namespace BecquerelMonitor
         public double LiveSeconds => ExposureUs != 0 ? ExposureUs / 1000000.0 : LiveUs / 1000000.0;
         public uint Session, Sequence;
         public double Temperature, Dose;
+        internal int SourceMajor;
+        internal bool HasTelemetry;
+        internal IDictionary<ushort, byte[]> Fields;
         public string Warning;
         public ushort RowFlags;
         public bool HasDate, NominalDuration;

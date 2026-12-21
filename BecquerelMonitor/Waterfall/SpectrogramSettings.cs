@@ -19,7 +19,8 @@ namespace BecquerelMonitor
 
         public bool Band { get; set; } = true;
         public bool AllChannels { get; set; } = true;
-        public bool Temperature { get; set; } = true;
+        public bool Temperature { get; set; }
+        public string[] AdditionalGraphs { get; set; }
         public bool DoseRate { get; set; }
         public bool SharedScale { get; set; }
         public bool GraphsFromZero { get; set; }

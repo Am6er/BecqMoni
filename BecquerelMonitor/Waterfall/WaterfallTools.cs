@@ -28,8 +28,6 @@ namespace BecquerelMonitor
         readonly ComboBox mapDisplay = Options("MapStandard", "MapDelta", "MapSdu", "MapRate", "MapRelative", "MapPearson", "MapPositive", "MapPoisson", "MapShape", "MapBackground", "MapCorrected", "MapRaw");
         readonly ComboBox displayChannels = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         readonly Canvas paletteScale = new Canvas { TabStop = false, Margin = new Padding(3, 0, 3, 2) };
-        readonly CheckBox[] tracks = { Check("Band", true), Check("Total", true), Check("Temp", true), Check("Dose") };
-        readonly CheckBox[] studyTracks = { Check("StudyDrift"), Check("StudyWidth"), Check("StudyPrediction") };
         readonly CheckBox common = Check("Common"), graphsFromZero = Check("GraphsFromZero");
         readonly CheckBox relative = Check("Relative"), hideLast = Check("HideLast");
         readonly CheckBox showCanvasTips = Check("ShowCanvasTips");
@@ -131,18 +129,7 @@ namespace BecquerelMonitor
             return label;
         }
 
-        bool restoring, hasTemperature, hasDose;
-
-        void SetSensorAvailability(bool temperature, bool dose)
-        {
-            // A file can lack these columns. Its disabled checkboxes must
-            // never overwrite the requested visibility for other files.
-            hasTemperature = tracks[2].Enabled = temperature;
-            hasDose = tracks[3].Enabled = dose;
-            var settings = SpectrogramSettings.Current;
-            tracks[2].Checked = temperature && settings.Temperature;
-            tracks[3].Checked = dose && settings.DoseRate;
-        }
+        bool restoring;
 
         void SetDisplayChannels(int preferred)
         {
@@ -178,9 +165,7 @@ namespace BecquerelMonitor
             try
             {
                 var settings = SpectrogramSettings.Current;
-                tracks[0].Checked = settings.Band;
-                tracks[1].Checked = settings.AllChannels;
-                SetSensorAvailability(hasTemperature, hasDose);
+                RestoreTracks();
                 common.Checked = settings.SharedScale;
                 graphsFromZero.Checked = settings.GraphsFromZero;
                 ApplyDisplay(settings);
@@ -191,10 +176,6 @@ namespace BecquerelMonitor
         void RememberPreferences()
         {
             var settings = SpectrogramSettings.Current;
-            settings.Band = tracks[0].Checked;
-            settings.AllChannels = tracks[1].Checked;
-            if (hasTemperature) settings.Temperature = tracks[2].Checked;
-            if (hasDose) settings.DoseRate = tracks[3].Checked;
             settings.SharedScale = common.Checked;
             settings.GraphsFromZero = graphsFromZero.Checked;
             settings.Palette = palette.SelectedIndex;
@@ -253,16 +234,8 @@ namespace BecquerelMonitor
                 RememberPreferences();
                 RequestFrame();
             };
-            foreach (var check in tracks)
-            {
-                Line(page, check);
-                check.CheckedChanged += displayChanged;
-            }
-            foreach(var check in studyTracks)
-            {
-                Line(page,check);
-                check.CheckedChanged+=(s,e)=>RequestFrame();
-            }
+            Line(page, graphPicker);
+            graphPicker.Click += (s, e) => ShowGraphMenu();
             Line(page, common);
             Line(page, graphsFromZero);
             EventHandler scaleChanged = (s, e) =>

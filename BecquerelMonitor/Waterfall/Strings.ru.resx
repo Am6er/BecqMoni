@@ -34,6 +34,30 @@
   <data name="Ocean" xml:space="preserve"><value>Сине-зелёная</value></data>
   <data name="Heat" xml:space="preserve"><value>Тепловая</value></data>
   <data name="Gray" xml:space="preserve"><value>Оттенки серого</value></data>
+  <data name="IncompatibleFields" xml:space="preserve"><value>Для полей ASWF 11–20 нужно явное сопоставление между v7 и v8. Сегмент не добавлен.</value></data>
+  <data name="GraphPicker" xml:space="preserve"><value>▼  Графики  {0}/{1}</value></data>
+  <data name="GraphPickerTip" xml:space="preserve"><value>Выберите до четырёх графиков. Нажмите на выбранный пункт, чтобы снять отметку. Недоступные измерения показаны серым.</value></data>
+  <data name="GraphDoseComp" xml:space="preserve"><value>Энергокомп. МД</value></data>
+  <data name="GraphGpsTime" xml:space="preserve"><value>Время фикса GPS</value></data>
+  <data name="GraphHeightGps" xml:space="preserve"><value>Высота</value></data>
+  <data name="GraphGroundSpeed" xml:space="preserve"><value>Скорость</value></data>
+  <data name="GraphPressure" xml:space="preserve"><value>Давление</value></data>
+  <data name="GraphProvider" xml:space="preserve"><value>Источник координат</value></data>
+  <data name="GraphProviderUnit" xml:space="preserve"><value>Код</value></data>
+  <data name="GraphProviderTip" xml:space="preserve"><value>0 — другой, 1 — GPS, 2 — сеть. Остальные коды зарезервированы.</value></data>
+  <data name="GraphRowStart" xml:space="preserve"><value>Начало интервала</value></data>
+  <data name="GraphElapsed" xml:space="preserve"><value>Реальное время</value></data>
+  <data name="GraphLegacyTime" xml:space="preserve"><value>Время ASWF v6</value></data>
+  <data name="GraphRowFlags" xml:space="preserve"><value>Флаги строки</value></data>
+  <data name="GraphSatChannels" xml:space="preserve"><value>Насыщенные каналы</value></data>
+  <data name="GraphSatLost" xml:space="preserve"><value>Потерянные импульсы</value></data>
+  <data name="GraphGridChannels" xml:space="preserve"><value>Каналы шкалы</value></data>
+  <data name="GraphCoefficient" xml:space="preserve"><value>Коэффициент a{0}</value></data>
+  <data name="GraphChannelsUnit" xml:space="preserve"><value>кан.</value></data>
+  <data name="GraphSeconds" xml:space="preserve"><value>с</value></data>
+  <data name="GraphMetres" xml:space="preserve"><value>м</value></data>
+  <data name="GraphSpeedUnit" xml:space="preserve"><value>м/с</value></data>
+  <data name="GraphPressureUnit" xml:space="preserve"><value>мм рт. ст.</value></data>
   <data name="Band" xml:space="preserve"><value>Полоса</value></data>
   <data name="Total" xml:space="preserve"><value>Все каналы</value></data>
   <data name="Temp" xml:space="preserve"><value>Темп.</value></data>
@@ -348,12 +372,12 @@
   <data name="AtomInvalid" xml:space="preserve"><value>Ошибка в строке {0} файла спектрограммы AtomSpectra TXT. Проверьте заголовок FORMAT: 3 и данные интервалов.</value></data>
   <data name="AtomNoRows" xml:space="preserve"><value>После начального спектра нет интервалов. Для отдельного спектра выберите «Файл → Импорт → Формат Atom Spectra v3».</value></data>
   <data name="RcFractionalTime" xml:space="preserve"><value>В строке {0} дробная длительность. Для экспорта в RCSPG нужны целые секунды.</value></data>
-  <data name="NativeHistoryTitle" xml:space="preserve"><value>Продолжить запись в новом файле ASWF v7 с копией истории</value></data>
-  <data name="NativeHistoryRequired" xml:space="preserve"><value>Для продолжения записи создайте нативный файл ASWF v7 с копией истории. Архив останется без изменений.</value></data>
-  <data name="ConvertTitle" xml:space="preserve"><value>Конвертация в ASWF v7</value></data>
-  <data name="ConvertQuestion" xml:space="preserve"><value>Конвертировать {0} из ASWF v{1} в ASWF v7 и открыть новую копию?&#10;&#10;Исходный файл останется без изменений. Нажмите «Нет», чтобы открыть его как есть.</value></data>
-  <data name="Converting" xml:space="preserve"><value>Конвертация в ASWF v7…</value></data>
-  <data name="ConvertError" xml:space="preserve"><value>Не удалось конвертировать в ASWF v7. Откроется исходный файл.&#10;{0}</value></data>
+  <data name="NativeHistoryTitle" xml:space="preserve"><value>Продолжить запись в новом файле ASWF с копией истории</value></data>
+  <data name="NativeHistoryRequired" xml:space="preserve"><value>Для продолжения записи создайте нативный файл ASWF с копией истории. Архив останется без изменений.</value></data>
+  <data name="ConvertTitle" xml:space="preserve"><value>Конвертация в ASWF v8</value></data>
+  <data name="ConvertQuestion" xml:space="preserve"><value>Конвертировать {0} из ASWF v{1} в ASWF v8 и открыть новую копию?&#10;&#10;Исходный файл останется без изменений. Нажмите «Нет», чтобы открыть его как есть.</value></data>
+  <data name="Converting" xml:space="preserve"><value>Конвертация в ASWF v8…</value></data>
+  <data name="ConvertError" xml:space="preserve"><value>Не удалось конвертировать в ASWF v8. Откроется исходный файл.&#10;{0}</value></data>
   <data name="ConvertSamePath" xml:space="preserve"><value>Для конвертированного файла укажите путь, отличный от исходного.</value></data>
   <data name="ConvertExists" xml:space="preserve"><value>Файл назначения уже существует.</value></data>
   <data name="ConvertDirectory" xml:space="preserve"><value>Каталог назначения не существует.</value></data>
@@ -362,8 +386,8 @@
   <data name="ConvertTail" xml:space="preserve"><value>В исходном файле есть неполная или неожиданная конечная часть.</value></data>
   <data name="ConvertRowIntegrity" xml:space="preserve"><value>Проверка целостности строки {0} завершилась ошибкой.</value></data>
   <data name="ConvertOutputRows" xml:space="preserve"><value>После конвертации изменилось число строк.</value></data>
-  <data name="ConvertOutputOrder" xml:space="preserve"><value>В ASWF v7 нарушена нумерация строк.</value></data>
-  <data name="ConvertOutputIncomplete" xml:space="preserve"><value>Проверку прошли не все строки ASWF v7.</value></data>
+  <data name="ConvertOutputOrder" xml:space="preserve"><value>В ASWF v8 нарушена нумерация строк.</value></data>
+  <data name="ConvertOutputIncomplete" xml:space="preserve"><value>Проверку прошли не все строки ASWF v8.</value></data>
   <data name="ConvertChanged" xml:space="preserve"><value>Исходный файл изменился во время конвертации.</value></data>
   <data name="ConvertCalibration" xml:space="preserve"><value>Калибровка содержит не конечное значение.</value></data>
   <data name="ConvertASWT" xml:space="preserve"><value>Не удалось сохранить исходный завершающий блок ASWF v6.</value></data>
@@ -388,7 +412,7 @@
   <data name="V7Estimated" xml:space="preserve"><value>Начало интервала оценено по времени окончания и длительности.</value></data>
   <data name="V7Sensors" xml:space="preserve"><value>Некорректные показания датчиков в исходной строке v6 исключены.</value></data>
   <data name="V7Loss" xml:space="preserve"><value>В исходном файле v6 потеряно строк {0}, флаги завершения 0x{1:X8}.</value></data>
-  <data name="V7Metadata" xml:space="preserve"><value>Неверные метаданные ASWF v7.</value></data>
+  <data name="V7Metadata" xml:space="preserve"><value>Неверные метаданные ASWF.</value></data>
   <data name="V7Duplicate" xml:space="preserve"><value>Повторяющиеся строки учтены один раз.</value></data>
   <data name="V7Unverified" xml:space="preserve"><value>Журнал сегментов v6 отсутствовал или не подтвердил все исходные сегменты.</value></data>
   <data name="ConvertGps" xml:space="preserve"><value>В строке старого формата неполная или неверная пара координат.</value></data>

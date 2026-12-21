@@ -29,7 +29,7 @@ internal static class ConversionProbe
         InvokeConversion(source, destination, CancellationToken.None);
         using (var result = AswfReader.Open(destination))
         {
-            Check(result.RowCount == (ulong)rows, "row count " + Path.GetFileName(source));
+            Check(result.Major == 8 && result.RowCount == (ulong)rows, "row count " + Path.GetFileName(source));
             Check((string)result.Metadata["kind"] == (sourceVersion == 6 ? sourceKind : "export"), "kind");
             Check((string)result.Metadata["source"] == (sourceVersion == 6 ? "aswf6" : "native"), "source");
             var original = (System.Collections.Generic.IDictionary<string, object>)result.Metadata["original"];

@@ -107,6 +107,14 @@ namespace BecquerelMonitor
             catch (OverflowException e) { throw Damaged(e); }
         }
 
+        // A rejection after Resume would leave a partial segment on disk. Check
+        // all rows, even overlaps whose identity would otherwise be deduplicated.
+        static bool NeedsOriginalVersion(List<global::Aswf.Spectrum> rows, int major)
+        {
+            return rows[0].SourceMajor != major &&
+                rows.Any(row => row.Fields.Keys.Any(tag => tag >= 11 && tag <= 20));
+        }
+
         internal int Append(string segmentFile, CancellationToken token, out long read)
         {
             Check(token);
@@ -134,7 +142,11 @@ namespace BecquerelMonitor
                 if (isFirstWrite)
                 {
                     existed = File.Exists(Path);
-                    writer = global::Aswf.AswfWriter.CreateLive(Path, segChannels, Metadata(joinScale, joinSerial));
+                    // Preserve opaque extensions from old devices without assigning them v8 meanings.
+                    string json = Metadata(joinScale, joinSerial);
+                    writer = NeedsOriginalVersion(segRows, 8)
+                        ? global::Aswf.AswfWriter.CreateLive(Path, segChannels, json)
+                        : global::Aswf.AswfWriter.CreateLiveV8(Path, segChannels, json);
                 }
                 else
                 {
@@ -149,6 +161,8 @@ namespace BecquerelMonitor
                             throw new IOException("The file has been replaced: " + Path);
                         if (check.RowCount != (ulong)Rows)
                             throw new IOException("The file has changed: " + Path);
+                        if (NeedsOriginalVersion(segRows, check.Major))
+                            throw new BoardWaterfallRejected(WaterfallText.Get("IncompatibleFields"));
                         newRows = SelectNewRows(check, segRows, token);
                         if (newRows.Count == 0) return 0;
                         isComplete = check.IsComplete;

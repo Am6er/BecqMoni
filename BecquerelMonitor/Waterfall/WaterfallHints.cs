@@ -41,11 +41,7 @@ namespace BecquerelMonitor
             Tip(bgStatus, "BackgroundTip");
             Tip(qualityText, "QualityTip");
 
-            Tip(tracks[0], "BandTip");
-            Tip(tracks[1], "TotalTip");
-            Tip(tracks[2], "TempTip");
-            Tip(tracks[3], "DoseTip");
-            foreach(var check in studyTracks) Tip(check,"StudyTrackTip");
+            Tip(graphPicker, "GraphPickerTip");
             Tip(mapDisplay,"MapQuantityTip");
             Tip(mapWarning,"MapQuantityTip");
             Tip(common, "CommonTip");
