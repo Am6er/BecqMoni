@@ -539,6 +539,24 @@
     </Compile>
     <Compile Include="Waterfall\WaterfallOverview.cs" />
     <Compile Include="Waterfall\WaterfallWorkers.cs" />
+    <Compile Include="Waterfall\WaterfallSearch.cs" />
+    <Compile Include="Waterfall\WaterfallDriftHistory.cs" />
+    <Compile Include="Waterfall\WaterfallEvidence.cs" />
+    <Compile Include="Waterfall\WaterfallReport.cs" />
+    <Compile Include="Waterfall\WaterfallExternal.cs" />
+    <Compile Include="Waterfall\WaterfallExternalForm.cs" />
+    <Compile Include="Waterfall\WaterfallResearch.cs" />
+    <Compile Include="Waterfall\WaterfallResearchForm.cs" />
+    <Compile Include="Waterfall\WaterfallStudyPanel.cs" />
+    <Compile Include="Waterfall\WaterfallForecast.cs" />
+    <Compile Include="Waterfall\WaterfallCalibrationStudy.cs" />
+    <Compile Include="Waterfall\WaterfallComparison.cs" />
+    <Compile Include="Waterfall\WaterfallAnalysisMap.cs" />
+    <Compile Include="Waterfall\WaterfallAnalysis.cs" />
+    <Compile Include="Waterfall\WaterfallAnalysisPanel.cs" />
+    <Compile Include="Waterfall\WaterfallEventReview.cs" />
+    <Compile Include="Waterfall\WaterfallAnalysisPlot.cs" />
+    <Compile Include="Waterfall\WaterfallLineHistory.cs" />
     <Compile Include="Waterfall\WaterfallShell.cs" />
     <Compile Include="Waterfall\SpectrogramSettings.cs" />
     <Compile Include="Waterfall\WaterfallScrollFace.cs" />

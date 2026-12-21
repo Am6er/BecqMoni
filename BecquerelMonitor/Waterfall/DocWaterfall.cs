@@ -115,6 +115,7 @@ namespace BecquerelMonitor
             {
                 // Publish the new path and its snapshot together. The view may
                 // still be a few rows behind Stop, so keep its indexed extent.
+                DiscardAnalysis();
                 SourcePath = copy.Source;
                 recording.UseCopy(SourcePath);
                 if (stamp != null)
@@ -253,6 +254,8 @@ namespace BecquerelMonitor
             if (disposing && !closed)
             {
                 closed = true;
+                SearchPreferencesChanged -= LoadSearchPreferences;
+                DiscardAnalysis();
                 poll.Dispose();
                 tips.Dispose();
                 canvasTips.Dispose();
@@ -594,6 +597,9 @@ namespace BecquerelMonitor
                 // A recorder can append faster than a cold scan. Let that snapshot finish.
                 if (!changed && !reset && render != null && info.Count >= count && info.Count > 0) return;
                 if (!reset && stamp == old) current.InheritTree(old);
+                if (reset || old != null && !old.Same(info.current) &&
+                    (analysisWriter == null || analysisWriter != WaterfallRecording.WriterSession(path)))
+                    DiscardAnalysis();
                 stamp = info.current;
                 pending = failedIndex = null;
                 old?.Imported?.Dispose();
@@ -692,6 +698,7 @@ namespace BecquerelMonitor
                 stamp?.Imported?.Dispose();
                 if (imported || ex is OperationCanceledException) failedIndex = pending;
                 stamp?.ReleaseTree();
+                DiscardAnalysis();
                 stamp = null;
                 count = 0;
                 render?.Cancel();
@@ -727,7 +734,15 @@ namespace BecquerelMonitor
         async void SelectRows(long a, long b, bool manual = true)
         {
             if (count == 0 || closed) return;
-            if (manual) follow.Checked = false;
+            if (manual)
+            {
+                follow.Checked = false;
+                if (activeHit != null)
+                {
+                    StopComparison();
+                    ShowJournal(false);
+                }
+            }
             First = Math.Max(0, Math.Min(a, b));
             Last = Math.Min(count - 1, Math.Max(a, b));
             if (First > Last) { First = Last = count - 1; }
@@ -808,14 +823,16 @@ namespace BecquerelMonitor
                 throw new IOException(Get("Replaced"));
         }
 
-        async void ExportSelection()
+        void ExportSelection() => ExportCheckedSelection(false);
+
+        async void ExportCheckedSelection(bool sampleOnly)
         {
-            if (creatingSpectrum != null || Selection == null || Overlap || closed || calibration == null) return;
+            if (creatingSpectrum != null || Selection == null || !sampleOnly && Overlap || closed || calibration == null) return;
             var selected = Selection;
             var background = Background;
             var version = stamp;
             long first = First, last = Last, backgroundFirst = bgFirst, backgroundLast = bgLast;
-            bool pinned = background != null && BackgroundPath == null;
+            bool pinned = !sampleOnly && background != null && BackgroundPath == null;
             var job = creatingSpectrum = new CancellationTokenSource();
             var token = job.Token;
             create.Enabled = false;
@@ -845,7 +862,9 @@ namespace BecquerelMonitor
                     CheckSource();
                     throw new IOException(Get("Retry"));
                 }
-                CreateSpectrum();
+                if(sampleOnly) OpenComparison?.Invoke(selected,null,Format("AnalysisRows",first+1,last+1)+Environment.NewLine+
+                    Path.GetFileName(version.Source),BackgroundMode.Visible);
+                else CreateSpectrum();
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) { if (!closed && version.Source == SourcePath) ShowError(ex); }

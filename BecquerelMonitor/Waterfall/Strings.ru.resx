@@ -385,4 +385,400 @@
   <data name="V7Duplicate" xml:space="preserve"><value>Повторяющиеся строки учтены один раз.</value></data>
   <data name="V7Unverified" xml:space="preserve"><value>Журнал сегментов v6 отсутствовал или не подтвердил все исходные сегменты.</value></data>
   <data name="ConvertGps" xml:space="preserve"><value>В строке старого формата неполная или неверная пара координат.</value></data>
+  <data name="Analysis" xml:space="preserve"><value>Анализ</value></data>
+  <data name="AnalysisPageTip" xml:space="preserve"><value>Поиск изменений и сравнение выделенных строк с фоном.</value></data>
+  <data name="AnalysisScope" xml:space="preserve"><value>Где искать</value></data>
+  <data name="AnalysisWhole" xml:space="preserve"><value>Вся запись</value></data>
+  <data name="AnalysisSelection" xml:space="preserve"><value>Выделение</value></data>
+  <data name="AnalysisSelected" xml:space="preserve"><value>Анализировать выделение…</value></data>
+  <data name="AnalysisBand" xml:space="preserve"><value>Проверить также выбранную полосу</value></data>
+  <data name="AnalysisIdle" xml:space="preserve"><value>Поиск ещё не запускался. Выберите интервал времени.</value></data>
+  <data name="AnalysisRunning" xml:space="preserve"><value>Проверяю строки {0}–{1}…</value></data>
+  <data name="AnalysisCoverage" xml:space="preserve"><value>Строки {0}. Учтено {1}, пропущено {2}, участков {3}. Кандидатов {4}.</value></data>
+  <data name="AnalysisCaution" xml:space="preserve"><value>Архивный поиск. В списке показаны наблюдение / ожидание в импульсах. Локальная оценка не учитывает число проверок.</value></data>
+  <data name="AnalysisAny" xml:space="preserve"><value>Все изменения</value></data>
+  <data name="AnalysisCounts" xml:space="preserve"><value>Изменения счёта</value></data>
+  <data name="AnalysisShift" xml:space="preserve"><value>Возможный дрейф</value></data>
+  <data name="AnalysisNew" xml:space="preserve"><value>Изменить поиск</value></data>
+  <data name="AnalysisManual" xml:space="preserve"><value>Сравнить выделение с фоном…</value></data>
+  <data name="AnalysisVariability" xml:space="preserve"><value>Изменчивость в обзоре (SDIQ / SDU)</value></data>
+  <data name="AnalysisVariabilityHint" xml:space="preserve"><value>Профиль показывает области изменений. Выделите полосу на профиле для просмотра ряда. SDU зависит от группировки строк и каналов в обзоре. Синий ниже среднего, красный выше.</value></data>
+  <data name="AnalysisProfile" xml:space="preserve"><value>SDIQ · среднеквадратичное SDU в обзоре</value></data>
+  <data name="AnalysisChannels" xml:space="preserve"><value>Кан. {0}–{1}</value></data>
+  <data name="AnalysisTotal" xml:space="preserve"><value>Все каналы</value></data>
+  <data name="AnalysisFound" xml:space="preserve"><value>Найденные</value></data>
+  <data name="AnalysisMarks" xml:space="preserve"><value>Метки в обзоре</value></data>
+  <data name="AnalysisFiltered" xml:space="preserve"><value>Нет событий по этому фильтру.</value></data>
+  <data name="AnalysisNone" xml:space="preserve"><value>Для этих условий изменений не найдено.</value></data>
+  <data name="AnalysisReview" xml:space="preserve"><value>Открыть событие</value></data>
+  <data name="AnalysisReturn" xml:space="preserve"><value>К выделению</value></data>
+  <data name="AnalysisBack" xml:space="preserve"><value>К списку</value></data>
+  <data name="AnalysisBackManual" xml:space="preserve"><value>К анализу</value></data>
+  <data name="AnalysisPrev" xml:space="preserve"><value>‹ Назад</value></data>
+  <data name="AnalysisNext" xml:space="preserve"><value>Далее ›</value></data>
+  <data name="AnalysisOpen" xml:space="preserve"><value>Открыть пару…</value></data>
+  <data name="AnalysisDetails" xml:space="preserve"><value>Расчёт…</value></data>
+  <data name="AnalysisBefore" xml:space="preserve"><value>До</value></data>
+  <data name="AnalysisBoth" xml:space="preserve"><value>До и после</value></data>
+  <data name="AnalysisAfter" xml:space="preserve"><value>После</value></data>
+  <data name="AnalysisPick" xml:space="preserve"><value>Выбрать фон…</value></data>
+  <data name="AnalysisPickHint" xml:space="preserve"><value>Протяните мышью по карте или задайте первую и последнюю строки фона. Проба закреплена.</value></data>
+  <data name="AnalysisApply" xml:space="preserve"><value>Применить</value></data>
+  <data name="AnalysisAbort" xml:space="preserve"><value>Отмена</value></data>
+  <data name="AnalysisFit" xml:space="preserve"><value>Показать оба</value></data>
+  <data name="AnalysisRaw" xml:space="preserve"><value>Исходная карта</value></data>
+  <data name="AnalysisDelta" xml:space="preserve"><value>Карта − фон</value></data>
+  <data name="AnalysisSample" xml:space="preserve"><value>Проба</value></data>
+  <data name="AnalysisAlign" xml:space="preserve"><value>Выровнять фон по опорным пикам</value></data>
+  <data name="AnalysisStability" xml:space="preserve"><value>Стабильность</value></data>
+  <data name="AnalysisNoAnchor" xml:space="preserve"><value>Для проверки запустите поиск. В этом диапазоне пока нет надёжных опор K-40.</value></data>
+  <data name="AnalysisStabilityHint" xml:space="preserve"><value>Каналы по блокам · щелчок выбирает строки</value></data>
+  <data name="AnalysisPeaks" xml:space="preserve"><value>Сравнить пики…</value></data>
+  <data name="AnalysisK" xml:space="preserve"><value>K-40 на карте</value></data>
+  <data name="AnalysisTl" xml:space="preserve"><value>Tl-208 на карте</value></data>
+  <data name="AnalysisLines" xml:space="preserve"><value>Над континуумом · имп/с</value></data>
+  <data name="AnalysisEnergy" xml:space="preserve"><value>кэВ ≈</value></data>
+  <data name="AnalysisPercent" xml:space="preserve"><value>Δ, %</value></data>
+  <data name="AnalysisLibrary" xml:space="preserve"><value>Из библиотеки…</value></data>
+  <data name="AnalysisLineHint" xml:space="preserve"><value>Выберите номинал линии. Боковые окна оценивают континуум. Ошибка только счётная. Для своей линии выберите её в «Графиках» и повторите «Из библиотеки». Одной области недостаточно для идентификации.</value></data>
+  <data name="AnalysisMixed" xml:space="preserve"><value>Возможна нестабильность шкалы. Поправка и оценки линий отключены. Сравните форму пиков.</value></data>
+  <data name="AnalysisCorrected" xml:space="preserve"><value>Спектр фона выровнен по опорам</value></data>
+  <data name="AnalysisUncorrected" xml:space="preserve"><value>Исходные каналы без поправки</value></data>
+  <data name="AnalysisNetPlot" xml:space="preserve"><value>Проба − фон · имп/с на канал</value></data>
+  <data name="AnalysisOverlayPlot" xml:space="preserve"><value>Зелёный — проба, голубой — фон · имп/с на канал</value></data>
+  <data name="AnalysisDifference" xml:space="preserve"><value>{0:G5} кэВ   Δ {1:+0.####;-0.####;0} ± {2:0.####} имп/с   </value></data>
+  <data name="AnalysisWeak" xml:space="preserve"><value>Слабая линия фона. Процент скрыт.</value></data>
+  <data name="AnalysisRows" xml:space="preserve"><value>Проба · строки {0}–{1}</value></data>
+  <data name="AnalysisBackground" xml:space="preserve"><value>Фон · строки {0} · {1:G6} с</value></data>
+  <data name="AnalysisRates" xml:space="preserve"><value>Все каналы · {0:0.##} − {1:0.##} = {2:+0.##;-0.##;0} имп/с ({3})</value></data>
+  <data name="AnalysisData" xml:space="preserve"><value>Проба {0}–{1} · {2} имп. за {3:G8} с. Фон {4} · {5} имп. за {6:G8} с. Исходные спектры.</value></data>
+  <data name="AnalysisCenters" xml:space="preserve"><value>Центр K-40 / оценка FWHM в каналах. Проба {0} / {1}, фон {2} / {3}.</value></data>
+  <data name="AnalysisScore" xml:space="preserve"><value>Исходный поиск · {0:G6} имп., ожидалось {1:G6}. Локальная оценка {2:G4}.</value></data>
+  <data name="AnalysisLost" xml:space="preserve"><value>За пределами после выравнивания · слева {0:G5}, справа {1:G5} имп.</value></data>
+  <data name="AnalysisFormula" xml:space="preserve"><value>Границы [{0}, {1}, {2}, {3}), правые исключены. Импульсы слева / в центре / справа. Проба {4}. Фон {5}. Из центра вычитаются оба боковых окна × {6:G5}, затем деление на время. Δ {7:G6} ± {8:G5} имп/с.</value></data>
+  <data name="AnalysisBusyRange" xml:space="preserve"><value>Выберите строки по порядку вне пробы и найденных событий. При записи доступен только предыдущий фон.</value></data>
+  <data name="AnalysisIncomplete" xml:space="preserve"><value>Есть пропуски или несовместимые строки. Выберите один непрерывный участок.</value></data>
+  <data name="FindChanges" xml:space="preserve"><value>Найти события</value></data>
+  <data name="CancelAnalysis" xml:space="preserve"><value>Отменить поиск</value></data>
+  <data name="NoAnalysisBackground" xml:space="preserve"><value>Нет подходящего соседнего фона. Выберите фон вручную.</value></data>
+  <data name="PreviousAnalysis" xml:space="preserve"><value>Доступны результаты предыдущего поиска.</value></data>
+  <data name="AnalysisRawTransfer" xml:space="preserve"><value>Выравнивание применяется только для просмотра. Открыть два исходных спектра без поправки?</value></data>
+  <data name="AnalysisCursor" xml:space="preserve"><value>Строки {0}–{1}   {2}   Канал {3}   {4:0.##} {5}   SDU {6:G4}   Всего {7:G5} имп/с   Полоса {8:G5} имп/с</value></data>
+  <data name="AnalysisTests" xml:space="preserve"><value>Ожидание по {0}. Сравнений в окнах {1}. Поправка за множественный поиск не применялась.</value></data>
+  <data name="AnalysisByShape" xml:space="preserve"><value>доле в спектре</value></data>
+  <data name="AnalysisByTime" xml:space="preserve"><value>экспозиции</value></data>
+  <data name="AnalysisRegimes" xml:space="preserve"><value>Участки между границами изменений</value></data>
+  <data name="AnalysisGoRegime" xml:space="preserve"><value>Выделить участок на карте</value></data>
+  <data name="AnalysisRegime" xml:space="preserve"><value>Строки {0}–{1}   ·   {2:F2} имп/с</value></data>
+  <data name="AnalysisHistory" xml:space="preserve"><value>Динамика линий…</value></data>
+  <data name="AnalysisHistoryHint" xml:space="preserve"><value>Слева направо идут строки пробы. Показана разность с общим фоном над континуумом, имп/с ± счётная ошибка. У каждой линии своя шкала. Щелчок открывает область спектра. Для Bi-214 сопоставьте 609, 1120, 1764 и 2204 кэВ. Окна могут перекрываться. K-40 и Tl-208 служат для контроля.</value></data>
+  <data name="AnalysisKeV" xml:space="preserve"><value>кэВ</value></data>
+  <data name="AnalysisTransferNote" xml:space="preserve"><value>Исходные спектры. Только для просмотра фон приведён к шкале пробы.</value></data>
+  <data name="StudyMode" xml:space="preserve"><value>Фон и поиск</value></data>
+  <data name="StudyLocal" xml:space="preserve"><value>Архив · соседи</value></data>
+  <data name="StudyInitial" xml:space="preserve"><value>Начальная опора</value></data>
+  <data name="StudyFast" xml:space="preserve"><value>Быстрая EWMA</value></data>
+  <data name="StudySlow" xml:space="preserve"><value>Медленная EWMA</value></data>
+  <data name="StudyGate" xml:space="preserve"><value>EWMA · фильтр ячеек</value></data>
+  <data name="StudyWhole" xml:space="preserve"><value>EWMA · фильтр строк</value></data>
+  <data name="StudyExtra" xml:space="preserve"><value>Окна времени, линии, хвост и крайний канал</value></data>
+  <data name="StudyChannels" xml:space="preserve"><value>Сравнивать каналы соседних исходных строк</value></data>
+  <data name="StudyConfigure" xml:space="preserve"><value>Настроить поиск…</value></data>
+  <data name="StudyThreshold" xml:space="preserve"><value>Порог отбора</value></data>
+  <data name="StudySeconds" xml:space="preserve"><value>Блок, с (целые строки)</value></data>
+  <data name="StudyTrain" xml:space="preserve"><value>Старт / повтор, блоков</value></data>
+  <data name="StudyTau" xml:space="preserve"><value>Быстрая / медленная, ч</value></data>
+  <data name="StudySeed" xml:space="preserve"><value>Начать с выделения как опоры</value></data>
+  <data name="StudySettingsNote" xml:space="preserve"><value>Архив учитывает соседей с двух сторон. Прогноз использует только прошлые блоки. С опорой из выделения поиск начинается с неё и идёт до конца записи. При записи доступен только прогноз.</value></data>
+  <data name="StudySchedule" xml:space="preserve"><value>Масштабы · 1, 5, 15, 30 мин и 1, 3, 6, 12, 24 ч. Только целые строки. Для окон принято ориентировочное разрешение 7% при 662 кэВ.</value></data>
+  <data name="StudyQuality" xml:space="preserve"><value>Флаги строки или сетка</value></data>
+  <data name="StudyDuration" xml:space="preserve"><value>Нет измеренной экспозиции</value></data>
+  <data name="StudyTime" xml:space="preserve"><value>Нет времени</value></data>
+  <data name="StudyRead" xml:space="preserve"><value>Ошибка чтения, повтор или другая сетка</value></data>
+  <data name="StudyBreak" xml:space="preserve"><value>Разрыв перед строкой</value></data>
+  <data name="StudyPartial" xml:space="preserve"><value>Сохранена часть подробных данных. Сузьте период.</value></data>
+  <data name="StudyUnstable" xml:space="preserve"><value>Проверьте начальную опору на примесь сигнала или нестабильность.</value></data>
+  <data name="StudySummary" xml:space="preserve"><value>Обучение {0} блоков ({1:F1} ч), прогноз {2} ({3:F1} ч), фильтр отклонил {4}. Незавершённых строк {5}.</value></data>
+  <data name="StudyOK" xml:space="preserve"><value>Применить</value></data>
+  <data name="StudyReview" xml:space="preserve"><value>Покрытие и прогноз…</value></data>
+  <data name="StudyMethods" xml:space="preserve"><value>Исследования…</value></data>
+  <data name="StudyExternal" xml:space="preserve"><value>Внешние ряды…</value></data>
+  <data name="StudyReport" xml:space="preserve"><value>Отчёт и CSV…</value></data>
+  <data name="StudyScales" xml:space="preserve"><value>Шкала…</value></data>
+  <data name="StudyHypotheses" xml:space="preserve"><value>Нуклиды и причины…</value></data>
+  <data name="StudyChoose" xml:space="preserve"><value>Сначала выполните поиск или выберите пригодный интервал.</value></data>
+  <data name="StudyEstimate" xml:space="preserve"><value>Диагностический поиск. Показаны наблюдение / ожидание в исходном поиске. Проверьте фон и число проверок.</value></data>
+  <data name="StudyStats" xml:space="preserve"><value>Проверок {0} · порог {1:G4} · каналов {2} · групп {3}</value></data>
+  <data name="StudyProfile" xml:space="preserve"><value>До обновления фона · имп/с</value></data>
+  <data name="StudyAudit" xml:space="preserve"><value>Данные и разрывы</value></data>
+  <data name="StudyWindows" xml:space="preserve"><value>Другие окна</value></data>
+  <data name="StudyAlerts" xml:space="preserve"><value>Проверка ячеек</value></data>
+  <data name="StudyCounts" xml:space="preserve"><value>Наблюдение</value></data>
+  <data name="StudyExpected" xml:space="preserve"><value>Ожидание</value></data>
+  <data name="StudyExposure" xml:space="preserve"><value>Длительность, с</value></data>
+  <data name="StudyRows" xml:space="preserve"><value>Строки</value></data>
+  <data name="StudyCold" xml:space="preserve"><value>Обучение</value></data>
+  <data name="StudyGaps" xml:space="preserve"><value>Начало участка</value></data>
+  <data name="StudyMissing" xml:space="preserve"><value>Нет пригодных данных</value></data>
+  <data name="StudyLimited" xml:space="preserve"><value>Модель не описывает наблюдаемые импульсы.</value></data>
+  <data name="StudyTest" xml:space="preserve"><value>Локальное условное p {0}. Граница Бонферрони {1} для {2} сравнений. Отбор по данным и сегментация пока не откалиброваны.</value></data>
+  <data name="StudyOriginal" xml:space="preserve"><value>Исходный поиск · {0}. Строки {1}–{2}. Проба {3:G7} с, фон {4:G7} с. Импульсы в окне {5:G8} / {6:G8}.</value></data>
+  <data name="StudyForecastOnly" xml:space="preserve"><value>Ожидание из прогнозов до поступления каждого блока.</value></data>
+  <data name="StudyTune" xml:space="preserve"><value>Энергии опор в кэВ через пробел. Пустое поле включает автоматический выбор.</value></data>
+  <data name="StudyInvalid" xml:space="preserve"><value>Введите положительные энергии в кэВ с десятичной точкой.</value></data>
+  <data name="StudyNoCal" xml:space="preserve"><value>Нет проверенной калибровки. Анализ в каналах.</value></data>
+  <data name="ResearchTitle" xml:space="preserve"><value>Исследование спектрограммы</value></data>
+  <data name="ResearchInsufficient" xml:space="preserve"><value>Сначала выполните анализ минимум восьми блоков.</value></data>
+  <data name="ResearchCancel" xml:space="preserve"><value>Отмена</value></data>
+  <data name="ResearchSeries" xml:space="preserve"><value>Временные ряды</value></data>
+  <data name="ResearchCorrelation" xml:space="preserve"><value>Корреляции</value></data>
+  <data name="ResearchPeriod" xml:space="preserve"><value>Периодограмма Ломба — Скаргла</value></data>
+  <data name="ResearchModels" xml:space="preserve"><value>Компоненты</value></data>
+  <data name="ResearchCoverage" xml:space="preserve"><value>Временное покрытие</value></data>
+  <data name="ResearchLag" xml:space="preserve"><value>Задержка в блоках</value></data>
+  <data name="ResearchBestPeriod" xml:space="preserve"><value>Максимум обучения</value></data>
+  <data name="ResearchError" xml:space="preserve"><value>Ошибка на отложенных данных</value></data>
+  <data name="ResearchShape" xml:space="preserve"><value>Форма / временной вес / RMS остатка</value></data>
+  <data name="ResearchCaution" xml:space="preserve"><value>Исследовательские результаты. Корреляции и пики периода не устанавливают физическую причину. Сравните ошибки на отложенных данных и инициализации.</value></data>
+  <data name="ExternalTitle" xml:space="preserve"><value>Внешние ряды</value></data>
+  <data name="ExternalNone" xml:space="preserve"><value>Внешние ряды не сопоставлены.</value></data>
+  <data name="ExternalOpen" xml:space="preserve"><value>Импорт CSV</value></data>
+  <data name="ExternalMatch" xml:space="preserve"><value>Сопоставить</value></data>
+  <data name="ExternalAccept" xml:space="preserve"><value>Применить</value></data>
+  <data name="ExternalWindow" xml:space="preserve"><value>Окно, с</value></data>
+  <data name="ExternalScatter" xml:space="preserve"><value>Диаграмма рассеяния</value></data>
+  <data name="ExternalDetector" xml:space="preserve"><value>Детектор во времени</value></data>
+  <data name="ExternalValues" xml:space="preserve"><value>Внешний ряд во времени</value></data>
+  <data name="ExternalCoverage" xml:space="preserve"><value>Покрытие</value></data>
+  <data name="ExternalMissing" xml:space="preserve"><value>Пропущенные блоки</value></data>
+  <data name="ExternalTraining" xml:space="preserve"><value>Первые две трети</value></data>
+  <data name="ExternalControl" xml:space="preserve"><value>Контрольная треть</value></data>
+  <data name="ExternalCaution" xml:space="preserve"><value>Связь сама по себе не доказывает солнечное происхождение.</value></data>
+  <data name="ExternalTimingReady" xml:space="preserve"><value>Метаданные времени и места доступны.</value></data>
+  <data name="ExternalTimingMissing" xml:space="preserve"><value>Не все условия солнечной гипотезы выполнены.</value></data>
+  <data name="ExternalLocal" xml:space="preserve"><value>Выберите локальный файл.</value></data>
+  <data name="ExternalError" xml:space="preserve"><value>Ошибка импорта или сопоставления.</value></data>
+  <data name="ExternalMatching" xml:space="preserve"><value>Сопоставление…</value></data>
+  <data name="ExternalFormat" xml:space="preserve"><value>Импортируйте CSV с метками UTC и метаданными источника. Формат указан в документации проекта.</value></data>
+  <data name="ExternalResolution" xml:space="preserve"><value>Разрешение</value></data>
+  <data name="ExternalClock" xml:space="preserve"><value>Неопределённость часов</value></data>
+  <data name="StudyAnchorRole" xml:space="preserve"><value>Назначение</value></data>
+  <data name="StudyAnchorFit" xml:space="preserve"><value>Подгонка</value></data>
+  <data name="StudyAnchorTest" xml:space="preserve"><value>Контроль</value></data>
+  <data name="StudyAnchorWeak" xml:space="preserve"><value>Слабо или перекрытие</value></data>
+  <data name="StudyAnchorOne" xml:space="preserve"><value>Одна опора. Ноль зафиксирован, нет независимой проверки.</value></data>
+  <data name="StudyFit" xml:space="preserve"><value>Фон → проба. Сдвиг {0} кан., масштаб {1}. Проверка по пикам {2}.</value></data>
+  <data name="StudyMix" xml:space="preserve"><value>Девианс на контроле · одна шкала {0}, смесь {1}, уширение {2} кан. Второй масштаб {3}, доля {4}.</value></data>
+  <data name="StudyMixWarning" xml:space="preserve"><value>Возможна смесь шкал. Принадлежность отдельных импульсов состояниям не определена.</value></data>
+  <data name="StudyMixLine" xml:space="preserve"><value>Дополнительная линия при подгонке · канал {0}, избыток {1}. Независимой проверки нет.</value></data>
+  <data name="StudyPeakLabel" xml:space="preserve"><value>Центр ± ошибка, кан.</value></data>
+  <data name="StudyInspect" xml:space="preserve"><value>Сначала выберите пригодный фон.</value></data>
+  <data name="ResearchTotal" xml:space="preserve"><value>Общий счёт</value></data>
+  <data name="ResearchTemperature" xml:space="preserve"><value>Температура</value></data>
+  <data name="ResearchCenter" xml:space="preserve"><value>Центр K-40</value></data>
+  <data name="ResearchFwhm" xml:space="preserve"><value>FWHM K-40</value></data>
+  <data name="ResearchExcluded" xml:space="preserve"><value>без полосы</value></data>
+  <data name="ResearchDetrended" xml:space="preserve"><value>Без тренда</value></data>
+  <data name="MapQuantity" xml:space="preserve"><value>Величина на карте</value></data>
+  <data name="MapRaw" xml:space="preserve"><value>Импульсы</value></data>
+  <data name="MapDelta" xml:space="preserve"><value>Разность с исходным фоном</value></data>
+  <data name="MapSdu" xml:space="preserve"><value>Изменчивость (SDU)</value></data>
+  <data name="MapRate" xml:space="preserve"><value>Скорость счёта</value></data>
+  <data name="MapRelative" xml:space="preserve"><value>Относительное изменение (ожидание ≥ 1)</value></data>
+  <data name="MapPearson" xml:space="preserve"><value>Остаток Пирсона</value></data>
+  <data name="MapPositive" xml:space="preserve"><value>Положительное q · 300 предыдущих ячеек</value></data>
+  <data name="MapPoisson" xml:space="preserve"><value>Пуассоновский девианс</value></data>
+  <data name="MapShape" xml:space="preserve"><value>Разность формы</value></data>
+  <data name="MapBackground" xml:space="preserve"><value>Ожидаемая скорость фона</value></data>
+  <data name="MapCorrected" xml:space="preserve"><value>Разность после коррекции</value></data>
+  <data name="MapCountsUnit" xml:space="preserve"><value>имп.</value></data>
+  <data name="MapDevianceUnit" xml:space="preserve"><value>знаковый √девианса</value></data>
+  <data name="MapFractionUnit" xml:space="preserve"><value>доля</value></data>
+  <data name="MapSdiqScope" xml:space="preserve"><value>SDIQ · RMS SDU за видимый интервал</value></data>
+  <data name="MapNoCorrection" xml:space="preserve"><value>Фон без коррекции</value></data>
+  <data name="MapSuspect" xml:space="preserve"><value>Коррекция ненадёжна</value></data>
+  <data name="MapAligned" xml:space="preserve"><value>Фон после выравнивания</value></data>
+  <data name="MapExposure" xml:space="preserve"><value>Экспозиция</value></data>
+  <data name="MapObserved" xml:space="preserve"><value>Наблюдаемые импульсы</value></data>
+  <data name="MapExpected" xml:space="preserve"><value>Ожидаемые импульсы</value></data>
+  <data name="MapDifference" xml:space="preserve"><value>Разность скоростей</value></data>
+  <data name="MapSum" xml:space="preserve"><value>Сумма по группе каналов</value></data>
+  <data name="MapSaturated" xml:space="preserve"><value>Цвет ограничен</value></data>
+  <data name="StudyFilter" xml:space="preserve"><value>Фильтр…</value></data>
+  <data name="StudyReset" xml:space="preserve"><value>Сбросить фильтр</value></data>
+  <data name="StudyFilterEnergy" xml:space="preserve"><value>Энергия, кэВ (0 — без ограничения)</value></data>
+  <data name="StudyMinTime" xml:space="preserve"><value>Мин. экспозиция, с</value></data>
+  <data name="StudyMaxP" xml:space="preserve"><value>Локальная p до (1 — все)</value></data>
+  <data name="StudySides" xml:space="preserve"><value>До и после</value></data>
+  <data name="StudySideHint" xml:space="preserve"><value>Событие против каждого соседа и их суммы. На последней вкладке показана разность после и до. Строки</value></data>
+  <data name="StudySideMissing" xml:space="preserve"><value>Для сравнения нужны два пригодных соседних участка в архиве.</value></data>
+  <data name="StudyNuclide" xml:space="preserve"><value>Нуклид</value></data>
+  <data name="StudySample" xml:space="preserve"><value>Спектр события</value></data>
+  <data name="StudyNet" xml:space="preserve"><value>Открыть разность</value></data>
+  <data name="StudyFsa" xml:space="preserve"><value>Анализ FSA</value></data>
+  <data name="StudyGlobalFsa" xml:space="preserve"><value>Открыть исходную пару и включить штатный режим FSA для всех спектров? Для интерпретации проверьте отклик прибора и геометрию.</value></data>
+  <data name="StudyNeedPeaks" xml:space="preserve"><value>Включите поиск пиков в спектре, затем включите FSA.</value></data>
+  <data name="StudyBandsA" xml:space="preserve"><value>Событие слева / пик / справа</value></data>
+  <data name="StudyBandsB" xml:space="preserve"><value>Фон слева / пик / справа</value></data>
+  <data name="StudyOverlap" xml:space="preserve"><value>Пересечение с соседним окном</value></data>
+  <data name="StudyWeak" xml:space="preserve"><value>Недостаточно данных</value></data>
+  <data name="StudyEvidence" xml:space="preserve"><value>Наблюдение</value></data>
+  <data name="StudyCaution" xml:space="preserve"><value>Что ещё проверить</value></data>
+  <data name="StudyEvidenceHint" xml:space="preserve"><value>Причины могут сочетаться. В Δ/u учтена только счётная ошибка. Для линий вычтена плотность в боковых окнах. Из библиотеки взято до 32 наиболее интенсивных переходов. Эффективность и геометрия неизвестны. Для вывода о нуклиде и активности требуется отдельная проверка.</value></data>
+  <data name="CauseNoise" xml:space="preserve"><value>Флуктуация</value></data>
+  <data name="LimitNoise" xml:space="preserve"><value>Локальная p и число дополнительных окон. Сверьте максимумы на независимом контроле.</value></data>
+  <data name="CauseGain" xml:space="preserve"><value>Дрейф усиления</value></data>
+  <data name="LimitGain" xml:space="preserve"><value>Сверьте контрольные пики. По одной линии нельзя разделить усиление и сдвиг нуля.</value></data>
+  <data name="CauseOffset" xml:space="preserve"><value>Сдвиг нуля</value></data>
+  <data name="LimitOffset" xml:space="preserve"><value>Сверьте сдвиги в каналах. Фиксированный ноль задан моделью.</value></data>
+  <data name="CauseWidth" xml:space="preserve"><value>Разрешение</value></data>
+  <data name="LimitWidth" xml:space="preserve"><value>Сравните крылья и площадь при стабильном центре.</value></data>
+  <data name="CauseMix" xml:space="preserve"><value>Смесь шкал</value></data>
+  <data name="LimitMix" xml:space="preserve"><value>Сравните девианс на контроле с уширением и новой линией.</value></data>
+  <data name="CauseRows" xml:space="preserve"><value>Нарушение записи</value></data>
+  <data name="LimitRows" xml:space="preserve"><value>Проверьте соседние строки, флаги и время. Здесь учтены блоки прогноза, пересекающие событие.</value></data>
+  <data name="CauseNatural" xml:space="preserve"><value>Естественный фон</value></data>
+  <data name="LimitNatural" xml:space="preserve"><value>Проверьте контрольные области K и Tl и условия измерения.</value></data>
+  <data name="CauseRn" xml:space="preserve"><value>Дочерние продукты радона</value></data>
+  <data name="LimitRn" xml:space="preserve"><value>Сравните знаки линий Pb и Bi, перекрытия и стабильность K.</value></data>
+  <data name="CauseSource" xml:space="preserve"><value>Дополнительный источник</value></data>
+  <data name="LimitSource" xml:space="preserve"><value>Проверьте 662 кэВ и сопутствующие линии с учётом выходов и отклика.</value></data>
+  <data name="CauseShield" xml:space="preserve"><value>Экранирование</value></data>
+  <data name="LimitShield" xml:space="preserve"><value>При разных знаках проверьте геометрию и состав спектра.</value></data>
+  <data name="CausePile" xml:space="preserve"><value>Наложение импульсов</value></data>
+  <data name="LimitPile" xml:space="preserve"><value>Проверьте мёртвое время, загрузку, суммарные пики и соседнюю полосу.</value></data>
+  <data name="CauseCosmic" xml:space="preserve"><value>Космическая составляющая</value></data>
+  <data name="LimitCosmic" xml:space="preserve"><value>Уточните назначение последнего канала, сверьте часы и независимые измерения. Совпадения по времени недостаточно.</value></data>
+  <data name="CauseShape" xml:space="preserve"><value>Изменение формы</value></data>
+  <data name="LimitShape" xml:space="preserve"><value>Нормированные каналы. При нулевом фоне возможен бесконечный девианс. Причина остаётся открытой.</value></data>
+  <data name="StudyUnsupported" xml:space="preserve"><value>Есть импульсы при нулевом прогнозе. Перед интерпретацией проверьте опору.</value></data>
+  <data name="StudyReportTitle" xml:space="preserve"><value>Анализ спектрограммы</value></data>
+  <data name="StudyReportDone" xml:space="preserve"><value>Отчёт сохранён</value></data>
+  <data name="StudyReportNote" xml:space="preserve"><value>Строки отсчитываются с 1, каналы с 0. Время UTC, живая экспозиция в секундах, импульсы и имп/с. Время относится к окну поиска. Эпизод может быть длиннее. Пропуски и прочерки означают отсутствие оценки. Баллы поиска диагностические. Счётные ошибки не учитывают выбор события и погрешность совмещения шкал.</value></data>
+  <data name="StudyReportBusy" xml:space="preserve"><value>Сохраняю отчёт… Для отмены снова нажмите «Отчёт».</value></data>
+  <data name="StudyReportFormat" xml:space="preserve"><value>Выберите новый файл .html или .csv.</value></data>
+  <data name="StudyReportSettings" xml:space="preserve"><value>Вход и параметры</value></data>
+  <data name="StudyReportValue" xml:space="preserve"><value>Значение</value></data>
+  <data name="StudyEpisode" xml:space="preserve"><value>Конец эпизода</value></data>
+  <data name="StudyReportResearch" xml:space="preserve"><value>Компоненты и контроль</value></data>
+  <data name="StudyReportSignals" xml:space="preserve"><value>Ряды и периоды</value></data>
+  <data name="StudyReportSource" xml:space="preserve"><value>Внешние наблюдения</value></data>
+  <data name="StudyReportCorr" xml:space="preserve"><value>Корреляции</value></data>
+  <data name="StudyReportNet" xml:space="preserve"><value>Разность скоростей по каналам</value></data>
+  <data name="StudyReportRaw" xml:space="preserve"><value>Исходные отсчёты</value></data>
+  <data name="StudyReportFit" xml:space="preserve"><value>Фон на выбранной шкале</value></data>
+  <data name="StudyReportMask" xml:space="preserve"><value>Строки и исключения</value></data>
+  <data name="DriftCalculate" xml:space="preserve"><value>Рассчитать</value></data>
+  <data name="DriftQuick" xml:space="preserve"><value>Быстрый обзор K-40</value></data>
+  <data name="DriftRows" xml:space="preserve"><value>Строки</value></data>
+  <data name="DriftTime" xml:space="preserve"><value>Время</value></data>
+  <data name="DriftChannel" xml:space="preserve"><value>Канал</value></data>
+  <data name="DriftEnergy" xml:space="preserve"><value>Энергия (кэВ)</value></data>
+  <data name="DriftError" xml:space="preserve"><value>Ошибка (каналы)</value></data>
+  <data name="DriftFwhm" xml:space="preserve"><value>FWHM (каналы)</value></data>
+  <data name="DriftArea" xml:space="preserve"><value>Площадь/с</value></data>
+  <data name="DriftTemperature" xml:space="preserve"><value>Температура</value></data>
+  <data name="DriftStatus" xml:space="preserve"><value>Состояние</value></data>
+  <data name="DriftRejected" xml:space="preserve"><value>Отказ</value></data>
+  <data name="DriftPercent" xml:space="preserve"><value>Сдвиг (%)</value></data>
+  <data name="MapStandard" xml:space="preserve"><value>Обычный вид</value></data>
+  <data name="MapQuantityTip" xml:space="preserve"><value>Обычный вид учитывает способ объединения. Расчётные слои используют суммы без сглаживания. Для выбора фона откройте событие или сравните выделение.</value></data>
+  <data name="StudyDrift" xml:space="preserve"><value>Дрейф K-40</value></data>
+  <data name="StudyWidth" xml:space="preserve"><value>FWHM K-40</value></data>
+  <data name="StudyPrediction" xml:space="preserve"><value>Прогноз</value></data>
+  <data name="StudyTrackTip" xml:space="preserve"><value>Запустите поиск для этого графика. Для прогноза нужна модель по предыдущим данным. Пропуски означают отсутствие оценки.</value></data>
+  <data name="StudyWhat" xml:space="preserve"><value>В журнале</value></data>
+  <data name="StudySidesAction" xml:space="preserve"><value>Сверить соседей</value></data>
+  <data name="StudyFiltered" xml:space="preserve"><value>Фильтр включён · показано {0}</value></data>
+  <data name="StudyCursor" xml:space="preserve"><value>Строки {0}–{1}   {2}   Кан. {3}   {4:0.##} {5}   Карта {6:G4} {9}   Всего {7:G5} имп/с   Полоса {8:G5} имп/с</value></data>
+  <data name="StudyScopeText" xml:space="preserve"><value>Строки {0} из {1} · каналов {2} · {3}</value></data>
+  <data name="StudyScopeBand" xml:space="preserve"><value>Дополнительно каналы {0}–{1}</value></data>
+  <data name="StudyScopeMin" xml:space="preserve"><value>Для сравнения нужно хотя бы 3 блока. Первые {0} блоков обучают прогноз.</value></data>
+  <data name="StudyStillCold" xml:space="preserve"><value>Готового прогноза пока нет. Расширьте область или проверьте длительность обучения.</value></data>
+  <data name="StudyFallback" xml:space="preserve"><value>Показан обычный вид. Для выбранного слоя нужен пригодный фон.</value></data>
+  <data name="StudyDriftHint" xml:space="preserve"><value>Выберите энергию в кэВ. Двойной щелчок по строке вернёт к карте. Температура взята из первой строки окна.</value></data>
+  <data name="StudyOverlaps" xml:space="preserve"><value>Часть линий перекрывается или слаба. Сводной оценки нет.</value></data>
+  <data name="StudyManualScope" xml:space="preserve"><value>Ручное сравнение · проверена область пробы и выбранного фона</value></data>
+  <data name="StudyLimit" xml:space="preserve"><value>Предел обнаружения, имп/с</value></data>
+  <data name="StudyLimitHint" xml:space="preserve"><value>Приближённый предел обнаружения для заданного центрального окна. Односторонние α = β = 0.05, нормальное приближение, от 25 фоновых импульсов в каждом окне без известного перекрытия. Ошибки поиска и выравнивания не учтены.</value></data>
+  <data name="StudyUnsupportedBands" xml:space="preserve"><value>Группы без опоры · каналы × импульсы</value></data>
+  <data name="DriftAreaError" xml:space="preserve"><value>Ошибка площади, имп/с</value></data>
+  <data name="DriftSkew" xml:space="preserve"><value>Асимметрия</value></data>
+  <data name="DriftResidual" xml:space="preserve"><value>СКО остатка</value></data>
+  <data name="DriftRawHint" xml:space="preserve"><value>Введите опорный канал. Ориентир ширины окна — 2% числа каналов. Энергия неизвестна.</value></data>
+  <data name="StudyLatest" xml:space="preserve"><value>Запись продолжается · к последней строке</value></data>
+  <data name="StudyUnverified" xml:space="preserve"><value>Нет независимой оценки значимости</value></data>
+  <data name="StudyClean" xml:space="preserve"><value>Без пересечений</value></data>
+  <data name="StudyDetection" xml:space="preserve"><value>Минимум обнаружений, %</value></data>
+  <data name="StudyFalseRate" xml:space="preserve"><value>Макс. ложных эпизодов в час</value></data>
+  <data name="StudyByCriteria" xml:space="preserve"><value>Подбирать пороги архива и EWMA с фильтром ячеек по критериям</value></data>
+  <data name="StudyReference" xml:space="preserve"><value>Контрольный опыт</value></data>
+  <data name="StudyCriteriaNote" xml:space="preserve"><value>Ориентир для модельного фона по записям ASWF при 170–175 имп/с, строках по 10 мин, 256 группах и стандартных окнах. Реальные изменения и дрейф прибора тоже вызывают срабатывания. На другой записи результат может отличаться.</value></data>
+  <data name="StudyCriteria" xml:space="preserve"><value>Чувствительность и ложные срабатывания</value></data>
+  <data name="StudyParameters" xml:space="preserve"><value>Фон и окна</value></data>
+  <data name="StudyReferenceSignal" xml:space="preserve"><value>Контрольный сигнал — рост общего счёта на 3% в течение 30 минут. При снижении порога легче найти слабые изменения, но возможны лишние срабатывания.</value></data>
+  <data name="StudyArchiveThreshold" xml:space="preserve"><value>Порог для архива</value></data>
+  <data name="StudyGatedThreshold" xml:space="preserve"><value>Порог EWMA с фильтром ячеек</value></data>
+  <data name="StudyOtherThreshold" xml:space="preserve"><value>Другие прогнозы · ручной порог</value></data>
+  <data name="StudyGlobalNote" xml:space="preserve"><value>«Применить» сохраняет настройки для всех спектрограмм. Для обновления результатов повторите поиск.</value></data>
+  <data name="StudyLocalSeed" xml:space="preserve"><value>Взять выделение за опору только в этом документе</value></data>
+  <data name="StudyDefaults" xml:space="preserve"><value>По умолчанию</value></data>
+  <data name="StudyUnmatched" xml:space="preserve"><value>Нет проверенной пары порогов для этих целей. Смягчите критерии или отключите подбор и задайте пороги вручную.</value></data>
+  <data name="StudyRecommended" xml:space="preserve"><value>По контрольному опыту рекомендуем для архива {0:0.0}, для EWMA с фильтром ячеек {1:0.0}.</value></data>
+  <data name="StudyLiveOnly" xml:space="preserve"><value>При записи выберите модель прогноза.</value></data>
+  <data name="StudyOffGrid" xml:space="preserve"><value>Для выбранных параметров проверка не проводилась. Пороги служат ориентиром.</value></data>
+  <data name="StudyCancel" xml:space="preserve"><value>Отмена</value></data>
+  <data name="StudyMergedWindows" xml:space="preserve"><value>Внутри эпизодов ещё {0} срабатываний. Выберите эпизод и нажмите «Другие окна».</value></data>
+  <data name="StudyReferenceResult" xml:space="preserve"><value>При порогах 5.0 и 5.5 на модельном фоне обнаружены 99 и 98 из 100 добавок. На изменяющемся фоне короткий сигнал может попасть внутрь длинного эпизода. Проверьте «Другие окна».</value></data>
+  <data name="FlowSeconds" xml:space="preserve"><value>{0:0.###} с</value></data>
+  <data name="FlowMinutes" xml:space="preserve"><value>{0} мин {1} с</value></data>
+  <data name="FlowHours" xml:space="preserve"><value>{0} ч {1} мин</value></data>
+  <data name="FlowNoRate" xml:space="preserve"><value>Без прогноза</value></data>
+  <data name="FlowBand" xml:space="preserve"><value>{0:0.##}–{1:0.##} кэВ</value></data>
+  <data name="FlowFraction" xml:space="preserve"><value>Доля · {0}</value></data>
+  <data name="FlowShape" xml:space="preserve"><value>по доле в спектре</value></data>
+  <data name="FlowForecast" xml:space="preserve"><value>прогноз по прошлым данным</value></data>
+  <data name="FlowNeighbour" xml:space="preserve"><value>по соседнему фону</value></data>
+  <data name="FlowCounts" xml:space="preserve"><value>Получено {0:0} имп. · ожидалось {1:0.##}</value></data>
+  <data name="FlowExposure" xml:space="preserve"><value>Живое время {0:0.###} с · {1}</value></data>
+  <data name="FlowContinues" xml:space="preserve"><value>Связанные окна до строки {0}</value></data>
+  <data name="FlowFound" xml:space="preserve"><value>Показано событий {0} из {1}</value></data>
+  <data name="FlowResult" xml:space="preserve"><value>Итог</value></data>
+  <data name="FlowReference" xml:space="preserve"><value>Фон и шкала</value></data>
+  <data name="FlowMore" xml:space="preserve"><value>Инструменты</value></data>
+  <data name="FlowName" xml:space="preserve"><value>Справочник</value></data>
+  <data name="FlowNuclide" xml:space="preserve"><value>Проверить нуклид…</value></data>
+  <data name="FlowSave" xml:space="preserve"><value>Сохранить отчёт…</value></data>
+  <data name="FlowPlot" xml:space="preserve"><value>Спектр под картой</value></data>
+  <data name="FlowMap" xml:space="preserve"><value>Вид карты</value></data>
+  <data name="FlowTransfer" xml:space="preserve"><value>Параметры выравнивания попадут в отчёт. Пара и разность открываются по исходным спектрам.</value></data>
+  <data name="FlowControlPeaks" xml:space="preserve"><value>Сравнить пики K-40 и Tl-208…</value></data>
+  <data name="FlowRates" xml:space="preserve"><value>{0} {1} к фону · {2:G5} против {3:G5} имп/с</value></data>
+  <data name="FlowSignals" xml:space="preserve"><value>Изменения в отдельных окнах (кэВ) · {0}</value></data>
+  <data name="FlowOverlap" xml:space="preserve"><value>Есть пересечение окон ({0} кэВ). Проверьте соседние линии.</value></data>
+  <data name="FlowWeak" xml:space="preserve"><value>В отдельных неперекрытых окнах нет явного изменения. Причина не установлена.</value></data>
+  <data name="FlowNoLines" xml:space="preserve"><value>Нет пригодных окон линий. Доступно сравнение скоростей счёта.</value></data>
+  <data name="FlowAligned" xml:space="preserve"><value>Фон выровнен для сравнения. Файл не изменён.</value></data>
+  <data name="FlowOff" xml:space="preserve"><value>Выравнивание выключено. Сравнение исходных спектров. Файл не изменён.</value></data>
+  <data name="FlowRaw" xml:space="preserve"><value>Выравнивание недоступно. Файл не изменён.</value></data>
+  <data name="FlowLibraryHint" xml:space="preserve"><value>Имена подобраны по энергии. Стрелка означает изменение от двух счётных ошибок. Источник не подтверждён.</value></data>
+  <data name="FlowLineTitle" xml:space="preserve"><value>Над континуумом · имп/с · возможные совпадения</value></data>
+  <data name="FlowPick" xml:space="preserve"><value>Выберите строку, чтобы увидеть разность под картой.</value></data>
+  <data name="FlowNeedReference" xml:space="preserve"><value>Откройте «Фон и шкала» и проверьте интервал фона.</value></data>
+  <data name="FlowStart" xml:space="preserve"><value>Поиск выделит изменения. Откройте событие, чтобы сравнить его с фоном и сохранить итог.</value></data>
+  <data name="FlowCandidate" xml:space="preserve"><value>По справочнику</value></data>
+  <data name="FlowFileHint" xml:space="preserve"><value>Поправка действует только на фон в этом сравнении. Калибровка ASWF не меняется.</value></data>
+  <data name="FlowDriftInfo" xml:space="preserve"><value>Проверка положения пика. Расчёт не изменяет калибровку записи.</value></data>
+  <data name="FlowBasis" xml:space="preserve"><value>Изменение относительно ожидания. Откройте событие для сравнения с выбранным фоном.</value></data>
+  <data name="FlowFamily" xml:space="preserve"><value>Возможен рост вклада цепочки {1}. Совпадения по справочнику — {0}.</value></data>
+  <data name="FlowTotal" xml:space="preserve"><value>Общий счёт</value></data>
+  <data name="FlowSearchDelta" xml:space="preserve"><value>При поиске {0} к ожидаемому числу импульсов</value></data>
+  <data name="FlowEvidence" xml:space="preserve"><value>Проверить вывод…</value></data>
+  <data name="FlowBackground" xml:space="preserve"><value>Выберите фон. Итог пересчитается автоматически.</value></data>
+  <data name="FlowCheckScale" xml:space="preserve"><value>Проверить фон и шкалу…</value></data>
+  <data name="FlowAdded" xml:space="preserve"><value>{0} · для сравнения доступно {1} из {2} линий. Выберите строку.</value></data>
+  <data name="FlowChoose" xml:space="preserve"><value>Выберите нуклид для проверки до 32 его самых интенсивных линий. В скобках указано число линий в справочнике.</value></data>
+  <data name="FlowUnavailable" xml:space="preserve"><value>{0} · в этом спектре нет пригодных окон для проверки.</value></data>
+  <data name="FlowUnresolved" xml:space="preserve"><value>Причина не установлена.</value></data>
+  <data name="FlowCancelReport" xml:space="preserve"><value>Отменить экспорт</value></data>
 </root>

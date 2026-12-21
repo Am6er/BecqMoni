@@ -24,9 +24,12 @@ namespace BecquerelMonitor
         readonly Button resetDisplay = ButtonFor("ResetDisplay");
         readonly ComboBox preview = Options("Overlay", "Subtract", "NoPreview");
         readonly ComboBox aggregate = Options("Maximum", "Mean"), palette = Options("Ocean", "Heat", "Gray");
+        readonly Label mapWarning = Caption();
+        readonly ComboBox mapDisplay = Options("MapStandard", "MapDelta", "MapSdu", "MapRate", "MapRelative", "MapPearson", "MapPositive", "MapPoisson", "MapShape", "MapBackground", "MapCorrected", "MapRaw");
         readonly ComboBox displayChannels = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         readonly Canvas paletteScale = new Canvas { TabStop = false, Margin = new Padding(3, 0, 3, 2) };
         readonly CheckBox[] tracks = { Check("Band", true), Check("Total", true), Check("Temp", true), Check("Dose") };
+        readonly CheckBox[] studyTracks = { Check("StudyDrift"), Check("StudyWidth"), Check("StudyPrediction") };
         readonly CheckBox common = Check("Common"), graphsFromZero = Check("GraphsFromZero");
         readonly CheckBox relative = Check("Relative"), hideLast = Check("HideLast");
         readonly CheckBox showCanvasTips = Check("ShowCanvasTips");
@@ -233,6 +236,8 @@ namespace BecquerelMonitor
             Line(page, external, preview);
             Line(page, bgStatus);
             Line(page, qualityText);
+            Line(page, AnalysisButton("AnalysisManual", CompareSelection));
+            Line(page, AnalysisButton("AnalysisSelected", AnalyzeSelection));
             from.ValueChanged += (s, e) => { if (!syncing) SelectRows((long)from.Value - 1, Math.Max(Last, (long)from.Value - 1)); };
             to.ValueChanged += (s, e) => { if (!syncing) SelectRows(Math.Min(First, (long)to.Value - 1), (long)to.Value - 1); };
             create.Click += (s, e) => ExportSelection();
@@ -252,6 +257,11 @@ namespace BecquerelMonitor
             {
                 Line(page, check);
                 check.CheckedChanged += displayChanged;
+            }
+            foreach(var check in studyTracks)
+            {
+                Line(page,check);
+                check.CheckedChanged+=(s,e)=>RequestFrame();
             }
             Line(page, common);
             Line(page, graphsFromZero);
@@ -291,6 +301,9 @@ namespace BecquerelMonitor
             lineWidth.ValueChanged += (s, e) => CenterOnLine();
 
             page = Page("Display");
+            Line(page, LabelFor("MapQuantity"), mapDisplay);
+            Line(page, mapWarning);
+            mapWarning.Visible=false;
             Line(page, LabelFor("Palette"), palette);
             paletteScale.Height = 2 * paletteScale.Font.Height;
             paletteScale.FontChanged += (s, e) => paletteScale.Height = 2 * paletteScale.Font.Height;
@@ -324,6 +337,7 @@ namespace BecquerelMonitor
                 RememberPreferences();
                 RequestColors();
             };
+            mapDisplay.SelectedIndexChanged += (s,e) => { if (!restoring) { if (variability.Checked) variability.Checked=false; RequestFrame(); } };
             palette.SelectedIndexChanged += colorsChanged;
             palette.SelectedIndexChanged += (s, e) => { if (frame == null) UpdatePaletteScale(); };
             displayChannels.SelectedIndexChanged += (s, e) =>
@@ -384,7 +398,10 @@ namespace BecquerelMonitor
             var zoom = ButtonFor("FitRows");
             zoom.Click += (s, e) => FitRows();
             Line(page, zoom);
+            BuildAnalysis(page);
             SetupTips(clear, external, apply, all, zoom);
+            foreach (TabPage tab in Tools.TabPages)
+                AddAnalysisTips(tab);
             RefreshTools();
         }
 
@@ -594,6 +611,7 @@ namespace BecquerelMonitor
         {
             if (closed) return;
             UpdateBarState();
+            ShowScope();
             syncing = true;
             try
             {

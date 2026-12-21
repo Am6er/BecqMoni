@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="assets/waterfall-games.css?v=d453c381">
 <link rel="stylesheet" href="assets/waterfall-lab.css?v=7a71b3c5">
 <link rel="stylesheet" href="assets/waterfall-examples.css?v=d27ea8b8">
+<link rel="stylesheet" href="assets/waterfall-analysis.css?v=e616bd13">
 <style>
 #demo{height:305px}
 #start{flex:1;min-width:110px}
@@ -23,6 +24,7 @@
   <div class="kicker" data-t="h.k"></div>
   <h1 data-t="h.title"></h1>
   <p class="lead" data-t="h.lead"></p>
+  <p><a href="#analysis" data-t="ev.link"></a></p>
   <div class="card full">
     <canvas class="cv" id="demo" role="img" aria-describedby="explain"></canvas>
     <div class="row">
@@ -91,6 +93,81 @@
   <div class="facts two">
     <div class="fact" data-t="panel"></div>
     <div class="fact" style="--c:var(--ok)" data-t="wf.live"></div>
+  </div>
+</div></section>
+
+<section class="sec event-guide" id="analysis" data-nav="ev.nav"><div class="wrap">
+  <div class="kicker" data-t="ev.kicker"></div>
+  <h2 data-t="ev.title"></h2>
+  <p class="lead" data-t="ev.lead"></p>
+  <div class="ev-steps" id="ev-steps">
+    <button type="button" data-t="ev.step1"></button>
+    <button type="button" data-t="ev.step2"></button>
+    <button type="button" data-t="ev.step3"></button>
+    <button type="button" data-t="ev.step4"></button>
+  </div>
+  <div class="card ev-stage">
+    <div class="ev-read">
+      <div id="ev-instruction" aria-live="polite" aria-atomic="true"></div>
+      <div id="ev-formats" hidden>
+        <label><input type="radio" name="ev-format" value="html" checked> HTML</label>
+        <label><input type="radio" name="ev-format" value="csv"> CSV</label>
+      </div>
+      <div class="ev-row">
+        <button class="btn main" type="button" id="ev-next"></button>
+        <button class="btn" type="button" id="ev-reset" data-t="ev.reset"></button>
+      </div>
+      <p class="note" role="status" id="ev-status"></p>
+    </div>
+    <div class="ev-paper">
+      <div class="ev-row ev-between"><b data-t="ev.trace"></b><span data-t="ev.traceUnit"></span></div>
+      <canvas id="ev-time" role="img" aria-describedby="ev-readout"></canvas>
+      <label class="ev-slide"><span data-t="ev.row"></span>
+        <input type="range" min="1" max="88" value="31" id="ev-cursor">
+        <output for="ev-cursor" id="ev-readout"></output>
+      </label>
+      <div id="ev-observation"></div>
+    </div>
+  </div>
+  <p class="note" data-t="ev.exception"></p>
+</div></section>
+
+<section class="sec event-guide" id="analysis-tools" data-nav="ev.navTools"><div class="wrap">
+  <h2 data-t="ev.tools"></h2>
+  <p class="lead" data-t="ev.experiment"></p>
+  <div class="card full">
+    <div class="ev-row ev-between">
+      <div class="ev-row" id="ev-lines"></div>
+      <button class="btn" id="ev-default" type="button" data-t="ev.default"></button>
+    </div>
+    <div class="ev-lab">
+      <div>
+        <div class="ev-row ev-keys" id="ev-legend"></div>
+        <canvas id="ev-spectrum" role="img" aria-describedby="ev-measure"></canvas>
+        <label class="ev-slide"><span data-t="ev.width"></span>
+          <input type="range" min="80" max="400" step="10" value="240" id="ev-width">
+          <output for="ev-width" id="ev-span"></output>
+        </label>
+      </div>
+      <div class="ev-read">
+        <div class="ev-row">
+          <button type="button" class="btn" id="ev-overlay" data-t="ev.overlay"></button>
+          <button type="button" class="btn" id="ev-subtract" data-t="ev.subtract"></button>
+        </div>
+        <label class="ev-check"><input type="checkbox" checked id="ev-align"><span data-t="ev.align"></span></label>
+        <div id="ev-measure" aria-live="polite"></div>
+      </div>
+    </div>
+    <p class="note" data-t="ev.scaleNote"></p>
+  </div>
+  <div class="ev-more">
+    <details><summary data-t="ev.sidesQ"></summary><p data-t="ev.sidesA"></p></details>
+    <details><summary data-t="ev.driftQ"></summary><p data-t="ev.driftA"></p></details>
+    <details><summary data-t="ev.libraryQ"></summary><p data-t="ev.libraryA"></p></details>
+    <details><summary data-t="ev.transferQ"></summary><p data-t="ev.transferA"></p></details>
+    <details><summary data-t="ev.manualQ"></summary><p data-t="ev.manualA"></p></details>
+    <details><summary data-t="ev.searchQ"></summary><p data-t="ev.searchA"></p></details>
+    <details><summary data-t="ev.researchQ"></summary><p data-t="ev.researchA"></p></details>
   </div>
 </div></section>
 
@@ -248,7 +325,7 @@ GUIDE.texts({ru:{
 'r.limits':'В один канал за интервал помещается до 65535 импульсов. При предупреждении о потерях сократите интервал следующей записи. Изменение калибровки, откат счётчика или ошибка диска завершают запись с предупреждением.',
 'n.open':'Запуск','n.select':'Выделение','n.map':'Карта','n.settings':'Настройки','n.save':'Спектр и CSV','n.games':'Игры','n.formats':'Проверка',
 'h.open':'Как запустить и открыть спектрограмму',
-'panel':'Если вы закрыли боковую панель, активируйте вкладку спектрограммы и выберите <b>Вид → Спектрограмма</b>. На панели четыре вкладки для выделения, графиков, отображения и событий. Сводка выделения открывается через <b>Вид → Управление измерением</b>.',
+'panel':'Если вы закрыли боковую панель, активируйте вкладку спектрограммы и выберите <b>Вид → Спектрограмма</b>. Для поиска изменений откройте <a href="#analysis">Анализ</a>. Если этой вкладки нет, в вашей сборке доступны только прежние инструменты. Сводка выделения открывается через <b>Вид → Управление измерением</b>.',
 'h.select':'Как выбрать время и полосу энергии',
 'time':'Интервал времени','band':'Полоса энергии',
 'scope':'<b>Какие данные попадут в спектр?</b> Время определяет, какие строки будут сложены. В сумму входят все каналы этих строк, даже если на карте выделена узкая полоса энергии.',
@@ -277,7 +354,7 @@ GUIDE.texts({ru:{
 'set.display.title':'Отображение',
 'set.display':'<b>Палитра</b> меняет цвета карты. Доступны сине-зелёная, тепловая и оттенки серого. Если в пиксель попадает несколько значений, <b>Максимум</b> помогает заметить короткий всплеск, а <b>Среднее</b> учитывает длительность интервалов и ширину группы каналов.<br><br><b>Усиление</b> от 0.1 до 100 меняет яркость карты. Ползунок имеет логарифмическую шкалу. <b>Гамма</b> от 0.1 до 5 меняет полутона. Значения выше 1 делают слабые сигналы заметнее. Оба числа можно ввести вручную. <b>Предел</b> от 0 до 10000000 имп/с задаёт верхнюю границу шкалы при единичном усилении. Ноль включает автоматический выбор.',
 'set.events.title':'События',
-'set.events':'Список показывает события видимой части файла, в том числе разрыв, смену сессии, сброс, неизвестную отметку времени, нулевую длительность и ошибку CRC. Щелчок по строке выделяет соответствующий диапазон. Приблизьте время, чтобы разобрать соседние события. Счётчик показывает число строк файла и меток на экране. Кнопка <b>Приблизить выделение</b> разворачивает выбранный участок на всю высоту карты.',
+'set.events':'После поиска здесь открывается список найденных изменений. Кнопка <b>Метки в обзоре</b> возвращает к меткам видимой части файла, в том числе разрыв, смену сессии, сброс, неизвестную отметку времени, нулевую длительность и ошибку CRC. Щелчок по строке выделяет соответствующий диапазон. Приблизьте время, чтобы разобрать соседние события. Счётчик показывает число строк файла и меток на экране. Кнопка <b>Приблизить выделение</b> разворачивает выбранный участок на всю высоту карты.',
 'set.toolbar.title':'Нижняя панель и общие настройки',
 'set.toolbar':'<b>Импульсы / имп/с</b> меняет единицы суммарного спектра. Цвет карты всегда передаёт скорость счёта. <b>LIN</b> даёт линейную шкалу, <b>LOG</b> выделяет слабые сигналы, <b>POW</b> использует квадратный корень. Переключатель <b>Кан. / кэВ</b> задаёт горизонтальную ось. <b>Σ Спектр</b> и <b>Графики</b> скрывают или показывают соответствующие области. <b>Отмена</b> останавливает расчёт или экспорт RCSPG. Для остановки измерения используйте <b>Стоп</b> в панели управления.',
 'wf.view':'Как читать карту',
@@ -313,7 +390,7 @@ GUIDE.texts({ru:{
 'r.limits':'Each channel holds up to 65535 counts per interval. If you see a loss warning, choose a shorter interval next time. A calibration change, a counter rollback or a disk error ends the recording with a warning.',
 'n.open':'Start','n.select':'Selection','n.map':'Map','n.settings':'Settings','n.save':'Spectrum and CSV','n.games':'Games','n.formats':'Checks',
 'h.open':'Starting and opening a spectrogram',
-'panel':'To reopen the side panel, activate the spectrogram tab and choose <b>View → Spectrogram</b>. The panel has four tabs for selection, graphs, display and events. Choose <b>View → Measurement Control</b> to reopen the selection summary.',
+'panel':'To reopen the side panel, activate the spectrogram tab and choose <b>View → Spectrogram</b>. Open <a href="#analysis">Analysis</a> to find changes. Builds without this tab offer only the earlier tools. Choose <b>View → Measurement Control</b> to reopen the selection summary.',
 'h.select':'Choosing a time interval and an energy band',
 'time':'Time interval','band':'Energy band',
 'scope':'<b>What goes into the spectrum?</b> The time interval determines which rows are added. The sum includes all channels in those rows, even when you select a narrow energy band.',
@@ -343,7 +420,7 @@ GUIDE.texts({ru:{
 'set.display.title':'Display',
 'set.display':'<b>Palette</b> switches between blue-green, heat and grayscale. When several values share a pixel, <b>Maximum</b> highlights brief peaks. <b>Mean</b> accounts for live time and the number of channels in each group.<br><br><b>Gain</b> ranges from 0.1 to 100 on a logarithmic slider. <b>Gamma</b> from 0.1 to 5 adjusts midtones. Values above 1 brighten weak signals. Both controls accept typed values. <b>Limit</b> from 0 to 10000000 cps sets the top of the scale at unit gain. Zero selects the limit automatically.',
 'set.events.title':'Events',
-'set.events':'This list shows events in the visible part of the file, including gaps, session changes, resets, unknown timestamps, zero duration and CRC failures. Select a row to select its corresponding time interval. Zoom in to separate nearby events. The counter shows total file rows and visible markers. Fit the selection to see it at full height.',
+'set.events':'After a search, this tab lists detected changes. Use <b>Markers in view</b> to see markers in the visible part of the file, including gaps, session changes, resets, unknown timestamps, zero duration and CRC failures. Select a row to select its corresponding time interval. Zoom in to separate nearby events. The counter shows total file rows and visible markers. Fit the selection to see it at full height.',
 'set.toolbar.title':'Bottom toolbar and shared preferences',
 'set.toolbar':'<b>Counts / cps</b> changes the summed spectrum units. The map always shows count rate. <b>LIN</b> uses a linear scale, <b>LOG</b> highlights weak signals and <b>POW</b> uses a square root. <b>Ch / keV</b> sets horizontal units. <b>Σ Spectrum</b> and <b>Graphs</b> toggle the corresponding areas. <b>Cancel</b> stops calculations or RCSPG export. Use <b>Stop</b> in Measurement Control to stop acquisition.',
 'wf.reset':'<b>Smoothing ±</b> averages up to 5 neighbouring display rows on each side within a continuous section. Zero disables smoothing. You can hide the last channel on the map and show seconds since the first visible row. The original counts and sum stay intact.<br><br><b>Reset settings</b> restores blue-green colours, maximum aggregation, unit gain and gamma, automatic limit and zero smoothing for all tabs. The last channel becomes visible and the clock returns to local time. Graph choices and recording interval stay unchanged.',
@@ -448,7 +525,7 @@ ru: {
   "photo.cursor": "<b>Под курсором.</b> Под сводкой выделения показаны строки, время, канал, энергия и скорости счёта в точке перекрестия. Если справа нет места, показания переходят в строку состояния.",
   "photo.main3": "<b>Нижняя панель.</b> Меняйте единицы, шкалу и масштаб. Здесь же можно скрыть спектр или графики.",
   "photo.main4": "<b>Управление измерением.</b> Сверьте живое время выделения и число импульсов перед созданием спектра.",
-  "photo.main5": "<b>Спектрограмма.</b> Четыре вкладки отвечают за выделение, графики, отображение и события.",
+  "photo.main5": "<b>Спектрограмма.</b> На этом снимке видны четыре вкладки. В сборке с поиском событий рядом есть «Анализ».",
   "photo.selection0": "<b>Первая и последняя строки</b> входят в выделение. Для одной строки укажите одинаковые номера.",
   "photo.selection1": "<b>Создать спектр</b> открывает обычный спектр во вкладке. В него попадают все каналы выделенных строк.",
   "photo.selection2": "<b>Фон.</b> Закрепите спокойный участок записи или загрузите отдельный файл. После этого выделите интересующий участок.",
@@ -489,7 +566,7 @@ en: {
   "photo.cursor": "<b>Under cursor.</b> Below the selection summary, read the rows, time, channel, energy and count rates at the crosshair. When there is no room on the right, the values appear in the status bar.",
   "photo.main3": "<b>Toolbar.</b> Change units, scale and zoom. You can also hide the spectrum or graphs.",
   "photo.main4": "<b>Measurement Control.</b> Check the live time and counts of your selection before creating a spectrum.",
-  "photo.main5": "<b>Spectrogram.</b> The four tabs control selection, graphs, display and events.",
+  "photo.main5": "<b>Spectrogram.</b> This screenshot shows four tabs. Builds with event search also have an Analysis tab.",
   "photo.selection0": "<b>First and last row</b> are inclusive. Set them to the same number to select a single row.",
   "photo.selection1": "<b>Create spectrum</b> opens a standard spectrum in a new tab, with all channels from the selected rows.",
   "photo.selection2": "<b>Background.</b> Pin a quiet interval or load a separate file. Then select the interval you want to examine.",
@@ -513,6 +590,161 @@ en: {
   "photo.events2": "<b>Zoom to selection.</b> Fill the height of the map with the selected interval to separate nearby events."
 }
 });
+GUIDE.texts({
+  "ru": {
+    "ev.nav": "Анализ",
+    "ev.navTools": "Инструменты",
+    "ev.link": "Пройти разбор события от поиска до отчёта →",
+    "ev.kicker": "Практикум · 22 августа",
+    "ev.title": "Что изменилось в спектре?",
+    "ev.lead": "Пройдите четыре шага на примере реальной записи. Нажимайте жёлтую кнопку или выберите любой шаг. Гид показывает готовый расчёт BecqMoni. В программе для своей записи откройте ASWF и вкладку <b>Анализ</b>.",
+    "ev.step1": "Найти события",
+    "ev.step2": "Открыть событие",
+    "ev.step3": "Получить итог",
+    "ev.step4": "Сохранить отчёт",
+    "ev.a1": "С чего начать",
+    "ev.b1": "В панели <b>Спектрограмма → Анализ</b> оставьте <b>Вся запись</b> и <b>Архив · соседи</b>. Нажмите <b>Найти события</b>. Программа проверит общий счёт и изменения в отдельных полосах энергии.",
+    "ev.c1": "В примере 654 строки по 10 минут. Подвигайте ползунок под графиком. В какой части записи счёт устойчиво выше?",
+    "ev.o1": "На графике первые 88 строк. Каждая точка показывает среднюю скорость счёта за 10 минут.",
+    "ev.a2": "Как прочитать строку списка",
+    "ev.b2": "В примере найдено 16 событий. На вкладке <b>События</b> выберите <b>22.08 04:01–09:31</b> и нажмите <b>Открыть событие</b> или Enter. В другом часовом поясе ориентируйтесь на строки 23–55.",
+    "ev.c2": "Верхняя строка показывает время и длительность. Нижняя указывает, где изменился счёт и насколько. Под списком можно сверить число импульсов с ожиданием. Минус означает снижение.",
+    "ev.o2": "<b>22.08 04:01–09:31 · 5 ч 30 мин</b><br>Все каналы · <b>+3,25%</b><br>Получено 3 472 723 импульса, ожидалось 3 363 330. Жёлтым выделены строки 23–55.",
+    "ev.a3": "Итог готов",
+    "ev.b3": "После открытия события вкладка <b>Итог</b> появляется автоматически. Общая скорость выросла на <b>2,68%</b>. Усилились линии около 352 и 1764 кэВ. Справочник связывает их с Pb-214 и Bi-214 из цепочки Ra-226. Возможен рост вклада дочерних продуктов радона. Источник пока не установлен.",
+    "ev.c3": "Почему было +3,25%? Поиск сравнивал число импульсов с ожиданием. В карточке программа заново сравнила скорости события и выбранного фона. Эти проценты отвечают на разные вопросы.",
+    "ev.o3": "<span class='ev-big'>+2,68% к фону</span>Проба 175,39 имп/с · фон 170,82 имп/с.<br>Голубым отмечены фоновые строки 1–22 и 56–64. Остальные строки в сравнение не входят.",
+    "ev.a4": "Что останется после анализа",
+    "ev.b4": "Внизу карточки нажмите <b>Сохранить отчёт…</b>. Для чтения и графиков выберите <b>HTML</b>. Для пересчёта по каналам выберите <b>CSV</b>. Для обоих файлов повторите сохранение. Время в отчёте указано в UTC.",
+    "ev.c4": "Здесь можно скачать сокращённый учебный пример с четырьмя линиями и выровненным фоном. Полный отчёт создаёт программа. Сохраните рядом исходный ASWF для повторного расчёта.",
+    "ev.o4": "<b>Итог сохранённого примера</b><br>Строки 23–55 · общий счёт +2,68% к фону. Окна 609 и 662 кэВ перекрываются. По одному из них установить нуклид нельзя.",
+    "ev.trace": "Общий счёт",
+    "ev.traceUnit": "имп/с · шаг 10 минут",
+    "ev.row": "Строка",
+    "ev.reset": "Сначала",
+    "ev.download": "Скачать пример",
+    "ev.done": "Учебный файл подготовлен. Можно выбрать второй формат.",
+    "ev.exception": "Если список пуст, проверьте фильтр «Все изменения» и область поиска. Если в итоге указана возможная нестабильность шкалы, нажмите «Проверить фон и шкалу…». При ненадёжной шкале программа может отключить оценки линий. Такой вывод тоже можно сохранить.",
+    "ev.tools": "Дополнительные инструменты",
+    "ev.experiment": "Отчёт уже можно сохранить. Для проверки вывода выберите линию 609 кэВ и снимите галочку выравнивания. Затем верните её, переключитесь на вычитание и измените ширину участка ползунком или колёсиком мыши с Shift над графиком.",
+    "ev.overlay": "Наложить",
+    "ev.subtract": "Вычесть",
+    "ev.align": "Выровнять фон по опорным пикам",
+    "ev.default": "Вернуть 609 кэВ и исходный вид",
+    "ev.width": "Ширина участка",
+    "ev.kev": "кэВ",
+    "ev.rate": "имп/с",
+    "ev.sample": "Проба",
+    "ev.bg": "Фон",
+    "ev.net": "Проба − фон",
+    "ev.per": "имп/с на 5 кэВ",
+    "ev.above": "над континуумом",
+    "ev.scaleNote": "На графике отсчёты объединены по 5 кэВ. Числа рядом рассчитаны в исходных каналах с вычитанием континуума по боковым окнам. Масштаб меняет только вид графика. Переключатель меняет фон для сравнения. Калибровка ASWF и учебный файл остаются прежними.",
+    "ev.overlap": "Окно 662 кэВ захватывает часть пика 609 кэВ. Проверяйте также 352 и 1764 кэВ.",
+    "ev.stable": "Разность меньше счётной ошибки. Явного изменения этой линии нет.",
+    "ev.rising": "Рост в этом окне дополняет картину. Сверьте другие линии той же цепочки.",
+    "ev.sidesQ": "Насколько результат зависит от фона?",
+    "ev.sidesA": "В <b>Фон и шкала</b> выберите <b>До</b>, <b>После</b> или <b>До и после</b>. «Итог» пересчитается. Через <b>Сверить соседей</b> сравните эти варианты, сохраняя свой выбор. Последняя вкладка сравнивает два фоновых участка между собой. Если знак разности меняется, проверьте, почему различается сам фон.",
+    "ev.driftQ": "Что делает поправка шкалы и где она сохраняется?",
+    "ev.driftA": "В <b>Фон и шкала → Стабильность</b> выберите 1461 кэВ и нажмите <b>Рассчитать</b>. Проследите за положением и шириной пика K-40. Двойной щелчок по строке или щелчок по точке помогает найти этот интервал на карте. В <b>Шкала…</b> проверьте опорные пики и примените выравнивание. Программа пересчитает фон к шкале пробы только для этого сравнения. Коэффициенты попадут в отчёт. Для сравнения формы контрольных пиков K-40 и Tl-208 используются исходные спектры.",
+    "ev.libraryQ": "Как проверить другой нуклид?",
+    "ev.libraryA": "В <b>Итоге</b> восемь стандартных энергий. Названия рядом с ними подбираются по видимым записям справочника. <b>Проверить нуклид…</b> добавит до 32 наиболее интенсивных переходов выбранного нуклида. Например, у Co-60 проверьте вместе 1173 и 1332 кэВ. Стрелка отмечает изменение от двух счётных ошибок. Через <b>Динамика линий…</b> посмотрите, менялись ли линии одновременно, а через <b>Проверить вывод…</b> изучите возможные причины и ограничения.",
+    "ev.transferQ": "Как посмотреть разность или продолжить анализ в FSA?",
+    "ev.transferA": "Выберите энергию в <b>Итоге</b>. В списке <b>Спектр под картой</b> есть проба, наложение и разность. В режиме <b>Вычесть</b> выше нуля виден избыток, ниже нуля дефицит. Во вкладке <b>Инструменты</b> можно изменить вид карты, проверить окна через <b>Расчёт…</b>, открыть пробу, пару или разность и перейти к <a href='fsa.html'>FSA</a>. Для FSA нужны подходящие эффективность и матрица. В отдельный документ передаются исходные накопления. Выровненную разность смотрите в CSV карточки.",
+    "ev.manualQ": "Как проверить известное время или короткий всплеск?",
+    "ev.manualA": "Выделите время на карте, затем выберите <b>Анализ → Сравнить выделение с фоном…</b>. Для собственной опоры откройте <b>Фон и шкала → Выбрать фон…</b> и укажите отдельный спокойный интервал. Если поиск объединил короткие всплески, выберите событие в списке и нажмите <b>Другие окна</b>. <b>Метки в обзоре</b> показывают разрывы и смены сессий.",
+    "ev.searchQ": "Что изменить, если событий слишком много или мало?",
+    "ev.searchA": "Проверьте диапазон времени, фильтры и разрывы. В <b>Анализ → Настроить поиск… → Чувствительность и ложные срабатывания</b> задаются ориентиры для модельного фона. Повышение чувствительности может увеличить число случайных срабатываний. Настройки общие для всех спектрограмм. После применения повторите поиск. При продолжающейся записи проверьте обучение прогноза и повторите поиск по новым строкам.",
+    "ev.researchQ": "Где искать длительные изменения и внешние причины?",
+    "ev.researchA": "После поиска вернитесь к <b>Анализу</b>. Сравните участки между границами изменений. <b>Покрытие и прогноз…</b> показывает пропуски и готовность прогноза. <b>Исследования…</b> помогают проверить корреляции, периоды и компоненты спектра. Через <b>Внешние ряды</b> можно сопоставить счёт с измерениями давления или температуры. Совпадение по времени само по себе не устанавливает причину.",
+    "ev.example": "Учебный отчёт · 22 августа",
+    "ev.testlabel": "Данные примера · выровненный фон",
+    "ev.un": "Счётная ошибка",
+    "ev.nuclide": "По справочнику",
+    "ev.axis": "Строки 1–88, скорость счёта",
+    "ev.plot": "Спектр около",
+    "ev.bgAct": "Фон выровнен для сравнения.",
+    "ev.bgRaw": "Сравнение с исходным фоном."
+  },
+  "en": {
+    "ev.nav": "Analysis",
+    "ev.navTools": "Tools",
+    "ev.link": "Explore an event from search to report →",
+    "ev.kicker": "Walkthrough · 22 August",
+    "ev.title": "What changed in the spectrum?",
+    "ev.lead": "Follow four steps using a real recording. Use the yellow button or jump to any step. The guide replays a BecqMoni calculation. For your own data, open an ASWF file and select <b>Analysis</b>.",
+    "ev.step1": "Find events",
+    "ev.step2": "Open event",
+    "ev.step3": "See the result",
+    "ev.step4": "Save report",
+    "ev.a1": "Where to start",
+    "ev.b1": "In <b>Spectrogram → Analysis</b>, leave <b>Entire recording</b> and <b>Archive · neighbours</b> selected. Click <b>Find events</b>. BecqMoni checks the total count and individual energy bands.",
+    "ev.c1": "The example has 654 ten-minute rows. Move the slider below the graph. Where does the rate stay elevated?",
+    "ev.o1": "The graph shows the first 88 rows. Each point is the mean count rate over ten minutes.",
+    "ev.a2": "Reading the event list",
+    "ev.b2": "This search found 16 events. In <b>Events</b>, select <b>22 Aug 04:01–09:31</b> and click <b>Open event</b> or press Enter. In another time zone, use rows 23–55.",
+    "ev.c2": "The first line gives the time and duration. The second shows where the change occurred and by how much. The counts below the list explain the percentage. A minus sign indicates a drop.",
+    "ev.o2": "<b>22 Aug 04:01–09:31 · 5 h 30 min</b><br>All channels · <b>+3.25%</b><br>3,472,723 counts observed, 3,363,330 expected. Yellow marks rows 23–55.",
+    "ev.a3": "What the result tells you",
+    "ev.b3": "Opening an event automatically displays <b>Result</b>. The total rate rose by <b>2.68%</b>. Lines near 352 and 1764 keV increased. The library associates them with Pb-214 and Bi-214 in the Ra-226 chain. Radon progeny may have contributed. The source remains unconfirmed.",
+    "ev.c3": "Why did the list show +3.25%? The search compared counts with an estimate. The card compares the event rate with the rate in the selected background intervals.",
+    "ev.o3": "<span class='ev-big'>+2.68% vs background</span>Sample 175.39 counts/s · background 170.82 counts/s.<br>Blue marks background rows 1–22 and 56–64. The remaining rows are excluded.",
+    "ev.a4": "What you can keep",
+    "ev.b4": "Click <b>Save report…</b> at the bottom of the card. Choose <b>HTML</b> for charts and text or <b>CSV</b> for per-channel calculations. Save twice if you need both files. The report uses UTC.",
+    "ev.c4": "Download a short example with four lines and aligned background here. BecqMoni produces the full report. Keep your original ASWF with it so you can repeat the calculation.",
+    "ev.o4": "<b>Example report summary</b><br>Rows 23–55 · total rate +2.68% vs background. The 609 and 662 keV windows overlap. A single window cannot identify a nuclide.",
+    "ev.trace": "Total rate",
+    "ev.traceUnit": "counts/s · 10 min per row",
+    "ev.row": "Row",
+    "ev.reset": "Restart",
+    "ev.download": "Download example",
+    "ev.done": "Example prepared. You can also try the other format.",
+    "ev.exception": "If the list is empty, check the All changes filter and the search range. If the result flags an unstable scale, choose Check background and scale… Line estimates may be disabled when the scale is unreliable. You can save that result too.",
+    "ev.tools": "Additional tools",
+    "ev.experiment": "You can finish with the report. To check the result, select the 609 keV line and turn alignment off. Turn it back on, switch to subtraction and adjust the energy span with the slider or Shift + mouse wheel over the plot.",
+    "ev.overlay": "Overlay",
+    "ev.subtract": "Subtract",
+    "ev.align": "Align background to sample peaks",
+    "ev.default": "Reset to 609 keV and default view",
+    "ev.width": "Energy span",
+    "ev.kev": "keV",
+    "ev.rate": "counts/s",
+    "ev.sample": "Sample",
+    "ev.bg": "Background",
+    "ev.net": "Sample − background",
+    "ev.per": "counts/s per 5 keV",
+    "ev.above": "above continuum",
+    "ev.scaleNote": "The plot groups counts in 5 keV bins. Values alongside use original channels and subtract the continuum estimated from side windows. Zoom changes only the view. Alignment changes the comparison background. The ASWF calibration and the example download stay unchanged.",
+    "ev.overlap": "The 662 keV window includes part of the 609 keV peak. Also check 352 and 1764 keV.",
+    "ev.stable": "The difference is smaller than the counting uncertainty. No clear change in this line.",
+    "ev.rising": "This window also shows an increase. Check other lines in the same decay chain.",
+    "ev.sidesQ": "Does the choice of background matter?",
+    "ev.sidesA": "In <b>Background and scale</b> choose <b>Before</b>, <b>After</b> or <b>Both sides</b>. The result updates. <b>Compare sides</b> lets you inspect the alternatives without changing the selection. Its last tab compares the two background intervals directly. If the difference changes sign, investigate the background first.",
+    "ev.driftQ": "What does alignment change and where is it saved?",
+    "ev.driftA": "In <b>Background and scale → Scale stability</b> choose 1461 keV and click <b>Calculate</b>. Inspect the K-40 peak position and width. Use the rows or plot points to locate that interval on the map. In <b>Calibration…</b> review the anchors and apply alignment. Only the comparison background is mapped to the sample scale. The report includes the coefficients. The K-40 and Tl-208 peak comparison uses the original spectra.",
+    "ev.libraryQ": "How do I check another nuclide?",
+    "ev.libraryA": "<b>Result</b> starts with eight preset energies. Names come from visible library entries. <b>Check nuclide…</b> adds up to 32 strong transitions for the chosen nuclide. For Co-60, inspect 1173 and 1332 keV together. Arrows mark changes of at least two counting errors. Use <b>Line trends…</b> to see whether lines changed together and <b>Review evidence…</b> to check possible causes and limitations.",
+    "ev.transferQ": "How do I inspect the difference or continue in FSA?",
+    "ev.transferA": "Choose an energy in <b>Result</b>. Under <b>Spectrum below map</b> switch between sample, overlay and difference. In <b>Subtract</b>, positive values indicate an excess and negative ones a deficit. In <b>Tools</b> change the map, inspect integration windows via <b>Calculation…</b>, open the event spectrum, pair or difference, or continue in <a href='fsa.html'>FSA</a>. FSA requires suitable efficiency and a response matrix. Separate documents use the original counts. For the aligned difference use the card’s CSV.",
+    "ev.manualQ": "How do I check a known time or a short burst?",
+    "ev.manualA": "Select time on the map and use <b>Analysis → Compare selected rows with background…</b>. To supply your own reference, use <b>Background and scale → Choose background…</b> and choose a separate quiet interval. For bursts grouped into one event, select it in the list and choose <b>Supporting windows</b>. <b>Markers in view</b> shows gaps and session boundaries.",
+    "ev.searchQ": "What if there are too many or too few events?",
+    "ev.searchA": "Check the time range, filters and gaps. <b>Analysis → Search settings… → Detection and false episodes</b> sets targets for a reference background. Higher sensitivity can also produce more false detections. These settings apply to all spectrograms. Run the search again after applying them. During acquisition, check forecast training and repeat the search as new rows arrive.",
+    "ev.researchQ": "How can I investigate longer changes or external causes?",
+    "ev.researchA": "After searching, return to <b>Analysis</b>. Compare segments between change points. <b>Coverage and forecast…</b> shows gaps and forecast availability. <b>Research…</b> explores correlations, periods and spectral components. <b>External series</b> compares count rates with data such as pressure or temperature. Timing alone cannot establish cause.",
+    "ev.example": "Example report · 22 August",
+    "ev.testlabel": "Example data · aligned background",
+    "ev.un": "Counting uncertainty",
+    "ev.nuclide": "Library match",
+    "ev.axis": "Rows 1–88, count rate",
+    "ev.plot": "Spectrum near",
+    "ev.bgAct": "Background aligned for comparison.",
+    "ev.bgRaw": "Using the original background."
+  }
+});
+</script>
+<script src="assets/waterfall-analysis.js?v=4673bf67"></script>
+<script>
 GUIDE.init();
 </script>
 <script src="assets/waterfall-examples.js?v=389e3928"></script>
