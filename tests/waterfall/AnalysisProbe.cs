@@ -118,6 +118,96 @@ static partial class AnalysisProbe
         return path;
     }
 
+    // Run on a long archive so the timer can interact with the form during fitting.
+    static void CheckResearch(Form doc, string dir)
+    {
+        var tools = Field<TableLayoutPanel>(doc, "archiveTools");
+        var open = (Button)tools.GetControlFromPosition(1, 0);
+        Check(open.Visible && open.Enabled, "Research button");
+        void Visit(string test)
+        {
+            bool preview = false, done = false;
+            int last = -1;
+            var watch = Stopwatch.StartNew();
+            using (var timer = new System.Windows.Forms.Timer { Interval = 40 })
+            {
+                timer.Tick += (s,e) =>
+                {
+                    var form = Application.OpenForms.Cast<Form>().FirstOrDefault(f=>f.Modal);
+                    if (form == null) return;
+                    Check(watch.ElapsedMilliseconds < 120000, "Research timeout");
+                    form.Location = new Point(-16000, -16000);
+                    var kind = Field<ComboBox>(form, "kind");
+                    var item = Field<ComboBox>(form, "item");
+                    var bar = Field<ProgressBar>(form, "bar");
+                    var status = Field<Label>(form, "status");
+                    Check(bar.Value >= last && status.Text.Length > 0, "Research progress");
+                    last = bar.Value;
+                    void Capture(string name)
+                    {
+                        using (var image = new Bitmap(form.Width,form.Height))
+                        {
+                            form.DrawToBitmap(image,new Rectangle(Point.Empty,form.Size));
+                            image.Save(Path.Combine(dir,name+".png"));
+                        }
+                    }
+                    if (Field<bool>(form,"running"))
+                    {
+                        Check(test != "cached", "recomputed cached result");
+                        if (bar.Value <= 50 || bar.Value >= 100) return;
+                        if (!preview)
+                        {
+                            Check(kind.Enabled && kind.Items.Count == 3 && item.SelectedIndex == 0, "early plots");
+                            Check(Field<double[]>(Field<object>(form,"plot"),"Y").Length > 0, "empty preview");
+                            Console.WriteLine("Preview {0} ms, {1}",watch.ElapsedMilliseconds,status.Text);
+                            kind.SelectedIndex = 1;
+                            Check(item.Items.Count > 0, "missing correlations");
+                            kind.SelectedIndex = 2;
+                            Check(item.Items.Count == 4, "missing periodograms");
+                            if (test == "full") Capture("research-progress");
+                            preview = true;
+                        }
+                        if (test == "cancel" && bar.Value >= 65 || test == "close" && bar.Value >= 90)
+                        {
+                            timer.Stop();
+                            done = true;
+                            watch.Restart();
+                            if (test == "cancel") Field<Button>(form,"cancel").PerformClick();
+                            else form.Close();
+                        }
+                        return;
+                    }
+                    if (kind.Items.Count == 0 && last == 0) return;
+                    timer.Stop();
+                    CheckAnalysisIcon(form);
+                    Check(last == 100 && kind.Items.Count == 4, "incomplete "+status.Text);
+                    Check(test == "cached" || (preview && kind.SelectedIndex == 2), "selection lost");
+                    kind.SelectedIndex = 3;
+                    Check(item.Items.Count == 16, "missing fits");
+                    item.SelectedIndex = 15;
+                    var component = Field<ComboBox>(form,"component");
+                    Check(component.Visible && component.Items.Count == 4, "missing components");
+                    component.SelectedIndex = 3;
+                    if (test == "full") Capture("research-components");
+                    done = true;
+                    form.Close();
+                };
+                timer.Start();
+                open.PerformClick();
+            }
+            Check(done, test+" dialog");
+            Console.WriteLine("PASS {0} {1} ms",test,watch.ElapsedMilliseconds);
+        }
+        Visit("cancel");
+        Check(Field<object>(doc,"researchResult")==null,"published cancelled fit");
+        Visit("close");
+        Check(Field<object>(doc,"researchResult")==null,"published closed fit");
+        Visit("full");
+        var result = Field<object>(doc,"researchResult");
+        Visit("cached");
+        Check(result != null && Field<object>(doc,"researchResult")==result,"cache identity");
+    }
+
     static void LiveSearch(string dir)
     {
         string path = Path.Combine(dir, "growing.aswf");
@@ -348,6 +438,13 @@ static partial class AnalysisProbe
             var list = F<ListBox>("hitList");
             var found = F<object>("found");
             Check(found != null, "failed search");
+            if (args.Length > 3 && args[3] == "research")
+            {
+                tabs.SelectedIndex = 4;
+                Ready();
+                CheckResearch(doc,dir);
+                return;
+            }
             foreach (var part in Field<IEnumerable>(found,"Regimes"))
                 Console.WriteLine("Segment {0}-{1}",Field<long>(part,"First")+1, Field<long>(part,"Last")+1);
             int n = list.Items.Count;

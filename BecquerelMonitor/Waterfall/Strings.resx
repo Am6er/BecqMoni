@@ -529,6 +529,10 @@
   <data name="StudyNoCal" xml:space="preserve"><value>No validated energy calibration. Channel analysis only.</value></data>
   <data name="ResearchTitle" xml:space="preserve"><value>Spectral research</value></data>
   <data name="ResearchInsufficient" xml:space="preserve"><value>Run an analysis with at least eight blocks first.</value></data>
+  <data name="ResearchPreparing" xml:space="preserve"><value>Calculating time series, correlations and periodograms…</value></data>
+  <data name="ResearchFitting" xml:space="preserve"><value>Overall progress {0}%. Fitting PCA, NMF and Robust components. The other plots are available now.</value></data>
+  <data name="ResearchReady" xml:space="preserve"><value>Calculation complete. PCA, NMF and Robust are available under Components.</value></data>
+  <data name="ResearchCancelling" xml:space="preserve"><value>Stopping calculation…</value></data>
   <data name="ResearchCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="ResearchSeries" xml:space="preserve"><value>Time series</value></data>
   <data name="ResearchCorrelation" xml:space="preserve"><value>Correlations</value></data>
@@ -536,7 +540,7 @@
   <data name="ResearchModels" xml:space="preserve"><value>Components</value></data>
   <data name="ResearchCoverage" xml:space="preserve"><value>Live coverage</value></data>
   <data name="ResearchLag" xml:space="preserve"><value>Block lag</value></data>
-  <data name="ResearchBestPeriod" xml:space="preserve"><value>Training peak</value></data>
+  <data name="ResearchPeriodSummary" xml:space="preserve"><value>Training peak {0:F2} h, {1:F1} cycles. Validation power {2:F2}</value></data>
   <data name="ResearchError" xml:space="preserve"><value>Holdout RMS</value></data>
   <data name="ResearchShape" xml:space="preserve"><value>Shape / time weight / residual RMS</value></data>
   <data name="ResearchCaution" xml:space="preserve"><value>Exploratory results. Correlation and period peaks do not establish physical causes. Compare holdout errors and seeds.</value></data>

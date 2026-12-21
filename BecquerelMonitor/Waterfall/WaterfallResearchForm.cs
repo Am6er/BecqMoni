@@ -25,51 +25,92 @@ namespace BecquerelMonitor
                 MessageBox.Show(this, Get("ResearchInsufficient")); return;
             }
             var snapshot=found;
-            using(var form=new WaterfallResearchForm(found)) { form.ShowDialog(this); if(!closed && found==snapshot && form.Result!=null) researchResult=form.Result; }
+            using(var form=new WaterfallResearchForm(snapshot, researchResult))
+            {
+                form.ShowDialog(this);
+                if(!closed && found==snapshot && form.Result!=null) researchResult=form.Result;
+            }
         }
     }
 
     internal sealed class WaterfallResearchForm : WaterfallAnalysisForm
     {
-        readonly ComboBox kind=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList,Width=170 };
+        readonly ComboBox kind=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList,Width=235 };
         readonly ComboBox item=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList,Width=250 };
         readonly ComboBox component=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList,Width=95 };
         readonly ResearchPlot plot=new ResearchPlot { Dock=DockStyle.Fill };
         readonly Label info=new Label { Dock=DockStyle.Bottom,Height=75,AutoEllipsis=true };
+        readonly Label status=new Label { Dock=DockStyle.Bottom,Height=26,AutoEllipsis=true };
         readonly ProgressBar bar=new ProgressBar { Width=110 };
         readonly Button cancel=new Button { Text=Get("ResearchCancel") };
         readonly CancellationTokenSource stop=new CancellationTokenSource();
-        readonly WaterfallSearch.Result input;
         WaterfallResearch.Result result;
-        internal WaterfallResearch.Result Result => result;
+        internal WaterfallResearch.Result Result { get; private set; }
         bool updating, running;
-        internal WaterfallResearchForm(WaterfallSearch.Result input)
+        internal WaterfallResearchForm(WaterfallSearch.Result input, WaterfallResearch.Result cached)
         {
-            this.input=input;
             Text=Get("ResearchTitle"); Width=980; Height=650;
             var top=new FlowLayoutPanel { Dock=DockStyle.Top,Height=42,WrapContents=false };
             top.Controls.AddRange(new Control[]{kind,item,component,bar,cancel});
-            Controls.Add(plot); Controls.Add(info); Controls.Add(top);
-            kind.Items.AddRange(new object[]{Get("ResearchSeries"),Get("ResearchCorrelation"),Get("ResearchPeriod"),Get("ResearchModels")});
+            Controls.Add(plot); Controls.Add(status); Controls.Add(info); Controls.Add(top);
+            kind.Enabled=item.Enabled=false;
+            component.Visible=false;
+            status.Text=Get("ResearchPreparing");
             kind.SelectedIndexChanged+=(s,e)=>Populate();
             item.SelectedIndexChanged+=(s,e)=>SelectPlot();
             component.SelectedIndexChanged+=(s,e)=>SelectPlot();
-            cancel.Click+=(s,e)=>stop.Cancel();
-            FormClosing+=(s,e)=>{ if(running){e.Cancel=true;stop.Cancel();} };
+            cancel.Click+=(s,e)=>CancelRun();
+            FormClosing+=(s,e)=>{ if(running){e.Cancel=true;CancelRun();} };
+            Disposed+=(s,e)=>stop.Dispose();
             Shown+=async (s,e)=>
             {
+                if(IsDisposed) return;
                 running=true;
+                var token=stop.Token;
                 try
                 {
-                    var progress=new Progress<int>(v=>bar.Value=Math.Max(0,Math.Min(100,v)));
-                    result=await Task.Run(()=>WaterfallResearch.Run(input,stop.Token,v=>((IProgress<int>)progress).Report(v)));
+                    IProgress<int> progress=new Progress<int>(v=>
+                    {
+                        if(!running || token.IsCancellationRequested || IsDisposed) return;
+                        bar.Value=v;
+                        if(v>=50) status.Text=Format("ResearchFitting",v);
+                    });
+                    result=cached ?? await Task.Run(()=>WaterfallResearch.AnalyzeSeries(input,token,progress.Report),token);
+                    token.ThrowIfCancellationRequested();
+                    kind.Items.AddRange(new object[]{Get("ResearchSeries"),Get("ResearchCorrelation"),Get("ResearchPeriod")});
+                    kind.Enabled=item.Enabled=true;
                     kind.SelectedIndex=0;
-                    Populate();
+                    if(cached==null)
+                    {
+                        // Only the UI thread publishes completed models. The worker never
+                        // changes series, correlations or periods while the user browses.
+                        var models=await Task.Run(()=>WaterfallResearch.FitModels(input,token,progress.Report),token);
+                        token.ThrowIfCancellationRequested();
+                        result.Models=models;
+                    }
+                    kind.Items.Add(Get("ResearchModels"));
+                    Result=result;
+                    bar.Value=100;
+                    status.Text=Get("ResearchReady");
                 }
-                catch(OperationCanceledException){ BeginInvoke(new Action(Close)); }
-                catch(Exception ex){ info.Text=ex.Message; }
-                finally{running=false;cancel.Enabled=false;}
+                catch(OperationCanceledException) when(token.IsCancellationRequested) { }
+                catch(Exception ex){ status.Text=ex.Message; }
+                finally
+                {
+                    running=false;
+                    if(!IsDisposed)
+                    {
+                        cancel.Enabled=false;
+                        if(token.IsCancellationRequested) Close();
+                    }
+                }
             };
+        }
+        void CancelRun()
+        {
+            cancel.Enabled=false;
+            status.Text=Get("ResearchCancelling");
+            stop.Cancel();
         }
         static string SeriesName(string name)
         {
@@ -83,6 +124,7 @@ namespace BecquerelMonitor
         void Populate()
         {
             if(result==null) return;
+            component.Visible=kind.SelectedIndex==3;
             updating=true; item.Items.Clear(); component.Items.Clear();
             switch(kind.SelectedIndex)
             {
@@ -132,7 +174,7 @@ namespace BecquerelMonitor
                 plot.Y=periods.Select(p=>p.Power).ToArray();
                 plot.Second=periods.Select(p=>p.ValidationPower).ToArray();
                 var best=periods.Where(p=>!double.IsNaN(p.Power)).OrderByDescending(p=>p.Power).FirstOrDefault();
-                if(best!=null) detail+="  |  "+Get("ResearchBestPeriod")+" "+best.Hours.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)+" h, "+best.Cycles.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)+" cycles; validation "+best.ValidationPower.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+                if(best!=null) detail+="  |  "+Format("ResearchPeriodSummary",best.Hours,best.Cycles,best.ValidationPower);
             }
             else if(kind.SelectedIndex==3)
             {

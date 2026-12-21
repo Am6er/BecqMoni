@@ -529,6 +529,10 @@
   <data name="StudyNoCal" xml:space="preserve"><value>Нет проверенной калибровки. Анализ в каналах.</value></data>
   <data name="ResearchTitle" xml:space="preserve"><value>Исследование спектрограммы</value></data>
   <data name="ResearchInsufficient" xml:space="preserve"><value>Сначала выполните анализ минимум восьми блоков.</value></data>
+  <data name="ResearchPreparing" xml:space="preserve"><value>Рассчитываем временные ряды, корреляции и периодограммы…</value></data>
+  <data name="ResearchFitting" xml:space="preserve"><value>Общий ход расчёта {0}%. Рассчитываем компоненты PCA, NMF и Robust. Остальные графики уже доступны.</value></data>
+  <data name="ResearchReady" xml:space="preserve"><value>Расчёт завершён. В разделе «Компоненты» доступны PCA, NMF и Robust.</value></data>
+  <data name="ResearchCancelling" xml:space="preserve"><value>Останавливаем расчёт…</value></data>
   <data name="ResearchCancel" xml:space="preserve"><value>Отмена</value></data>
   <data name="ResearchSeries" xml:space="preserve"><value>Временные ряды</value></data>
   <data name="ResearchCorrelation" xml:space="preserve"><value>Корреляции</value></data>
@@ -536,7 +540,7 @@
   <data name="ResearchModels" xml:space="preserve"><value>Компоненты</value></data>
   <data name="ResearchCoverage" xml:space="preserve"><value>Временное покрытие</value></data>
   <data name="ResearchLag" xml:space="preserve"><value>Задержка в блоках</value></data>
-  <data name="ResearchBestPeriod" xml:space="preserve"><value>Максимум обучения</value></data>
+  <data name="ResearchPeriodSummary" xml:space="preserve"><value>Пик на обучении {0:F2} ч, циклов {1:F1}. Мощность на проверке {2:F2}</value></data>
   <data name="ResearchError" xml:space="preserve"><value>Ошибка на отложенных данных</value></data>
   <data name="ResearchShape" xml:space="preserve"><value>Форма / временной вес / RMS остатка</value></data>
   <data name="ResearchCaution" xml:space="preserve"><value>Исследовательские результаты. Корреляции и пики периода не устанавливают физическую причину. Сравните ошибки на отложенных данных и инициализации.</value></data>

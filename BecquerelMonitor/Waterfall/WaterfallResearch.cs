@@ -45,6 +45,14 @@ namespace BecquerelMonitor
         static bool Fin(double x) { return !double.IsNaN(x) && !double.IsInfinity(x); }
         internal static Result Run(WaterfallSearch.Result input, CancellationToken token, Action<int> progress)
         {
+            var result = AnalyzeSeries(input, token, progress);
+            result.Models = FitModels(input, token, progress);
+            return result;
+        }
+
+        internal static Result AnalyzeSeries(WaterfallSearch.Result input, CancellationToken token, Action<int> progress)
+        {
+            token.ThrowIfCancellationRequested();
             if (input == null || input.Blocks.Count < 8) throw new ArgumentException("Insufficient data");
             var b = input.Blocks;
             int n = b.Count;
@@ -92,9 +100,12 @@ namespace BecquerelMonitor
                         if(count>=4 && den>0) r.Correlations.Add(new Correlation { X=x,Y=y,Lag=lag,N=count,R=Math.Max(-1,Math.Min(1,(xy-sx*sy/count)/den)) });
                     }
             // Compute correlations after removing a linear trend independently in each part.
-            var detrended = r.Series.Select(z => Detrend(z.Values, r.Hours, r.Parts)).ToArray();
+            var byPart = Enumerable.Range(0,n).ToLookup(i=>r.Parts[i]);
+            progress?.Invoke(20);
+            var detrended = r.Series.Select(z => Detrend(z.Values, r.Hours, byPart, token)).ToArray();
             foreach(var c in r.Correlations)
             {
+                token.ThrowIfCancellationRequested();
                 double sx=0,sy=0,xx=0,yy=0,xy=0; int count=0;
                 for(int i=0;i<n;i++)
                 {
@@ -158,27 +169,43 @@ namespace BecquerelMonitor
                 }
             }
             progress?.Invoke(50);
+            return r;
+        }
+
+        internal static List<Model> FitModels(WaterfallSearch.Result input, CancellationToken token, Action<int> progress)
+        {
+            var b=input.Blocks;
+            int n=b.Count;
             var matrix=new double[n][];
             for(int i=0;i<n;i++)
             {
+                token.ThrowIfCancellationRequested();
                 double sum=0; for(int j=0;j<input.Groups;j++) sum+=b[i].Counts[j];
                 matrix[i]=new double[input.Groups];
                 for(int j=0;j<input.Groups;j++) matrix[i][j]=sum>0 ? b[i].Counts[j]/sum : 0;
             }
-            foreach(string method in new[]{"PCA","NMF","Robust"})
-                for(int rank=1;rank<=Math.Min(4,Math.Min(n/4,input.Groups));rank++)
-                    foreach(int seed in method=="NMF" ? new[]{1,2} : new[]{1})
-                    {
-                        token.ThrowIfCancellationRequested();
-                        r.Models.Add(Fit(matrix,method,rank,seed,token));
-                    }
-            foreach(var m in r.Models.Where(m=>m.Method=="NMF"))
+            var models=new List<Model>();
+            int ranks=Math.Min(4,Math.Min(n/4,input.Groups)), last=50;
+            void Report(double fraction)
             {
-                var other=r.Models.FirstOrDefault(z=>z.Method==m.Method && z.Rank==m.Rank && z.Seed!=m.Seed);
+                int value=50+(int)(49*(models.Count+fraction)/(4*ranks));
+                if(value>last) { last=value; progress?.Invoke(value); }
+            }
+            // With the same seed, deflation gives identical prefixes for all requested
+            // PCA/Robust ranks. NMF updates all factors jointly and needs separate fits.
+            Fit(matrix,"PCA",ranks,1,token,models.Add,Report);
+            for(int rank=1;rank<=ranks;rank++)
+                for(int seed=1;seed<=2;seed++)
+                    Fit(matrix,"NMF",rank,seed,token,models.Add,Report);
+            Fit(matrix,"Robust",ranks,1,token,models.Add,Report);
+            foreach(var m in models.Where(m=>m.Method=="NMF"))
+            {
+                var other=models.FirstOrDefault(z=>z.Method==m.Method && z.Rank==m.Rank && z.Seed!=m.Seed);
                 if(other!=null) m.Stability=Similarity(m,other);
             }
+            token.ThrowIfCancellationRequested();
             progress?.Invoke(100);
-            return r;
+            return models;
         }
 
         static double Similarity(Model a,Model b)
@@ -200,12 +227,13 @@ namespace BecquerelMonitor
             return total/Math.Max(1,a.Components.Count);
         }
 
-        static double[] Detrend(double[] values,double[] time,int[] parts)
+        static double[] Detrend(double[] values,double[] time,ILookup<int,int> byPart,CancellationToken token)
         {
             var output=(double[])values.Clone();
-            foreach(int part in parts.Distinct())
+            foreach(var part in byPart)
             {
-                var ids=Enumerable.Range(0,parts.Length).Where(i=>parts[i]==part && Fin(values[i])).ToArray();
+                token.ThrowIfCancellationRequested();
+                var ids=part.Where(i=>Fin(values[i])).ToArray();
                 if(ids.Length<3) { foreach(int i in ids) output[i]=double.NaN; continue; }
                 double t=ids.Average(i=>time[i]), y=ids.Average(i=>values[i]);
                 double v=ids.Sum(i=>Math.Pow(time[i]-t,2));
@@ -215,17 +243,30 @@ namespace BecquerelMonitor
             return output;
         }
 
-        static Model Fit(double[][] x,string method,int rank,int seed,CancellationToken token)
+        static void Fit(double[][] x,string method,int rank,int seed,CancellationToken token,
+            Action<Model> publish, Action<double> report)
         {
+            token.ThrowIfCancellationRequested();
             int n=x.Length, d=x[0].Length, train=n*4/5;
             var rng=new Random(seed);
             var shapes=new List<double[]>(); var weights=new List<double[]>();
             var residual=x.Select(row=>(double[])row.Clone()).ToArray();
+            void Snapshot()
+            {
+                var m=new Model { Method=method,Rank=shapes.Count,Seed=seed };
+                var errors=residual.Select(row=>Math.Sqrt(row.Sum(z=>z*z)/d)).ToArray();
+                m.Error=errors.Skip(train).Average();
+                m.SSE=residual.Skip(train).Sum((double[] row)=>row.Sum((double z)=>z*z));
+                for(int k=0;k<shapes.Count;k++) m.Components.Add(new Component { Shape=shapes[k],Weight=weights[k],Residual=errors });
+                publish(m);
+            }
             if(method=="PCA" || method=="Robust")
             {
                 var mean=new double[d];
                 for(int j=0;j<d;j++) mean[j]=Enumerable.Range(0,train).Average(i=>x[i][j]);
                 for(int i=0;i<n;i++) for(int j=0;j<d;j++) residual[i][j]-=mean[j];
+                var norms=method=="Robust" ? new double[train] : null;
+                var dots=new double[train];
                 for(int k=0;k<rank;k++)
                 {
                     var v=Enumerable.Range(0,d).Select(j=>rng.NextDouble()-0.5).ToArray();
@@ -236,30 +277,40 @@ namespace BecquerelMonitor
                         token.ThrowIfCancellationRequested();
                         var next=new double[d];
                         double robustScale=1;
-                        if(method=="Robust")
+                        for(int i=0;i<train;i++)
                         {
-                            var norms=new double[train];
-                            for(int i=0;i<train;i++)
+                            var row=residual[i];
+                            double dot=0;for(int j=0;j<d;j++) dot+=row[j]*v[j];
+                            dots[i]=dot;
+                            if(norms!=null)
                             {
-                                double dot=0;for(int j=0;j<d;j++) dot+=residual[i][j]*v[j];
-                                double q=0;for(int j=0;j<d;j++) q+=Math.Pow(residual[i][j]-dot*v[j],2);
+                                double q=0;
+                                for(int j=0;j<d;j++) q+=Math.Pow(row[j]-dot*v[j],2);
                                 norms[i]=Math.Sqrt(q);
                             }
-                            Array.Sort(norms); robustScale=Math.Max(1e-12,1.5*norms[train/2]);
+                        }
+                        if(norms!=null)
+                        {
+                            var sorted=(double[])norms.Clone();
+                            Array.Sort(sorted); robustScale=Math.Max(1e-12,1.5*sorted[train/2]);
                         }
                         for(int i=0;i<train;i++)
                         {
-                            double dot=0;for(int j=0;j<d;j++) dot+=residual[i][j]*v[j];
-                            double norm2=0;
-                            if(method=="Robust")
-                                for(int j=0;j<d;j++) norm2+=Math.Pow(residual[i][j]-dot*v[j],2);
-                            double w=method=="Robust" ? 1/Math.Max(1,Math.Sqrt(norm2)/robustScale) : 1;
-                            for(int j=0;j<d;j++) next[j]+=w*dot*residual[i][j];
+                            double w=norms!=null ? 1/Math.Max(1,norms[i]/robustScale) : 1;
+                            double scale=w*dots[i];
+                            var row=residual[i];
+                            for(int j=0;j<d;j++) next[j]+=scale*row[j];
                         }
+                        report((iter+1)/35.0);
                         double norm=Math.Sqrt(next.Sum(z=>z*z)); if(norm<Math.Max(1e-20,energy*1e-12)) break; extracted=true;
                         for(int j=0;j<d;j++) v[j]=next[j]/norm;
                     }
-                    if(!extracted) break;
+                    if(!extracted)
+                    {
+                        // Larger requested ranks also stop at this same exhausted residual.
+                        for(int remaining=k;remaining<rank;remaining++) Snapshot();
+                        break;
+                    }
                     var wgt=new double[n];
                     for(int i=0;i<n;i++)
                     {
@@ -267,6 +318,7 @@ namespace BecquerelMonitor
                         for(int j=0;j<d;j++) residual[i][j]-=wgt[i]*v[j];
                     }
                     shapes.Add(v);weights.Add(wgt);
+                    Snapshot();
                 }
             }
             else
@@ -276,6 +328,7 @@ namespace BecquerelMonitor
                     shapes.Add(Enumerable.Range(0,d).Select(j=>0.001+rng.NextDouble()*0.01).ToArray());
                     weights.Add(Enumerable.Range(0,n).Select(i=>0.1+rng.NextDouble()).ToArray());
                 }
+                var next=new double[rank];
                 for(int iter=0;iter<40;iter++)
                 {
                     token.ThrowIfCancellationRequested();
@@ -284,11 +337,12 @@ namespace BecquerelMonitor
                         for(int j=0;j<d;j++) hh[k,h]+=shapes[k][j]*shapes[h][j];
                     for(int i=0;i<n;i++)
                     {
-                        var next=new double[rank];
+                        var row=x[i];
                         for(int k=0;k<rank;k++)
                         {
+                            var shape=shapes[k];
                             double num=0,den=0;
-                            for(int j=0;j<d;j++) num+=x[i][j]*shapes[k][j];
+                            for(int j=0;j<d;j++) num+=row[j]*shape[j];
                             for(int h=0;h<rank;h++) den+=weights[h][i]*hh[h,k];
                             next[k]=weights[k][i]*num/Math.Max(1e-20,den);
                         }
@@ -301,37 +355,53 @@ namespace BecquerelMonitor
                     for(int k=0;k<rank;k++)
                     {
                         nextShapes[k]=new double[d];
+                        // Traverse each row contiguously, preserving summation order per channel.
+                        for(int i=0;i<train;i++)
+                        {
+                            var row=x[i];
+                            double weight=weights[k][i];
+                            for(int j=0;j<d;j++) nextShapes[k][j]+=row[j]*weight;
+                        }
                         for(int j=0;j<d;j++)
                         {
-                            double num=0,den=0;
-                            for(int i=0;i<train;i++) num+=x[i][j]*weights[k][i];
+                            double num=nextShapes[k][j],den=0;
                             for(int h=0;h<rank;h++) den+=ww[k,h]*shapes[h][j];
                             nextShapes[k][j]=shapes[k][j]*num/Math.Max(1e-20,den);
                         }
                     }
                     for(int k=0;k<rank;k++) shapes[k]=nextShapes[k];
+                    report((iter+1)/50.0);
                 }
                 // Estimate holdout weights with the final training shapes fixed.
+                var prediction=new double[d];
                 for(int iter=0;iter<20;iter++)
+                {
+                    token.ThrowIfCancellationRequested();
                     for(int i=train;i<n;i++)
                         for(int k=0;k<rank;k++)
                         {
+                            // Update each weight in sequence using all preceding updates.
+                            Array.Clear(prediction,0,d);
+                            for(int h=0;h<rank;h++)
+                            {
+                                double weight=weights[h][i];
+                                var factor=shapes[h];
+                                for(int j=0;j<d;j++) prediction[j]+=weight*factor[j];
+                            }
+                            var row=x[i];
+                            var shape=shapes[k];
                             double num=0,den=0;
                             for(int j=0;j<d;j++)
                             {
-                                double pred=0;for(int h=0;h<rank;h++) pred+=weights[h][i]*shapes[h][j];
-                                num+=x[i][j]*shapes[k][j];den+=pred*shapes[k][j];
+                                num+=row[j]*shape[j];den+=prediction[j]*shape[j];
                             }
                             weights[k][i]*=num/Math.Max(1e-20,den);
                         }
+                    report(0.8+(iter+1)/100.0);
+                }
                 for(int i=0;i<n;i++) for(int j=0;j<d;j++){residual[i][j]=x[i][j];for(int k=0;k<rank;k++) residual[i][j]-=weights[k][i]*shapes[k][j];}
+                Snapshot();
             }
-            var m=new Model { Method=method,Rank=shapes.Count,Seed=seed };
-            var errors=residual.Select(row=>Math.Sqrt(row.Sum(z=>z*z)/d)).ToArray();
-            m.Error=errors.Skip(train).Average();
-            m.SSE=residual.Skip(train).Sum(row=>row.Sum(z=>z*z));
-            for(int k=0;k<shapes.Count;k++) m.Components.Add(new Component { Shape=shapes[k],Weight=weights[k],Residual=errors });
-            return m;
         }
     }
 }
