@@ -617,6 +617,7 @@ namespace BecquerelMonitor
                 selectedGrid = info.Grid;
                 stamp.Grid = selectedGrid;
                 if (selectedGrid != null) gridMenu.Text = Format("GridName", selectedGrid.Id);
+                int previousChannels = channels;
                 channels = info.ChannelCount;
                 serial = info.Serial;
                 quality = info.Warning;
@@ -648,7 +649,7 @@ namespace BecquerelMonitor
                     allTime.Checked = true;
                     top = First = 0;
                     bottom = Math.Max(0, count - 1);
-                    Last = Math.Min(255, bottom);
+                    Last = bottom;
                     left = 0;
                     right = channels;
                     hideLast.Text = Format("HideLast", channels - 1);
@@ -656,6 +657,7 @@ namespace BecquerelMonitor
                     restoring = true;
                     try
                     {
+                        if (previousChannels == 1 || channels == 1) hideLast.Checked = channels > 1;
                         SetDisplayChannels(SpectrogramSettings.Current.DisplayChannels);
                         SetSensorAvailability(info.Temperature, info.Dose);
                     }

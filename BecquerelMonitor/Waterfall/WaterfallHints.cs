@@ -33,6 +33,7 @@ namespace BecquerelMonitor
         {
             Tip(from, "FirstTip");
             Tip(to, "LastTip");
+            Tip(selectAllRows, "SelectAllRowsTip");
             Tip(create, "CreateTip");
             Tip(pin, "PinTip");
             Tip(clear, "ClearTip");
