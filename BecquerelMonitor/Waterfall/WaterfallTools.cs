@@ -499,6 +499,14 @@ namespace BecquerelMonitor
             bar.Items.Add(item);
         }
 
+        static void DisposeMenuAfterClose(object sender, ToolStripDropDownClosedEventArgs e)
+        {
+            // WinForms still needs the window handle after Closed to restore
+            // the drop-down owner. Dispose this one-shot menu on the next UI turn.
+            var menu = (ContextMenuStrip)sender;
+            menu.BeginInvoke(new Action(menu.Dispose));
+        }
+
         async void ShowGrids()
         {
             if (indexing != null || reading || stamp == null || !stamp.V7) return;
@@ -516,7 +524,7 @@ namespace BecquerelMonitor
                     }, token);
                     if (closed || token.IsCancellationRequested || stamp != source) return;
                     var menu = new ContextMenuStrip();
-                    menu.Closed += (s, e) => menu.Dispose();
+                    menu.Closed += DisposeMenuAfterClose;
                     foreach (var grid in grids)
                     {
                         var scaleText = string.Join(", ", grid.Calibration.Select(x => x.ToString("R", CultureInfo.InvariantCulture)));

@@ -98,7 +98,7 @@ namespace BecquerelMonitor
         void ShowGraphMenu()
         {
             var menu = BuildGraphMenu();
-            menu.Closed += (s, e) => menu.Dispose();
+            menu.Closed += DisposeMenuAfterClose;
             menu.Show(graphPicker, new Point(0, graphPicker.Height));
         }
 

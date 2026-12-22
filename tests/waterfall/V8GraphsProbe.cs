@@ -3,6 +3,7 @@ using System.IO;
 using System.Drawing;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 using System.Diagnostics;
@@ -30,6 +31,71 @@ static class V8GraphsProbe
             Thread.Sleep(10);
             if (clock.ElapsedMilliseconds > 30000) throw new TimeoutException("waterfall");
         } while (!ready());
+    }
+
+    delegate bool WindowVisitor(IntPtr hwnd, IntPtr param);
+
+    [DllImport("kernel32.dll")]
+    static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll")]
+    static extern bool EnumThreadWindows(uint id, WindowVisitor visit, IntPtr param);
+
+    static ContextMenuStrip VisibleMenu()
+    {
+        ContextMenuStrip result = null;
+        EnumThreadWindows(GetCurrentThreadId(), (hwnd, param) =>
+        {
+            if (Control.FromHandle(hwnd) is ContextMenuStrip menu && menu.Visible) result = menu;
+            return result == null;
+        }, IntPtr.Zero);
+        return result;
+    }
+
+    // Exercise the WinForms modal filter without moving the user's mouse or
+    // sending input outside this probe. A plain PerformClick on a detached item
+    // never executes ToolStripDropDown.SetVisibleCore(false).
+    static void CloseByClick(ContextMenuStrip menu, Control target)
+    {
+        const int WmLeftButtonDown = 0x0201;
+        var click = Message.Create(target.Handle, WmLeftButtonDown, (IntPtr)1, (IntPtr)0x00050005);
+        Application.FilterMessage(ref click);
+        Check(!menu.Visible, "outside click did not close the menu");
+        Pump(() => menu.IsDisposed);
+        Console.WriteLine("PASS outside click on " + target.GetType().Name);
+    }
+
+    static void CheckMenus(Form doc, Button picker)
+    {
+        picker.PerformClick();
+        var menu = VisibleMenu();
+        Check(menu != null, "graph picker did not open");
+        CloseByClick(menu, picker);
+        picker.PerformClick();
+        menu = VisibleMenu();
+        Check(menu != null, "graph picker did not reopen");
+        var total = menu.Items.OfType<ToolStripMenuItem>().Single(x => (string)x.Tag == "Total");
+        total.PerformClick();
+        Check(menu.Visible && !total.Checked, "multi-select closed the menu");
+        total.PerformClick();
+        Check(menu.Visible && total.Checked, "multi-select did not restore the total");
+        CloseByClick(menu, doc);
+        picker.PerformClick();
+        menu = VisibleMenu();
+        Check(menu != null, "graph picker after selection");
+        menu.Close(ToolStripDropDownCloseReason.Keyboard);
+        Pump(() => menu.IsDisposed);
+        Console.WriteLine("PASS keyboard close");
+        Pump(() => Field<object>(doc, "render") == null && Field<object>(doc, "sum") == null);
+        var grids = Field<ToolStripButton>(doc, "gridMenu");
+        Check(grids.Available && grids.Enabled, "grid button unavailable");
+        Check(SynchronizationContext.Current is WindowsFormsSynchronizationContext, "missing UI context");
+        grids.PerformClick();
+        Pump(() => Field<object>(doc, "indexing") == null);
+        var gridPopup = VisibleMenu();
+        Check(gridPopup != null, "grid menu did not open");
+        CloseByClick(gridPopup, doc);
+        Console.WriteLine("PASS graph picker, repeated click, multi-select, outside click, keyboard and grid menu");
     }
 
     static void Capture(Control control, string path)
@@ -99,6 +165,8 @@ static class V8GraphsProbe
             Wait();
             var active = Field<System.Collections.Generic.List<string>>(doc, "selectedTracks");
             Check(picker.Visible && active.SequenceEqual(new[] { "Band", "Total" }), "default tracks");
+            CheckMenus(doc, picker);
+            Wait();
             var language = Thread.CurrentThread.CurrentUICulture.Name;
             using (var menu = (ContextMenuStrip)Doc.GetMethod("BuildGraphMenu", All).Invoke(doc, null))
             {
@@ -162,7 +230,17 @@ static class V8GraphsProbe
             foreach (string language in new[] { "en-US", "ru-RU" })
             {
                 Thread.CurrentThread.CurrentUICulture = new System.Globalization.CultureInfo(language);
-                Inspect(path, major, dir);
+                System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = Thread.CurrentThread.CurrentUICulture;
+                using (var dispatcher = new Control())
+                {
+                    dispatcher.CreateControl();
+                    dispatcher.BeginInvoke((Action)(() =>
+                    {
+                        try { Inspect(path, major, dir); }
+                        finally { Application.ExitThread(); }
+                    }));
+                    Application.Run();
+                }
                 Console.WriteLine("PASS ASWF " + major + " " + language);
             }
         }
