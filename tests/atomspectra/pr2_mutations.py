@@ -9,8 +9,8 @@ REAL = [
     ("pr2-stop-asks-clear", "the user's Stop asks the Clear question of the board (a second question after the Stop question)",
      [(CTL, "stopAsked = r;   // a board reset met", "if (deviceGuid != null && manual) ConfirmClear(r);\n            stopAsked = r;   // a board reset met")], "pr2-delete-keep"),
     ("pr2-rest-defers-clear", "REST Clear after a Stop does not reset the board (a deferred reset like TCP)",
-     [(CTLR, "bool ok = AtomSpectraRestUi.RunWithWait(delegate { return rest.ClearNow(CommandTimeoutMs); });",
-       "bool ok = ReferenceEquals(stopAsked, r) || AtomSpectraRestUi.RunWithWait(delegate { return rest.ClearNow(CommandTimeoutMs); });")], "pr2-clear-after-keep"),
+     [(CTLR, "bool ok = AtomSpectraRestUi.RunWithWait(delegate { return rest.ClearNow(CommandTimeoutMs); }, false, out interrupted);",
+       "interrupted = false; bool ok = ReferenceEquals(stopAsked, r) || AtomSpectraRestUi.RunWithWait(delegate { return rest.ClearNow(CommandTimeoutMs); }, false, out interrupted);")], "pr2-clear-after-keep"),
     # PR2 review (IMPL-10): H1 - the question of "Clear" must not replace a TCP session (or drop its deferred reset) before the answer; H3 - the firmware hint of a TCP refusal only from the TCP board's own host
     ("pr2-h1-session-first", "point: the REST question replaces the TCP session before the answer (the session guard is off)",
      [(CTLR, "bool keepSession = (session != null && !(session is AtomSpectraRestSession)) || carriedResetKey != null;", "bool keepSession = false || carriedResetKey != null;")], "console-tcp-pr2-switch-no"),

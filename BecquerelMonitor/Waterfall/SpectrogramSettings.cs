@@ -2,7 +2,7 @@ namespace BecquerelMonitor
 {
     // XML defaults also apply when an older BecquerelMonitor.xml has no
     // Spectrogram element. Keep file-specific choices out of this object.
-    public sealed class SpectrogramSettings
+    public sealed class SpectrogramSettings : ExtensibleConfigSection
     {
         public bool ShowCountRate { get; set; } = true;
         public bool UseEnergy { get; set; } = true;
@@ -60,7 +60,7 @@ namespace BecquerelMonitor
 
     // Persist only the choices shared by documents. The selection, seed rows,
     // ROI, calibration and results belong to a single recording.
-    public sealed class SpectrogramSearchSettings
+    public sealed class SpectrogramSearchSettings : ExtensibleConfigSection
     {
         public int Model { get; set; }
         public bool ByCriteria { get; set; } = true;

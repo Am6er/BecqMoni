@@ -239,6 +239,26 @@ namespace BecquerelMonitor.Utils
         /// (разное число каналов), сложения не было.</returns>
         public DocEnergySpectrum CombineWith(DocEnergySpectrum docenergySpectrum)
         {
+            try
+            {
+                return CombineChecked(docenergySpectrum);
+            }
+            catch (OverflowException)
+            {
+                if (!AppUi.HasWindows) throw;
+                AppUi.Report(Resources.ERRChannelLimit, Resources.ErrorDialogTitle, MessageBoxIcon.Error);
+                return null;
+            }
+        }
+
+        private DocEnergySpectrum CombineChecked(DocEnergySpectrum docenergySpectrum)
+        {
+            if (this.MainSpectrum.ActiveResultData.ResultDataStatus.NeedsDeviceStop)
+            {
+                if (!AppUi.HasWindows) throw new InvalidOperationException(Resources.ERRCombineRecording);
+                AppUi.Report(Resources.ERRCombineRecording, Resources.ErrorDialogTitle, MessageBoxIcon.Warning);
+                return null;
+            }
             EnergySpectrum mainSpectrum = this.MainSpectrum.ActiveResultData.EnergySpectrum;
             EnergySpectrum addedSpectrum = docenergySpectrum.ActiveResultData.EnergySpectrum;
             if (mainSpectrum.NumberOfChannels == addedSpectrum.NumberOfChannels)
@@ -255,62 +275,22 @@ namespace BecquerelMonitor.Utils
                 // consistent with it. The old code zeroed the last channel of the SOURCE
                 // document (mutating it), then still added the full TotalPulseCount.
                 long addedCounts = 0;
-                if (CombinedSpectrumEnergyCalibration.Equals(MainSpectrumEnergyCalibration) || !checkCalibration)
+                int[] next = (int[])mainSpectrum.Spectrum.Clone();
+                bool sameChannels = CombinedSpectrumEnergyCalibration.Equals(MainSpectrumEnergyCalibration) || !checkCalibration;
+                if (!sameChannels && mainSpectrum.NumberOfChannels < 2)
                 {
-                    for (int i = 0; i < mainSpectrum.NumberOfChannels; i++)
-                    {
-                        int add = addedSpectrum.Spectrum[i];
-                        mainSpectrum.Spectrum[i] += add;
-                        addedCounts += add;
-                    }
-                    // Same channel scale - raw pulses of the added spectrum can be merged
-                    // (they used to be silently dropped, so a rebuild from pulses
-                    // restored only the first spectrum).
-                    if (docenergySpectrum.ActiveResultData.PulseCollection != null
-                        && this.MainSpectrum.ActiveResultData.PulseCollection != null)
-                    {
-                        foreach (Pulse pulse in docenergySpectrum.ActiveResultData.PulseCollection.Pulses.ToArray())
-                        {
-                            this.MainSpectrum.ActiveResultData.PulseCollection.Add(new Pulse(pulse.Time, pulse.Height, pulse.Width));
-                        }
-                    }
+                    if (!AppUi.HasWindows) throw new InvalidOperationException(Resources.CombineIncorrectChannels);
+                    AppUi.Report(Resources.CombineIncorrectChannels, Resources.ErrorDialogTitle, MessageBoxIcon.Warning);
+                    return null;
                 }
-                else
+                // The calibration maps channel centres. Use the same edges and
+                // cumulative rounding for addition and background subtraction.
+                int[] incoming = sameChannels ? addedSpectrum.Spectrum
+                    : BackgroundInScaleOf(addedSpectrum, mainSpectrum).Spectrum;
+                for (int i = 0; i < mainSpectrum.NumberOfChannels; i++)
                 {
-                    // Count-conserving remap by energy-bin overlap. The old
-                    // nearest-neighbour gather duplicated/skipped source channels and did
-                    // not preserve the integral.
-                    int sourceChannels = addedSpectrum.NumberOfChannels;
-                    double[] cumulative = new double[sourceChannels + 1];
-                    for (int i = 0; i < sourceChannels; i++)
-                    {
-                        cumulative[i + 1] = cumulative[i] + addedSpectrum.Spectrum[i];
-                    }
-                    Func<double, double> cumulativeAt = position =>
-                    {
-                        if (position <= 0.0) return 0.0;
-                        if (position >= sourceChannels) return cumulative[sourceChannels];
-                        int k = (int)Math.Floor(position);
-                        return cumulative[k] + (position - k) * addedSpectrum.Spectrum[k];
-                    };
-                    double startChannel = PolynomialEnergyCalibration.ChannelOf(CombinedSpectrumEnergyCalibration,
-                        MainSpectrumEnergyCalibration.ChannelToEnergy(0.0), sourceChannels);
-                    long previousRounded = (long)Math.Round(cumulativeAt(startChannel));
-                    for (int i = 0; i < mainSpectrum.NumberOfChannels; i++)
-                    {
-                        double edgeChannel = PolynomialEnergyCalibration.ChannelOf(CombinedSpectrumEnergyCalibration,
-                            MainSpectrumEnergyCalibration.ChannelToEnergy((double)(i + 1)), sourceChannels);
-                        long rounded = (long)Math.Round(cumulativeAt(edgeChannel));
-                        int add = (int)(rounded - previousRounded);
-                        if (add > 0)
-                        {
-                            mainSpectrum.Spectrum[i] += add;
-                            addedCounts += add;
-                        }
-                        previousRounded = rounded;
-                    }
-                    // Raw pulses of the added spectrum are in a different channel scale
-                    // and are intentionally NOT merged.
+                    next[i] = checked(next[i] + incoming[i]);
+                    addedCounts += incoming[i];
                 }
 
                 // (`AMBER35`, 15.09.2026) Живое время суммы — сумма живых,
@@ -326,17 +306,38 @@ namespace BecquerelMonitor.Utils
                 // к которому прибавляют) живого не «теряет»: ему нечего знать.
                 bool mainKnowsLive = mainSpectrum.LiveTime > 0.0 || !(mainSpectrum.MeasurementTime > 0.0);
                 bool addedKnowsLive = addedSpectrum.LiveTime > 0.0 || !(addedSpectrum.MeasurementTime > 0.0);
-                mainSpectrum.MeasurementTime += addedSpectrum.MeasurementTime;
-                mainSpectrum.LiveTime = mainKnowsLive && addedKnowsLive
-                    ? mainSpectrum.LiveTime + addedSpectrum.LiveTime
-                    : 0.0;
-                mainSpectrum.TotalPulseCount += addedCounts;
-                mainSpectrum.ValidPulseCount += addedCounts;
+                var target = this.MainSpectrum.ActiveResultData;
+                var source = docenergySpectrum.ActiveResultData;
+                // Keep rejected events when the entire added spectrum fits.
+                long events = addedCounts == addedSpectrum.ValidPulseCount
+                    ? Math.Max(addedCounts, addedSpectrum.TotalPulseCount) : addedCounts;
+                long total = checked(mainSpectrum.TotalPulseCount + events);
+                long valid = checked(mainSpectrum.ValidPulseCount + addedCounts);
+                int preset = checked(target.PresetTime + source.PresetTime);
+                int statusPreset = checked(target.ResultDataStatus.PresetTime + source.ResultDataStatus.PresetTime);
+                TimeSpan elapsed = target.ResultDataStatus.ElapsedTime + source.ResultDataStatus.ElapsedTime;
+                TimeSpan duration = target.ResultDataStatus.TotalTime + source.ResultDataStatus.TotalTime;
+                double time = mainSpectrum.MeasurementTime + addedSpectrum.MeasurementTime;
+                var exposure = LiveTimeRecord.Combine(mainSpectrum, addedSpectrum);
+                double live = exposure?.Unreliable != true && mainKnowsLive && addedKnowsLive ? mainSpectrum.LiveTime + addedSpectrum.LiveTime : 0.0;
+                if (double.IsInfinity(time) || double.IsInfinity(live)) throw new OverflowException();
 
-                this.MainSpectrum.ActiveResultData.PresetTime += docenergySpectrum.ActiveResultData.PresetTime;
-                this.MainSpectrum.ActiveResultData.ResultDataStatus.PresetTime += docenergySpectrum.ActiveResultData.ResultDataStatus.PresetTime;
-                this.MainSpectrum.ActiveResultData.ResultDataStatus.ElapsedTime += docenergySpectrum.ActiveResultData.ResultDataStatus.ElapsedTime;
-                this.MainSpectrum.ActiveResultData.ResultDataStatus.TotalTime += docenergySpectrum.ActiveResultData.ResultDataStatus.TotalTime;
+                // Check all counters and times before publishing either bins or raw pulses.
+                next.CopyTo(mainSpectrum.Spectrum, 0);
+                mainSpectrum.MeasurementTime = time;
+                mainSpectrum.LiveTime = live;
+                mainSpectrum.Exposure = exposure;
+                mainSpectrum.TotalPulseCount = total;
+                mainSpectrum.ValidPulseCount = valid;
+                target.PresetTime = preset;
+                target.ResultDataStatus.PresetTime = statusPreset;
+                target.ResultDataStatus.ElapsedTime = elapsed;
+                target.ResultDataStatus.TotalTime = duration;
+                if (sameChannels && source.PulseCollection != null && target.PulseCollection != null)
+                {
+                    foreach (Pulse pulse in source.PulseCollection.Pulses.ToArray())
+                        target.PulseCollection.Add(new Pulse(pulse.Time, pulse.Height, pulse.Width));
+                }
             } else
             {
                 // Отказ, а не уведомление: см. примечание к методу. Без окон
@@ -494,7 +495,7 @@ namespace BecquerelMonitor.Utils
             {
                 cumulative += rebinned[i];
                 long rounded = (long)Math.Round(cumulative);
-                int value = (int)(rounded - previous);
+                int value = checked((int)(rounded - previous));
                 counts[i] = value;
                 total += value;
                 previous = rounded;
@@ -528,6 +529,11 @@ namespace BecquerelMonitor.Utils
             double bgTime = bgenergySpectrum.EffectiveLiveTime;
             if (fgTime == 0 || bgTime == 0)
             {
+                if (bgenergySpectrum.HasUnreliableLiveTime)
+                {
+                    substractedEnergySpectrum.Exposure = new LiveTimeRecord { Status = LiveTimeStatus.Invalid };
+                    substractedEnergySpectrum.LiveTime = 0;
+                }
                 return substractedEnergySpectrum;
             }
             double norm_coeff = fgTime / bgTime;
@@ -542,11 +548,8 @@ namespace BecquerelMonitor.Utils
             {
                 Parallel.For(0, substractedEnergySpectrum.NumberOfChannels, i =>
                 {
-                    substractedEnergySpectrum.Spectrum[i] = Convert.ToInt32(this.EnergySpectrum.Spectrum[i] - norm_coeff * bgenergySpectrum.Spectrum[i]);
-                    if (substractedEnergySpectrum.Spectrum[i] < 0)
-                    {
-                        substractedEnergySpectrum.Spectrum[i] = 0;
-                    }
+                    double net = this.EnergySpectrum.Spectrum[i] - norm_coeff * bgenergySpectrum.Spectrum[i];
+                    substractedEnergySpectrum.Spectrum[i] = net <= 0 ? 0 : Convert.ToInt32(net);
                 });
                 substractedEnergySpectrum.TotalPulseCount = substractedEnergySpectrum.Spectrum.Sum(x => (long)x);
                 substractedEnergySpectrum.ValidPulseCount = substractedEnergySpectrum.TotalPulseCount;
@@ -562,11 +565,8 @@ namespace BecquerelMonitor.Utils
                     this.EnergySpectrum.EnergyCalibration, substractedEnergySpectrum.NumberOfChannels);
                 Parallel.For(0, substractedEnergySpectrum.NumberOfChannels, i =>
                 {
-                    substractedEnergySpectrum.Spectrum[i] = Convert.ToInt32(this.EnergySpectrum.Spectrum[i] - norm_coeff * bgInScale[i]);
-                    if (substractedEnergySpectrum.Spectrum[i] < 0)
-                    {
-                        substractedEnergySpectrum.Spectrum[i] = 0;
-                    }
+                    double net = this.EnergySpectrum.Spectrum[i] - norm_coeff * bgInScale[i];
+                    substractedEnergySpectrum.Spectrum[i] = net <= 0 ? 0 : Convert.ToInt32(net);
                 });
                 substractedEnergySpectrum.TotalPulseCount = substractedEnergySpectrum.Spectrum.Sum(x => (long)x);
                 substractedEnergySpectrum.ValidPulseCount = substractedEnergySpectrum.TotalPulseCount;
@@ -711,7 +711,7 @@ namespace BecquerelMonitor.Utils
 
             int minChannel = Convert.ToInt32(PolynomialEnergyCalibration.ChannelOf(spectrum.EnergyCalibration, curve.MinEnergy, normalizedSpectrum.NumberOfChannels));
             int maxChannel = Convert.ToInt32(PolynomialEnergyCalibration.ChannelOf(spectrum.EnergyCalibration, curve.MaxEnergy, normalizedSpectrum.NumberOfChannels));
-            normalizedSpectrum.TotalPulseCount = 0;
+            int overflow = 0;
             Parallel.For(0, normalizedSpectrum.NumberOfChannels, i =>
             {
                 if (i > maxChannel || i < minChannel)
@@ -725,14 +725,10 @@ namespace BecquerelMonitor.Utils
                     if (curve.TryEval(enrg, out eps, out errorPercent) && eps > 0)
                     {
                         double normChannelValue = normalizedSpectrum.Spectrum[i] / eps;
-                        if (normChannelValue < 0 || normChannelValue >= int.MaxValue) 
-                        { 
-                            normalizedSpectrum.Spectrum[i] = 0; 
-                        }
-                        else 
-                        {
-                            normalizedSpectrum.Spectrum[i] = Convert.ToInt32(normChannelValue);
-                        }
+                        if (Math.Round(normChannelValue) > int.MaxValue)
+                            System.Threading.Interlocked.Exchange(ref overflow, 1);
+                        else
+                            normalizedSpectrum.Spectrum[i] = normChannelValue < 0 ? 0 : Convert.ToInt32(normChannelValue);
                     }
                     else
                     {
@@ -741,15 +737,8 @@ namespace BecquerelMonitor.Utils
                 }
             });
 
-            try 
-            {
-                normalizedSpectrum.TotalPulseCount = normalizedSpectrum.Spectrum.Sum(x => (long)x);
-            }
-            catch (OverflowException)
-            {
-                normalizedSpectrum.TotalPulseCount = long.MaxValue;
-            }
-            
+            if (overflow != 0) throw new OverflowException(Resources.ERRChannelLimit);
+            normalizedSpectrum.TotalPulseCount = normalizedSpectrum.Spectrum.Sum(x => (long)x);
             normalizedSpectrum.ValidPulseCount = normalizedSpectrum.TotalPulseCount;
 
             return normalizedSpectrum;
@@ -1762,7 +1751,7 @@ namespace BecquerelMonitor.Utils
                     cumulativeAtEdge = cumulative[k] + (position - k) * spectrum[k];
                 }
                 long rounded = (long)Math.Round(cumulativeAtEdge);
-                result[j - 1] = (int)(rounded - previousRounded);
+                result[j - 1] = checked((int)(rounded - previousRounded));
                 previousRounded = rounded;
             }
         }
@@ -1831,6 +1820,7 @@ namespace BecquerelMonitor.Utils
             Array.Copy(energySpectrum.Spectrum, newSpectrum.Spectrum, newChan);
             newSpectrum.MeasurementTime = energySpectrum.MeasurementTime;
             newSpectrum.LiveTime = energySpectrum.LiveTime;
+            newSpectrum.Exposure = energySpectrum.Exposure?.Clone();
             newSpectrum.TotalPulseCount = newSpectrum.Spectrum.Sum(x => (long)x);
             newSpectrum.ValidPulseCount = newSpectrum.TotalPulseCount;
             newSpectrum.NumberOfSamples = energySpectrum.NumberOfSamples;
@@ -1925,11 +1915,9 @@ namespace BecquerelMonitor.Utils
             newSpectrum.Spectrum = ConcatArray(energySpectrum.Spectrum, newChan);
             newSpectrum.MeasurementTime = energySpectrum.MeasurementTime;
             newSpectrum.LiveTime = energySpectrum.LiveTime;
-            newSpectrum.TotalPulseCount = newSpectrum.Spectrum.Sum(x => (long)x);
-            // Guard the empty spectrum: 0*0/0 produced NaN, and (long)NaN is long.MinValue.
-            newSpectrum.ValidPulseCount = energySpectrum.TotalPulseCount > 0
-                ? (long)((double)newSpectrum.TotalPulseCount * energySpectrum.ValidPulseCount / energySpectrum.TotalPulseCount)
-                : 0L;
+            newSpectrum.Exposure = energySpectrum.Exposure?.Clone();
+            newSpectrum.ValidPulseCount = newSpectrum.Spectrum.Sum(x => (long)x);
+            newSpectrum.TotalPulseCount = Math.Max(newSpectrum.ValidPulseCount, energySpectrum.TotalPulseCount);
             newSpectrum.NumberOfSamples = energySpectrum.NumberOfSamples;
             return newSpectrum;
         }
@@ -1945,11 +1933,9 @@ namespace BecquerelMonitor.Utils
             newSpectrum.Spectrum = RestoreArray(energySpectrum.Spectrum, newChan);
             newSpectrum.MeasurementTime = energySpectrum.MeasurementTime;
             newSpectrum.LiveTime = energySpectrum.LiveTime;
-            newSpectrum.TotalPulseCount = newSpectrum.Spectrum.Sum(x => (long)x);
-            // Guard the empty spectrum: 0*0/0 produced NaN, and (long)NaN is long.MinValue.
-            newSpectrum.ValidPulseCount = energySpectrum.TotalPulseCount > 0
-                ? (long)((double)newSpectrum.TotalPulseCount * energySpectrum.ValidPulseCount / energySpectrum.TotalPulseCount)
-                : 0L;
+            newSpectrum.Exposure = energySpectrum.Exposure?.Clone();
+            newSpectrum.ValidPulseCount = newSpectrum.Spectrum.Sum(x => (long)x);
+            newSpectrum.TotalPulseCount = Math.Max(newSpectrum.ValidPulseCount, energySpectrum.TotalPulseCount);
             newSpectrum.NumberOfSamples = energySpectrum.NumberOfSamples;
             return newSpectrum;
         }

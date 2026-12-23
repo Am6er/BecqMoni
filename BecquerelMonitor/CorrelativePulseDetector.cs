@@ -25,6 +25,13 @@ namespace BecquerelMonitor
             base.Initialize(config, waveFormat, timeInSamples);
         }
 
+        internal void ResetAfterClear()
+        {
+            this.state = DetectionState.Ready;
+            this.previousWaveData = null;
+            this.timeInSamples = 0;
+        }
+
         // Token: 0x0600074B RID: 1867 RVA: 0x0002A274 File Offset: 0x00028474
         public override void DetectPulse(double[] waveData)
         {
@@ -33,7 +40,7 @@ namespace BecquerelMonitor
             {
                 if (i < 0)
                 {
-                    if (this.previousWaveData != null && this.previousWaveData.Length + i > 0)
+                    if (this.previousWaveData != null && this.previousWaveData.Length + i >= 0)
                     {
                         for (int j = 0; j < this.pulseShapeSize; j++)
                         {
@@ -59,7 +66,14 @@ namespace BecquerelMonitor
                 }
                 this.timeInSamples += 1L;
             }
-            this.previousWaveData = (double[])waveData.Clone();
+            // A short final buffer can contain less than one template.
+            // Retain the last size-1 samples even across several such buffers.
+            int keep = Math.Min(this.previousWaveData?.Length ?? 0, Math.Max(0, this.pulseShapeSize - 1 - waveData.Length));
+            int take = Math.Min(waveData.Length, this.pulseShapeSize - 1);
+            double[] tail = new double[keep + take];
+            if (keep > 0) Array.Copy(this.previousWaveData, this.previousWaveData.Length - keep, tail, 0, keep);
+            Array.Copy(waveData, waveData.Length - take, tail, keep, take);
+            this.previousWaveData = tail;
         }
 
         // Token: 0x0600074C RID: 1868 RVA: 0x0002A370 File Offset: 0x00028570
@@ -109,7 +123,7 @@ namespace BecquerelMonitor
                         //    event, including those cut by the thresholds») и AtomSpectra
                         //    (sum + InvalidPulses): такой импульс виден на панели
                         //    «Invalid», как и отбракованный по форме.
-                        this.energySpectrum.TotalPulseCount++;
+                        this.energySpectrum.TotalPulseCount = checked(this.energySpectrum.TotalPulseCount + 1);
                     }
                     this.state = CorrelativePulseDetector.DetectionState.Ready;
                     break;
@@ -121,13 +135,14 @@ namespace BecquerelMonitor
         // Token: 0x0600074D RID: 1869 RVA: 0x0002A454 File Offset: 0x00028654
         void ProcessPulse()
         {
+            long total = checked(this.energySpectrum.TotalPulseCount + 1);
             bool flag = this.Discriminate(this.peakPulseShape, this.pulseShapeSize);
             if (flag)
             {
-                this.pulses?.Add(new Pulse(this.timeInSamples, this.peakHeight, this.width));
                 this.energySpectrum.Increment(this.peakHeight);
+                this.pulses?.Add(new Pulse(this.timeInSamples, this.peakHeight, this.width));
             }
-            this.energySpectrum.TotalPulseCount++;
+            this.energySpectrum.TotalPulseCount = total;
             if (this.doUpdatePulseView)
             {
                 if (flag)

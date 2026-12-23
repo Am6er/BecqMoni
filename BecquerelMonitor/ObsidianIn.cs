@@ -1192,6 +1192,10 @@ namespace BecquerelMonitor
                                 {
                                     readyState = state;
                                 }
+                                if (packet.BROKEN && (readyState == State.Connected || readyState == State.Recording))
+                                {
+                                    setFailure(BecquerelMonitor.Properties.Resources.ERRBleSnapshot);
+                                }
                                 if (packet.BROKEN || (readyState != State.Connected && readyState != State.Recording) || packet.SPECTRUM == null)
                                 {
                                     break;
@@ -1396,13 +1400,22 @@ namespace BecquerelMonitor
 
             public void Decode()
             {
-                SPECTRUM = new int[SpectrumChannels];
+                if (Counter < SpectrumPayloadSize)
+                    throw new System.IO.InvalidDataException("Obsidian spectrum is incomplete.");
+                int[] decoded = new int[SpectrumChannels];
                 for (int i = 0; i < SpectrumChannels; i++)
                 {
-                    SPECTRUM[i] = (int)BitConverter.ToUInt32(Buffer, i * SpectrumBytesPerChannel);
+                    uint value = BitConverter.ToUInt32(Buffer, i * SpectrumBytesPerChannel);
+                    if (value > int.MaxValue)
+                        throw new System.IO.InvalidDataException("Obsidian channel count exceeds the document range.");
+                    decoded[i] = (int)value;
                 }
                 // 32-bit accumulation time, immediately after the 4096 bytes of channel data.
-                TIME_S = (int)BitConverter.ToUInt32(Buffer, SpectrumChannels * SpectrumBytesPerChannel);
+                uint seconds = BitConverter.ToUInt32(Buffer, SpectrumChannels * SpectrumBytesPerChannel);
+                if (seconds > int.MaxValue)
+                    throw new System.IO.InvalidDataException("Obsidian elapsed time exceeds the document range.");
+                TIME_S = (int)seconds;
+                SPECTRUM = decoded;
                 // TEMP diagnostics: dump the packet tail (last channels + time region) and the
                 // real received size, to pin the exact time-field layout for long measurements.
                 int dumpFrom = SpectrumChannels * SpectrumBytesPerChannel - 8;

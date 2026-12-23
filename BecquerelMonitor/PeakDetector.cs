@@ -41,6 +41,8 @@ namespace BecquerelMonitor
             double[] extraVariance = null;
             if (bgMode == BackgroundMode.Substract && resultData.BackgroundEnergySpectrum != null)
             {
+                if (source.HasUnreliableLiveTime || resultData.BackgroundEnergySpectrum.HasUnreliableLiveTime)
+                    throw new InvalidOperationException(Resources.LiveTimeUnreliable);
                 sa = new SpectrumAriphmetics(source);
                 inferenceSpectrum = sa.Substract(resultData.BackgroundEnergySpectrum);
                 extraVariance = sa.SubstractVarianceExcess(resultData.BackgroundEnergySpectrum);

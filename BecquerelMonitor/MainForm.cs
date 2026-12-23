@@ -951,6 +951,13 @@ namespace BecquerelMonitor
         /// </summary>
         public void ShowDoseRate()
         {
+            if (this.activeDocument?.ActiveResultData?.EnergySpectrum?.HasUnreliableLiveTime == true)
+            {
+                this.SetStatusTextRight(Resources.DoseRate + " " + Resources.LiveTimeUnavailable);
+                this.statusStrip1.ShowItemToolTips = true;
+                this.toolStripStatusLabel3.ToolTipText = Resources.LiveTimeUnreliable;
+                return;
+            }
             DoseRate doseRate = this.activeDocument == null
                 ? null
                 : this.doseRateManager.Calculate(this.activeDocument.ActiveResultData);
@@ -1031,7 +1038,8 @@ namespace BecquerelMonitor
                 double cps = this.countsRateManager.GetCPS(this.activeDocument.ActiveResultData, window);
                 int speceffratio = this.countsRateManager.GetSpecEffRatio(this.activeDocument.ActiveResultData, window);
                 double deadTime = this.countsRateManager.GetDeadTime(this.activeDocument.ActiveResultData, window);
-                this.dcCountRateView.UpdateInfo(cps, speceffratio, deadTime);
+                this.dcCountRateView.UpdateInfo(cps, speceffratio,
+                    this.activeDocument.ActiveResultData.EnergySpectrum.HasUnreliableLiveTime ? double.NaN : deadTime);
             }
         }
 
@@ -1805,6 +1813,11 @@ namespace BecquerelMonitor
                     ? docEnergySpectrum.ActiveResultData.FwhmCalibration.RecalcWithNewChannelNum(docEnergySpectrum.ActiveResultData.EnergySpectrum.NumberOfChannels, newChan)
                     : null;
             }
+            catch (OverflowException)
+            {
+                AppUi.Report(Resources.ERRChannelLimit, Resources.ErrorDialogTitle, MessageBoxIcon.Error);
+                return false;
+            }
             catch (OutOfMemoryException)
             {
                 // Выделение одного массива не прошло — куча цела, прежний документ не тронут.
@@ -1867,13 +1880,26 @@ namespace BecquerelMonitor
                 return;
             }
 
+            EnergySpectrum foreground, background = null;
+            try
+            {
+                foreground = SpectrumAriphmetics.NormalizeSpectrum(docEnergySpectrum.ActiveResultData.EnergySpectrum, efficiency);
+                var original = docEnergySpectrum.ActiveResultData.BackgroundEnergySpectrum;
+                if (original != null && original.MeasurementTime != 0)
+                    background = SpectrumAriphmetics.NormalizeSpectrum(original, efficiency);
+            }
+            catch (OverflowException)
+            {
+                AppUi.Report(Resources.ERRChannelLimit, Resources.ErrorDialogTitle, MessageBoxIcon.Error);
+                return;
+            }
             if (!CreateDocument()) return; // `AMBER201`: документ не создан — не писать в прежний
-            this.activeDocument.ActiveResultData.EnergySpectrum = SpectrumAriphmetics.NormalizeSpectrum(docEnergySpectrum.ActiveResultData.EnergySpectrum, efficiency);
+            this.activeDocument.ActiveResultData.EnergySpectrum = foreground;
             this.activeDocument.ActiveResultData.DeviceConfigReference = null;
             this.activeDocument.ActiveResultData.DeviceConfig = new DeviceConfigInfo();
-            if (docEnergySpectrum.ActiveResultData.BackgroundEnergySpectrum != null && docEnergySpectrum.ActiveResultData.BackgroundEnergySpectrum.MeasurementTime != 0)
+            if (background != null)
             {
-                this.activeDocument.ActiveResultData.BackgroundEnergySpectrum = SpectrumAriphmetics.NormalizeSpectrum(docEnergySpectrum.ActiveResultData.BackgroundEnergySpectrum, efficiency);
+                this.activeDocument.ActiveResultData.BackgroundEnergySpectrum = background;
                 this.activeDocument.ActiveResultData.BackgroundSpectrumFile = docEnergySpectrum.ActiveResultData.BackgroundSpectrumFile;
             }
             this.activeDocument.ActiveResultData.ResultDataStatus = docEnergySpectrum.ActiveResultData.ResultDataStatus.Clone();
@@ -2184,7 +2210,7 @@ namespace BecquerelMonitor
             UpdateSaveCommands();
             this.closeDataCToolStripMenuItem.Enabled = this.dockPanel1.ActiveDocument != null;
             this.CloseAllToolStripMenuItem.Enabled = this.dockPanel1.DocumentsCount > 0;
-            this.CombineSpectrasToolStripMenuItem.Enabled = (this.activeDocument != null);
+            this.CombineSpectrasToolStripMenuItem.Enabled = activeDocument?.ActiveResultData?.ResultDataStatus.NeedsDeviceStop == false;
             this.exportReportMenuItem.Enabled = this.activeDocument?.ActiveResultData?.EnergySpectrum != null;
         }
 
@@ -2211,7 +2237,7 @@ namespace BecquerelMonitor
             bool enabled = this.activeDocument.ResultDataFile.ResultDataList.Count < this.globalConfigManager.MaximumSpectrumPerFile;
             this.newSpectrumNToolStripMenuItem1.Enabled = enabled;
             this.addFromExistingFileFToolStripMenuItem.Enabled = enabled;
-            this.CombineSpectrasToolStripMenuItem.Enabled = enabled;
+            this.CombineSpectrasToolStripMenuItem.Enabled = enabled && activeDocument?.ActiveResultData?.ResultDataStatus.NeedsDeviceStop == false;
             this.ConcatSpectrumsStripMenuItem.Enabled = enabled;
             this.CutoffStripMenuItem.Enabled = enabled;
             this.NormalizeSpectrumStripMenuItem.Enabled = enabled && this.activeDocument.ActiveResultData.DeviceConfigReference?.Guid != null;
@@ -2361,11 +2387,15 @@ namespace BecquerelMonitor
                 return string.Empty;
             }
             AtomSpectraDeviceConfig config = resultData.DeviceConfig.InputDeviceConfig as AtomSpectraDeviceConfig;
-            if (config == null || !AtomSpectraVCPIn.IsPortLost(resultData.DeviceConfig.Guid))
-            {
-                return string.Empty;
-            }
-            return string.Format(Resources.ERRAtomSpectraPortLost, config.ComPortName);
+            if (config == null || string.IsNullOrEmpty(resultData.DeviceConfig.Guid)) return string.Empty;
+            var input = AtomSpectraVCPIn.tryGetInstance(resultData.DeviceConfig.Guid);
+            if (input == null) return string.Empty;
+            if (input.PortLost) return string.Format(Resources.ERRAtomSpectraPortLost, config.ComPortName);
+            if (resultData.ResultDataStatus.Recording &&
+                resultData.MeasurementController?.DeviceController is AtomSpectraDeviceController vcp && vcp.UpdatesPaused)
+                return string.Format(Resources.ERRVcpUpdatesPaused, config.ComPortName);
+            return input.SnapshotRejected && resultData.ResultDataStatus.Recording
+                ? string.Format(Resources.ERRAtomSpectraSnapshot, config.ComPortName) : string.Empty;
         }
 
         // `AMBER166`: стоит ли сейчас в середине строки состояния надпись
@@ -3183,6 +3213,12 @@ namespace BecquerelMonitor
         public void SaveHardSubtractSpectrumToFile()
         {
             EnergySpectrum backgroundSpectrum = this.activeDocument.ActiveResultData.BackgroundEnergySpectrum;
+            if (backgroundSpectrum?.HasUnreliableLiveTime == true ||
+                this.activeDocument.ActiveResultData.EnergySpectrum.HasUnreliableLiveTime)
+            {
+                AppUi.Report(Resources.LiveTimeUnreliable, Resources.ErrorDialogTitle, MessageBoxIcon.Warning);
+                return;
+            }
             if (backgroundSpectrum == null)
             {
                 // ⚠ `A12`: заголовок брался из ресурсов, а текст был литералом.

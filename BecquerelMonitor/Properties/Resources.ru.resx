@@ -2611,6 +2611,27 @@ http://xptable.sourceforge.net/</value>
   <data name="ERRDeviceNoData" xml:space="preserve">
     <value>ПРИБОР НЕ ОТДАЁТ ДАННЫЕ: {0}</value>
   </data>
+  <data name="ERRAtomSpectraStartChanged" xml:space="preserve">
+    <value>Во время запуска изменились данные прибора или прервалась связь. Запись не начата. Проверьте состояние прибора и повторите запуск.</value>
+  </data>
+  <data name="ERRChannelLimit" xml:space="preserve">
+    <value>Достигнут предел канала или счётчика. Операция остановлена до переполнения. Сохранены последние корректные данные.</value>
+  </data>
+  <data name="ERRBleSnapshot" xml:space="preserve">
+    <value>Неполный или некорректный спектр. Ожидание следующего снимка.</value>
+  </data>
+  <data name="ERRAtomSpectraSnapshot" xml:space="preserve">
+    <value>{0} · Неполный или противоречивый спектр. Ожидание корректного снимка.</value>
+  </data>
+  <data name="ERRVcpResetUnconfirmed" xml:space="preserve">
+    <value>Прибор не подтвердил сброс. Данные не очищены. Для продолжения сохраните спектр и повторите очистку или создайте новый документ.</value>
+  </data>
+  <data name="ERRVcpUpdatesPaused" xml:space="preserve">
+    <value>{0} · Сброс не подтверждён. Обновление спектра приостановлено.</value>
+  </data>
+  <data name="ERRCombineRecording" xml:space="preserve">
+    <value>Перед сложением спектров остановите набор.</value>
+  </data>
   <data name="ERRAtomSpectraPortLost" xml:space="preserve">
     <value>ПОРТ ПОТЕРЯН: {0}. Набор не остановлен, ждём возвращения прибора</value>
   </data>
@@ -5451,4 +5472,11 @@ http://xptable.sourceforge.net/</value>
   <data name="RadiaCodeNoMeasurementContext" xml:space="preserve"><value>Для набора RadiaCode нужен оконный контекст, принимающий данные спектра.</value></data>
   <data name="RadiaCodeNoRadio" xml:space="preserve"><value>Windows не предоставила доступ к модулю Bluetooth.</value></data>
   <data name="FwhmDiagnosticNoRows" xml:space="preserve"><value>В диапазоне выгрузки ПШПВ (627–780 кэВ) нет центров каналов спектра.</value></data>
+  <data name="LiveTimeComparisonSkipped" xml:space="preserve"><value>Спектр сравнения скрыт из-за недостоверного живого времени спектра или его фона.</value></data>
+  <data name="LiveTimeUnreliable" xml:space="preserve"><value>Перегрузка или недостоверное живое время. Количественный анализ недоступен.</value></data>
+  <data name="LiveTimeUnavailable" xml:space="preserve"><value>Недоступно</value></data>
+  <data name="LiveTimeObservedCps" xml:space="preserve"><value>Наблюдаемая скорость счёта</value></data>
+  <data name="LiveTimeHighWarning" xml:space="preserve"><value>Высокая доля мёртвого времени (максимум {0:f1}%). Надёжность количественных результатов может снижаться.</value></data>
+  <data name="LiveTimeOverloadHistory" xml:space="preserve"><value>Перегрузка отмечена от {0:f2} до {1:f2} с (всего {2:f2} с).</value></data>
+  <data name="LiveTimeBackgroundUnreliable" xml:space="preserve"><value>Живое время фона недостоверно. Количественный анализ недоступен.</value></data>
 </root>

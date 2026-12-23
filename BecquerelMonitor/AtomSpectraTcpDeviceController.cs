@@ -201,6 +201,13 @@ namespace BecquerelMonitor
 
         internal override bool TryClearMeasurementResult(ResultData r)
         {
+            if (!ClearDevice(r)) return false;
+            Interlocked.Increment(ref snapshotEpoch);
+            return true;
+        }
+
+        private bool ClearDevice(ResultData r)
+        {
             if (deviceGuid == null)
             {
                 return true;
@@ -456,8 +463,15 @@ namespace BecquerelMonitor
             session = null;
         }
 
+        private int snapshotEpoch;
+        // RunWithWait pumps posted callbacks while Begin and the info queries are in flight.
+        // Keep only the newest cumulative frame until this start succeeds (UI thread).
+        private bool startingTcp;
+        private AtomSpectraTcpDataReadyArgs pendingStartSnapshot;
+
         private bool BeginSession(ResultData r, bool start)
         {
+            Interlocked.Increment(ref snapshotEpoch);
             resultData = r;
             deviceGuid = r.DeviceConfig != null ? r.DeviceConfig.Guid : null;
 
@@ -487,7 +501,13 @@ namespace BecquerelMonitor
             string refusal;
             try
             {
-                started = BeginTcp(r, config, start, out refusal);
+                startingTcp = true;
+                try { started = BeginTcp(r, config, start, out refusal); }
+                finally
+                {
+                    startingTcp = false;
+                    pendingStartSnapshot = null;
+                }
             }
             catch (Exception ex)
             {
@@ -517,10 +537,12 @@ namespace BecquerelMonitor
             if (tcp != null)
             {
                 tcp.Ask = AppUi.HasWindows ? ReplaceOnlyIfFolds(r, foldChannels, AnswerGiven(r, new Func<AtomSpectraRestStartQuestion, AtomSpectraRestStartChoice>(q => { q.Note = StartNote(tcp); return AtomSpectraRestUi.AskStart(q); }))) : null;
+                tcp.DocumentBins = r.EnergySpectrum?.Spectrum == null ? null : (int[])r.EnergySpectrum.Spectrum.Clone();
                 tcp.DocumentSeconds = (long)r.ResultDataStatus.ElapsedTime.TotalSeconds;
                 tcp.DocumentCounts = r.EnergySpectrum != null ? r.EnergySpectrum.ValidPulseCount : 0;
             }
             IAtomSpectraSession s = session;
+            int epoch = Volatile.Read(ref snapshotEpoch);
             bool newDoc = start && newDocumentCreated;
             string info = null, calibration = null, boardFirmware = null;   // boardFirmware: read only after a Start without an answer
             AtomSpectraTcpBeginOutcome outcome = AtomSpectraRestUi.RunWithWait(delegate
@@ -548,6 +570,9 @@ namespace BecquerelMonitor
 
             if (outcome == AtomSpectraTcpBeginOutcome.Started)
             {
+                if (epoch != Volatile.Read(ref snapshotEpoch) || !ReferenceEquals(s, session)
+                    || !ReferenceEquals(r, resultData) || (tcp != null && !tcp.CanFinishStart))
+                    return false;
                 if (newDocumentCreated || s.ReplacedDocument)
                 {
                     // Joining or resuming the board's acquisition (or taking its spectrum in place of the document's): the document starts when the board started.
@@ -571,7 +596,8 @@ namespace BecquerelMonitor
                 if (ReferenceEquals(stopAsked, r)) stopAsked = null;
                 ApplyDeadTime(r, info);
                 RefreshCalibrationFromDevice(r, calibration);   // the board calibration -> document and configuration
-                return true;
+                FinishPendingSnapshot();
+                return r.ResultDataStatus.Recording;
             }
 
             AtomSpectraTcpLog.Warn("Session", "Start refused: " + outcome + " (" + s.TransportName + " " + AtomSpectraTcpSession.HostKey(s.Host, s.Port) + ") " + (s.LastError ?? ""));
@@ -625,6 +651,12 @@ namespace BecquerelMonitor
             AtomSpectraTcpRefusal why = tcp != null ? tcp.Refusal : AtomSpectraTcpRefusal.StoppedWithData;
             switch (why)
             {
+                case AtomSpectraTcpRefusal.AcquisitionChanged:
+                    return Resources.ERRAtomSpectraStartChanged;
+                case AtomSpectraTcpRefusal.IncompatibleChannels:
+                    return Resources.ERRIncompatibleChannelParameters;
+                case AtomSpectraTcpRefusal.ChannelOverflow:
+                    return Resources.ERRChannelLimit;
                 case AtomSpectraTcpRefusal.Unknown:
                     return string.Format(CultureInfo.InvariantCulture, Resources.ERRAtomSpectraTcpHeadlessUnknown, ProbeSeconds());
                 case AtomSpectraTcpRefusal.BehindDocument:
@@ -668,7 +700,9 @@ namespace BecquerelMonitor
                 return;
             }
 
+            int epoch = Volatile.Read(ref snapshotEpoch);
             IAtomSpectraSession s = session;
+            if (!ReferenceEquals(sender, s)) return;
             if (s != null)
             {
                 SetStatus(s, string.Format(CultureInfo.InvariantCulture, Resources.AtomSpectraTcpStatusReceiving, e.ElapsedTime, e.Cps));
@@ -676,11 +710,24 @@ namespace BecquerelMonitor
 
             if (MainForm.originalContext != null)
             {
-                MainForm.originalContext.Post(d => FoldAndUpdate(e), null);
+                MainForm.originalContext.Post(d =>
+                {
+                    if (epoch != Volatile.Read(ref snapshotEpoch) || !ReferenceEquals(s, session)) return;
+                    if (startingTcp) pendingStartSnapshot = e;
+                    else FoldAndUpdate(e);
+                }, null);
             }
         }
 
         // On the UI thread: the profile's channels come from the configuration map here, never from the reader thread.
+        private void FinishPendingSnapshot()
+        {
+            startingTcp = false;
+            var frame = pendingStartSnapshot;
+            pendingStartSnapshot = null;
+            if (frame != null) FoldAndUpdate(frame);
+        }
+
         private void FoldAndUpdate(AtomSpectraTcpDataReadyArgs e)
         {
             ResultData data = resultData;
@@ -712,6 +759,7 @@ namespace BecquerelMonitor
             AtomSpectraRestDataReadyArgs rest = e as AtomSpectraRestDataReadyArgs;
             if (rest != null && restChannels > 0) channels = restChannels;
             int[] hist = AtomSpectraTcpAcquisition.Compress(e.Histogram, channels);
+            if (hist == null) return null;
             if (rest == null) return new AtomSpectraTcpDataReadyArgs(hist, e.CpuLoad, e.ElapsedTime, e.InvalidPulses, e.Cps);
             AtomSpectraRestDataReadyArgs copy = new AtomSpectraRestDataReadyArgs(hist, e.CpuLoad, e.ElapsedTime, e.InvalidPulses, e.Cps,
                 rest.LiveSeconds, rest.Total, rest.SpectrometerSilent, rest.HistOk, rest.Calibration);
@@ -734,17 +782,17 @@ namespace BecquerelMonitor
                 return;
             }
 
-            if (e.Histogram.Length != spectrum.Spectrum.Length && session is AtomSpectraRestSession)
+            if ((e == null || e.Histogram.Length != spectrum.Spectrum.Length) && session is AtomSpectraRestSession)
             {
                 // REST: detach without -sto - the board keeps counting, the document is not touched
                 session.Detach();
                 resultData.ResultDataStatus.Recording = false;
                 if (resultData.MeasurementController != null) resultData.MeasurementController.NotifyMeasurementStoppedByDevice();
-                AppUi.Report(Resources.ERRIncompatibleChannelParameters, "", MessageBoxIcon.None);
+                AppUi.Report(e == null ? Resources.ERRChannelLimit : Resources.ERRIncompatibleChannelParameters, "", MessageBoxIcon.None);
                 return;
             }
 
-            if (e.Histogram.Length != spectrum.Spectrum.Length)
+            if (e == null || e.Histogram.Length != spectrum.Spectrum.Length)
             {
                 // Stop first, then report: a modal box first would let the next packet open another.
                 if (resultData.MeasurementController != null)
@@ -752,7 +800,7 @@ namespace BecquerelMonitor
                     resultData.MeasurementController.StopRecording();
                 }
                 resultData.ResultDataStatus.Recording = false;
-                AppUi.Report(Resources.ERRIncompatibleChannelParameters, "", MessageBoxIcon.None);
+                AppUi.Report(e == null ? Resources.ERRChannelLimit : Resources.ERRIncompatibleChannelParameters, "", MessageBoxIcon.None);
                 return;
             }
 
@@ -788,15 +836,18 @@ namespace BecquerelMonitor
             data.ResultDataStatus.ElapsedTime = elapsed;
 
             AtomSpectraRestDataReadyArgs rest = e as AtomSpectraRestDataReadyArgs;
-            bool boardLive = rest != null && !double.IsNaN(rest.LiveSeconds) && !double.IsInfinity(rest.LiveSeconds)
-                && rest.LiveSeconds > 0 && rest.LiveSeconds <= elapsed.TotalSeconds + 1;
+            // Absent REST field (NaN) permits the configured model. An explicit
+            // zero or impossible clock must not silently switch to that model.
+            bool boardLive = rest != null && !double.IsNaN(rest.LiveSeconds);
             if (data.MeasurementController != null)
             {
                 MeasurementController.SetSpectrumTimes(spectrum, elapsed.TotalSeconds, data.DeviceConfig, boardLive);
                 if (boardLive)
                 {
                     // REST: live time measured by the board itself (GET /api/spectrum.json "live")
-                    spectrum.LiveTime = Math.Min(rest.LiveSeconds, elapsed.TotalSeconds);
+                    double live = rest.LiveSeconds <= elapsed.TotalSeconds + 1
+                        ? Math.Min(rest.LiveSeconds, elapsed.TotalSeconds) : rest.LiveSeconds;
+                    spectrum.SetDeviceLiveTime(elapsed.TotalSeconds, live, data.DeviceConfig?.LiveTimeWarningFraction ?? 0);
                 }
             }
         }
@@ -881,6 +932,8 @@ namespace BecquerelMonitor
                 return;
             }
 
+            int epoch = Volatile.Read(ref snapshotEpoch);
+            if (!ReferenceEquals(s, session)) return;
             SetStatus(s, Resources.AtomSpectraTcpStatusBoardReset);
             string text = string.Format(CultureInfo.InvariantCulture, Resources.MSGAtomSpectraTcpBoardReset, s.Host, s.Port,
                 e.TimeBefore, e.TimeNow, e.TotalBefore, e.TotalNow);
@@ -888,6 +941,8 @@ namespace BecquerelMonitor
             {
                 MainForm.originalContext.Post(delegate
                 {
+                    if (epoch != Volatile.Read(ref snapshotEpoch) || !ReferenceEquals(s, session)
+                        || !ReferenceEquals(data, resultData)) return;
                     bool recording = data != null && data.ResultDataStatus.Recording;   // a recording the user stopped first is not offered a replacement
                     StopAfterBoardReset(s, data);
                     ScheduleBoardOffer(text, "board reset from outside: " + e.LogText(), data, e.TimeNow, e.TotalNow, recording);   // not over a wait window
@@ -896,7 +951,10 @@ namespace BecquerelMonitor
             else
             {
                 if (data != null) data.ResultDataStatus.Recording = false;
-                ThreadPool.QueueUserWorkItem(_ => s.Detach());   // not on the reader thread that raised the event
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    if (epoch == Volatile.Read(ref snapshotEpoch) && ReferenceEquals(session, s)) s.Detach();
+                });
                 Trace.WriteLine(text);
             }
         }

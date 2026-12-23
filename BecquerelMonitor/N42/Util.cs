@@ -22,6 +22,11 @@ namespace BecquerelMonitor.N42
 
         public RadInstrumentData ExportToN42(DocEnergySpectrum doc)
         {
+            foreach (var result in doc.ResultDataFile.ResultDataList)
+            {
+                DocumentManager.RequireReliableLiveTime(result.EnergySpectrum);
+                DocumentManager.RequireReliableLiveTime(result.BackgroundEnergySpectrum);
+            }
             RadInstrumentData rad = new RadInstrumentData();
 
             //RadInstrumentInformation

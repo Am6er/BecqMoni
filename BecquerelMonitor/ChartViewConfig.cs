@@ -1,7 +1,7 @@
 ﻿namespace BecquerelMonitor
 {
     // Token: 0x0200011F RID: 287
-    public class ChartViewConfig
+    public class ChartViewConfig : ExtensibleConfigSection
     {
         // Token: 0x170003F8 RID: 1016
         // (get) Token: 0x06000F51 RID: 3921 RVA: 0x00056F30 File Offset: 0x00055130

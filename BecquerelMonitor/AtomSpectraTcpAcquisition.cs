@@ -529,16 +529,18 @@ namespace BecquerelMonitor
         {
             if (channels > 0 && full.Length > channels)
             {
+                if (full.Length % channels != 0) return null;
                 int mul = full.Length / channels;
                 int[] result = new int[channels];
                 for (int i = 0; i < channels; i++)
                 {
-                    int sum = 0;
+                    long sum = 0;
                     for (int j = 0; j < mul; j++)
                     {
                         sum += full[i * mul + j];
                     }
-                    result[i] = sum;
+                    if (sum > int.MaxValue || sum < 0) return null;
+                    result[i] = (int)sum;
                 }
                 return result;
             }

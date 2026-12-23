@@ -28,18 +28,19 @@ namespace BecquerelMonitor
             new_document_created = true;
         }
 
+        private object snapshotLock;
+        private object SnapshotLock => LazyInitializer.EnsureInitialized(ref snapshotLock);
+
         private void SubscribeToData(AtomSpectraVCPIn input)
         {
-            if (ReferenceEquals(subscribedInput, input)) return;
-            if (subscribedInput != null)
+            lock (SnapshotLock)
             {
-                subscribedInput.DataReady -= DataIn_DataReady;
-            }
-            Interlocked.Exchange(ref latestSnapshot, null);
-            subscribedInput = input;
-            if (subscribedInput != null)
-            {
-                subscribedInput.DataReady += DataIn_DataReady;
+                if (subscribedInput != null) subscribedInput.DataReady -= DataIn_DataReady;
+                latestSnapshot = null;
+                subscribedInput = input;
+                if (input == null) return;
+                input.BeginSeries();
+                input.DataReady += DataIn_DataReady;
             }
         }
 
@@ -146,51 +147,77 @@ namespace BecquerelMonitor
             }
         }
 
+        internal bool UpdatesPaused { get; private set; }
+
         public override void ClearMeasurementResult(ResultData resultData)
         {
-            if (deferredStop.Pending) return;
-            if (deviceGuid != null)
+            TryClearMeasurementResult(resultData);
+        }
+
+        internal override bool TryClearMeasurementResult(ResultData resultData)
+        {
+            if (deferredStop.Pending) return false;
+            if (deviceGuid == null) return true;
+            // P267: a stopped document must never reset a neighbour's acquisition.
+            bool switched = !string.Equals(deviceGuid, resultData.DeviceConfig?.Guid, StringComparison.Ordinal);
+            if (switched || MeasurementController.IsDeviceLeasedByOther(deviceGuid, resultData.MeasurementController))
             {
-                // ⛔ П267 (14.10.2026): прибор пишет ДРУГОЙ спектр — его накопитель
-                //    не наш. Экземпляр прибора один на `guid`, и «Очистить» на
-                //    остановленном спектре сбрасывал «-rst» набор соседа: тот терял
-                //    всё набранное. Очищается только документ (`DCControlPanel`).
-                if (!string.Equals(deviceGuid, resultData.DeviceConfig?.Guid, StringComparison.Ordinal)
-                    || MeasurementController.IsDeviceLeasedByOther(deviceGuid, resultData.MeasurementController))
+                // A local Clear explicitly discards the old document. A reset
+                // still in doubt on A cannot block a subsequent start on B.
+                if (switched) UpdatesPaused = false;
+                resultData.StartTime = DateTime.Now;
+                return true;
+            }
+
+            var device = AtomSpectraVCPIn.tryGetInstance(deviceGuid);
+            bool recording = resultData.ResultDataStatus.Recording;
+            if (recording) SubscribeToData(null);
+            bool confirmed = false;
+            if (device != null && !device.PortLost)
+            {
+                lock (device.CommandSync)
                 {
-                    System.Diagnostics.Trace.WriteLine("AtomSpectra: clear is local because the device changed or is leased by another spectrum");
-                    resultData.StartTime = DateTime.Now;
-                    return;
-                }
-                AtomSpectraVCPIn device = AtomSpectraVCPIn.tryGetInstance(deviceGuid);
-                if (device != null)
-                {
-                    lock (device.CommandSync)
+                    if (MeasurementController.TryAcquireVcpCommandLease(deviceGuid, device.COMPort,
+                        resultData.MeasurementController, out string leaseKey))
                     {
-                        if (MeasurementController.TryAcquireVcpCommandLease(deviceGuid, device.COMPort,
-                            resultData.MeasurementController, out string leaseKey))
+                        try
                         {
-                            try
-                            {
-                                Interlocked.Exchange(ref latestSnapshot, null);
-                                device.sendCommand("-rst");
-                                device.waitForAnswer("-ok", 1000);
-                            }
-                            finally
-                            {
-                                if (leaseKey != null) MeasurementController.ReleaseTroubleshootLease(leaseKey);
-                            }
+                            device.sendCommand("-rst");
+                            confirmed = device.waitForAnswer("-ok", 1000);
+                        }
+                        finally
+                        {
+                            if (leaseKey != null) MeasurementController.ReleaseTroubleshootLease(leaseKey);
                         }
                     }
                 }
-                resultData.StartTime = DateTime.Now;
             }
+
+            // A missing acknowledgement can mean either a lost command or a lost
+            // reply. Neither a reset nor a continuation is safe to assume.
+            UpdatesPaused = !confirmed;
+            if (!confirmed)
+            {
+                AppUi.Report(Resources.ERRVcpResetUnconfirmed, Resources.ErrorDialogTitle, MessageBoxIcon.Warning);
+                return false;
+            }
+            if (recording) SubscribeToData(device);
+            resultData.StartTime = DateTime.Now;
+            return true;
+        }
+
+        private bool CanStart()
+        {
+            if (deferredStop.Pending) return false;
+            if (!UpdatesPaused) return true;
+            AppUi.Report(Resources.ERRVcpResetUnconfirmed, Resources.ErrorDialogTitle, MessageBoxIcon.Warning);
+            return false;
         }
 
         public override bool StartMeasurement(ResultData resultData)
         {
-            if (deferredStop.Pending) return false;
-            Interlocked.Exchange(ref latestSnapshot, null);
+            if (!CanStart()) return false;
+            SubscribeToData(null);
             ResultDataStatus resultDataStatus = resultData.ResultDataStatus;
             this.resultData = resultData;
             deviceGuid = resultData.DeviceConfig?.Guid;
@@ -215,7 +242,6 @@ namespace BecquerelMonitor
                     AtomSpectraVCPIn.getInstance(resultData.DeviceConfig.Guid).setPort(deviceConfig.ComPortName, deviceConfig.BaudRate);
                 }
 
-                SubscribeToData(AtomSpectraVCPIn.getInstance(deviceGuid));
                 //AtomSpectraVCPIn.getInstance(resultData.DeviceConfig.Guid).PortFailure += AtomSpectraDeviceController_PortFailure;
                 // ⛔ `AMBER166` (05.10.2026, решение Amber «Статус «порт потерян»»): подписка
                 //   остаётся снятой — обрыв порта набор НЕ останавливает; признак
@@ -229,6 +255,7 @@ namespace BecquerelMonitor
                     AtomSpectraVCPIn.getInstance(resultData.DeviceConfig.Guid).sendCommand("-rst");
                     commands_accepted &= AtomSpectraVCPIn.getInstance(resultData.DeviceConfig.Guid).waitForAnswer("-ok", 1000); 
                 }
+                SubscribeToData(AtomSpectraVCPIn.getInstance(deviceGuid));
                 AtomSpectraVCPIn.getInstance(resultData.DeviceConfig.Guid).sendCommand("-sta");
                 // Slow baudrates support
                 // Expected: "Warning: silent mode forced due to low interface speed-ok"
@@ -279,8 +306,8 @@ namespace BecquerelMonitor
 
         public override bool AttachToDevice(ResultData resultData)
         {
-            if (deferredStop.Pending) return false;
-            Interlocked.Exchange(ref latestSnapshot, null);
+            if (!CanStart()) return false;
+            SubscribeToData(null);
             ResultDataStatus resultDataStatus = resultData.ResultDataStatus;
             this.resultData = resultData;
             deviceGuid = resultData.DeviceConfig?.Guid;
@@ -305,12 +332,12 @@ namespace BecquerelMonitor
                     AtomSpectraVCPIn.getInstance(resultData.DeviceConfig.Guid).setPort(deviceConfig.ComPortName, deviceConfig.BaudRate);
                 }
 
-                SubscribeToData(AtomSpectraVCPIn.getInstance(deviceGuid));
                 //AtomSpectraVCPIn.getInstance(resultData.DeviceConfig.Guid).PortFailure += AtomSpectraDeviceController_PortFailure;
                 // ⛔ `AMBER166` (05.10.2026, решение Amber «Статус «порт потерян»»): подписка
                 //   остаётся снятой — обрыв порта набор НЕ останавливает; признак
                 //   `AtomSpectraVCPIn.IsPortLost` читает строка состояния окна.
                 bool commands_accepted = true;
+                SubscribeToData(AtomSpectraVCPIn.getInstance(deviceGuid));
                 AtomSpectraVCPIn.getInstance(resultData.DeviceConfig.Guid).sendCommand("-sta");
                 // Slow baudrates support
                 // Expected: "Warning: silent mode forced due to low interface speed-ok"
@@ -386,14 +413,21 @@ namespace BecquerelMonitor
 
         private void DataIn_DataReady(object sender, AtomSpectraVCPInDataReadyArgs e)
         {
-            if (ReferenceEquals(sender, Volatile.Read(ref subscribedInput)))
+            lock (SnapshotLock)
             {
-                Interlocked.Exchange(ref latestSnapshot, e);
+                if (!CurrentFrame(sender, e)) return;
+                latestSnapshot = e;
             }
-            if (MainForm.originalContext != null)
+            MainForm.originalContext?.Post(d =>
             {
-                MainForm.originalContext.Post(d => update_hystogram(e), null);
-            }
+                // A posted callback can outlive Clear, Stop, or a switch of device.
+                if (CurrentFrame(sender, e)) update_hystogram(e);
+            }, null);
+        }
+
+        private bool CurrentFrame(object sender, AtomSpectraVCPInDataReadyArgs e)
+        {
+            return ReferenceEquals(sender, subscribedInput) && (subscribedInput == null || subscribedInput.Series == e.Series);
         }
 
         private void update_hystogram(AtomSpectraVCPInDataReadyArgs e)
@@ -488,7 +522,12 @@ namespace BecquerelMonitor
                     : StopBoard(AtomSpectraVCPIn.getInstance(deviceGuid), PresetReached(resultData));
                 // Closing can wait synchronously while the reader's last Post is
                 // still queued. Publish its snapshot before saving the document.
-                var snapshot = Interlocked.Exchange(ref latestSnapshot, null);
+                AtomSpectraVCPInDataReadyArgs snapshot;
+                lock (SnapshotLock)
+                {
+                    snapshot = latestSnapshot;
+                    SubscribeToData(null);
+                }
                 if (snapshot != null && ReferenceEquals(this.resultData, resultData) && resultData.ResultDataStatus.Recording
                     && snapshot.Hystogram.Length == this.pulseDetector?.EnergySpectrum?.Spectrum?.Length)
                 {
@@ -503,12 +542,14 @@ namespace BecquerelMonitor
             finally
             {
                 resultData.ResultDataStatus.Recording = false;
+                SubscribeToData(null);
                 deferredStop.Reset();
             }
         }
 
         public override void DetachFromDevice(ResultData resultData)
         {
+            SubscribeToData(null);
             ResultDataStatus resultDataStatus = resultData.ResultDataStatus;
             if (deviceGuid != null)
             {

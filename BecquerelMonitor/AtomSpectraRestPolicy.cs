@@ -12,6 +12,8 @@ namespace BecquerelMonitor
         public long Time;
         public long Total;
         public long HistOk;
+        public double LiveSeconds = double.NaN;
+        public int InvalidPulses;
         public long AtMs;
         public int[] Bins;          // the channels of the snapshot (null for a sample without data)
         public AtomSpectraRestEpoch Epoch;   // null when the answer carries no epoch field

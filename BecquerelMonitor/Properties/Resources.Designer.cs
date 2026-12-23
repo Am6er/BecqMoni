@@ -6916,6 +6916,48 @@ namespace BecquerelMonitor.Properties {
             }
         }
 
+        public static string ERRAtomSpectraStartChanged {
+            get {
+                return ResourceManager.GetString("ERRAtomSpectraStartChanged", resourceCulture);
+            }
+        }
+
+        public static string ERRChannelLimit {
+            get {
+                return ResourceManager.GetString("ERRChannelLimit", resourceCulture);
+            }
+        }
+
+        public static string ERRBleSnapshot {
+            get {
+                return ResourceManager.GetString("ERRBleSnapshot", resourceCulture);
+            }
+        }
+
+        public static string ERRAtomSpectraSnapshot {
+            get {
+                return ResourceManager.GetString("ERRAtomSpectraSnapshot", resourceCulture);
+            }
+        }
+
+        public static string ERRVcpResetUnconfirmed {
+            get {
+                return ResourceManager.GetString("ERRVcpResetUnconfirmed", resourceCulture);
+            }
+        }
+
+        public static string ERRVcpUpdatesPaused {
+            get {
+                return ResourceManager.GetString("ERRVcpUpdatesPaused", resourceCulture);
+            }
+        }
+
+        public static string ERRCombineRecording {
+            get {
+                return ResourceManager.GetString("ERRCombineRecording", resourceCulture);
+            }
+        }
+
         public static string ERRAtomSpectraPortLost {
             get {
                 return ResourceManager.GetString("ERRAtomSpectraPortLost", resourceCulture);
@@ -11271,5 +11313,41 @@ namespace BecquerelMonitor.Properties {
             }
         }
         
+        public static string LiveTimeComparisonSkipped {
+            get {
+                return ResourceManager.GetString("LiveTimeComparisonSkipped", resourceCulture);
+            }
+        }
+
+        public static string LiveTimeUnreliable {
+            get {
+                return ResourceManager.GetString("LiveTimeUnreliable", resourceCulture);
+            }
+        }
+        public static string LiveTimeUnavailable {
+            get {
+                return ResourceManager.GetString("LiveTimeUnavailable", resourceCulture);
+            }
+        }
+        public static string LiveTimeObservedCps {
+            get {
+                return ResourceManager.GetString("LiveTimeObservedCps", resourceCulture);
+            }
+        }
+        public static string LiveTimeHighWarning {
+            get {
+                return ResourceManager.GetString("LiveTimeHighWarning", resourceCulture);
+            }
+        }
+        public static string LiveTimeOverloadHistory {
+            get {
+                return ResourceManager.GetString("LiveTimeOverloadHistory", resourceCulture);
+            }
+        }
+        public static string LiveTimeBackgroundUnreliable {
+            get {
+                return ResourceManager.GetString("LiveTimeBackgroundUnreliable", resourceCulture);
+            }
+        }
     }
 }

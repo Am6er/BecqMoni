@@ -42,9 +42,11 @@ namespace BecquerelMonitor
         {
             var document = activeDocument;
             var selected = document.ActiveResultData;
+            // The session knows whether the fit used the attached background.
             var result = document.FsaSession.ResultFor(selected);
             var correction = DCResultView.HalfLifeCorrectionShown() ? ResultCorrection.HalfLifeCorrection : ResultCorrection.Nothing;
-            var sheets = SpectrumReportData.Build(document, result, doseRateManager.Calculate(selected), correction);
+            var dose = selected.EnergySpectrum?.HasUnreliableLiveTime == true ? null : doseRateManager.Calculate(selected);
+            var sheets = SpectrumReportData.Build(document, result, dose, correction);
             document.EnergySpectrumView.RenderReportPlots(selected, result, out byte[] spectrum, out byte[] decomposition);
             SpectrumReportWriter.Write(path, xlsx, sheets, spectrum, decomposition);
         }

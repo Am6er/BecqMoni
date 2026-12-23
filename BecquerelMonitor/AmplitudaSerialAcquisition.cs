@@ -12,6 +12,7 @@ namespace BecquerelMonitor
         ClearFailed,        // the block does not come back empty after a clear
         StartFailed,        // the block does not start acquiring
         ChannelsExceedBlock,// the configured channel count is longer than the block's own spectrum
+        ChannelLimit,
         BlockReset          // spectrum protection: the block came back with empty memory
     }
 
@@ -318,6 +319,7 @@ namespace BecquerelMonitor
             Halt(0, delegate (AmplitudaSerialReading last)
             {
                 AmplitudaSerialVerdict verdict = TakeFinal(last);
+                if (verdict == AmplitudaSerialVerdict.ChannelLimit) return;
                 if (verdict == AmplitudaSerialVerdict.BlockReset)
                 {
                     // The block lost its memory sometime during the stop sequence. Unlike a
@@ -713,6 +715,11 @@ namespace BecquerelMonitor
         AmplitudaSerialVerdict TakeFinal(AmplitudaSerialReading reading)
         {
             AmplitudaSerialVerdict verdict = session.Apply(reading.Channels, reading.LiveSeconds, reading.Running);
+            if (verdict == AmplitudaSerialVerdict.ChannelLimit)
+            {
+                Fail(AmplitudaSerialFailure.ChannelLimit);
+                return verdict;
+            }
             if (verdict != AmplitudaSerialVerdict.Ignored && verdict != AmplitudaSerialVerdict.BlockReset)
             {
                 dirty = true;
@@ -793,6 +800,10 @@ namespace BecquerelMonitor
                 AmplitudaSerialVerdict verdict = session.Apply(reading.Channels, reading.LiveSeconds, reading.Running);
                 switch (verdict)
                 {
+                    case AmplitudaSerialVerdict.ChannelLimit:
+                        Fail(AmplitudaSerialFailure.ChannelLimit);
+                        return;
+
                     case AmplitudaSerialVerdict.Ok:
                         dirty = true;
                         AlignOpenLive(reading, countsAtMs);
@@ -809,6 +820,7 @@ namespace BecquerelMonitor
                         Halt(0, delegate (AmplitudaSerialReading final)
                         {
                             AmplitudaSerialVerdict finalVerdict = TakeFinal(final);
+                            if (finalVerdict == AmplitudaSerialVerdict.ChannelLimit) return;
                             if (finalVerdict == AmplitudaSerialVerdict.BlockReset)
                             {
                                 // The block lost its memory between this poll and the halt read

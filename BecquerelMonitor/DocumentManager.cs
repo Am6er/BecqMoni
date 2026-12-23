@@ -243,6 +243,11 @@ namespace BecquerelMonitor
                     }
                 }
             }
+            catch (OverflowException ex)
+            {
+                // A reset of calibration cannot repair an unrepresentable count.
+                throw new InvalidDataException(Resources.ERRChannelLimit, ex);
+            }
             catch (Exception)
             {
                 return false;
@@ -803,7 +808,8 @@ namespace BecquerelMonitor
                     string text = RepairQuestion(docEnergySpectrum2.ResultDataFile, filename);
                     // Дверь та же (AppUi.AskYesNo): без окон отвечать некому.
                     if (!AppUi.AskYesNo(text, Resources.ResetCalibrationQuestion)) return null;
-                    this.CheckDocument(docEnergySpectrum2.ResultDataFile, doCorrections: true);
+                    if (!this.CheckDocument(docEnergySpectrum2.ResultDataFile, doCorrections: true))
+                        throw new InvalidDataException(Resources.ERRSpectrumCheck);
                     docEnergySpectrum2.Dirty = true;
                 }
             }
@@ -1217,7 +1223,8 @@ namespace BecquerelMonitor
                     string text = RepairQuestion(resultDataFile, pathname);
                     // Дверь та же (AppUi.AskYesNo): без окон отвечать некому.
                     if (!AppUi.AskYesNo(text, Resources.ResetCalibrationQuestion)) return null;
-                    this.CheckDocument(resultDataFile, doCorrections: true);
+                    if (!this.CheckDocument(resultDataFile, doCorrections: true))
+                        throw new InvalidDataException(Resources.ERRSpectrumCheck);
                     doc.Dirty = true;
                 }
             }
@@ -3236,6 +3243,7 @@ namespace BecquerelMonitor
         /// </summary>
         public void WriteAtomSpectraFile(DocEnergySpectrum doc, string fileName)
         {
+            RequireReliableLiveTime(doc.ActiveResultData.EnergySpectrum);
             EnergySpectrum energySpectrum = doc.ActiveResultData.EnergySpectrum;
             SampleInfoData info = doc.ActiveResultData.SampleInfo;
             PolynomialEnergyCalibration polynomialEnergyCalibration = (PolynomialEnergyCalibration)energySpectrum.EnergyCalibration;
@@ -3458,6 +3466,11 @@ namespace BecquerelMonitor
         /// </summary>
         public void WriteN42File(DocEnergySpectrum doc, string fileName)
         {
+            foreach (var result in doc.ResultDataFile.ResultDataList)
+            {
+                RequireReliableLiveTime(result.EnergySpectrum);
+                RequireReliableLiveTime(result.BackgroundEnergySpectrum);
+            }
             Util util = new Util();
             RadInstrumentData radN42Object = util.ExportToN42(doc);
             XmlSerializer xmlSerializer = new XmlSerializer(typeof(RadInstrumentData));
@@ -3485,6 +3498,30 @@ namespace BecquerelMonitor
             this.documentList.Remove(doc);
             doc.Close();
             doc.Dispose();
+        }
+
+        static string CsvExposureMarker(EnergySpectrum spectrum)
+        {
+            if (!spectrum.HasUnreliableLiveTime) return "";
+            var status = spectrum.Exposure.Status;
+            if (status != LiveTimeStatus.Saturated && status != LiveTimeStatus.Pending)
+                status = LiveTimeStatus.Invalid;
+            return " [LiveTimeUnreliable] [LiveTimeStatus=" + status + "]";
+        }
+
+        static LiveTimeStatus? CsvExposureStatus(string header)
+        {
+            if (header == null || !header.Contains("[LiveTimeUnreliable]")) return null;
+            if (header.Contains("[LiveTimeStatus=Saturated]")) return LiveTimeStatus.Saturated;
+            if (header.Contains("[LiveTimeStatus=Pending]")) return LiveTimeStatus.Pending;
+            return LiveTimeStatus.Invalid;
+        }
+
+        // Форматы без признака отказа Live Time не могут безопасно передать такой спектр.
+        internal static void RequireReliableLiveTime(EnergySpectrum spectrum)
+        {
+            if (spectrum != null && spectrum.HasUnreliableLiveTime)
+                throw new InvalidOperationException(Resources.LiveTimeUnreliable);
         }
 
         static bool CanSaveAfterDeviceStop(DocEnergySpectrum doc)
@@ -3902,7 +3939,19 @@ namespace BecquerelMonitor
         // Token: 0x06000277 RID: 631 RVA: 0x0000A318 File Offset: 0x00008518
         public void LoadBackgroundSpectrum(ResultData resultData)
         {
-            string backgroundSpectrumPathname = resultData.BackgroundSpectrumPathname;
+            TryLoadBackground(resultData, resultData.BackgroundSpectrumPathname);
+        }
+
+        internal bool TrySelectBackground(ResultData data, string path)
+        {
+            if (!TryLoadBackground(data, path)) return false;
+            data.BackgroundSpectrumPathname = path;
+            data.BackgroundSpectrumFile = Path.GetFileName(path);
+            return true;
+        }
+
+        private bool TryLoadBackground(ResultData resultData, string backgroundSpectrumPathname)
+        {
             if (backgroundSpectrumPathname != null && backgroundSpectrumPathname != "")
             {
                 ResultDataFile resultDataFile;
@@ -3931,8 +3980,9 @@ namespace BecquerelMonitor
                     {
                         string text = RepairQuestion(resultDataFile, Path.GetFileName(backgroundSpectrumPathname));
                         // Дверь та же (AppUi.AskYesNo): без окон отвечать некому.
-                        if (!AppUi.AskYesNo(text, Resources.ResetCalibrationQuestion)) return;
-                        this.CheckDocument(resultDataFile, doCorrections: true);
+                        if (!AppUi.AskYesNo(text, Resources.ResetCalibrationQuestion)) return false;
+                        if (!this.CheckDocument(resultDataFile, doCorrections: true))
+                            throw new InvalidDataException(Resources.ERRSpectrumCheck);
                     }
                 }
                 catch (Exception ex)
@@ -3964,16 +4014,26 @@ namespace BecquerelMonitor
                         AppUi.Report(Resources.ERRBackgroundLoadFailure, Resources.ErrorDialogTitle, MessageBoxIcon.Error); // П319 Н6: отказ — с заголовком
                     }
 
-                    return;
+                    return false;
                 }
                 if (resultDataFile.ResultDataList[0].EnergySpectrum.TotalPulseCount == 0)
                 {
                     resultDataFile.ResultDataList[0].EnergySpectrum.TotalPulseCount = resultDataFile.ResultDataList[0].EnergySpectrum.Spectrum.Sum(x => (long)x);
                     resultDataFile.ResultDataList[0].EnergySpectrum.ValidPulseCount = resultDataFile.ResultDataList[0].EnergySpectrum.TotalPulseCount;
                 }
+                var previous = resultData.BackgroundEnergySpectrum;
                 resultData.BackgroundEnergySpectrum = resultDataFile.ResultDataList[0].EnergySpectrum;
-                AlignBackgroundChannels(resultData);
+                try { AlignBackgroundChannels(resultData); }
+                catch (OverflowException)
+                {
+                    resultData.BackgroundEnergySpectrum = previous;
+                    if (!AppUi.HasWindows) throw;
+                    AppUi.Report(Resources.ERRChannelLimit, Resources.ErrorDialogTitle, MessageBoxIcon.Error);
+                    return false;
+                }
+                return true;
             }
+            return false;
         }
 
         /// <summary>
@@ -4128,7 +4188,8 @@ namespace BecquerelMonitor
                     //   число в знаменатель скорости счёта) получал другое время — у
                     //   короткого набора до процентов (1.25 с → 1.3 с, +4 %). Вид прежний:
                     //   один знак после точки остаётся всегда («3600.0»).
-                    streamWriter.WriteLine(String.Format(CultureInfo.InvariantCulture, "Channel,Counts (TotalTime={0:0.0#######}s)", energySpectrum.MeasurementTime));
+                    streamWriter.WriteLine(String.Format(CultureInfo.InvariantCulture, "Channel,Counts (TotalTime={0:0.0#######}s){1}",
+                        energySpectrum.MeasurementTime, CsvExposureMarker(energySpectrum)));
                     for (int i = 0; i < energySpectrum.NumberOfChannels; i++)
                     {
                         streamWriter.WriteLine(String.Format(CultureInfo.InvariantCulture, "{0},{1}", i, energySpectrum.Spectrum[i]));
@@ -4144,7 +4205,15 @@ namespace BecquerelMonitor
         /// </summary>
         public void WriteEnergyCsvFile(DocEnergySpectrum doc, string fileName, BackgroundMode bgMode, SmoothingMethod smoothMethod)
         {
-            PolynomialEnergyCalibration cal = (PolynomialEnergyCalibration)doc.ActiveResultData.EnergySpectrum.EnergyCalibration;
+            var source = doc.ActiveResultData.EnergySpectrum;
+            if (source.HasUnreliableLiveTime || (bgMode == BackgroundMode.Substract && doc.ActiveResultData.BackgroundEnergySpectrum != null))
+            {
+                if (bgMode == BackgroundMode.Substract && doc.ActiveResultData.BackgroundEnergySpectrum != null)
+                    RequireReliableLiveTime(doc.ActiveResultData.BackgroundEnergySpectrum);
+                if (bgMode == BackgroundMode.Substract || smoothMethod != SmoothingMethod.None)
+                    RequireReliableLiveTime(source);
+            }
+            PolynomialEnergyCalibration cal = (PolynomialEnergyCalibration)source.EnergyCalibration;
 
             EnergySpectrum energySpectrum;
             double[] dSpectrum = new double[doc.ActiveResultData.EnergySpectrum.NumberOfChannels];
@@ -4181,7 +4250,8 @@ namespace BecquerelMonitor
                 {
                     using (StreamWriter streamWriter = new StreamWriter(stream, Encoding.GetEncoding(65001), 4096, true))
                     {
-                        streamWriter.WriteLine(String.Format(CultureInfo.InvariantCulture, "Channel,Energy,Counts (TotalTime={0:0.0#######}s)", energySpectrum.MeasurementTime));
+                        streamWriter.WriteLine(String.Format(CultureInfo.InvariantCulture, "Channel,Energy,Counts (TotalTime={0:0.0#######}s){1}",
+                            energySpectrum.MeasurementTime, CsvExposureMarker(source)));
                         for (int i = 0; i < energySpectrum.NumberOfChannels; i++)
                         {
                             streamWriter.WriteLine(String.Format(CultureInfo.InvariantCulture, "{0},{1},{2}", i, cal.ChannelToEnergy(i), dSpectrum[i]));
@@ -4203,6 +4273,7 @@ namespace BecquerelMonitor
 
         bool ImportCsvToDocumentCore(DocEnergySpectrum doc, int presetTime, string fileName)
         {
+            LiveTimeStatus? exposureStatus = null;
             List<int> list = new List<int>();
             long totalpulsecount = 0;
             double totalTime = 0;
@@ -4210,7 +4281,9 @@ namespace BecquerelMonitor
             {
                 using (StreamReader streamReader = new StreamReader(fileName, Encoding.GetEncoding(65001)))
                 {
-                    string[] header = streamReader.ReadLine().Split(new char[] { ',' });
+                    string headerLine = streamReader.ReadLine();
+                    exposureStatus = CsvExposureStatus(headerLine);
+                    string[] header = headerLine.Split(new char[] { ',' });
                     if (header.Length != 2) {
                         throw new ArgumentException("Wrong header format");
                     }
@@ -4329,6 +4402,11 @@ namespace BecquerelMonitor
             energySpectrum.MeasurementTime = totalTime > 0 ? totalTime : presetTime;
             energySpectrum.TotalPulseCount = totalpulsecount;
             energySpectrum.ValidPulseCount = validpulsecount;
+            if (exposureStatus.HasValue)
+            {
+                energySpectrum.LiveTime = 0;
+                energySpectrum.Exposure = new LiveTimeRecord { Status = exposureStatus.Value };
+            }
             ResultDataStatus resultDataStatus = doc.ActiveResultData.ResultDataStatus;
             resultDataStatus.TotalTime = TimeSpan.FromSeconds(energySpectrum.MeasurementTime);
             resultDataStatus.ElapsedTime = TimeSpan.FromSeconds(energySpectrum.MeasurementTime);
@@ -4383,6 +4461,8 @@ namespace BecquerelMonitor
 
         bool ImportCsvEnergyToDocumentCore(DocEnergySpectrum doc, int presetTime, string fileName)
         {
+            LiveTimeStatus? exposureStatus = null;
+            bool channelColumn = false;
             List<int> listCounts = new List<int>();
             List<CalibrationPoint> listCalibration = new List<CalibrationPoint>();
             long totalpulsecount = 0;
@@ -4392,8 +4472,21 @@ namespace BecquerelMonitor
             {
                 using (StreamReader streamReader = new StreamReader(fileName, Encoding.GetEncoding(65001)))
                 {
-                    string[] header = streamReader.ReadLine().Split(new char[] { ',' });
+                    string headerLine = streamReader.ReadLine();
+                    exposureStatus = CsvExposureStatus(headerLine);
+                    string[] header = headerLine.Split(new char[] { ',' });
 
+                    // Собственный экспорт содержит канал, энергию и отсчёты.
+                    channelColumn = header.Length == 3 && header[0] == "Channel" && header[1] == "Energy";
+                    if (channelColumn)
+                    {
+                        const string prefix = "(TotalTime=";
+                        int start = header[2].IndexOf(prefix, StringComparison.Ordinal);
+                        int end = start < 0 ? -1 : header[2].IndexOf("s)", start, StringComparison.Ordinal);
+                        if (end < 0 || !double.TryParse(header[2].Substring(start + prefix.Length,
+                            end - start - prefix.Length), NumberStyles.Float, CultureInfo.InvariantCulture, out totalTime))
+                            throw new ArgumentException("Wrong total time format");
+                    }
                     // ожидается: Energy,Count #0d6h13m30s
                     string timePrefix = "#";
                     int timeStartIndex = header[1].IndexOf(timePrefix);
@@ -4434,7 +4527,7 @@ namespace BecquerelMonitor
                             throw new ArgumentException("Wrong header format");
                         }
                     }
-                    else
+                    else if (!channelColumn)
                     {
                         // нет времени экспозиции
                         totalTime = 0;
@@ -4448,12 +4541,16 @@ namespace BecquerelMonitor
 
                         if (array.Length >= 2)
                         {
-                            if (!decimal.TryParse(array[0], NumberStyles.Float, CultureInfo.InvariantCulture, out decimal energy))
+                            if (channelColumn && (array.Length != 3 || array[0] != channel.ToString(CultureInfo.InvariantCulture)))
+                                throw new ArgumentException("Invalid channel sequence");
+                            int energyIndex = channelColumn ? 1 : 0;
+                            int countIndex = channelColumn ? 2 : 1;
+                            if (!decimal.TryParse(array[energyIndex], NumberStyles.Float, CultureInfo.InvariantCulture, out decimal energy))
                             {
                                 throw new ArgumentException(String.Format(CultureInfo.InvariantCulture, "Wrong energy format: {0} at line {1}", array[0], channel + 1));
                             }
 
-                            if (!int.TryParse(array[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int count))
+                            if (!int.TryParse(array[countIndex], NumberStyles.Integer, CultureInfo.InvariantCulture, out int count))
                             {
                                 throw new ArgumentException(String.Format(CultureInfo.InvariantCulture, "Wrong count format: {0} at line {1}", array[1], channel + 1));
                             }
@@ -4531,6 +4628,11 @@ namespace BecquerelMonitor
             energySpectrum.MeasurementTime = totalTime > 0 ? totalTime : presetTime;
             energySpectrum.TotalPulseCount = totalpulsecount;
             energySpectrum.ValidPulseCount = validpulsecount;
+            if (exposureStatus.HasValue)
+            {
+                energySpectrum.LiveTime = 0;
+                energySpectrum.Exposure = new LiveTimeRecord { Status = exposureStatus.Value };
+            }
 
             ResultDataStatus resultDataStatus = doc.ActiveResultData.ResultDataStatus;
 
@@ -4540,9 +4642,9 @@ namespace BecquerelMonitor
 
             // calibration part
             PolynomialEnergyCalibration calibration = new PolynomialEnergyCalibration();
-            if (listCalibration.Count >= 5)
+            if (listCalibration.Count >= 5 || (channelColumn && listCalibration.Count >= 2))
             {
-                double[] matrix = CalibrationSolver.Solve(listCalibration, 4);
+                double[] matrix = CalibrationSolver.Solve(listCalibration, Math.Min(4, listCalibration.Count - 1));
                 calibration.Coefficients = new double[matrix.Length];
                 calibration.Coefficients = matrix;
                 calibration.PolynomialOrder = matrix.Length - 1;
@@ -4964,6 +5066,7 @@ namespace BecquerelMonitor
 
         public void WriteLsrmSpeFile(DocEnergySpectrum doc, string fileName)
         {
+            RequireReliableLiveTime(doc.ActiveResultData.EnergySpectrum);
             ResultData resultData = doc.ActiveResultData;
             EnergySpectrum energySpectrum = resultData.EnergySpectrum;
             SampleInfoData info = resultData.SampleInfo;

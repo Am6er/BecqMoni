@@ -56,16 +56,28 @@ namespace BecquerelMonitor
         {
             var rd = document.ActiveResultData;
             var session = document.FsaSession;
+            bool unreliable = rd.EnergySpectrum?.HasUnreliableLiveTime == true
+                || rd.BackgroundEnergySpectrum?.HasUnreliableLiveTime == true;
+            bool doseUnavailable = rd.EnergySpectrum?.HasUnreliableLiveTime == true;
+            if (doseUnavailable)
+            {
+                result = null;
+                dose = null;
+            }
             string state = result != null ? Resources.FSAStatusCompleted
                 : FsaAnalysisSession.OffText(session.OffReason)
                   ?? (session.IsRunning ? Resources.FSAStatusRunning : session.Status)
                   ?? Text("NotPerformed");
 
+            if (unreliable && result == null) state = Resources.LiveTimeUnreliable;
+            // Stored peak areas do not record which background was subtracted.
+            var peaks = unreliable ? Sheet("Peaks", "Status") : Peaks(rd);
+            if (unreliable) peaks.Add(Resources.LiveTimeUnreliable);
             return new List<SpectrumReportSheet>
             {
                 Sample(document, rd), Activities(rd, result, correction, state),
                 Device(rd), Background(rd, result), Calibrations(rd, result),
-                Peaks(rd), Dose(dose), Analysis(document, rd, result, state)
+                peaks, Dose(dose, doseUnavailable), Analysis(document, rd, result, state)
             };
         }
 
@@ -92,13 +104,16 @@ namespace BecquerelMonitor
         {
             if (spectrum == null) return;
             Field(sheet, "RealTime", Number(spectrum.MeasurementTime));
-            Field(sheet, "LiveTime", Positive(spectrum.LiveTime));
+            Field(sheet, "LiveTime", spectrum.HasUnreliableLiveTime
+                ? (object)Resources.LiveTimeUnavailable : Positive(spectrum.LiveTime));
+            if (spectrum.HasUnreliableLiveTime)
+                Field(sheet, "Status", Resources.LiveTimeUnreliable);
             Field(sheet, "Channels", spectrum.NumberOfChannels);
             Field(sheet, "PulseCount", spectrum.TotalPulseCount);
             Field(sheet, "ValidPulses", spectrum.ValidPulseCount);
             Field(sheet, "RejectedPulses", spectrum.TotalPulseCount - spectrum.ValidPulseCount);
-            Field(sheet, "AverageRate", spectrum.MeasurementTime > 0
-                ? Number(spectrum.ValidPulseCount / spectrum.MeasurementTime) : null);
+            Field(sheet, "AverageRate", !spectrum.HasUnreliableLiveTime && spectrum.MeasurementTime > 0
+                ? Number(spectrum.ObservedCountRate) : null);
             Field(sheet, "ChannelPitch", Number(spectrum.ChannelPitch));
             Field(sheet, "Samples", spectrum.NumberOfSamples);
         }
@@ -251,13 +266,13 @@ namespace BecquerelMonitor
             return sheet;
         }
 
-        static SpectrumReportSheet Dose(DoseRate dose)
+        static SpectrumReportSheet Dose(DoseRate dose, bool unreliable)
         {
             var sheet = Sheet("Dose", "Field", "Value", "LoKev", "HiKev", "Counts", "Cps", "Efficiency",
                 "RateDose", "CenterEnergy", "RepresentativeEnergy", "FluenceRate");
             if (dose == null || !string.IsNullOrEmpty(dose.Refusal))
             {
-                Field(sheet, "Status", dose?.Refusal ?? Text("NoDose"));
+                Field(sheet, "Status", unreliable ? Resources.LiveTimeUnreliable : dose?.Refusal ?? Text("NoDose"));
                 return sheet;
             }
             Field(sheet, "RateDose", Number(dose.Rate));

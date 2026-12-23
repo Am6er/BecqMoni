@@ -46,7 +46,10 @@ namespace BecquerelMonitor
         StoppedWithData,
         Unknown,        // the bridge did not show the analyzer's state (Silent / Uncertain)
         BehindDocument,
-        ClearPending    // a Clear waits for this Start, but the board holds an acquisition that Clear did not see (counted on, reset since)
+        ClearPending,   // a Clear waits for this Start, but the board holds an acquisition that Clear did not see (counted on, reset since)
+        IncompatibleChannels,
+        ChannelOverflow,
+        AcquisitionChanged
     }
 
     // The board's counters went down without our -rst: the numbers before and after (Channel: the first channel that went down, -1: none).
@@ -115,6 +118,11 @@ namespace BecquerelMonitor
         // What the document holds at Start (set by the controller, as REST): the question shows it, "Continue" is refused
         // when the board holds less, and the document is the first reference of the reset guard.
         public long DocumentSeconds { get; set; }
+        internal int[] DocumentBins { get; set; }
+        internal bool CanFinishStart
+        {
+            get { lock (guardLock) return acquisition != null && guardArmed && !guardTripped; }
+        }
         public long DocumentCounts { get; set; }
         public AtomSpectraTcpBoardState BoardState { get; private set; }
         public AtomSpectraTcpRefusal Refusal { get; private set; }
@@ -132,6 +140,8 @@ namespace BecquerelMonitor
         // board numbers known (the probe, then every snapshot given to the document).
         long probeTime, probeTotal, boardTime, boardTotal;
         int[] probeBins;
+        AtomSpectraTcpDataReadyArgs lastBeforeStart;
+        bool startChanged, awaitingChoice;
         AtomSpectraTcpDataReadyArgs probeSnapshot;   // the last snapshot of the probe (ReplacedSnapshot)
         // What the board held when a Clear that is not sent now was asked for (the last board numbers known then): the reset waits for
         // the next Start and goes without a question only to a board that still holds that (ClearStillHolds)
@@ -444,6 +454,11 @@ namespace BecquerelMonitor
             }
 
             bool accepted = true;
+            lock (guardLock)
+            {
+                lastBeforeStart = null;
+                startChanged = awaitingChoice = false;
+            }
             AtomSpectraRestStartPlan plan = PlanTcpStart(newDocument);   // was "-sto, -rst for every new document"
             if (plan == AtomSpectraRestStartPlan.Cancel)
             {
@@ -466,22 +481,37 @@ namespace BecquerelMonitor
             if (plan == AtomSpectraRestStartPlan.RefuseHeadless)
             {
                 // the board holds less than the document and there is no window to ask: refused, nothing is sent to it
+                if (Refusal == AtomSpectraTcpRefusal.IncompatibleChannels || Refusal == AtomSpectraTcpRefusal.ChannelOverflow)
+                {
+                    Close();
+                    return AtomSpectraTcpBeginOutcome.Refused;
+                }
                 Refusal = AtomSpectraTcpRefusal.BehindDocument;
                 lastError = "the analyzer holds less than the document, and there is no window to ask what to do; nothing was sent to the board";
                 AtomSpectraTcpLog.Warn("Session", "TCP Start refused: " + lastError);
                 Close();
                 return AtomSpectraTcpBeginOutcome.Refused;
             }
+            if (StartChanged()) return RefuseChangedStart();
             if (plan == AtomSpectraRestStartPlan.Restart)
             {
-                accepted = Command("-sto", commandTimeoutMs) & Command("-rst", commandTimeoutMs);
+                accepted = Command("-sto", commandTimeoutMs);
+                lock (guardLock)
+                {
+                    awaitingChoice = false;
+                    lastBeforeStart = null; // the following reset is ours
+                }
+                if (StartChanged()) return RefuseChangedStart();
+                if (accepted) accepted = Command("-rst", commandTimeoutMs);
                 if (accepted)
                 {
                     resetOnNextStart = false;
                 }
             }
 
-            if (plan != AtomSpectraRestStartPlan.Join) accepted &= Command("-sta", commandTimeoutMs);   // Join: the board is not touched
+            lock (guardLock) awaitingChoice = false;
+            if (StartChanged()) return RefuseChangedStart();
+            if (accepted && plan != AtomSpectraRestStartPlan.Join) accepted = Command("-sta", commandTimeoutMs);   // Join: the board is not touched
 
             if (!accepted)
             {
@@ -491,14 +521,37 @@ namespace BecquerelMonitor
                 return outcome;
             }
 
+            if (StartChanged()) return RefuseChangedStart();
             resetOnNextStart = false;   // done by Restart, or answered otherwise in the Start question (O3): the Clear is settled
 
             // never -rst on an automatic reconnect
             acquisition.CommandOnReconnect = "-sta";
             if (plan == AtomSpectraRestStartPlan.Join) acquisition.CommandOnReconnect = null;   // a joined acquisition is not touched on reconnect either
+            // The probe runs before the user's choice and before the reply to -sta.
+            // Publish its last accepted snapshot once, before arming delivery on the
+            // reader thread. Restart discards the probe. Replace has its own handoff.
+            if (plan != AtomSpectraRestStartPlan.Restart && !replaced && probeSnapshot != null
+                && probeTime >= DocumentSeconds && probeTotal >= DocumentCounts)
+                DataReady?.Invoke(this, probeSnapshot);
             ArmGuard();
+            joinedRunning = plan == AtomSpectraRestStartPlan.Join;
             acquisition.NoDataLimitMs = NoDataLinkLostMs;
             return AtomSpectraTcpBeginOutcome.Started;
+        }
+
+        bool StartChanged()
+        {
+            lock (guardLock) return startChanged || acquisition == null;
+        }
+
+        AtomSpectraTcpBeginOutcome RefuseChangedStart()
+        {
+            Refusal = AtomSpectraTcpRefusal.AcquisitionChanged;
+            replaced = false;
+            lastError = "TCP acquisition changed during start";
+            AtomSpectraTcpLog.Warn("Session", lastError);
+            Close();
+            return AtomSpectraTcpBeginOutcome.Refused;
         }
 
         // Status samples of the stream (board time, counts) until two are >= 1.5 s apart or waitMs passes; no command is sent.
@@ -514,6 +567,7 @@ namespace BecquerelMonitor
                 {
                     samples.Add(new AtomSpectraRestBoardSample { HasData = true, Time = e.ElapsedTime, Total = e.Histogram.Sum(x => (long)x), AtMs = sw.ElapsedMilliseconds, Bins = e.Histogram });
                     snapshots.Add(e);
+                    lock (guardLock) lastBeforeStart = e;
                 }
             };
             acquisition.DataReady += h;
@@ -539,7 +593,6 @@ namespace BecquerelMonitor
             // the board alone cannot tell our acquisition from someone else's: the session remembers that its last Start only joined
             // (it lives in the controller from Stop to Start), and the same document stays joined then
             bool wasJoined = joinedRunning && !newDocument;
-            joinedRunning = false;
             replaced = false;
             elapsedAtBegin = 0;
             probeTime = probeTotal = 0;
@@ -559,13 +612,24 @@ namespace BecquerelMonitor
                 : grew ? AtomSpectraTcpBoardState.Counting : AtomSpectraTcpBoardState.Stopped;
             bool counting = grew;
             AtomSpectraRestBoardSample board = s.Length > 0 ? s[s.Length - 1] : AtomSpectraRestBoardSample.NoData(0);
-            AtomSpectraRestStartPlan plan = AtomSpectraRestPolicy.PlanStart(false, Ask != null, counting, board, DocumentSeconds, DocumentCounts);
+            if (board.HasData && DocumentBins != null && DocumentBins.Length > 0 &&
+                (board.Bins == null || board.Bins.Length < DocumentBins.Length ||
+                AtomSpectraTcpAcquisition.Compress(board.Bins, DocumentBins.Length) == null))
+            {
+                Refusal = board.Bins != null && board.Bins.Length >= DocumentBins.Length && board.Bins.Length % DocumentBins.Length == 0
+                    ? AtomSpectraTcpRefusal.ChannelOverflow : AtomSpectraTcpRefusal.IncompatibleChannels;
+                lastError = "TCP snapshot cannot be folded into the document without loss";
+                AtomSpectraTcpLog.Warn("Session", lastError);
+                return AtomSpectraRestStartPlan.RefuseHeadless;
+            }
+            int below = board.HasData ? FirstDecrease(DocumentBins, board.Bins) : -1;
+            AtomSpectraRestStartPlan plan = AtomSpectraRestPolicy.PlanStart(false, Ask != null, counting, board, DocumentSeconds, DocumentCounts, below >= 0);
             // a silent bridge says nothing about the board, its spectrum included: never a blind -sta - a question, or a refusal without a window
             if (BoardState == AtomSpectraTcpBoardState.Silent) plan = AtomSpectraRestStartPlan.Ask;
             // ... except the same document after its own Stop ("pause - continue"): a silent bridge gets -sta at once, as before; Uncertain keeps the question
             if (BoardState == AtomSpectraTcpBoardState.Silent && !newDocument && !wasJoined) plan = AtomSpectraRestStartPlan.StartNew;
             if (!known && Ask == null && plan == AtomSpectraRestStartPlan.Ask) Refusal = AtomSpectraTcpRefusal.Unknown;
-            bool continueAllowed = !AtomSpectraRestPolicy.BoardBehindDocument(board, DocumentSeconds, DocumentCounts);
+            bool continueAllowed = !AtomSpectraRestPolicy.BoardBehindDocument(board, DocumentSeconds, DocumentCounts) && below < 0;
             // the same document after its own Stop ("pause - continue"): a board seen clearly, not behind the document, gets -sta as before, no question.
             // Join too: without a window PlanStart joins a counting board at once, and the same document became "joined" (no -sta on the
             // reconnect, Stop only detached, Clear asked as for someone else's acquisition) - PR #38 review, TCP suite of PR #37 20/24.
@@ -593,8 +657,10 @@ namespace BecquerelMonitor
                     DocumentSeconds = DocumentSeconds,
                     DocumentCounts = DocumentCounts,
                     ContinueAllowed = continueAllowed,
+                    ChannelBelow = below,
                     ReplaceAllowed = AtomSpectraRestPolicy.ReplaceAllowed(board, DocumentSeconds, DocumentCounts, continueAllowed)
                 };
+                lock (guardLock) awaitingChoice = true;
                 AtomSpectraRestStartChoice choice = Ask(q);
                 plan = AtomSpectraRestPolicy.PlanChoice(choice, counting, continueAllowed, AtomSpectraRestPolicy.BoardHasData(board));
                 replaced = choice == AtomSpectraRestStartChoice.Replace && plan != AtomSpectraRestStartPlan.Cancel;
@@ -605,7 +671,6 @@ namespace BecquerelMonitor
                 AtomSpectraTcpLog.Warn("Session", "TCP Start over refused: the document holds data");
                 plan = AtomSpectraRestStartPlan.Cancel;
             }
-            if (plan == AtomSpectraRestStartPlan.Join) joinedRunning = true;
             if (plan == AtomSpectraRestStartPlan.Join || plan == AtomSpectraRestStartPlan.Resume)
             {
                 elapsedAtBegin = board.Time;
@@ -841,13 +906,14 @@ namespace BecquerelMonitor
         {
             lock (guardLock)
             {
+                lastBeforeStart = null;
                 guardArmed = true;
                 guardTripped = false;
                 // Replace: the document's numbers are given up, the board's smaller spectrum is no reset from outside
                 guardTime = replaced ? probeTime : Math.Max(DocumentSeconds, probeTime);
                 guardTotal = replaced ? probeTotal : Math.Max(DocumentCounts, probeTotal);
                 guardHasLast = guardTime > 0 || guardTotal > 0;
-                guardBins = probeBins;   // the channels the probe saw (null: none, or Restart)
+                guardBins = probeBins ?? DocumentBins;   // a silent bridge must still match the document
             }
         }
 
@@ -855,7 +921,8 @@ namespace BecquerelMonitor
         {
             lock (guardLock)
             {
-                guardArmed = false;
+                guardArmed = awaitingChoice = false;
+                lastBeforeStart = null;
                 CancelPendingClear();
             }
         }
@@ -870,6 +937,17 @@ namespace BecquerelMonitor
             bool ownReset = false;
             lock (guardLock)
             {
+                if (!guardArmed && a == acquisition && (lastBeforeStart != null || awaitingChoice))
+                {
+                    // Latch a drop even if counters catch up before the answer. A silent
+                    // board beginning to send data changes the question as well.
+                    if (lastBeforeStart == null || e.ElapsedTime < lastBeforeStart.ElapsedTime
+                        || (awaitingChoice && BoardState == AtomSpectraTcpBoardState.Stopped &&
+                            (e.ElapsedTime != lastBeforeStart.ElapsedTime || !e.Histogram.SequenceEqual(lastBeforeStart.Histogram)))
+                        || FirstDecrease(lastBeforeStart.Histogram, e.Histogram) >= 0)
+                        startChanged = true;
+                    lastBeforeStart = e;
+                }
                 int channel = guardHasLast ? FirstDecrease(guardBins, e.Histogram) : -1;
                 bool dropped = guardHasLast && (e.ElapsedTime < guardTime || total < guardTotal || channel >= 0);
                 bool confirmedClear = false;
@@ -885,8 +963,7 @@ namespace BecquerelMonitor
                     clearObserved = true;
                     Monitor.PulseAll(guardLock);
                 }
-                if (!guardArmed) return true;
-                if (guardTripped) return false;
+                if (!guardArmed || guardTripped || a != acquisition) return false;
                 if (dropped)
                 {
                     long resetAt = a == null ? long.MinValue : a.ResetWrittenAtMs;
@@ -911,12 +988,7 @@ namespace BecquerelMonitor
 
         static int FirstDecrease(int[] before, int[] now)
         {
-            if (before == null || now == null || before.Length != now.Length) return -1;
-            for (int i = 0; i < now.Length; i++)
-            {
-                if (now[i] < before[i]) return i;
-            }
-            return -1;
+            return AtomSpectraRestPolicy.ChannelBelow(before, now);
         }
 
         void OnLost(object sender, EventArgs e)
@@ -924,7 +996,10 @@ namespace BecquerelMonitor
             lock (guardLock)
             {
                 if (sender == acquisition)
+                {
+                    if (awaitingChoice) startChanged = true;
                     CancelPendingClear();
+                }
             }
             EventHandler handler = LinkLost;
             if (handler != null)

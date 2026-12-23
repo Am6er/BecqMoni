@@ -208,7 +208,7 @@ SCENARIOS = [
     ("f5-clear-twice", None),
     ("f5-startover-lost", ["--cases", "c01_epoch_added.json|time=5|total=100|hist_ok=900*2,c06_truncated.json,c01_epoch_added.json|time=12|total=400|spec_resets=1|hist_ok=950"]),
     ("f5-nodata-signal", ["--cases", "c01_epoch_added.json*3,c10_no_data_404.txt*6,c01_epoch_added.json*2,c10_no_data_404.txt*7"]),
-    ("f5-stale-after", ["--cases", "c01_epoch_added.json,c06_truncated.json,c07_broken.json"]),
+    ("f5-stale-after", ["--cases", "c01_epoch_added.json,c06_truncated.json,c07_broken.json,c06_truncated.json"]),
     ("f5-window-swallow", ["--cases", "c01_epoch_added.json*6,c04_user_resets_up.json*2,c04_user_resets_up.json|boot_id=439041555|time=20|total=2500"]),
     ("f5-form-calib", ["--counting", "0", "--valid", "0"]),   # real build only
     # window rule for an own reset
@@ -500,7 +500,7 @@ MUTATIONS = [
      [("AtomSpectraRestBootConfig.cs", "if (Array.IndexOf(Levels, level) < 0)\n            {\n                message = \"level \"", "if (false)\n            {\n                message = \"level \"")], "gzip-write", False),
     # TCP Start asks instead of resetting the board
     ("tcp-join-sta", "TCP Continue on a counting board still sends -sta",
-     [("AtomSpectraTcpSession.cs", "if (plan != AtomSpectraRestStartPlan.Join) accepted &= Command(\"-sta\", commandTimeoutMs);", "accepted &= Command(\"-sta\", commandTimeoutMs);")], "console-tcp-start-continue", False),
+     [("AtomSpectraTcpSession.cs", "if (accepted && plan != AtomSpectraRestStartPlan.Join) accepted = Command(\"-sta\", commandTimeoutMs);", "accepted &= Command(\"-sta\", commandTimeoutMs);")], "console-tcp-start-continue", False),
     ("tcp-always-reset", "TCP Start resets the board for every new document again (no question)",
      [("AtomSpectraTcpSession.cs", "AtomSpectraRestBoardSample[] s = ProbeBoard(ProbeMs);   // with or without a window", "return AtomSpectraRestStartPlan.Restart; AtomSpectraRestBoardSample[] s = ProbeBoard(ProbeMs);   // with or without a window")], "console-tcp-start-continue", False),
     ("tcp-joined-stop", "TCP Stop of a joined acquisition sends -sto",
@@ -508,7 +508,7 @@ MUTATIONS = [
     ("tcp-counting", "TCP Start does not see that the board counts",
      [("AtomSpectraTcpSession.cs", "s[s.Length - 1].Time > s[0].Time", "false")], "console-tcp-start-continue", False),
     ("tcp-idle-asks", "TCP Start resets an idle board's (empty) spectrum without need",
-     [("AtomSpectraTcpSession.cs", "AtomSpectraRestStartPlan plan = AtomSpectraRestPolicy.PlanStart(false, Ask != null, counting, board, DocumentSeconds, DocumentCounts);", "AtomSpectraRestStartPlan plan = AtomSpectraRestStartPlan.Restart;")], "console-tcp-start-idle", False),
+     [("AtomSpectraTcpSession.cs", "AtomSpectraRestStartPlan plan = AtomSpectraRestPolicy.PlanStart(false, Ask != null, counting, board, DocumentSeconds, DocumentCounts, below >= 0);", "AtomSpectraRestStartPlan plan = AtomSpectraRestStartPlan.Restart;")], "console-tcp-start-idle", False),
     ("unreachable-period", "REST Start on an unreachable board names 60 s instead of the poll period",
      [("AtomSpectraRestSession.cs", "AtomSpectraTcpLog.Mask(client.BaseUrl), periodSeconds, LastErrorText", "AtomSpectraTcpLog.Mask(client.BaseUrl), 60, LastErrorText")], "rest-unreachable-text", False),
     # each rule cut out of the code; full run, the target must be the only red test
@@ -552,7 +552,7 @@ MUTATIONS = [
     ("nodata-every-404", "item 6: the no-data line is written at every 404 of the series",
      [("AtomSpectraRestSession.cs", "if (noDataReported || sample.AtMs - noDataSince <= 3 * period) return;", "if (sample.AtMs - noDataSince <= 3 * period) return;")], "f5-nodata-signal", True),
     ("stale-after", "item 7: the freshness mark does not follow the period",
-     [("AtomSpectraRestAcquisition.cs", "AtomSpectraTcpLog.StaleAfterSeconds = 2 * _period.EffectiveMs / 1000 + 5;", "")], "f5-stale-after", True),
+     [("AtomSpectraRestAcquisition.cs", "AtomSpectraTcpLog.SetRestLogStaleAfter(_client, 2 * _period.EffectiveMs / 1000 + 5);", "")], "f5-stale-after", True),
     ("swallow-line", "the swallowed external reset is not written to the log",
      [("AtomSpectraRestPolicy.cs", "if (windowChanges >= 2 && Note != null) Note(", "if (false && Note != null) Note(")], "f5-window-swallow", True),
     # each rule cut out
@@ -625,7 +625,7 @@ MUTATIONS = [
     ("gzip-status-wiped", "a broken gzip answer wipes the status (the board is taken for silent)",
      [("AtomSpectraRestClient.cs", "{ result.Error = problem; result.BodyBroken = broken; }", "{ result.Error = problem; result.BodyBroken = broken; if (broken) result.Status = 0; }")], "f5-linklost-gzip3", True),
     ("tcp-headless-has-windows", "the TCP Start plans as if there were a window (a counting board is 'asked', so refused)",
-     [("AtomSpectraTcpSession.cs", "PlanStart(false, Ask != null, counting, board, DocumentSeconds, DocumentCounts)", "PlanStart(false, true, counting, board, DocumentSeconds, DocumentCounts)")], "console-tcp-start-headless-counting", True),
+     [("AtomSpectraTcpSession.cs", "PlanStart(false, Ask != null, counting, board, DocumentSeconds, DocumentCounts, below >= 0)", "PlanStart(false, true, counting, board, DocumentSeconds, DocumentCounts)")], "console-tcp-start-headless-counting", True),
     ("tcp-headless-sends", "the TCP Start without a window does not refuse a stopped board with data (-sta goes out)",
      [("AtomSpectraTcpSession.cs", "            if (plan == AtomSpectraRestStartPlan.Ask)\n            {\n                // no window to ask in", "            if (false)\n            {\n                // no window to ask in")], "console-tcp-start-headless-stopped", True),
     ("tcp-headless-restart", "the TCP Start without a window restarts the board without a question (-sto -rst -sta), as before",
@@ -643,8 +643,10 @@ MUTATIONS = [
      [("AtomSpectraRestPolicy.cs", "return otherSpectrum || BoardBehindDocument(board, docSeconds, docCounts) ? AtomSpectraRestStartPlan.RefuseObserve : AtomSpectraRestStartPlan.Join;", "return AtomSpectraRestStartPlan.Join;")], "pr37-rest-observe-behind", False),
     ("pr37-channels-any", "R3: any profile channels are taken (16384, 6000)",
      [("AtomSpectraRestAcquisition.cs", "return profileChannels > 0 && profileChannels <= Channels && Channels % profileChannels == 0;", "return profileChannels > 0;")], "pr37-rest-channels", False),
-    ("pr37-json-depth", "R9: no depth limit (a deep answer ends the process with StackOverflowException)",
-     [("AtomSpectraRestClient.cs", "if (++_depth > MaxDepth) throw", "if (++_depth > int.MaxValue) throw")], "pr37-rest-json", False),
+    # The unbounded mutant killed the harness before it could report an assertion.
+    # Shift the boundary by one so the normal 64/65 contract is tested directly.
+    ("pr37-json-depth", "R9: one nesting level beyond the permitted limit is accepted",
+     [("AtomSpectraRestClient.cs", "if (++_depth > MaxDepth) throw", "if (++_depth > MaxDepth + 1) throw")], "pr37-rest-json", False),
     ("pr37-json-copy", "R4: every token test copies the rest of the text (quadratic parse)",
      [("AtomSpectraRestClient.cs", "return _pos + token.Length <= _text.Length && string.CompareOrdinal(_text, _pos, token, 0, token.Length) == 0;", "return _text.Substring(_pos).StartsWith(token, StringComparison.Ordinal);")], "pr37-rest-json", False),
     ("pr37-nan-time", "R9: NaN in time/lost is cast to int.MinValue",
@@ -681,7 +683,7 @@ REAL_MUTATIONS = [
     ("bm21-test-no-warning", "#BM-21: the test of the connection does not add the firmware warning under the status",
      [("AtomSpectraTcpDeviceForm.Rest.cs", "calib) + compression + network, fw);", "calib) + compression + network, null);")], "bm21-test-low"),
     ("calibration-before-length", "the board calibration is applied BEFORE the length checks (the old order)",
-     [(CTL, "if (e.Histogram.Length != spectrum.Spectrum.Length && session is AtomSpectraRestSession)", "if (boardCalibrationPending) { boardCalibrationPending = false; AtomSpectraTcpLog.Info(\"Cal\", ApplyBoardCalibration(spectrum, resultData.DeviceConfig, AtomSpectraRestCalibration.ForChannels(((AtomSpectraRestDataReadyArgs)e).Calibration, ((AtomSpectraRestDataReadyArgs)e).CalibChannels, e.Histogram.Length), configSaver)); }\n            if (e.Histogram.Length != spectrum.Spectrum.Length && session is AtomSpectraRestSession)")], "f5-ctl-length-first"),
+     [(CTL, "if ((e == null || e.Histogram.Length != spectrum.Spectrum.Length) && session is AtomSpectraRestSession)", "if (boardCalibrationPending) { boardCalibrationPending = false; AtomSpectraTcpLog.Info(\"Cal\", ApplyBoardCalibration(spectrum, resultData.DeviceConfig, AtomSpectraRestCalibration.ForChannels(((AtomSpectraRestDataReadyArgs)e).Calibration, ((AtomSpectraRestDataReadyArgs)e).CalibChannels, e.Histogram.Length), configSaver)); }\n            if ((e == null || e.Histogram.Length != spectrum.Spectrum.Length) && session is AtomSpectraRestSession)")], "f5-ctl-length-first"),
     ("no-fold-in-controller", "the controller gives the document the 8192-channel polynomial unfolded",
      [(CTL, "AtomSpectraRestCalibration.ForChannels(restSnapshot.Calibration, restSnapshot.CalibChannels, e.Histogram.Length)", "restSnapshot.Calibration")], "f5-ctl-length-first"),
     ("tcp-cal-ungated", "TCP -cal is taken at any N", [("AtomSpectraTcpDeviceController.Calibration.cs", "if (n != AtomSpectraRestSpectrum.Channels)", "if (false)")], "f5-tcp-cal-n"),
@@ -712,7 +714,7 @@ REAL_MUTATIONS = [
     ("bm22-no-resets", "#BM-22: the answer No still lets Clear go on",
      [("AtomSpectraTcpDeviceController.Rest.cs", "Clear: declined, nothing is cleared (document and board)\");\n                return false;", "Clear: declined, nothing is cleared (document and board)\");\n                return true;")], "bm22-no"),
     ("bm22-yes-no-reset", "#BM-22: the answer Yes does not reset the board",
-     [("AtomSpectraTcpDeviceController.Rest.cs", "bool ok = AtomSpectraRestUi.RunWithWait(delegate { return rest.ClearNow(CommandTimeoutMs); });", "bool ok = true;")], "bm22-yes"),
+     [("AtomSpectraTcpDeviceController.Rest.cs", "bool ok = AtomSpectraRestUi.RunWithWait(delegate { return rest.ClearNow(CommandTimeoutMs); }, false, out interrupted);", "interrupted = false; bool ok = true;")], "bm22-yes"),
     ("bm22-observe-board-question", "#BM-22: observe-only mode asks the board's question too",
      [("AtomSpectraTcpDeviceController.Rest.cs", "if (rest == null || rest.ObserveOnly)", "if (rest == null)")], "bm22-observe"),
     ("bm22-readfail-no-question", "#BM-22: a board that cannot be read clears the document without any question",
@@ -994,14 +996,24 @@ def build_real_mutant(tree_root, mdir, replacements):
     """a copy of the source tree (no bin/obj) with the patches, built by MSBuild; returns the exe directory"""
     if os.path.exists(mdir):
         shutil.rmtree(mdir, ignore_errors=True)
-    shutil.copytree(tree_root, mdir, ignore=shutil.ignore_patterns("bin", "obj", ".git"))
+    # Copy the build inputs only. Unrelated tools may contain junctions to retired probe builds.
+    for folder in ("BecquerelMonitor", "aswf/sdk/csharp", "docs", "packages"):
+        shutil.copytree(os.path.join(tree_root, folder), os.path.join(mdir, folder),
+                        ignore=shutil.ignore_patterns("bin", "obj", "*.pfx", "*.user"))
+    shutil.copy2(os.path.join(tree_root, "nuget.config"), mdir)
+    os.makedirs(os.path.join(mdir, "config"))
+    shutil.copy2(os.path.join(tree_root, "config", "NuclideDefinition.xml"), os.path.join(mdir, "config"))
     for rfile, old, new in replacements:
         patch_file(os.path.join(mdir, "BecquerelMonitor", rfile), old, new)
     # the recipe of AGENTS.md: MSBuild.exe on BecquerelMonitor.csproj with /p:GenerateManifests=false and its own output and obj directories
-    args = [MSBUILD, os.path.join("BecquerelMonitor", "BecquerelMonitor.csproj"), "/restore", "/t:Rebuild", "/p:Configuration=Release", "/p:Platform=AnyCPU", "/p:SignManifests=false", "/p:GenerateManifests=false",
-            "/p:OutputPath=bin\\" + TEST_OUT + "\\", "/p:IntermediateOutputPath=obj\\" + TEST_OUT + "\\", "/nologo", "/v:minimal"]
+    project = os.path.abspath(os.path.join(mdir, "BecquerelMonitor"))
+    exe_dir = os.path.join(project, "bin", TEST_OUT)
+    obj = os.path.join(project, "obj", TEST_OUT)
+    args = [MSBUILD, os.path.join(project, "BecquerelMonitor.csproj"), "/restore", "/t:Rebuild",
+            "/p:RestoreSources=" + os.path.abspath(os.path.join(mdir, "packages")),
+            "/p:Configuration=Release", "/p:Platform=AnyCPU", "/p:SignManifests=false", "/p:GenerateManifests=false",
+            "/p:OutputPath=" + exe_dir + "/", "/p:IntermediateOutputPath=" + obj + "/", "/nologo", "/v:minimal", "/nr:false"]
     p = subprocess.run(args, cwd=mdir, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    exe_dir = os.path.join(mdir, "BecquerelMonitor", "bin", TEST_OUT)
     if p.returncode != 0 or not os.path.isfile(os.path.join(exe_dir, "BecquerelMonitor.exe")):
         raise RuntimeError("MSBuild failed: " + (p.stdout + p.stderr)[-600:])
     return exe_dir
@@ -1030,6 +1042,7 @@ def real_only_checks(tag, results, required=()):
 def run_real_mutations(src_dir, work_dir):
     """REAL_MUTATIONS on the real build; a mutation is RED when its own scenario fails; the other real-only scenarios are printed (exactly one: informative)"""
     tree_root = os.path.dirname(os.path.abspath(src_dir))
+    targeted = os.environ.get("REST_TARGET_ONLY") == "1"
     real_scn = [s for s in SCENARIOS if s[0] in REAL_ONLY_MIN_CHECKS or s[0] in ("f5-ctl-calib", "f5-ctl-calib-channels", "f5-form-calib")]
     red = 0
     for mid, desc, replacements, target in REAL_MUTATIONS:
@@ -1041,11 +1054,12 @@ def run_real_mutations(src_dir, work_dir):
         except RuntimeError as e:
             print(f"REAL MUTATION {mid}: BUILD FAIL {e}", flush=True)
             continue
-        res = run_many(bdir, real_scn)
+        res = run_many(bdir, [s for s in real_scn if s[0] == target] if targeted else real_scn)
         failed = failed_scenarios(res)
         status = mutation_label(res, target)
         red += status == "RED"
-        print(f"REAL MUTATION {mid} ({desc}): {status}; red tests: {', '.join(failed) if failed else 'none'}; exactly one: {'yes' if failed == [target] else 'NO'}", flush=True)
+        scope = "target only" if targeted else "exactly one: " + ("yes" if failed == [target] else "NO")
+        print(f"REAL MUTATION {mid} ({desc}): {status}; red tests: {', '.join(failed) if failed else 'none'}; {scope}", flush=True)
         shutil.rmtree(mdir, ignore_errors=True)
     print(f"real-build mutations red: {red}/{len(REAL_MUTATIONS)}", flush=True)
     return red == len(REAL_MUTATIONS)
@@ -1115,7 +1129,11 @@ def run_rest_suite(exe_dir, src_dir, work_dir, *, skip_base=False):
     red = 0
     exactly_one = 0
     full_total = 0
+    targeted = os.environ.get("REST_TARGET_ONLY") == "1"
+    if targeted:
+        print("REST mutations: target only, no off-target checks", flush=True)
     for mid, desc, replacements, target, full in MUTATIONS:
+        full = full and not targeted
         mdir = os.path.join(rest_dir, "mut_" + mid)
         try:
             build_src(mdir, src_dir, replacements)

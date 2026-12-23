@@ -277,14 +277,11 @@ namespace BecquerelMonitor
         internal static void SetSpectrumTimes(EnergySpectrum spectrum, double measurementSeconds,
                                               DeviceConfigInfo deviceConfig, bool liveFromDevice)
         {
-            spectrum.MeasurementTime = measurementSeconds;
-            if (!liveFromDevice)
-            {
-                // Без подстановки: конфигурация прибора у идущего набора есть
-                // всегда (её требует старт), и такт брал её так же, без сторожа.
-                spectrum.LiveTime = Utils.LiveTime.Calculate(spectrum.MeasurementTime, spectrum.TotalPulseCount,
-                                                             deviceConfig.InputDeviceConfig.DeadTime());
-            }
+            if (liveFromDevice)
+                spectrum.MeasurementTime = measurementSeconds;
+            else
+                spectrum.SetCalculatedLiveTime(measurementSeconds, deviceConfig.InputDeviceConfig.DeadTime(),
+                    deviceConfig.LiveTimeWarningFraction);
         }
 
         // Idempotent lease release for teardown paths (document close / spectrum delete).
@@ -847,6 +844,25 @@ namespace BecquerelMonitor
             this.TryStopRecording(manual);
         }
 
+        // Stop is followed by saving the document. Never put a modal dialog
+        // between these operations or in the shutdown path.
+        internal static void ReportChannelLimit()
+        {
+            System.Diagnostics.Trace.WriteLine(Resources.ERRChannelLimit);
+            if (MainForm.ApplicationClosing) return;
+            var context = MainForm.originalContext;
+            if (context == null || !AppUi.HasWindows)
+            {
+                AppUi.Report(Resources.ERRChannelLimit, Resources.ErrorDialogTitle, MessageBoxIcon.Error);
+                return;
+            }
+            context.Post(_ =>
+            {
+                if (!MainForm.ApplicationClosing)
+                    AppUi.Report(Resources.ERRChannelLimit, Resources.ErrorDialogTitle, MessageBoxIcon.Error);
+            }, null);
+        }
+
         internal bool TryStopRecording(bool manual)
         {
             if (this.audioOperationInProgress)
@@ -925,6 +941,7 @@ namespace BecquerelMonitor
             {
                 return true;
             }
+            bool overflow = this.deviceController is AudioInputDeviceController input && input.LimitReached;
             if (audio)
             {
                 this.retryPresetAudioStop = false;
@@ -940,6 +957,7 @@ namespace BecquerelMonitor
             {
                 this.MeasurementTerminated(this, new EventArgs());
             }
+            if (overflow) ReportChannelLimit();
             return true;
         }
 
@@ -1048,6 +1066,18 @@ namespace BecquerelMonitor
         public void OnTimer(object sender, EventArgs e)
         {
             ResultDataStatus resultDataStatus = this.resultData.ResultDataStatus;
+            if (resultDataStatus.Recording && this.deviceController is AudioInputDeviceController input && input.LimitReached)
+            {
+                if (!this.audioOperationInProgress
+                    && (!resultDataStatus.AudioStopRequestedAt.HasValue || !resultDataStatus.WaveIn.BufferWorkerRunning)
+                    && TryStopRecording(false) && this.document != null)
+                {
+                    this.document.UpdateSpectrum = this.document.ResultDataFile.ResultDataList.Exists(
+                        data => data.ResultDataStatus.Recording);
+                    this.documentManager.SaveAfterMeasurementStop(this.document, this.saveOnMeasurementEnd);
+                }
+                return;
+            }
             if (resultDataStatus.AudioStopRequestedAt.HasValue)
             {
                 // A preset stop gets one automatic retry once the worker has exited.

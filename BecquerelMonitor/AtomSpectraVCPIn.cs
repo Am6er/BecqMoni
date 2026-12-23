@@ -21,7 +21,13 @@ namespace BecquerelMonitor
         private readonly ManualResetEvent onDataReceivedEvent = new ManualResetEvent(false);
         private byte[] input_buffer = new byte[1024];
         private int[] hystogram = new int[8192];
-        private int[] hystogram_buffered = new int[8192];
+        private int filled, series, readerSeries;
+        private volatile bool snapshotRejected;
+        private long rejectedSnapshots;
+        internal long RejectedSnapshots => Interlocked.Read(ref rejectedSnapshots);
+        private readonly int[] previousRaw = new int[8192];
+        private int previousSeconds = -1;
+        private int previousRejected;
         private int cpu_load;
         private enum State { Connecting, Connected };
         private int cps;
@@ -226,6 +232,8 @@ namespace BecquerelMonitor
         /// <summary>Порт открыт заново — надпись «порт потерян» снимается.</summary>
         internal void OnPortOpened()
         {
+            inPacket = false;
+            filled = 0;
             if (this.portLost)
             {
                 Trace.WriteLine("AtomSpectraVCPIn port is back " + this.name);
@@ -342,7 +350,9 @@ namespace BecquerelMonitor
         {
             this.guid = guid;
             Trace.WriteLine("AtomSpectraVCPIn instance created " + guid);
-            port = new SerialPort();
+            // Keep a full 8192-bin response even if the reader is descheduled.
+            // 32 KiB of counts plus framing, CRC and worst-case byte stuffing.
+            port = new SerialPort { ReadBufferSize = 128 * 1024 };
             port.BaudRate = baudrate;
             port.DataBits = 8;
             port.Parity = Parity.None;
@@ -522,6 +532,7 @@ namespace BecquerelMonitor
             switch (rx_byte)
             {
                 case SHPROTO_START: // clear all buffers
+                    if (inPacket) filled = 0; // interrupted packet may have been the status
                     inPacket = true;
                     packet.Clear();
                     rx_esc = false;
@@ -533,7 +544,11 @@ namespace BecquerelMonitor
                     break;
                 case SHPROTO_FINISH: // got packet, mark it to be parsed
                     inPacket = false;
-                    if (packet_length < 3 || rx_esc || rx_crc != 0) return false;
+                    if (packet_length < 3 || rx_esc || rx_crc != 0)
+                    {
+                        filled = 0; // a bad status must not bridge two transmissions
+                        return false;
+                    }
                     packet_length -= 3;
                     return true;
                 default: // just add byte to packet
@@ -544,6 +559,7 @@ namespace BecquerelMonitor
                     }
                     if (packet.Count == MAX_DATA_COUNT)
                     {
+                        filled = 0;
                         inPacket = false;
                         return false;
                     }
@@ -585,8 +601,128 @@ namespace BecquerelMonitor
             }
         }
 
+        // A reset or a new acquisition invalidates even a partially read frame.
+        // The reader alone owns the assembly buffer. Only the epoch crosses threads.
+        internal void BeginSeries()
+        {
+            Interlocked.Increment(ref series);
+            snapshotRejected = false;
+        }
+
+        internal bool SnapshotRejected => snapshotRejected;
+        internal int Series => Volatile.Read(ref series);
+
+        private int Word(int i)
+        {
+            return packet[i] | packet[i + 1] << 8 | packet[i + 2] << 16 | packet[i + 3] << 24;
+        }
+
+        private void AddBlock()
+        {
+            int offset = packet[0] | packet[1] << 8;
+            int n = (packet_length - 2) / 4;
+            if (offset == 0) filled = 0;
+            // After the last channel only status or a new zero offset is unambiguous.
+            // A repeated tail may belong to another transmission with a lost prefix.
+            if (filled == hystogram.Length)
+            {
+                filled = 0;
+                return;
+            }
+            // While assembling, allow exact retransmissions but never bridge a gap.
+            if (n == 0 || (packet_length - 2) % 4 != 0 || offset + n > hystogram.Length || offset > filled)
+            {
+                filled = 0;
+                return;
+            }
+            for (int j = 0; j < n; j++)
+            {
+                int value = Word(2 + j * 4) & 0x7FFFFFF;
+                if (offset + j < filled && hystogram[offset + j] != value)
+                {
+                    filled = 0;
+                    return;
+                }
+                hystogram[offset + j] = value;
+            }
+            filled = Math.Max(filled, offset + n);
+        }
+
+        private void PublishStatus(Func<int> channelCount)
+        {
+            bool complete = filled == hystogram.Length;
+            filled = 0;
+            if (!complete || (packet_length != 10 && packet_length < 14))
+            {
+                Interlocked.Increment(ref rejectedSnapshots);
+                snapshotRejected = true;
+                return;
+            }
+            int channels = channelCount();
+            if (channels < 0) return; // configuration was removed
+            int elapsed = Word(0) & 0x7FFFFFF;
+            int rejected = packet_length >= 14 ? Word(10) : 0;
+            int[] bins = AtomSpectraRestSpectrum.ChannelsSupported(channels)
+                ? AtomSpectraTcpAcquisition.Compress(hystogram, channels) : Array.Empty<int>();
+            if (bins == null || rejected < 0 || Regressed(elapsed, rejected))
+            {
+                Interlocked.Increment(ref rejectedSnapshots);
+                snapshotRejected = true;
+                return;
+            }
+            if (readerSeries != Volatile.Read(ref series)) return;
+            snapshotRejected = false;
+            cpu_load = packet[4] | packet[5] << 8;
+            cps = Word(6);
+            invalid_pulses = rejected;
+            var frame = new AtomSpectraVCPInDataReadyArgs(bins, cpu_load, elapsed, rejected) { Series = readerSeries };
+            hystogram.CopyTo(previousRaw, 0);
+            previousSeconds = elapsed;
+            previousRejected = rejected;
+            DataReady?.Invoke(this, frame);
+        }
+
+        private bool Regressed(int elapsed, int rejected)
+        {
+            if (previousSeconds < 0) return false;
+            if (elapsed < previousSeconds || rejected < previousRejected) return true;
+            for (int i = 0; i < hystogram.Length; i++)
+                if (hystogram[i] < previousRaw[i]) return true;
+            return false;
+        }
+
+        internal void ReceiveBytes(byte[] data, int count, Func<int> channelCount)
+        {
+            for (int i = 0; i < count && thread_alive; i++)
+            {
+                int epoch = Volatile.Read(ref series);
+                if (readerSeries != epoch)
+                {
+                    readerSeries = epoch;
+                    filled = 0;
+                    inPacket = false;
+                    previousSeconds = -1;
+                }
+                if (!search_packet(data[i])) continue;
+                if (packet_cmd == 0x01)
+                {
+                    if (packet_length < 6) filled = 0;
+                    else AddBlock();
+                }
+                else if (packet_cmd == 0x04) PublishStatus(channelCount);
+                else if (packet_cmd == 0x03)
+                {
+                    string line = Encoding.ASCII.GetString(packet.ToArray(), 0, packet_length);
+                    Trace.WriteLine("Line received: " + line);
+                    OnLineReceived(line);
+                }
+            }
+        }
+
         private void ReadPort()
         {
+            Func<int> channels = () => DeviceConfigManager.GetInstance().DeviceConfigMap.TryGetValue(GUID, out var config)
+                ? config.NumberOfChannels : -1;
             byte[] tx_buffer = new byte[1024];
             State state = State.Connecting;
             while (thread_alive)
@@ -599,7 +735,6 @@ namespace BecquerelMonitor
 
                 if (state == State.Connecting)
                 {
-                    inPacket = false;
                     try
                     {
                         if (port.IsOpen) port.Close();
@@ -648,101 +783,15 @@ namespace BecquerelMonitor
                         }
                         port.Write(tx_buffer, 0, size);
 
-                        int incoming = port.BytesToRead;
+                        onDataReceivedEvent.Reset();
+                        int incoming = Math.Min(port.BytesToRead, input_buffer.Length);
                         if (incoming == 0)
                         {
-                            onDataReceivedEvent.Reset();
-                            if (thread_alive) onDataReceivedEvent.WaitOne();
+                            if (thread_alive && outcomming.IsEmpty) onDataReceivedEvent.WaitOne();
+                            continue;
                         }
-                        if (!thread_alive) break;
-                        if (incoming > input_buffer.Length) incoming = input_buffer.Length;
-                        port.Read(input_buffer, 0, incoming);
-                        for (int i = 0; i < incoming && thread_alive; i++)
-                        {
-                            if (!search_packet(input_buffer[i])) continue;
-                            if (packet_cmd == 0x01) //hystogram
-                            {
-                                if (packet_length < 2) continue;
-                                int offset = packet[0] | (packet[1] << 8);
-                                int count = (packet_length - 2) / 4;
-                                for (int j = 0; j < count; j++)
-                                {
-                                    int index = offset + j;
-                                    if (index < hystogram.Length)
-                                    {
-                                        int value = packet[j * 4 + 2] | (packet[j * 4 + 3] << 8) | (packet[j * 4 + 4] << 16) | (packet[j * 4 + 5] << 24);
-                                        hystogram[index] = value & 0x7FFFFFF;
-                                    }
-                                }
-                            }
-                            else if (packet_cmd == 0x04) //elapsed time
-                            {
-                                if (packet_length < 10) continue;
-                                int elapsed_time = (packet[0] | (packet[1] << 8) | (packet[2] << 16) | (packet[3] << 24));
-                                elapsed_time &= 0x7FFFFFF;
-                                cpu_load = packet[4] | (packet[5] << 8);
-                                cps = packet[6] | (packet[7] << 8) | (packet[8] << 16) | (packet[9] << 24);
-                                // packet_length excludes both CRC bytes.
-                                if (packet_length >= 14)
-                                {
-                                    invalid_pulses = (packet[10] | (packet[11] << 8) | (packet[12] << 16) | (packet[13] << 24));
-                                }
-                                //elapsed_time_static = elapsed_time;
-                                //cps_static = cps;
-                                hystogram.CopyTo(hystogram_buffered, 0);
-                                // TryGetValue: the UI thread can Remove/Add configs while
-                                // this reader thread runs; a missing GUID used to throw
-                                // KeyNotFoundException, swallowed as a bogus "PortFailure".
-                                DeviceConfigInfo deviceConfigInfo;
-                                if (!DeviceConfigManager.GetInstance().DeviceConfigMap.TryGetValue(GUID, out deviceConfigInfo))
-                                {
-                                    continue;
-                                }
-                                int channels = deviceConfigInfo.NumberOfChannels;
-                                if (!AtomSpectraRestSpectrum.ChannelsSupported(channels))
-                                {
-                                    // The controller stops on an incompatible snapshot length.
-                                    DataReady?.Invoke(this, new AtomSpectraVCPInDataReadyArgs(Array.Empty<int>(), cpu_load, elapsed_time, invalid_pulses));
-                                    continue;
-                                }
-                                if (channels < hystogram_buffered.Length)
-                                {
-                                    int[] hystogram_compress = new int[channels];
-                                    int mul = hystogram_buffered.Length / channels;
-                                    try
-                                    {
-                                        for (int ch = 0; ch < channels; ch++)
-                                        {
-                                            for (int cch = 0; cch < mul; cch++)
-                                            {
-                                                hystogram_compress[ch] += hystogram_buffered[ch * mul + cch];
-                                            }
-                                        }
-                                    } catch (Exception ex)
-                                    {
-                                        Trace.WriteLine(ex);
-                                    }
-                                    if (DataReady != null) DataReady(this, new AtomSpectraVCPInDataReadyArgs(hystogram_compress, cpu_load, elapsed_time, invalid_pulses));
-                                } else
-                                {
-                                    // Hand the subscribers their own COPY: the handler runs
-                                    // deferred via SynchronizationContext.Post, while
-                                    // hystogram_buffered is overwritten every second - a busy
-                                    // UI used to receive a torn histogram (the compressed
-                                    // branch above already passes a fresh array).
-                                    if (DataReady != null) DataReady(this, new AtomSpectraVCPInDataReadyArgs((int[])hystogram_buffered.Clone(), cpu_load, elapsed_time, invalid_pulses));
-                                }
-                            }
-                            else if (packet_cmd == 0x03) //printf
-                            {
-                                byte[] arr = new byte[packet_length];
-                                packet.CopyTo(0, arr, 0, packet_length);
-                                string str = Encoding.ASCII.GetString(arr, 0, packet_length);
-                                Trace.WriteLine("Line received: " + str);
-                                // `AMBER166`: ответ на `-sho` поглощается здесь.
-                                this.OnLineReceived(str);
-                            }
-                        }
+                        int read = port.Read(input_buffer, 0, incoming);
+                        ReceiveBytes(input_buffer, read, channels);
                     }
                     catch (Exception ex)
                     {
@@ -846,6 +895,8 @@ namespace BecquerelMonitor
         private int cpu_load;
         private int elapsed_time;
         private int invalid_pulses;
+
+        internal int Series { get; set; }
 
         public int InvalidPulses
         {

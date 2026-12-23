@@ -1656,6 +1656,10 @@ namespace BecquerelMonitor
                                 {
                                     readyState = state;
                                 }
+                                if (packet.BROKEN && (readyState == State.Connected || readyState == State.Recording))
+                                {
+                                    setFailure(BecquerelMonitor.Properties.Resources.ERRBleSnapshot);
+                                }
                                 if (packet.BROKEN || (readyState != State.Connected && readyState != State.Recording) || packet.SPECTRUM == null)
                                 {
                                     break;
@@ -2051,10 +2055,9 @@ namespace BecquerelMonitor
             if (buffer == null || SIZE < HeaderSize || SIZE > MaxPacketSize || SIZE > buffer.Length)
                 throw new InvalidDataException("RadiaCode spectrum packet length is invalid.");
 
-            Time_s = BitConverter.ToUInt32(buffer, 16);
-            a0 = BitConverter.ToSingle(buffer, 20);
-            a1 = BitConverter.ToSingle(buffer, 24);
-            a2 = BitConverter.ToSingle(buffer, 28);
+            uint seconds = BitConverter.ToUInt32(buffer, 16);
+            if (seconds > int.MaxValue)
+                throw new InvalidDataException("RadiaCode elapsed time exceeds the document range.");
             // ZipData spectrum starts from index = 32
             int last_value = 0;
             int result;
@@ -2111,10 +2114,19 @@ namespace BecquerelMonitor
                         default:
                             throw new InvalidDataException("RadiaCode spectrum packet has an unsupported block format.");
                     }
+                    if (result < 0)
+                        throw new InvalidDataException("RadiaCode channel count is outside the document range.");
                     last_value = result;
                     sp.Add(result);
                 }
             }
+            // The caller also caches the packet calibration. Commit it only for a complete spectrum.
+            if (sp.Count != ChannelCount)
+                throw new InvalidDataException("RadiaCode spectrum packet is missing channels.");
+            Time_s = seconds;
+            a0 = BitConverter.ToSingle(buffer, 20);
+            a1 = BitConverter.ToSingle(buffer, 24);
+            a2 = BitConverter.ToSingle(buffer, 28);
             Spectrum = sp.ToArray();
         }
     }

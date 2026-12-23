@@ -635,8 +635,57 @@ namespace BecquerelMonitor
             return true;
         }
 
+        // A bad background must never be treated as an absent or zero-rate background.
+        internal static string LiveTimeWarning(EnergySpectrum spectrum)
+        {
+            if (spectrum == null) return null;
+            var exposure = spectrum.Exposure;
+            if (spectrum.HasUnreliableLiveTime)
+            {
+                string message = Resources.LiveTimeUnreliable;
+                if (exposure != null && exposure.OverloadIntervals > 0)
+                    message += Environment.NewLine + string.Format(CultureInfo.InvariantCulture,
+                        Resources.LiveTimeOverloadHistory, exposure.FirstOverloadSecond,
+                        exposure.LastOverloadSecond, exposure.OverloadSeconds);
+                return message;
+            }
+            if (exposure?.Status == LiveTimeStatus.HighDeadTime)
+                return string.Format(CultureInfo.InvariantCulture, Resources.LiveTimeHighWarning,
+                    100 * exposure.PeakDeadFraction);
+            return null;
+        }
+
+        internal bool CanCompareExposure(ResultData other)
+        {
+            return other.EnergySpectrum?.HasUnreliableLiveTime != true &&
+                (this.backgroundMode != BackgroundMode.Substract ||
+                 other.BackgroundEnergySpectrum?.HasUnreliableLiveTime != true);
+        }
+
+        internal string LiveTimeRefusal
+        {
+            get
+            {
+                if (this.activeResultData?.EnergySpectrum?.HasUnreliableLiveTime == true)
+                    return LiveTimeWarning(this.activeResultData.EnergySpectrum);
+                if (this.backgroundMode != BackgroundMode.Invisible &&
+                    this.activeResultData?.BackgroundEnergySpectrum?.HasUnreliableLiveTime == true)
+                    return Resources.LiveTimeBackgroundUnreliable + Environment.NewLine +
+                        LiveTimeWarning(this.activeResultData.BackgroundEnergySpectrum);
+
+                return null;
+            }
+        }
+
         void EnsureSelectionAnalytics()
         {
+            // Selection statistics use the attached background even if the curve is hidden.
+            if (this.LiveTimeRefusal != null || this.activeResultData?.BackgroundEnergySpectrum?.HasUnreliableLiveTime == true)
+            {
+                this.selectionAnalytics = new SelectionAnalytics();
+                this.selectionAnalyticsDirty = true;
+                return;
+            }
             if (!this.selectionAnalyticsDirty)
             {
                 return;
@@ -1843,8 +1892,67 @@ namespace BecquerelMonitor
             {
                 return;
             }
+            if (this.LiveTimeRefusal != null)
+            {
+                this.DrawUnreliableSpectrum(graphics);
+                return;
+            }
             this.EnsureViewData();
+            var state = graphics.Save();
             this.DrawChart(graphics);
+            graphics.Restore(state);
+            string warning = LiveTimeWarning(this.activeResultData?.EnergySpectrum);
+            if (warning == null)
+                warning = LiveTimeWarning(this.activeResultData?.BackgroundEnergySpectrum);
+            if (this.resultDataList.Any(item => item != this.activeResultData && item.Visible && !CanCompareExposure(item)))
+                warning = Resources.LiveTimeComparisonSkipped;
+            if (warning != null)
+            {
+                var bounds = new Rectangle(8, 8, Math.Max(1, this.ClientSize.Width - 16), 48);
+                TextRenderer.DrawText(graphics, warning, this.Font, bounds, Color.DarkOrange,
+                    Color.LemonChiffon, TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+            }
+        }
+
+        // Draw only the original channel counts while a quantitative result is unsafe.
+        void DrawUnreliableSpectrum(Graphics g)
+        {
+            g.Clear(this.BackColor);
+            var spectrum = this.activeResultData?.EnergySpectrum;
+            if (spectrum == null) return;
+            string message = this.LiveTimeRefusal;
+            int messageWidth = Math.Max(1, this.ClientSize.Width - 16);
+            Size messageSize = TextRenderer.MeasureText(message, this.Font,
+                new Size(messageWidth, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, message, this.Font,
+                new Rectangle(8, 8, messageWidth, messageSize.Height), Color.DarkRed,
+                TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+            string observed = Resources.LiveTimeObservedCps + ": " +
+                spectrum.ObservedCountRate.ToString("f2", CultureInfo.InvariantCulture) + " cps";
+            int observedY = 12 + messageSize.Height;
+            g.DrawString(observed, this.Font, Brushes.Black, 8, observedY);
+            int[] counts = spectrum.Spectrum;
+            if (counts == null || counts.Length == 0 || this.ClientSize.Width < 30 || this.ClientSize.Height < 75)
+                return;
+            int left = 12, right = this.ClientSize.Width - 12, top = observedY + 28, bottom = this.ClientSize.Height - 24;
+            if (bottom <= top) return;
+            int maximum = 1;
+            foreach (int count in counts) maximum = Math.Max(maximum, count);
+            g.DrawLine(Pens.Gray, left, bottom, right, bottom);
+            g.DrawLine(Pens.Gray, left, top, left, bottom);
+            // Preserve narrow peaks when many channels share a screen pixel.
+            for (int x = left; x <= right; x++)
+            {
+                int from = (int)((long)(x - left) * counts.Length / (right - left + 1));
+                int end = (int)((long)(x - left + 1) * counts.Length / (right - left + 1));
+                end = Math.Min(counts.Length, Math.Max(from + 1, end));
+                int peak = 0;
+                for (int i = from; i < end; i++) peak = Math.Max(peak, counts[i]);
+                int y = bottom - (int)((double)peak / maximum * (bottom - top));
+                g.DrawLine(Pens.SteelBlue, x, bottom, x, y);
+            }
+            g.DrawString(Resources.ChartHeaderChannel + " / " + Resources.ChartHeaderGrossCounts,
+                this.Font, Brushes.Black, left, bottom + 2);
         }
 
         // Token: 0x060004B3 RID: 1203 RVA: 0x00016A8C File Offset: 0x00014C8C
@@ -1860,6 +1968,12 @@ namespace BecquerelMonitor
                 return;
             }
             this.energySpectrum = this.activeResultData.EnergySpectrum;
+            if (this.LiveTimeRefusal != null)
+            {
+                this.InvalidateSelectionAnalytics();
+                this.preparedViewDataDirty = true;
+                return;
+            }
             // ⛔ (`AMBER109`, П167 28.09.2026) Фон в чужой калибровке вид держит
             // ПЕРЕЛОЖЕННЫМ в шкалу спектра по перекрытию энергий: панель
             // выделения, фон под курсором, отрисовка и подгонка вертикали брали
@@ -1867,12 +1981,22 @@ namespace BecquerelMonitor
             // уезжал на −18…+7 % (`RC103_Th232WT20`). Равные калибровки — тот
             // же объект документа, побитово прежнее.
             EnergySpectrum background = this.activeResultData.BackgroundEnergySpectrum;
+            if (background?.HasUnreliableLiveTime == true && this.backgroundMode == BackgroundMode.Invisible)
+                background = null;
             bool backgroundHasNoScale = background != null && background.EnergyCalibration == null;
             this.backgroundCalibrationRefusal = backgroundHasNoScale
                 ? Resources.ResourceManager.GetString("ChartBackgroundWithoutCalibration", CultureInfo.CurrentUICulture)
                 : null;
-            this.backgroundEnergySpectrum = backgroundHasNoScale ? null
-                : SpectrumAriphmetics.BackgroundInScaleOf(background, this.energySpectrum);
+            try
+            {
+                this.backgroundEnergySpectrum = backgroundHasNoScale ? null
+                    : SpectrumAriphmetics.BackgroundInScaleOf(background, this.energySpectrum);
+            }
+            catch (OverflowException)
+            {
+                this.backgroundEnergySpectrum = null;
+                this.backgroundCalibrationRefusal = Resources.ERRChannelLimit;
+            }
             if (this.numberOfChannels > 0 && this.numberOfChannels != this.energySpectrum.NumberOfChannels)
             {
                 this.dirty = true;
@@ -1979,14 +2103,27 @@ namespace BecquerelMonitor
                 EfficiencyConfigData efficiency = this.activeResultData.Efficiency;
                 if (this.backgroundEnergySpectrum != null && this.backgroundEnergySpectrum.EffectiveLiveTime != 0.0)
                 {
-                    this.normByEffBgEnergySpectrum = SpectrumAriphmetics.NormalizeSpectrum(this.backgroundEnergySpectrum, efficiency);
+                    this.normByEffBgEnergySpectrum = NormalizeForView(this.backgroundEnergySpectrum, efficiency);
                 }
                 else
                 {
                     this.normByEffBgEnergySpectrum = this.backgroundEnergySpectrum;
                 }
 
-                this.normByEffEnergySpectrum = SpectrumAriphmetics.NormalizeSpectrum(this.energySpectrum, efficiency);
+                this.normByEffEnergySpectrum = NormalizeForView(this.energySpectrum, efficiency);
+            }
+        }
+
+        private EnergySpectrum NormalizeForView(EnergySpectrum spectrum, EfficiencyConfigData efficiency)
+        {
+            try
+            {
+                return SpectrumAriphmetics.NormalizeSpectrum(spectrum, efficiency);
+            }
+            catch (OverflowException)
+            {
+                this.backgroundCalibrationRefusal = Resources.ERRChannelLimit;
+                return null;
             }
         }
 
@@ -2111,6 +2248,7 @@ namespace BecquerelMonitor
 
             foreach (ResultData resultData in this.resultDataList)
             {
+                if (resultData != activeResultData && !CanCompareExposure(resultData)) continue;
                 EnergySpectrum energySpectrum = resultData.EnergySpectrum;
                 for (int j = 0; j < energySpectrum.NumberOfChannels - 1; j++)
                 {
@@ -2301,6 +2439,7 @@ namespace BecquerelMonitor
                             this.totalMinValue = 1.0 / this.energySpectrum.EffectiveLiveTime * 0.7;
                             foreach (ResultData resultData2 in this.resultDataList)
                             {
+                                if (resultData2 != activeResultData && !CanCompareExposure(resultData2)) continue;
                                 double candidate = 1.0 / resultData2.EnergySpectrum.EffectiveLiveTime * 0.7;
                                 if (candidate < this.totalMinValue)
                                 {
@@ -2448,7 +2587,7 @@ namespace BecquerelMonitor
                     : this.backgroundEnergySpectrum;
                 Parallel.For(0, this.backgroundNumberOfChannels, l =>
                 {
-                    this.backgroundEnergySpectrum.DrawingSpectrum[l] = (double)source.Spectrum[l];
+                    this.backgroundEnergySpectrum.DrawingSpectrum[l] = source != null ? (double)source.Spectrum[l] : 0.0;
                 });
             }
 
@@ -2490,7 +2629,7 @@ namespace BecquerelMonitor
                     }
                     else if (SpectrumAriphmetics.NormalizeRefusal(resultData.Efficiency) == null)
                     {
-                        source = SpectrumAriphmetics.NormalizeSpectrum(resultData.EnergySpectrum, resultData.Efficiency);
+                        source = NormalizeForView(resultData.EnergySpectrum, resultData.Efficiency);
                     }
                     else
                     {
@@ -2721,7 +2860,7 @@ namespace BecquerelMonitor
             for (int i = 0; i < this.resultDataList.Count; i++)
             {
                 ResultData resultData = this.resultDataList[i];
-                if (resultData != this.activeResultData && resultData.Visible)
+                if (resultData != this.activeResultData && resultData.Visible && CanCompareExposure(resultData))
                 {
                     using (Pen pen7 = new Pen(colorConfig.GetSpectrumColor(i)))
                     {

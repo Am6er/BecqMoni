@@ -416,6 +416,19 @@ namespace BecquerelMonitor
             this.validCntTextBox.Text = activeResultData.EnergySpectrum.ValidPulseCount.ToString(CultureInfo.InvariantCulture);
             long invalidPulseCount = activeResultData.EnergySpectrum.TotalPulseCount - activeResultData.EnergySpectrum.ValidPulseCount;
             this.invalidCountsTextBox.Text = invalidPulseCount.ToString(CultureInfo.InvariantCulture); //invalid pulses
+            string liveTimeWarning = EnergySpectrumView.LiveTimeWarning(activeResultData.EnergySpectrum);
+            this.toolTip1.SetToolTip(this.liveTimetextBox, liveTimeWarning ?? "");
+            this.toolTip1.SetToolTip(this.deadTimetextBox, liveTimeWarning ?? "");
+            this.toolTip1.SetToolTip(this.countRateTextBox,
+                activeResultData.EnergySpectrum.HasUnreliableLiveTime ? Resources.LiveTimeObservedCps : "");
+            if (activeResultData.EnergySpectrum.HasUnreliableLiveTime)
+            {
+                this.liveTimetextBox.Text = Resources.LiveTimeUnavailable;
+                this.countRateTextBox.Text = activeResultData.EnergySpectrum.ObservedCountRate.ToString("f2", CultureInfo.InvariantCulture);
+                this.deadTimetextBox.Text = Resources.LiveTimeUnavailable;
+                this.deadTimetextBox.ForeColor = Color.DarkRed;
+                return;
+            }
             this.liveTimetextBox.Text = activeResultData.EnergySpectrum.LiveTime.ToString("f2", CultureInfo.InvariantCulture);
             double cps = 0.0;
             double deadTime = 0.0;
@@ -848,14 +861,13 @@ namespace BecquerelMonitor
                 return;
             }
             ResultData activeResultData = activeDocument.ActiveResultData;
-            this.textBox1.Text = Path.GetFileName(openFileDialog.FileName);
-            activeResultData.BackgroundSpectrumFile = Path.GetFileName(openFileDialog.FileName);
-            activeResultData.BackgroundSpectrumPathname = openFileDialog.FileName;
+
             // (`AMBER256`, решение Amber 20.10.2026 «Принимать везде») Отказа
             // «Несовместимые параметры каналов.» здесь больше нет: фон с другим
             // числом каналов `LoadBackgroundSpectrum` перекладывает по энергии
             // в шкалу спектра (`DocumentManager.AlignBackgroundChannels`).
-            this.documentManager.LoadBackgroundSpectrum(activeResultData);
+            if (!this.documentManager.TrySelectBackground(activeResultData, openFileDialog.FileName)) return;
+            this.textBox1.Text = activeResultData.BackgroundSpectrumFile;
             activeDocument.Dirty = true;
             this.ShowDocumentStatus();
             this.mainForm.ShowMeasurementResult(true);
@@ -1210,18 +1222,19 @@ namespace BecquerelMonitor
             }
 
             EnergySpectrum energySpectrum = resultData.EnergySpectrum;
-            resultData.EnergySpectrum = new EnergySpectrum(resultData.DeviceConfig.ChannelPitch, resultData.DeviceConfig.NumberOfChannels);
-            resultData.EnergySpectrum.EnergyCalibration = resultData.DeviceConfig.EnergyCalibration.Clone();
-            resultData.EnergySpectrum.MeasurementTime = energySpectrum.MeasurementTime;
-            resultData.EnergySpectrum.TotalPulseCount = energySpectrum.TotalPulseCount;
-            resultData.EnergySpectrum.NumberOfSamples = energySpectrum.NumberOfSamples;
-            resultData.EnergySpectrum.LiveTime = Utils.LiveTime.Calculate(resultData.EnergySpectrum.MeasurementTime,
-                                                                            resultData.EnergySpectrum.TotalPulseCount,
-                                                                            resultData.DeviceConfig.InputDeviceConfig.DeadTime());
+            var rebuilt = new EnergySpectrum(resultData.DeviceConfig.ChannelPitch, resultData.DeviceConfig.NumberOfChannels);
+            rebuilt.EnergyCalibration = resultData.DeviceConfig.EnergyCalibration.Clone();
+            rebuilt.MeasurementTime = energySpectrum.MeasurementTime;
+            rebuilt.TotalPulseCount = energySpectrum.TotalPulseCount;
+            rebuilt.NumberOfSamples = energySpectrum.NumberOfSamples;
             foreach (Pulse pulse in resultData.PulseCollection.Pulses)
             {
-                resultData.EnergySpectrum.Increment(pulse.Height);
+                rebuilt.Increment(pulse.Height);
             }
+            rebuilt.Exposure = energySpectrum.Exposure?.Clone();
+            rebuilt.SetCalculatedLiveTime(rebuilt.MeasurementTime, resultData.DeviceConfig.InputDeviceConfig.DeadTime(),
+                resultData.DeviceConfig.LiveTimeWarningFraction);
+            resultData.EnergySpectrum = rebuilt;
         }
 
         // Token: 0x060002A3 RID: 675 RVA: 0x0000C2AC File Offset: 0x0000A4AC

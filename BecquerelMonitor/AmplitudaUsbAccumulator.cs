@@ -67,6 +67,14 @@ namespace BecquerelMonitor
         // Bins ADC codes into the spectrum; returns how many passed the thresholds (inclusive).
         public static int Apply(int[] spectrum, ushort[] codes, int count, int shift, int lowerThreshold, int upperThreshold)
         {
+            return Apply(spectrum, codes, count, shift, lowerThreshold, upperThreshold, 0);
+        }
+
+        internal static int Apply(int[] spectrum, ushort[] codes, int count, int shift, int lowerThreshold, int upperThreshold, long valid)
+        {
+            if (count == 0) return 0;
+            // Publish an entire batch or none of it. Several codes may hit the same bin.
+            int[] next = (int[])spectrum.Clone();
             int accepted = 0;
             for (int i = 0; i < count; i++)
             {
@@ -80,9 +88,11 @@ namespace BecquerelMonitor
                 {
                     continue;
                 }
-                spectrum[channel]++;
+                next[channel] = checked(next[channel] + 1);
                 accepted++;
             }
+            if (valid > long.MaxValue - accepted) throw new OverflowException();
+            next.CopyTo(spectrum, 0);
             return accepted;
         }
 

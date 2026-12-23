@@ -9,6 +9,7 @@ namespace BecquerelMonitor
         BlockReset,     // NOT taken: counts or time went down - the block lost its memory
         BlockStopped,   // taken; the block is not acquiring although nobody stopped it
         BlockCeiling,   // taken; a channel hit 65535 and the block stopped itself
+        ChannelLimit,   // keep the previous good reading and stop before Int32 overflow
         Ignored         // not armed: the block is not verified empty, or is already folded
     }
 
@@ -106,7 +107,15 @@ namespace BecquerelMonitor
             {
                 return AmplitudaSerialVerdict.BlockReset;
             }
-            last = block;
+            if (block.Length != baseChannels.Length) return AmplitudaSerialVerdict.BlockReset;
+            for (int i = 0; i < block.Length; i++)
+            {
+                if (block[i] < 0 || (last != null && block[i] < last[i]))
+                    return AmplitudaSerialVerdict.BlockReset;
+                if ((long)baseChannels[i] + block[i] > int.MaxValue)
+                    return AmplitudaSerialVerdict.ChannelLimit;
+            }
+            last = (int[])block.Clone();
             lastSum = sum;
             lastLive = liveSeconds;
             openAdjust = 0;

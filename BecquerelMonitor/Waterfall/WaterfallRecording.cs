@@ -348,6 +348,8 @@ namespace BecquerelMonitor
 
         static double Live(EnergySpectrum spectrum)
         {
+            if (spectrum.HasUnreliableLiveTime && spectrum.Exposure?.Status != LiveTimeStatus.Pending)
+                throw new InvalidDataException(Properties.Resources.LiveTimeUnreliable);
             double value = spectrum.LiveTime;
             if (value < 0 || double.IsNaN(value) || double.IsInfinity(value))
                 throw new InvalidDataException(Get("RecordClock"));
@@ -411,6 +413,7 @@ namespace BecquerelMonitor
                 Spectrum = (int[])spectrum.Spectrum.Clone(),
                 MeasurementTime = spectrum.MeasurementTime,
                 LiveTime = spectrum.LiveTime,
+                Exposure = spectrum.Exposure?.Clone(),
                 EnergyCalibration = spectrum.EnergyCalibration?.Clone()
             };
         }

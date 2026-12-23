@@ -238,7 +238,7 @@ namespace BecquerelMonitor
             if (spectrum == null || inputDeviceConfig == null) return false;
             double deadTime = inputDeviceConfig.DeadTime();
             if (deadTime == 0) return false;
-            spectrum.LiveTime = Utils.LiveTime.Calculate(spectrum.MeasurementTime, spectrum.TotalPulseCount, deadTime);
+            spectrum.SetCalculatedLiveTime(spectrum.MeasurementTime, deadTime);
             return true;
         }
 

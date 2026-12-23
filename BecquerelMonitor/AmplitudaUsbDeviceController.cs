@@ -44,6 +44,7 @@ namespace BecquerelMonitor
         DateTime endBeforeSession;
         bool keepEndWithoutData;
         bool sessionHadData;
+        bool limitReached;
 
         public AmplitudaUsbDeviceController()
         {
@@ -175,6 +176,7 @@ namespace BecquerelMonitor
                 return RefuseStart(DescribeOpenError(error, config.SerialNumber));
             }
 
+            limitReached = false;
             this.reader = newReader;
             this.resultData = resultData;
             lowerThreshold = config.LowerThreshold;
@@ -295,20 +297,32 @@ namespace BecquerelMonitor
             {
                 return false;
             }
-            int accepted = AmplitudaUsbAccumulator.Apply(spectrum.Spectrum, batch.Codes, batch.Count, shift, lowerThreshold, upperThreshold);
-            // TotalPulseCount takes EVERY device event, including those cut by the thresholds:
-            // the stock live time formula T - N * DeadTime() then equals the device's own live time.
-            spectrum.TotalPulseCount += batch.Count;
-            spectrum.ValidPulseCount += accepted;
-            elapsedMicros += batch.RealMicros;
-            sessionDeviceMicros += batch.RealMicros;
+            TimeSpan elapsed;
+            try
+            {
+                // Check the time and both counters before committing any bin.
+                long next = checked(elapsedMicros + batch.RealMicros);
+                elapsed = TimeSpan.FromTicks(checked(next * 10));
+                long session = checked(sessionDeviceMicros + batch.RealMicros);
+                long total = checked(spectrum.TotalPulseCount + batch.Count);
+                int accepted = AmplitudaUsbAccumulator.Apply(spectrum.Spectrum, batch.Codes, batch.Count, shift,
+                    lowerThreshold, upperThreshold, spectrum.ValidPulseCount);
+                spectrum.TotalPulseCount = total; // includes events cut by thresholds
+                spectrum.ValidPulseCount += accepted;
+                elapsedMicros = next;
+                sessionDeviceMicros = session;
+            }
+            catch (OverflowException)
+            {
+                limitReached = true;
+                return false;
+            }
             if (batch.Frames > 0 || batch.Count > 0 || batch.RealMicros > 0)
             {
                 sessionHadData = true;      // P309: a frame of this session reached the document
             }
 
             // Through ticks (100 ns): TimeSpan.FromSeconds rounds to a whole millisecond.
-            TimeSpan elapsed = TimeSpan.FromTicks(elapsedMicros * 10);
             resultData.ResultDataStatus.ElapsedTime = elapsed;
             resultData.ResultDataStatus.TotalTime = elapsed;
             return true;
@@ -327,12 +341,13 @@ namespace BecquerelMonitor
             if (reader != null)
             {
                 reader.Stop();      // the thread is gone, so the last batch is complete
-                Drain();
+                if (!limitReached) Drain();
             }
             EnergySpectrum spectrum = resultData.EnergySpectrum;
             // MeasurementController.OnTimer no longer ticks for a stopped spectrum: write the final values here.
-            spectrum.MeasurementTime = elapsedMicros / 1.0E+06;
-            spectrum.LiveTime = Utils.LiveTime.Calculate(spectrum.MeasurementTime, spectrum.TotalPulseCount, deadSeconds);
+            if (!KeepsEndWithoutData)
+                spectrum.SetCalculatedLiveTime(elapsedMicros / 1.0E+06, deadSeconds,
+                    resultData.DeviceConfig?.LiveTimeWarningFraction ?? 0);
             // P309: no data in this session - the end of the continued document stays.
             resultData.EndTime = KeepsEndWithoutData ? endBeforeSession : DateTime.Now;
             resultData.ResultDataStatus.Recording = false;
@@ -357,7 +372,8 @@ namespace BecquerelMonitor
             {
                 failed.MeasurementController.NotifyMeasurementStoppedByDevice();
             }
-            AppUi.Report(message, "", MessageBoxIcon.None);
+            if (limitReached) MeasurementController.ReportChannelLimit();
+            else AppUi.Report(message, "", MessageBoxIcon.None);
         }
 
         public override void StopMeasurement(ResultData resultData)
@@ -370,7 +386,8 @@ namespace BecquerelMonitor
                     return;
                 }
                 FinishSession();
-                ReportLoss();
+                if (limitReached) MeasurementController.ReportChannelLimit();
+                else ReportLoss();
             }
             catch (Exception)
             {

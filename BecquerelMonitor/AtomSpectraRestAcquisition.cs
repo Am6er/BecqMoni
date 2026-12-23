@@ -83,7 +83,7 @@ namespace BecquerelMonitor
 
         public static AtomSpectraRestBoardSample ToSample(AtomSpectraRestDataReadyArgs d, long atMs)
         {
-            return new AtomSpectraRestBoardSample { HasData = true, Time = d.ElapsedTime, Total = d.Total, HistOk = d.HistOk, AtMs = atMs, Bins = d.Histogram, Epoch = d.Epoch };
+            return new AtomSpectraRestBoardSample { HasData = true, Time = d.ElapsedTime, Total = d.Total, HistOk = d.HistOk, LiveSeconds = d.LiveSeconds, InvalidPulses = d.InvalidPulses, AtMs = atMs, Bins = d.Histogram, Epoch = d.Epoch };
         }
 
         // /api/spectrum.json is the primary source: one snapshot carries counts, time, live time and rejected pulses together;
@@ -244,10 +244,9 @@ namespace BecquerelMonitor
                 if (o.ContainsKey("live"))
                 {
                     double lv = AtomSpectraJson.GetNumber(o, "live", double.NaN);
-                    if (AtomSpectraRestSpectrum.Finite(lv))
-                    {
-                        liveVal = lv;
-                    }
+                    // The firmware also uses a bare nan token for an unavailable clock
+                    // (live-nan). Keep that legacy sentinel distinct from null, strings and infinity.
+                    liveVal = o["live"] is double && !double.IsInfinity(lv) ? lv : -1;
                 }
 
                 long total = sum;

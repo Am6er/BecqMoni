@@ -1528,8 +1528,8 @@ namespace BecquerelMonitor
             // поля не уменьшает. Спектр без живого — побитово прежние числа.
             if (!(energySpectrum.EffectiveLiveTime > 0.0))
             {
-                doseRate.Refusal = DoseRateCoefficients.Text(
-                    "DoseRateNoTime", "Dose rate: the reference spectrum has zero measurement time.");
+                doseRate.Refusal = energySpectrum.HasUnreliableLiveTime ? Properties.Resources.LiveTimeUnreliable :
+                    DoseRateCoefficients.Text("DoseRateNoTime", "Dose rate: the reference spectrum has zero measurement time.");
                 return doseRate;
             }
 

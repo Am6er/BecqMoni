@@ -4,6 +4,125 @@ using System.Xml.Serialization;
 
 namespace BecquerelMonitor
 {
+    public enum LiveTimeSource { Unknown, Calculated, DeviceMeasured, AssumedRealTime, Combined }
+    public enum LiveTimeStatus { Unknown, Valid, Saturated, Invalid, HighDeadTime, Pending }
+
+    // Optional XML element. Its absence is the old file format where zero meant unknown.
+    public sealed class LiveTimeRecord
+    {
+        public LiveTimeSource Source { get; set; }
+        public LiveTimeStatus Status { get; set; }
+        public double PeakDeadFraction { get; set; }
+        public int OverloadIntervals { get; set; }
+        public double OverloadSeconds { get; set; }
+        public double FirstOverloadSecond { get; set; }
+        public double LastOverloadSecond { get; set; }
+
+        // Only compare complete, non-overlapping acquisition windows. Repeated UI
+        // ticks and duplicates of the same packet must not count as extra intervals.
+        private double start;
+        private long counts;
+        private double tau;
+        private bool sampling;
+        // A missing REST clock can temporarily select the model. Keep the last
+        // device reading across those packets, independent of the current source.
+        private double lastDeviceLive;
+
+        internal void CheckClock(double live)
+        {
+            if (live + 1 < lastDeviceLive) Status = LiveTimeStatus.Invalid;
+            if (live > lastDeviceLive && Finite(live)) lastDeviceLive = live;
+        }
+
+        internal bool Unreliable => Status == LiveTimeStatus.Invalid || Status == LiveTimeStatus.Saturated
+            || Status == LiveTimeStatus.Pending || OverloadIntervals > 0;
+
+        public LiveTimeRecord Clone()
+        {
+            var copy = (LiveTimeRecord)MemberwiseClone();
+            copy.sampling = false;
+            return copy;
+        }
+
+        internal static LiveTimeRecord Combine(EnergySpectrum a, EnergySpectrum b)
+        {
+            if (a.Exposure == null && b.Exposure == null) return null;
+            var x = a.Exposure ?? new LiveTimeRecord();
+            var y = b.Exposure ?? new LiveTimeRecord();
+            bool saturated = x.Status == LiveTimeStatus.Saturated || y.Status == LiveTimeStatus.Saturated;
+            return new LiveTimeRecord
+            {
+                Source = LiveTimeSource.Combined,
+                Status = saturated ? LiveTimeStatus.Saturated :
+                    a.HasUnreliableLiveTime || b.HasUnreliableLiveTime ? LiveTimeStatus.Invalid :
+                    x.Status == LiveTimeStatus.HighDeadTime || y.Status == LiveTimeStatus.HighDeadTime
+                        ? LiveTimeStatus.HighDeadTime : LiveTimeStatus.Unknown,
+                PeakDeadFraction = Math.Max(x.PeakDeadFraction, y.PeakDeadFraction),
+                OverloadIntervals = checked(x.OverloadIntervals + y.OverloadIntervals),
+                OverloadSeconds = x.OverloadSeconds + y.OverloadSeconds,
+                FirstOverloadSecond = x.OverloadIntervals > 0 ? x.FirstOverloadSecond :
+                    y.OverloadIntervals > 0 ? a.MeasurementTime + y.FirstOverloadSecond : 0,
+                LastOverloadSecond = y.OverloadIntervals > 0 ? a.MeasurementTime + y.LastOverloadSecond : x.LastOverloadSecond
+            };
+        }
+
+        internal void Observe(double time, long total, double deadTime, double live, double warning)
+        {
+            bool measured = Source == LiveTimeSource.DeviceMeasured;
+            if (Status == LiveTimeStatus.Pending) Status = LiveTimeStatus.Unknown;
+            if (time < 0 || !Finite(time) || total < 0 || !(deadTime >= 0) || !Finite(deadTime)
+                || !Finite(live) || live < 0 || live > time)
+            {
+                Status = LiveTimeStatus.Invalid;
+                return;
+            }
+            if (time == 0)
+            {
+                if (!Unreliable && total > 0) Status = LiveTimeStatus.Pending;
+                return;
+            }
+            if (measured && live == 0)
+            {
+                // A whole-second hardware clock can still read zero at startup.
+                if (!Unreliable) Status = LiveTimeStatus.Pending;
+                return;
+            }
+            double fraction = measured ? 1 - live / time : total * deadTime / time;
+            if (measured) sampling = false;
+            PeakDeadFraction = Math.Max(PeakDeadFraction, Math.Min(1, fraction));
+            if (!measured && (!sampling || time < start || total < counts || deadTime != tau || time - start >= 1))
+            {
+                bool cumulative = !sampling || time < start || total < counts || deadTime != tau;
+                if (cumulative)
+                {
+                    start = 0;
+                    counts = 0;
+                }
+                double duration = time - start;
+                double occupied = (total - counts) * deadTime;
+                PeakDeadFraction = Math.Max(PeakDeadFraction, Math.Min(1, occupied / duration));
+                if (occupied >= duration && (!cumulative || OverloadIntervals == 0))
+                {
+                    if (OverloadIntervals == 0) FirstOverloadSecond = start;
+                    LastOverloadSecond = time;
+                    OverloadSeconds += duration;
+                    if (OverloadIntervals < int.MaxValue) OverloadIntervals++;
+                }
+                sampling = true;
+                tau = deadTime;
+                counts = total;
+                start = time;
+            }
+            if (Status == LiveTimeStatus.Invalid) return;
+            if (Status == LiveTimeStatus.Saturated || OverloadIntervals > 0 || live == 0 || (!measured && fraction >= 1))
+                Status = LiveTimeStatus.Saturated;
+            else Status = warning > 0 && warning < 1 && PeakDeadFraction >= warning
+                ? LiveTimeStatus.HighDeadTime : LiveTimeStatus.Valid;
+        }
+
+        internal static bool Finite(double value) => !double.IsInfinity(value) && !double.IsNaN(value);
+    }
+
     public class EnergySpectrum
     {
         public int NumberOfChannels
@@ -79,6 +198,54 @@ namespace BecquerelMonitor
             }
         }
 
+        public LiveTimeRecord Exposure { get; set; }
+
+        [XmlIgnore]
+        public bool HasUnreliableLiveTime => Exposure != null && (Exposure.Unreliable
+            || !LiveTimeRecord.Finite(liveTime) || !LiveTimeRecord.Finite(measurementTime)
+            || liveTime < 0 || liveTime > measurementTime
+            || (liveTime == 0 && measurementTime > 0 && Exposure.Status == LiveTimeStatus.Valid));
+
+        [XmlIgnore]
+        public double ObservedCountRate => measurementTime > 0 && LiveTimeRecord.Finite(measurementTime)
+            ? validPulseCount / measurementTime : 0;
+
+        public void SetCalculatedLiveTime(double seconds, double tau, double warning = 0)
+        {
+            measurementTime = seconds;
+            long events = TotalPulseCount; // rejected pulses also occupy the electronics
+            liveTime = events == 0 && seconds > 0 ? seconds :
+                Utils.LiveTime.Calculate(seconds, events, tau);
+            if (Exposure == null) Exposure = new LiveTimeRecord();
+            Exposure.Source = tau == 0 ? LiveTimeSource.AssumedRealTime : LiveTimeSource.Calculated;
+            Exposure.Observe(seconds, events, tau, liveTime, warning);
+            if (HasUnreliableLiveTime) liveTime = 0;
+        }
+
+        public void SetDeviceLiveTime(double seconds, double live, double warning = 0)
+        {
+            // A whole-second device clock may repeat. A rollback beyond one tick
+            // within the same acquisition invalidates its cumulative exposure.
+            if (Exposure == null) Exposure = new LiveTimeRecord();
+            if (Exposure.Source == LiveTimeSource.DeviceMeasured && seconds >= measurementTime)
+                Exposure.CheckClock(liveTime);
+            Exposure.CheckClock(live);
+            SetAdjustedDeviceLiveTime(seconds, live, warning);
+        }
+
+        // AmplitudaSerialSession.Apply checks the raw clock before accepting a frame.
+        // Its estimate for a running block includes a page-read correction which
+        // disappears at Stop or Pour, so this estimate need not be monotonic.
+        internal void SetAdjustedDeviceLiveTime(double seconds, double live, double warning)
+        {
+            if (Exposure == null) Exposure = new LiveTimeRecord();
+            measurementTime = seconds;
+            liveTime = live;
+            Exposure.Source = LiveTimeSource.DeviceMeasured;
+            Exposure.Observe(seconds, TotalPulseCount, 0, live, warning);
+            if (HasUnreliableLiveTime) liveTime = 0;
+        }
+
         public double LiveTime
         {
             get
@@ -93,7 +260,8 @@ namespace BecquerelMonitor
 
         /// <summary>
         /// (`AMBER35`, 15.09.2026) ЗНАМЕНАТЕЛЬ СКОРОСТИ СЧЁТА этого спектра —
-        /// живое время, если задано (&gt; 0), иначе полное. Правило одно на
+        /// при явном отказе 0 (вычисление запрещено), для остальных — живое
+        /// время, если задано (&gt; 0), иначе полное. Правило одно на
         /// всё приложение и живёт в <see cref="Utils.LiveTime.Effective"/>;
         /// здесь только вход к нему. На него делят активность выделения, зоны,
         /// мощность дозы, нормировку фона при вычитании, график в имп/с и
@@ -108,7 +276,7 @@ namespace BecquerelMonitor
         {
             get
             {
-                return Utils.LiveTime.Effective(this.liveTime, this.measurementTime);
+                return HasUnreliableLiveTime ? 0 : Utils.LiveTime.Effective(this.liveTime, this.measurementTime);
             }
         }
 
@@ -201,8 +369,11 @@ namespace BecquerelMonitor
             double channel = value / this.channelPitch;
             if (channel < this.numberOfChannels && channel < this.spectrum.Length)
             {
-                this.spectrum[(int)channel]++;
-                this.validPulseCount++;
+                // Neither counter may change if the other no longer fits.
+                int bin = checked(this.spectrum[(int)channel] + 1);
+                long valid = checked(this.validPulseCount + 1);
+                this.spectrum[(int)channel] = bin;
+                this.validPulseCount = valid;
             }
         }
 
@@ -214,6 +385,7 @@ namespace BecquerelMonitor
             this.measurementTime = 0.0;
             this.numberOfSamples = 0L;
             this.liveTime = 0.0;
+            this.Exposure = null;
         }
 
         /// <summary>
@@ -274,6 +446,7 @@ namespace BecquerelMonitor
             returnValue.numberOfChannels = this.numberOfChannels;
             returnValue.measurementTime = this.measurementTime;
             returnValue.liveTime = this.liveTime;
+            returnValue.Exposure = Exposure?.Clone();
             returnValue.energyCalibration = this.energyCalibration.Clone();
             returnValue.numberOfSamples = this.numberOfSamples;
             returnValue.totalPulseCount = this.totalPulseCount;

@@ -3,8 +3,22 @@ using System.Xml.Serialization;
 
 namespace BecquerelMonitor
 {
+    // Round-trip newer settings without interpreting them. XmlSerializer still
+    // binds recognised fields to their typed properties and validates them.
+    public abstract class ExtensibleConfigSection
+    {
+        [XmlAnyElement]
+        public System.Xml.XmlElement[] ExtraElements { get; set; }
+
+        [XmlNamespaceDeclarations]
+        public XmlSerializerNamespaces ExtraNamespaces { get; set; }
+
+        [XmlAnyAttribute]
+        public System.Xml.XmlAttribute[] ExtraAttributes { get; set; }
+    }
+
     // Token: 0x0200011D RID: 285
-    public class GlobalConfigInfo
+    public class GlobalConfigInfo : ExtensibleConfigSection
     {
         public SpectrogramSettings Spectrogram { get; set; } = new SpectrogramSettings();
 
@@ -599,7 +613,7 @@ namespace BecquerelMonitor
     /// этой настройкой окном отчёта). ⛔ Умолчание источника состава — «From NucBase»
     /// (решение Amber 07.10.2026), остальные шесть — включены, как у полей прибора.
     /// </summary>
-    public class FsaCalculationSettings
+    public class FsaCalculationSettings : ExtensibleConfigSection
     {
         public bool DbLookupsForFsa { get; set; } = true;
 

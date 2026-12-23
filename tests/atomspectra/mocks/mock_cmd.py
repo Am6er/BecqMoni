@@ -23,6 +23,7 @@ def main():
     parser.add_argument("--cycles", type=int, default=8)
     parser.add_argument("--connections", type=int, default=2)
     parser.add_argument("--drop-cycle", type=int, default=-1)
+    parser.add_argument("--drop-after-start", action="store_true")
     parser.add_argument("--down-ms", type=int, default=0)
     parser.add_argument("--stale-join", action="store_true")
     parser.add_argument("--expected", type=str, default=None)
@@ -119,7 +120,10 @@ def main():
         reader_alive = threading.Event()
         reader_alive.set()
 
-        def reader_thread_final():
+        # A dropped socket can finish after the next accept. Bind this connection's
+        # objects so its finally cannot mark the replacement reader as stopped.
+        def reader_thread_final(conn=conn, k=k, reader_alive=reader_alive,
+                                decoder=decoder, send_lock=send_lock):
             # Feed every received byte to the decoder; answer every text command with "-ok".
             try:
                 while True:
@@ -194,6 +198,12 @@ def main():
                     break   # silent from here on: the socket stays open below while the client keeps it
                 # Check drop condition
                 if k == 0 and args.drop_cycle == c:
+                    if args.drop_after_start:
+                        deadline = time.monotonic() + 15
+                        while not os.path.exists(args.log + ".begun"):
+                            if time.monotonic() >= deadline:
+                                raise RuntimeError("no successful Begin before disconnect")
+                            time.sleep(0.01)
                     # Send the first part based on order, then close
                     if args.order == "hs":
                         # Send histogram part

@@ -5,17 +5,48 @@ using BecquerelMonitor;
 static class Runner
 {
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
+        try { return Run(args); }
+        catch (Exception ex) { Console.Error.WriteLine(ex); return 2; }
+    }
+
+    static int Run(string[] args)
+    {
+        if (args.Length == 1 && args[0] == "--window") return WindowChecks.Run();
+        if (args.Length > 0 && args[0] == "--storage-worker")
+            return StorageRiskTests.Worker(args);
+        if (args.Length > 0 && args[0] == "--recording-worker")
+            return RecordingRiskTests.Worker(args);
+        if (args.Length == 2 && args[0] == "--vcp-replay")
+            return VcpRiskTests.Replay(args[1]);
+        if (args.Length == 2 && args[0] == "--vcp-wire")
+            return VcpRiskTests.ReplayWire(args[1]);
+        if (args.Length == 2 && args[0] == "--vcp-capture")
+            return VcpRiskTests.CaptureWire(args[1]);
+        if (args.Length == 1 && args[0] == "--channel-limit")
+            return RiskTests.CheckChannelLimit();
+        string one = args.Length == 2 && args[0] == "--one" ? args[1] : null;
+        if (one == null)
+            foreach (var arg in args)
+                if (arg != "--risk" && arg != "--stress") return 2;
+        bool quick = one != null || Array.IndexOf(args, "--risk") >= 0;
+        RiskTests.Stress = Array.IndexOf(args, "--stress") >= 0;
+        int risk = 0;
         int count = 0, errors = 0, usb = 0, serial = 0;
         foreach (var type in Assembly.GetExecutingAssembly().GetTypes())
         {
+            bool critical = type.Name.EndsWith("RiskTests", StringComparison.Ordinal);
+            if (quick && !critical) continue;
             if (!type.Name.EndsWith("Tests", StringComparison.Ordinal)) continue;
             foreach (var method in type.GetMethods(BindingFlags.Static | BindingFlags.Public))
             {
                 if (!method.Name.StartsWith("Test", StringComparison.Ordinal) || method.GetParameters().Length != 0) continue;
+                if (!RiskTests.Stress && method.Name == "TestAcceleratedDay") continue;
+                if (one != null && type.Name + "." + method.Name != one) continue;
                 Console.WriteLine(type.Name + "." + method.Name);
                 count++;
+                if (critical) risk++;
                 if (type.Namespace == "AmplitudaSerialTests") serial++;
                 if (type.Namespace == "AmplitudaUsbTests") usb++;
                 try { method.Invoke(null, null); }
@@ -28,7 +59,8 @@ static class Runner
         }
         errors += AmplitudaSerialTests.T.Failed + AmplitudaUsbTests.T.Failed;
         Console.WriteLine("{0} tests, {1} failures, {2} skipped", count, errors, AmplitudaUsbTests.T.Skipped);
-        return errors == 0 && serial >= 91 && usb >= 33 ? 0 : 1;
+        if (one != null) return count == 1 ? (errors == 0 ? 0 : 1) : 2;
+        return errors == 0 && risk >= (RiskTests.Stress ? 78 : 77) && (quick || (serial >= 91 && usb >= 33)) ? 0 : 1;
     }
 }
 

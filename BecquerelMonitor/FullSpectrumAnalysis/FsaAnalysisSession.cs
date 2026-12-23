@@ -113,6 +113,13 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
 
         FsaResult result;
         ResultData resultSource;
+        bool resultUsesBackground;
+
+        bool UnreliableResult()
+        {
+            return resultSource?.EnergySpectrum?.HasUnreliableLiveTime == true ||
+                (resultUsesBackground && resultSource?.BackgroundEnergySpectrum?.HasUnreliableLiveTime == true);
+        }
         string stamp = "";
         CancellationTokenSource activeCancellation;
         bool documentClosed;
@@ -300,7 +307,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             {
                 lock (this.sync)
                 {
-                    return this.result;
+                    return UnreliableResult() ? null : this.result;
                 }
             }
         }
@@ -314,7 +321,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 source.EnergySpectrum, source.FwhmCalibration);
             lock (this.sync)
             {
-                return ReferenceEquals(source, this.resultSource) && this.result?.ActivityInputStamp == input
+                return !UnreliableResult() && ReferenceEquals(source, this.resultSource) && this.result?.ActivityInputStamp == input
                     ? this.result : null;
             }
         }
@@ -598,6 +605,20 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             // спектра не снимается, отпечаток не считается, счёт не ставится.
             if (this.OffReason != FsaOffReason.None)
             {
+                return;
+            }
+
+            // Reject before the acquisition throttle can retain a previous fit.
+            if (resultData.EnergySpectrum.HasUnreliableLiveTime ||
+                (subtractBackground && resultData.BackgroundEnergySpectrum?.HasUnreliableLiveTime == true))
+            {
+                lock (this.sync)
+                {
+                    this.ResetLocked();
+                    this.status = Properties.Resources.LiveTimeUnreliable;
+                    this.lastStartUtc = DateTime.MinValue;
+                    this.activeCancellation?.Cancel();
+                }
                 return;
             }
 
@@ -1804,6 +1825,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                         this.stamp = job.Stamp;
                         this.result = computed;
                         this.resultSource = job.Source;
+                        this.resultUsesBackground = job.SubtractBackground;
                         this.status = message;
                     }
                 }
@@ -2059,6 +2081,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                     this.stamp = job.Stamp;
                     this.result = computed;
                     this.resultSource = job.Source;
+                    this.resultUsesBackground = job.SubtractBackground;
                     this.status = message;
                 }
                 else if (this.result == null)
@@ -2303,7 +2326,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
                 // этой части отчёт FSA показывал прежние Бк, а панель выделения
                 // и ось имп/с — новые. "R" — поправка бывает меньше десятой
                 // доли секунды, и округление её съело бы.
-                "|", spectrum.LiveTime.ToString("R", CultureInfo.InvariantCulture),
+                "|", spectrum.LiveTime.ToString("R", CultureInfo.InvariantCulture), spectrum.HasUnreliableLiveTime ? "!" : "",
                 "|", subtractBackground ? "bg" : "nobg",
                 "|", BackgroundStamp(background),
                 "|", MatrixInputStamp(resultData.Efficiency),
@@ -2426,7 +2449,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             return string.Concat(
                 background.TotalPulseCount.ToString(CultureInfo.InvariantCulture),
                 ":", background.NumberOfChannels.ToString(CultureInfo.InvariantCulture),
-                ":", background.LiveTime.ToString("R", CultureInfo.InvariantCulture),
+                ":", background.LiveTime.ToString("R", CultureInfo.InvariantCulture), background.HasUnreliableLiveTime ? "!" : "",
                 ":", background.MeasurementTime.ToString("R", CultureInfo.InvariantCulture),
                 ":", CalibrationStamp(background, null));
         }

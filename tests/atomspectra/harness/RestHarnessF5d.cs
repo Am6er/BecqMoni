@@ -175,18 +175,28 @@ namespace RestHarness
         static void F5dStaleAfter()
         {
             int old = AtomSpectraTcpLog.StaleAfterSeconds;
+            var prior = AtomSpectraRestClient.Current;
+            var client = Client();
+            var a = new AtomSpectraRestAcquisition(client, 1, 8192);
             try
             {
                 AtomSpectraTcpLog.StaleAfterSeconds = 7;   // what the controller sets for a configured 1 s
-                var a = new AtomSpectraRestAcquisition(Client(), 1, 8192);
+                AtomSpectraRestClient.Current = client;
                 Check(a.PollOnce() && AtomSpectraTcpLog.StaleAfterSeconds == 7, "a full poll at the configured period: 7 s stays");
                 Check(!a.PollOnce() && a.EffectivePeriodMs == 2000, "c06: skipped poll, period 2 s");
                 Check(AtomSpectraTcpLog.StaleAfterSeconds == 9, "period 2 s: stale after 9 s (got " + AtomSpectraTcpLog.StaleAfterSeconds + ")");
                 Check(!a.PollOnce() && a.EffectivePeriodMs == 4000, "c07: skipped poll, period 4 s");
                 Check(AtomSpectraTcpLog.StaleAfterSeconds == 13, "period 4 s: stale after 13 s (got " + AtomSpectraTcpLog.StaleAfterSeconds + ")");
-                a.Dispose();
+                AtomSpectraRestClient.Current = Client();
+                Check(!a.PollOnce() && AtomSpectraTcpLog.StaleAfterSeconds == 13,
+                    "an earlier session cannot change the active log threshold");
             }
-            finally { AtomSpectraTcpLog.StaleAfterSeconds = old; }
+            finally
+            {
+                a.Dispose();
+                AtomSpectraRestClient.Current = prior;
+                AtomSpectraTcpLog.StaleAfterSeconds = old;
+            }
         }
 
         // (8)the first change of the triple after our reset is its answer; a further change inside the window is swallowed and

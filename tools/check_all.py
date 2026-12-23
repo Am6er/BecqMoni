@@ -21,7 +21,7 @@ u"""Читатель сторожей (`T220`): зовёт каждый стор
 Такие перечислены в `KNOWN_RED` с номером строки, которая их держит, и идут
 только по `--all`; когда строка закрыта — перенести в `GUARDS`.
 
-  python tools/check_all.py [--all] [--only имя,имя] [--fail-fast] [--quiet]
+  python tools/check_all.py [--all] [--probes DIR] [--only имя,имя] [--fail-fast] [--quiet]
 
   --all        звать и заведомо красные (`KNOWN_RED`), для полной картины;
   --only       звать только названные (имена — без `check_` и `.py`);
@@ -79,6 +79,7 @@ def guard_rel(name):
 
 # (имя, доводы, что судит). Все — без доводов зелены на штатной области.
 GUARDS = [
+    (u'measurements', [], u'целостность измерений, время, фон, активность и отказ записи (T271)'),
     (u'registry_refs', [], u'ссылки `T<n>` в оснастке, приложении и журналах против TODO.md/DONE.md'),
     (u'build_recipe', [], u'копии рецепта MSBuild без /p:GenerateManifests=false'),
     (u'resx', [], u'пары Foo.resx / Foo.ru.resx: непереведённое'),
@@ -428,6 +429,7 @@ def main(argv=None):
     ap.add_argument('--only', default=None, help=u'звать только названные, через запятую')
     ap.add_argument('--fail-fast', action='store_true', help=u'остановиться на первом отказе')
     ap.add_argument('--quiet', action='store_true', help=u'не печатать вывод зелёных')
+    ap.add_argument('--probes', type=os.path.abspath, help=u'каталог заверенных проб build_all.ps1')
     args = ap.parse_args(argv)
 
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -454,6 +456,12 @@ def main(argv=None):
     results = []
     missing = []
     for name, a, what, why in plan:
+        if args.probes:
+            if name in ('fsa_report_view', 'corpus_scenes', 'fsa_showcase', 'bq_summing',
+                        'electron_recipe', 'chain_cut', 'fsa_core_futures'):
+                a = a + ['--probes=' + args.probes]
+            elif name == 'eff_cover':
+                a = a + ['--exe=' + os.path.join(args.probes, 'EffCoverProbe.exe')]
         rc, dt, _ = run_guard(repo, name, a, args.quiet)
         if rc is None:
             missing.append(name)

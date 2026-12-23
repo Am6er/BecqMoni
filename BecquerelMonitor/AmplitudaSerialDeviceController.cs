@@ -134,6 +134,8 @@ namespace BecquerelMonitor
                 case AmplitudaSerialFailure.ChannelsExceedBlock:
                     return string.Format(CultureInfo.InvariantCulture, Resources.ERRAmplitudaSerialChannelsExceedBlock, portName, address,
                         configuredChannels, suggestedChannels);
+                case AmplitudaSerialFailure.ChannelLimit:
+                    return Resources.ERRChannelLimit;
                 case AmplitudaSerialFailure.BlockReset:
                     return Resources.MSGAmplitudaSerialBlockReset;
                 default:
@@ -456,7 +458,9 @@ namespace BecquerelMonitor
                 long counts = acquisition.TotalCounts;
                 spectrum.TotalPulseCount = counts;
                 spectrum.ValidPulseCount = counts;
-                spectrum.LiveTime = acquisition.LiveSeconds;
+                if (sessionHadData)
+                    spectrum.SetAdjustedDeviceLiveTime(acquisition.RealSeconds, acquisition.LiveSeconds,
+                        resultData.DeviceConfig?.LiveTimeWarningFraction ?? 0);
             }
             // Through ticks (100 ns): TimeSpan.FromSeconds rounds to a whole millisecond.
             // P280 (14.10.2026): the real time of the data in hand - the moment of the last
@@ -488,8 +492,9 @@ namespace BecquerelMonitor
             List<AmplitudaSerialWarning> warnings = acquisition.TakeWarnings();
             EnergySpectrum spectrum = resultData.EnergySpectrum;
             // MeasurementController.OnTimer no longer ticks for a stopped spectrum: write the final values here.
-            spectrum.MeasurementTime = acquisition.RealSeconds;
-            spectrum.LiveTime = acquisition.LiveSeconds;
+            if (sessionHadData)
+                spectrum.SetAdjustedDeviceLiveTime(acquisition.RealSeconds, acquisition.LiveSeconds,
+                    resultData.DeviceConfig?.LiveTimeWarningFraction ?? 0);
             // P309: no reading in this session - the end of the continued document stays.
             resultData.EndTime = KeepsEndWithoutData ? endBeforeSession : DateTime.Now;
             resultData.ResultDataStatus.Recording = false;
@@ -603,7 +608,7 @@ namespace BecquerelMonitor
                 // Through `reporter`, not a modal box here: the core saves the document right
                 // after this returns (a Stop by preset time), and that save must not wait until
                 // somebody closes the box (A318, finding 3).
-                if (finishedFailure == AmplitudaSerialFailure.BlockReset)
+                if (finishedFailure == AmplitudaSerialFailure.BlockReset || finishedFailure == AmplitudaSerialFailure.ChannelLimit)
                 {
                     reporter.Report(DescribeFailure(finishedFailure, portName, address, channels, 0));
                 }

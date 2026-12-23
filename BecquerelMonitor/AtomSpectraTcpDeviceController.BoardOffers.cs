@@ -106,7 +106,8 @@ namespace BecquerelMonitor
                 return false;
             }
             int folded = foldChannels > 0 && boardBins.Length > foldChannels ? foldChannels : boardBins.Length;
-            return folded == documentChannels && boardBins.Length % folded == 0;
+            return folded == documentChannels && boardBins.Length % folded == 0
+                && AtomSpectraTcpAcquisition.Compress(boardBins, folded) != null;
         }
 
         // R1: "Replace document spectrum" only where the board's spectrum folds into the document's channels (SnapshotFits); otherwise
@@ -150,6 +151,8 @@ namespace BecquerelMonitor
                 return;
             }
 
+            // The confirmed replacement starts a different measurement.
+            spectrum.Exposure = null;
             CopySnapshot(r, spectrum, e, false);   // the board calibration comes with the first snapshot (boardCalibrationPending)
             AtomSpectraTcpLog.Info("Session", AtomSpectraTcpLog.Format("Replace: the document takes the board's spectrum of the question at once ({0} s, {1} counts, {2} channels)",
                 e.ElapsedTime, spectrum.ValidPulseCount, e.Histogram.Length));

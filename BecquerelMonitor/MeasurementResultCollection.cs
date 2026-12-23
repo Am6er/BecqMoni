@@ -35,7 +35,8 @@ namespace BecquerelMonitor
         {
             get
             {
-                return Utils.LiveTime.Effective(this.LiveTime, this.MeasurementTime);
+                return ResultData?.EnergySpectrum?.HasUnreliableLiveTime == true ? 0
+                    : Utils.LiveTime.Effective(this.LiveTime, this.MeasurementTime);
             }
         }
 

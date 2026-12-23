@@ -4,6 +4,7 @@ using System.Globalization;
 using System;
 using System.Diagnostics;
 using System.Windows.Forms;
+using System.Threading;
 using WinMM;
 
 namespace BecquerelMonitor
@@ -12,6 +13,7 @@ namespace BecquerelMonitor
     public class AudioInputDeviceController : DeviceController
     {
         private double? measurementDeadTime;
+        private double warningFraction;
 
         // Token: 0x17000295 RID: 661
         // (get) Token: 0x0600096E RID: 2414 RVA: 0x000373D8 File Offset: 0x000355D8
@@ -179,6 +181,7 @@ namespace BecquerelMonitor
             }
             // The open input and the pulse detector already use the settings selected at Start.
             this.measurementDeadTime = deadTime;
+            warningFraction = resultData.DeviceConfig?.LiveTimeWarningFraction ?? 0;
             return this.BeginRecording(resultData, waveIn, deviceId);
         }
 
@@ -208,6 +211,7 @@ namespace BecquerelMonitor
             ResultDataStatus resultDataStatus = resultData.ResultDataStatus;
             resultDataStatus.TimeInSamples = resultData.EnergySpectrum.NumberOfSamples;
             resultDataStatus.Recording = true;
+            Interlocked.Exchange(ref limitTicks, 0);
             waveIn.DataReady += this.waveIn_DataReady;
             try
             {
@@ -319,10 +323,40 @@ namespace BecquerelMonitor
             };
         }
 
+        // Stop joins the audio worker. Only the UI thread may perform it.
+        private readonly object bufferLock = new object();
+        private long limitTicks;
+        internal bool LimitReached => Interlocked.Read(ref limitTicks) != 0;
+
         // Token: 0x06000972 RID: 2418 RVA: 0x00037618 File Offset: 0x00035818
         void waveIn_DataReady(object sender, DataReadyEventArgs e)
         {
-            this.pulseDetector.ProcessWaveData(e.Data);
+            lock (bufferLock)
+            {
+                if (LimitReached) return;
+                try
+                {
+                    this.pulseDetector.ProcessWaveData(e.Data);
+                }
+                catch (OverflowException)
+                {
+                    Interlocked.CompareExchange(ref limitTicks, DateTime.Now.Ticks, 0);
+                }
+            }
+        }
+
+        internal void ClearAudioSpectrum(ResultData data)
+        {
+            // Serialize the entire reset, including an unfinished trigger, with
+            // the callback. Never hold this lock while joining the worker.
+            lock (bufferLock)
+            {
+                data.EnergySpectrum.Initialize();
+                data.PulseCollection.Clear();
+                if (pulseDetector is CorrelativePulseDetector detector) detector.ResetAfterClear();
+                data.ResultDataStatus.TimeInSamples = 0;
+                data.StartTime = DateTime.Now;
+            }
         }
 
         // Token: 0x06000973 RID: 2419 RVA: 0x0003762C File Offset: 0x0003582C
@@ -346,6 +380,9 @@ namespace BecquerelMonitor
             CloseInput(waveIn);
             waveIn.DataReady -= this.waveIn_DataReady;
 
+            long limit = Interlocked.Read(ref limitTicks);
+            if (limit != 0 && limit < stopRequestedAt.Ticks)
+                stopRequestedAt = new DateTime(Math.Max(limit, resultData.StartTime.Ticks), DateTimeKind.Local);
             status.TotalTime += stopRequestedAt - resultData.StartTime;
             status.ElapsedTime = status.TotalTime;
             status.TimeInSamples = this.pulseDetector.TimeInSamples;
@@ -360,9 +397,8 @@ namespace BecquerelMonitor
 
         internal void SetMeasurementTimes(EnergySpectrum spectrum, double measurementSeconds)
         {
-            spectrum.MeasurementTime = measurementSeconds;
-            spectrum.LiveTime = Utils.LiveTime.Calculate(measurementSeconds, spectrum.TotalPulseCount,
-                this.measurementDeadTime.GetValueOrDefault());
+            spectrum.SetCalculatedLiveTime(measurementSeconds,
+                this.measurementDeadTime.GetValueOrDefault(), warningFraction);
         }
 
         internal double? GetMeasurementDeadTime(EnergySpectrum spectrum)

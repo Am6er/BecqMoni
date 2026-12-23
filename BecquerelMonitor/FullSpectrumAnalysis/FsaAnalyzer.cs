@@ -13785,6 +13785,8 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             // тот же код отвергает словами (`FSABackgroundNoLiveTime` ниже),
             // доза — `DoseRateNoTime`; разбор один подменял число. Теперь —
             // отказ с причиной, как у прочих (`A312`). `!(x > 0)` ловит и NaN.
+            if (spectrum.HasUnreliableLiveTime || backgroundSpectrum?.HasUnreliableLiveTime == true)
+                return this.Refuse(FsaRefusal.NoLiveTime, Resources.LiveTimeUnreliable);
             double liveTime = spectrum.EffectiveLiveTime;
             if (!(liveTime > 0.0))
             {
@@ -19723,6 +19725,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
             copy.Spectrum = (int[])source.Spectrum.Clone();
             copy.MeasurementTime = source.MeasurementTime;
             copy.LiveTime = source.LiveTime;
+            copy.Exposure = source.Exposure?.Clone();
             copy.NumberOfSamples = source.NumberOfSamples;
             copy.TotalPulseCount = source.TotalPulseCount;
             copy.ValidPulseCount = source.ValidPulseCount;

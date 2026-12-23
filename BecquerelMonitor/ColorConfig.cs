@@ -5,7 +5,7 @@ using System.Xml.Serialization;
 namespace BecquerelMonitor
 {
     // Token: 0x02000120 RID: 288
-    public class ColorConfig
+    public class ColorConfig : ExtensibleConfigSection
     {
         internal static readonly Color DefaultGdmlBackgroundColor = Color.FromArgb(38, 43, 49);
         public SerializableColor GdmlBackgroundColor { get; set; } = DefaultGdmlBackgroundColor;

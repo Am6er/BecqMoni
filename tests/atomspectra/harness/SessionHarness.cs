@@ -558,8 +558,14 @@ namespace SessionHarness
             {
                 try
                 {
-                    string[] lines = File.ReadAllLines(path);
-                    foreach (string line in lines)
+                    // The emulator appends commands while the harness polls this file.
+                    // File.ReadAllLines denies Windows writers and can lose the very command under test.
+                    string text;
+                    using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    using (var reader = new StreamReader(file)) text = reader.ReadToEnd();
+                    if (text.Length > 0 && !text.EndsWith("\n", StringComparison.Ordinal))
+                        throw new IOException("Incomplete mock log record");
+                    foreach (string line in text.Split('\n'))
                     {
                         if (line.Contains("\"cmd\": "))
                         {
@@ -597,6 +603,7 @@ namespace SessionHarness
                 }
                 catch (IOException)
                 {
+                    if (attempt == 4) throw;
                     Thread.Sleep(100);
                 }
             }
@@ -650,6 +657,10 @@ namespace SessionHarness
             Func<int, string, int> body;
             switch (mode)
             {
+                case "fix-restart-unanswered": body = FixRestartUnanswered; break;
+                case "fix-startask-reset": body = (p, l) => FixStartAskReset(p, l, false); break;
+                case "fix-startask-growth": body = (p, l) => FixStartAskReset(p, l, true); break;
+                case "fix-join-retry": body = FixJoinRetry; break;
                 case "fix-reset": body = FixReset; break;
                 case "fix-ownreset": body = (p, l) => FixOwnReset(p, l, true); break;
                 case "fix-clear-buffered-zero": body = (p, l) => FixOwnReset(p, l, false); break;
@@ -710,7 +721,79 @@ namespace SessionHarness
             return string.Join(" ", cmds.Select(kv => kv.Key.ToString(CultureInfo.InvariantCulture) + ":" + kv.Value));
         }
 
-        // T1: 3 cycles, the link drops, the board is reset meanwhile; the reconnect sends -sta and gets smaller counters
+        // A refused start must not turn a joined acquisition into our own.
+        static int FixJoinRetry(int port, string log)
+        {
+            using (var s = new AtomSpectraTcpSession("127.0.0.1", port, 1000, 1000, null))
+            {
+                s.Ask = q => AtomSpectraRestStartChoice.Continue;
+                FixCheck(s.Begin(true, 1000) == AtomSpectraTcpBeginOutcome.Started && s.JoinedRunning, "joined");
+                s.Detach();
+                s.DocumentCounts = long.MaxValue;
+                s.Ask = q =>
+                {
+                    InjectStartFrame(s, 0, new int[8192]);
+                    return AtomSpectraRestStartChoice.Replace;
+                };
+                FixCheck(s.Begin(false, 1000) == AtomSpectraTcpBeginOutcome.Refused && s.JoinedRunning,
+                    "refusal retained joined status");
+                s.DocumentCounts = 0;
+                s.Ask = q => AtomSpectraRestStartChoice.Continue;
+                FixCheck(s.Begin(false, 1000) == AtomSpectraTcpBeginOutcome.Started && s.JoinedRunning,
+                    "retry is still joined");
+                s.Detach();
+                FixCheck(ReadCommands(log).Count == 0, "joined board untouched after retry");
+            }
+            return FixVerdict();
+        }
+
+        static int FixRestartUnanswered(int port, string log)
+        {
+            using (var s = new AtomSpectraTcpSession("127.0.0.1", port, 1000, 1000, null))
+            {
+                s.Ask = q => AtomSpectraRestStartChoice.Restart;
+                var outcome = s.Begin(true, 1000);
+                FixCheck(outcome == AtomSpectraTcpBeginOutcome.NoAnswer && !s.IsOpen, "missing Stop reply refused");
+                FixCheck(ReadCommands(log).Select(p => p.Value).SequenceEqual(new[] { "-sto" }),
+                    "an unanswered Stop cannot authorize reset or start");
+            }
+            return FixVerdict();
+        }
+
+        static void InjectStartFrame(AtomSpectraTcpSession s, int time, int[] bins)
+        {
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            object source = s.GetType().GetField("acquisition", flags).GetValue(s);
+            s.GetType().GetMethod("OnData", flags).Invoke(s, new object[] { source,
+                new AtomSpectraTcpDataReadyArgs(bins, 0, time, 0, 0) });
+        }
+
+        static int FixStartAskReset(int port, string log, bool growth)
+        {
+            using (var s = new AtomSpectraTcpSession("127.0.0.1", port, 1000, 1000, null))
+            {
+                int asked = 0, delivered = 0;
+                s.DataReady += (sender, frame) => Interlocked.Increment(ref delivered);
+                s.Ask = q =>
+                {
+                    asked++;
+                    if (growth) InjectStartFrame(s, (int)q.Board.Time + 1, q.Board.Bins);
+                    else
+                    {
+                        InjectStartFrame(s, 0, new int[8192]);
+                        InjectStartFrame(s, 100, q.Board.Bins);
+                    }
+                    return AtomSpectraRestStartChoice.Restart;
+                };
+                var outcome = s.Begin(true, 1000);
+                FixCheck(asked == 1 && outcome == AtomSpectraTcpBeginOutcome.Refused, "stale start choice refused");
+                FixCheck(delivered == 0 && !s.IsOpen, "stale start did not publish data");
+                FixCheck(ReadCommands(log).Count == 0, "no command after a reset during the Start question");
+            }
+            return FixVerdict();
+        }
+
+        // T1: the mock drops the link only after Begin has returned.
         static int FixReset(int port, string log)
         {
             var s = new AtomSpectraTcpSession("127.0.0.1", port, 1000, 1000, null);
@@ -721,6 +804,7 @@ namespace SessionHarness
             s.BoardReset += (o, e) => { seen = e; Interlocked.Increment(ref resets); };
             var outcome = s.Begin(false, 1000);
             FixCheck(outcome == AtomSpectraTcpBeginOutcome.Started, "Start (same document: -sta) is done (" + outcome + ")");
+            if (outcome == AtomSpectraTcpBeginOutcome.Started) File.WriteAllText(log + ".begun", "ready");
             WaitUntil(() => Volatile.Read(ref resets) > 0, 15000);
             Thread.Sleep(1500);   // more snapshots of the new acquisition arrive; none may reach the document
             var cmds = ReadCommands(log);
@@ -731,7 +815,9 @@ namespace SessionHarness
             Console.WriteLine("given times: " + string.Join(",", times.Select(t => t.ToString(CultureInfo.InvariantCulture))) + "; resets " + resets
                 + (seen != null ? " (" + seen.LogText() + ")" : "") + "; commands " + Joined(cmds));
             FixCheck(resets == 1, "the drop of the counters after the reconnect is reported once (BoardReset)");
-            FixCheck(times.Count >= 2 && times.Zip(times.Skip(1), (a, b) => b >= a).All(x => x), "no snapshot with a lower time reached the document");
+            // The first three cycles are probe data. Only the last accepted one may be published.
+            FixCheck(times.SequenceEqual(new[] { 3 }) && seen != null && seen.TimeBefore == 3,
+                "only the last accepted probe snapshot reached the document before the reset");
             FixCheck(seen != null && seen.TimeNow < seen.TimeBefore && seen.TotalNow < seen.TotalBefore, "the event carries the numbers before and after");
             FixCheck(cmds.Any(kv => kv.Key == 1 && kv.Value == "-sta"), "the reconnect sent -sta (the story of the finding)");
             FixCheck(!cmds.Any(kv => kv.Value == "-rst"), "no -rst was sent");
@@ -1200,6 +1286,7 @@ namespace SessionHarness
             ctlT.GetField("session", NonPub).SetValue(ctl, s);
             var outcome = s.Begin(false, 1000);
             FixCheck(outcome == AtomSpectraTcpBeginOutcome.Started, "Start is done (" + outcome + ")");
+            if (outcome == AtomSpectraTcpBeginOutcome.Started) File.WriteAllText(log + ".begun", "ready");
             WaitUntil(() => Volatile.Read(ref resets) > 0, 15000);
             Thread.Sleep(1500);
             ui.Flush();

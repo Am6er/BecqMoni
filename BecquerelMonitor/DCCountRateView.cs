@@ -34,6 +34,12 @@ namespace BecquerelMonitor
         {
             this.LossCountsRatioValLbl.Text = sEffRatio.ToString(CultureInfo.InvariantCulture);
             this.cpslabel.Text = Cps.ToString("f2", CultureInfo.InvariantCulture);
+            if (double.IsNaN(deadTime))
+            {
+                this.DeadTimeValLbl.ForeColor = Color.DarkRed;
+                this.DeadTimeValLbl.Text = Resources.LiveTimeUnavailable;
+                return;
+            }
             if (deadTime <= 20.0)
             {
                 this.DeadTimeValLbl.ForeColor = Color.Black;

@@ -1,7 +1,7 @@
 ﻿namespace BecquerelMonitor
 {
     // Token: 0x0200011E RID: 286
-    public class MeasurementConfig
+    public class MeasurementConfig : ExtensibleConfigSection
     {
         // Token: 0x170003F2 RID: 1010
         // (get) Token: 0x06000F44 RID: 3908 RVA: 0x00056E80 File Offset: 0x00055080

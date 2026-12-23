@@ -202,8 +202,8 @@ def run_scenario(name, harness_exe, mock_path, mock_args, harness_args, run_dir)
                     pass
 
 def main():
-    if len(sys.argv) != 3:
-        print("Usage: python run_review_tests.py <exeDir> <srcDir>")
+    if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] != "--tcp-only"):
+        print("Usage: python run_review_tests.py <exeDir> <srcDir> [--tcp-only]")
         sys.exit(1)
     
     exe_dir = sys.argv[1]
@@ -229,7 +229,11 @@ def main():
             # PR37 fix, TCP (the fix-* modes of SessionHarness.cs): T1 a reset from outside (and our own -rst as the control), T2 a silent
             # bridge, T3 one status in the probe, T7 the document at Start, T4 an unanswered -sto (the mock waits before streaming, so
             # the resent -sto is read before anything is written to the closed socket) and an open socket without data
-            ("fix-reset", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "16", "--connections", "2", "--drop-cycle", "3", "--reset-at", "4"], lambda port, log: ["fix-reset", str(port), log]),
+            ("fix-restart-unanswered", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "16", "--connections", "1", "--mute", "sto"], lambda port, log: ["fix-restart-unanswered", str(port), log]),
+            ("fix-startask-growth", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "16", "--connections", "1", "--stopped-at", "500"], lambda port, log: ["fix-startask-growth", str(port), log]),
+            ("fix-join-retry", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "16", "--connections", "3"], lambda port, log: ["fix-join-retry", str(port), log]),
+            ("fix-startask-reset", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "16", "--connections", "1"], lambda port, log: ["fix-startask-reset", str(port), log]),
+            ("fix-reset", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "16", "--connections", "2", "--drop-cycle", "3", "--reset-at", "4", "--drop-after-start"], lambda port, log: ["fix-reset", str(port), log]),
             ("fix-ownreset", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "16", "--connections", "1", "--honor-rst"], lambda port, log: ["fix-ownreset", str(port), log]),
             ("fix-clear-buffered-zero", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "24", "--connections", "1", "--buffered-zero-before-ack"], lambda port, log: ["fix-clear-buffered-zero", str(port), log]),
             ("fix-clear-unanswered-command", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "24", "--connections", "1", "--mute", "inf", "--honor-rst"], lambda port, log: ["fix-clear-unanswered-command", str(port), log]),
@@ -243,8 +247,8 @@ def main():
             ("fix-stall", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "30", "--connections", "2", "--silent-after", "3"], lambda port, log: ["fix-stall", str(port), log]),
             # the controller by reflection: real build only (n/a on the source build); T8 Clear of a joined / own acquisition, T1+T9 the controller on a reset;
             # the last argument is the directory of the build, where the harness finds the program's own libraries
-            ("fix-ctl-clear", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "4", "--connections", "2", "--honor-rst"], lambda port, log: ["fix-ctl-clear", str(port), log, exe_dir]),
-            ("fix-ctl-reset", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "16", "--connections", "2", "--drop-cycle", "3", "--reset-at", "4"], lambda port, log: ["fix-ctl-reset", str(port), log, exe_dir]),
+            ("fix-ctl-clear", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "16", "--connections", "2", "--honor-rst"], lambda port, log: ["fix-ctl-clear", str(port), log, exe_dir]),
+            ("fix-ctl-reset", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "16", "--connections", "2", "--drop-cycle", "3", "--reset-at", "4", "--drop-after-start"], lambda port, log: ["fix-ctl-reset", str(port), log, exe_dir]),
             # PR #38, the maintainer's TCP lane: T2+T3 a reset from outside while the Stop question of a joined acquisition is open; O3 the reset a
             # Clear left for the next Start (a counting board: asked / refused without a window; our own stopped run: reset without a question)
             ("fix-stopask-reset", "SessionHarness.exe", "mock_cmd.py", ["--order", "hs", "--period", "0.5", "--cycles", "24", "--connections", "1", "--reset-at", "9"], lambda port, log: ["fix-stopask-reset", str(port), log]),
@@ -265,7 +269,9 @@ def main():
                 mock_log_path = os.path.join(run_dir, f"{name}_cmd.jsonl")
                 if os.path.exists(mock_log_path):
                     os.remove(mock_log_path)
-                
+                if os.path.exists(mock_log_path + ".begun"):
+                    os.remove(mock_log_path + ".begun")
+
                 final_mock_args = mock_args + ["--port", "0", "--log", mock_log_path]
                 mock_out_path = os.path.join(run_dir, f"{name}_mock.txt")
                 try:
@@ -368,11 +374,14 @@ def main():
         ("nan-accepted", "NaN/Infinity accepted", ("AtomSpectraTcpCalibrationReader.cs", "if (double.IsNaN(value) || double.IsInfinity(value))", "if (false)"), ["cal-nan", "cal-inf"]),
         ("gap-compacts", "a gap compacts the list", ("AtomSpectraTcpCalibrationReader.cs", "if (emptySeen)", "if (false)"), ["cal-gap"]),
         # PR37 fix, TCP
-        ("reset-copied", "a drop of the board's counters goes to the document (no reset guard)", ("AtomSpectraTcpSession.cs", "if (e.ElapsedTime < guardTime || total < guardTotal || channel >= 0)", "if (false)"), ["fix-reset"]),
-        ("own-rst-unknown", "our own -rst is not noted: Clear is taken for a reset from outside", ("AtomSpectraTcpAcquisition.cs", "Interlocked.Exchange(ref resetWrittenAtMs, ClockMs);", ""), ["fix-ownreset"]),
+        ("restart-unanswered", "reset sent after an unanswered stop", ("AtomSpectraTcpSession.cs", 'if (accepted) accepted = Command("-rst", commandTimeoutMs);', 'accepted = Command("-rst", commandTimeoutMs);'), ["fix-restart-unanswered"]),
+        ("start-growth", "a stopped board began counting during the question", ("AtomSpectraTcpSession.cs", "awaitingChoice && BoardState == AtomSpectraTcpBoardState.Stopped", "false"), ["fix-startask-growth"]),
+        ("start-stale", "a reset during the Start question is ignored", ("AtomSpectraTcpSession.cs", "return startChanged || acquisition == null;", "return acquisition == null;"), ["fix-startask-reset"]),
+        ("reset-copied", "a drop of the board's counters goes to the document (no reset guard)", ("AtomSpectraTcpSession.cs", "if (dropped)", "if (false)"), ["fix-reset"]),
+        ("own-rst-unknown", "our own -rst is not noted: Clear is taken for a reset from outside", ("AtomSpectraTcpSession.cs", "ownReset = confirmedClear ||", "ownReset = false ||"), ["fix-ownreset"]),
         ("silent-blind", "a silent bridge gets a blind -sta", ("AtomSpectraTcpSession.cs", "if (BoardState == AtomSpectraTcpBoardState.Silent) plan = AtomSpectraRestStartPlan.Ask;", ""), ["fix-silent", "fix-silent-ask"]),
         ("one-sample-counts", "one status is taken for a counting board (join, no -sta)", ("AtomSpectraTcpSession.cs", "bool counting = grew;", "bool counting = grew || s.Length == 1;"), ["fix-onesample", "fix-onesample-headless"]),
-        ("doc-ignored", "the plan does not know what the document holds", ("AtomSpectraTcpSession.cs", "PlanStart(false, Ask != null, counting, board, DocumentSeconds, DocumentCounts)", "PlanStart(false, Ask != null, counting, board, 0, 0)"), ["fix-docbehind"]),
+        ("doc-ignored", "the plan does not know what the document holds", ("AtomSpectraTcpSession.cs", "PlanStart(false, Ask != null, counting, board, DocumentSeconds, DocumentCounts, below >= 0)", "PlanStart(false, Ask != null, counting, board, 0, 0)"), ["fix-docbehind"]),
         ("doc-continue-allowed", "Continue is offered when the board holds less than the document", ("AtomSpectraTcpSession.cs", "ContinueAllowed = continueAllowed", "ContinueAllowed = true"), ["fix-docbehind-ask"]),
         ("sto-unanswered-stopped", "Stop reports Stopped when -sto got no answer", ("AtomSpectraTcpSession.cs", "if (Command(\"-sto\", commandTimeoutMs))", "Command(\"-sto\", commandTimeoutMs); if (true)"), ["fix-stopmute"]),
         ("no-stall-watchdog", "an open socket without data is never a lost link", ("AtomSpectraTcpSession.cs", "acquisition.NoDataLimitMs = NoDataLinkLostMs;", "acquisition.NoDataLimitMs = 0;"), ["fix-stall"]),
@@ -419,8 +428,11 @@ def main():
     
     all_passed = (pass_count_real == total_real) and (pass_count_src == total_src) and (red_count == total_mutations)
 
+    if len(sys.argv) == 4:
+        print("TCP only: " + ("PASS" if all_passed else "FAIL"))
+        sys.exit(0 if all_passed else 1)
+
     # 5. REST mode (): own harness, mock board and mutations (rest_suite.py)
-    import rest_suite
     # REST runs work on a local disk (build dirs and mock logs on a synced folder add IO stalls); under the work directory
     # of this run, so parallel runs with their own REST_WORK do not share it
     rest_ok = rest_suite.run_rest_suite(exe_dir, src_dir, os.path.join(W, "rest_part"))

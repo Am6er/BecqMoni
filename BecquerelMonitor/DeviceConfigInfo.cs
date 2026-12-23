@@ -508,6 +508,7 @@ namespace BecquerelMonitor
             this.thermometerType = string.Copy(info.thermometerType);
             this.energyCalibrationType = string.Copy(info.energyCalibrationType);
             this.note = string.Copy(info.note);
+            LiveTimeWarningFraction = info.LiveTimeWarningFraction;
             this.inputDeviceConfig = info.inputDeviceConfig.Clone();
             if (info.thermometerConfig != null)
             {
@@ -676,6 +677,10 @@ namespace BecquerelMonitor
         }
 
         // Token: 0x06000C29 RID: 3113 RVA: 0x000487A4 File Offset: 0x000469A4
+        // Optional validated limit for this device. Zero disables the advisory.
+        public double LiveTimeWarningFraction { get; set; }
+        public bool ShouldSerializeLiveTimeWarningFraction() => LiveTimeWarningFraction > 0;
+
         public DeviceConfigInfo Clone()
         {
             return new DeviceConfigInfo(this);

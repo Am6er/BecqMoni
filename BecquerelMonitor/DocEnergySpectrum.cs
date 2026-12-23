@@ -640,8 +640,13 @@ namespace BecquerelMonitor
         {
             ResultData activeResultData = this.ActiveResultData;
             ResultDataStatus resultDataStatus = activeResultData.ResultDataStatus;
-            activeResultData.EnergySpectrum.Initialize();
-            activeResultData.PulseCollection.Clear();
+            if (resultDataStatus.Recording && activeResultData.MeasurementController?.DeviceController is AudioInputDeviceController audio)
+                audio.ClearAudioSpectrum(activeResultData);
+            else
+            {
+                activeResultData.EnergySpectrum.Initialize();
+                activeResultData.PulseCollection.Clear();
+            }
             activeResultData.CountRates.Clear();
             // Номер, геометрия и прочие пометки импорта LSRM относятся к стёртому спектру, а не к новому набору.
             activeResultData.LsrmMarks = null;

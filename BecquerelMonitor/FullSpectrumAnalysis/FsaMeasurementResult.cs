@@ -338,7 +338,7 @@ namespace BecquerelMonitor.FullSpectrumAnalysis
         {
             texts = texts ?? Texts.Russian;
             summary = new Summary();
-            if (rd == null || rd.EnergySpectrum == null || result == null)
+            if (rd == null || rd.EnergySpectrum == null || rd.EnergySpectrum.HasUnreliableLiveTime || result == null)
             {
                 summary.Reason = HiddenReason.NoResult;
                 return null;
