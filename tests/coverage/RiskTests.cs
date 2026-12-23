@@ -44,7 +44,21 @@ static class RiskTests
         string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         try { test(Path.Combine(dir, "measurement.xml")); }
-        finally { Directory.Delete(dir, true); }
+        finally { DeleteTestDirectory(dir); }
+    }
+
+    internal static void DeleteTestDirectory(string dir)
+    {
+        // Windows can return ERROR_DIR_NOT_EMPTY while a deleted file is
+        // still pending removal. Only retry removing the empty directory.
+        for (int attempt = 0; ; attempt++)
+        {
+            try { Directory.Delete(dir, recursive: attempt == 0); break; }
+            catch (IOException ex) when (ex.HResult == unchecked((int)0x80070091) && attempt < 5)
+            {
+                Thread.Sleep(20 << attempt);
+            }
+        }
     }
 
     public static void TestAtomicFailure()

@@ -107,7 +107,7 @@ static class ExportExposureRiskTests
         finally
         {
             singleton.SetValue(null, previous);
-            Directory.Delete(dir, true);
+            RiskTests.DeleteTestDirectory(dir);
         }
     }
 }

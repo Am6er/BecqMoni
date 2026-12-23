@@ -273,8 +273,13 @@ namespace AmplitudaSerialTests
             while (DateTime.UtcNow < limit)
             {
                 acq.Pump();
-                long ticks = TimeView.ElapsedTicks(acq, preset);
-                double clock = TimeView.Clock(acq);
+                long ticks = 0;
+                double clock = 0;
+                fake.WithFixedClock(() =>
+                {
+                    ticks = TimeView.ElapsedTicks(acq, preset);
+                    clock = TimeView.Clock(acq);
+                });
                 if (TimeSpan.FromTicks(ticks).TotalSeconds >= preset)
                 {
                     clockAtStop = clock;

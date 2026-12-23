@@ -110,7 +110,7 @@ static class RecordingRiskTests
             // All file handles must be released after recovery and verification.
             using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
         }
-        finally { Directory.Delete(dir, true); }
+        finally { RiskTests.DeleteTestDirectory(dir); }
     }
 
     public static void TestCorruptRowPreservesFile()
@@ -129,7 +129,7 @@ static class RecordingRiskTests
             catch (InvalidDataException) { rejected = true; }
             Check(rejected && data.SequenceEqual(File.ReadAllBytes(path)), "corrupt file was accepted or modified");
         }
-        finally { Directory.Delete(dir, true); }
+        finally { RiskTests.DeleteTestDirectory(dir); }
     }
 
     public static void TestParallelSnapshotsAndCancellation()
@@ -185,7 +185,7 @@ static class RecordingRiskTests
             Verify(path, 128);
             using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
         }
-        finally { Directory.Delete(dir, true); }
+        finally { RiskTests.DeleteTestDirectory(dir); }
     }
 
     public static void TestApplicationSumCancellation()
@@ -213,7 +213,7 @@ static class RecordingRiskTests
             }
             using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
         }
-        finally { Directory.Delete(dir, true); }
+        finally { RiskTests.DeleteTestDirectory(dir); }
     }
 
     public static void TestDeviceClockStartup()
@@ -245,7 +245,7 @@ static class RecordingRiskTests
                 Check(row.DurationUs == 4000000 && row.Counts[1] == 17, "device clock lost counts or duration");
             }
         }
-        finally { Directory.Delete(dir, true); }
+        finally { RiskTests.DeleteTestDirectory(dir); }
     }
 
     public static void TestApplicationRecordingRecoveryAndContinuation()
@@ -317,7 +317,7 @@ static class RecordingRiskTests
             }
             using (File.Open(recovered, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
         }
-        finally { Directory.Delete(dir, true); }
+        finally { RiskTests.DeleteTestDirectory(dir); }
     }
 
     static void WaterfallRecover(string source, string destination, uint header)
@@ -346,7 +346,7 @@ static class RecordingRiskTests
             }
             Verify(path, rows, true);
         }
-        finally { Directory.Delete(dir, true); }
+        finally { RiskTests.DeleteTestDirectory(dir); }
     }
 
     public static int Worker(string[] args)

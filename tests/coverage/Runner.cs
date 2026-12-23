@@ -30,9 +30,9 @@ static class Runner
         if (one == null)
             foreach (var arg in args)
                 if (arg != "--risk" && arg != "--stress") return 2;
-        bool quick = one != null || Array.IndexOf(args, "--risk") >= 0;
+        bool quick = Array.IndexOf(args, "--risk") >= 0;
         RiskTests.Stress = Array.IndexOf(args, "--stress") >= 0;
-        int risk = 0;
+        var risk = new System.Collections.Generic.HashSet<MethodInfo>();
         int count = 0, errors = 0, usb = 0, serial = 0;
         foreach (var type in Assembly.GetExecutingAssembly().GetTypes())
         {
@@ -46,7 +46,7 @@ static class Runner
                 if (one != null && type.Name + "." + method.Name != one) continue;
                 Console.WriteLine(type.Name + "." + method.Name);
                 count++;
-                if (critical) risk++;
+                if (critical) risk.Add(method);
                 if (type.Namespace == "AmplitudaSerialTests") serial++;
                 if (type.Namespace == "AmplitudaUsbTests") usb++;
                 try { method.Invoke(null, null); }
@@ -60,7 +60,8 @@ static class Runner
         errors += AmplitudaSerialTests.T.Failed + AmplitudaUsbTests.T.Failed;
         Console.WriteLine("{0} tests, {1} failures, {2} skipped", count, errors, AmplitudaUsbTests.T.Skipped);
         if (one != null) return count == 1 ? (errors == 0 ? 0 : 1) : 2;
-        return errors == 0 && risk >= (RiskTests.Stress ? 78 : 77) && (quick || (serial >= 91 && usb >= 33)) ? 0 : 1;
+        RequiredRiskTests.Verify(risk, RiskTests.Stress);
+        return errors == 0 && (quick || (serial >= 91 && usb >= 33)) ? 0 : 1;
     }
 }
 

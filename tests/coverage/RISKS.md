@@ -57,6 +57,55 @@ JSON. Встроенный стенд TCP прошёл 35/35 на приложе
 |P2|с/н/8|DocumentManager.WriteCsvFile, отказ доступа при экспорте|П263|Output. Проверены сообщение о блокировке, неизменность файла и повтор после освобождения. Сетевой диск не имитировался.|
 |P3|н/н/1|SpectrumReportWriter.Write, оформление таблицы|визуальная приёмка|Output. Проверены подписи, типы ячеек и специальные символы. Внешний вид при печати остаётся визуальной проверкой.|
 
+## Повторная ревизия 18 подсистем, 23.12.2026
+
+На базе `9208c6df` было 77 быстрых сценариев. Добавлен 21, включая проверки на стыках.
+Быстрый набор прошёл 98/98, расширенный 99/99. У каждого нового метода есть хотя бы одна
+контрольная ошибка. При приёмке обнаружены 76/76 подмен, включая 48 прежних и 28 новых. В таблице приведены
+сценарии, прошедшие на синтетических входах. Для каждой строки В/С/Ч указаны по правилам
+выше, Ч пересчитана на этой базе. Порядок работ — сначала сохранность измерений P0,
+затем отказы и численные границы P1. Номера соответствуют исходному перечню.
+
+[Обязательные методы](RequiredRiskTests.cs) сгруппированы по тем же номерам.
+Ссылки на методы проверяет компилятор, факт запуска проверяет [Runner](Runner.cs).
+В режиме `--stress` обязателен также `TestAcceleratedDay`. Каждый метод указан по основной
+подсистеме один раз. В таблице одно испытание может защищать несколько стыков.
+Для новых методов опущено начало `Test`. Группы [Pipeline](PipelineRiskTests.cs),
+[Stream](StreamContractRiskTests.cs) и [Numerical](NumericalContractRiskTests.cs).
+
+|№ и риск|В/С/Ч|Код и прежняя защита|Добавлено и проверено|Граница проверки|
+|---|---|---|---|---|
+|01 P0 Файлы|с/в/7|DocumentManager.ImportCsvToDocumentCore, Storage — обрыв записи и битый XML|Pipeline.LateCsvFailureAndRetry, повтор, пропуск, переполнение, обрыв и текст в последней строке. Старый документ сохранён, повтор даёт 3 700 000 007 и 23,75 с|Другие диалекты CSV|
+|02 P0 Приборы|с/в/1|AtomSpectraRestPolicy.cs, AtomSpectraRestGuard.Check, Stalled. Уже есть VCP, USB, TCP, BLE и REST Replace|Stream.RestFoldedChannelReplacement, RestConcurrentSnapshotsAndEpoch. Та же сумма при замене канала, 64 повтора с разными отметками, перезагрузка платы|Полностью потерянная граница VCP без признака серии|
+|03 P1 Импульсы|с/в/2|CorrelativePulseDetector.DetectPulse, Audio — разбиения и очистка|Stream.PulseShortBufferHistory, шаблон длиной 5 в буферах по одному отсчёту, 3 события, 2 приняты|Аналоговый вход и реальные наложения|
+|04 P0 Накопление|н/в/2|CorrelativePulseDetector.ProcessPulse, Risk и Device — предел канала и пакетная запись|Stream.AudioTotalLimitBeforePublication, Int64.MaxValue при обычном и сверхпороговом импульсе, ни канал, ни список не меняются|Сброс счётчика в прошивке|
+|05 P0 Калибровка|с/в/1|PolynomialEnergyCalibration.ChannelOf, Analysis — сетка и экстремум|Numerical.ConcaveEnergyScale, отрицательное начало, вогнутая монотонная часть и отказ после разворота|Качество реальных опор|
+|06 P1 FWHM|с/в/0|SqrtFwhmCalibration.RescaleCoefficients, Risk — ширины на исходной шкале|Numerical.QuadraticWidthRebin, масштаб 4 со сдвигом центра 1,5, учтён квадратичный член|Другие модели разрешения|
+|07 P1 Пики|с/в/1|FWHMPeakDetector/PeakFinder.find_peaks, Analysis — слабые пики и шум|Numerical.PeakOnSlopedContinuum, ровно два центра 72 и 172 в пределах канала на наклонной подложке|Произвольные наложения и сложный континуум|
+|08 P0 FSA|с/в/25|FullSpectrumAnalysis/FsaAnalyzer.Analyze, Analysis — смесь, пустой вход и отсутствующий компонент|Numerical.FsaEfficiencyLineRatios, две линии с равным выходом, отношение площадей 1 к 4|Слабые линии на реальном фоне, см. прежний прогон ниже|
+|09 P0 Спектрограммы|с/в/11|Waterfall/WaterfallRecording.Capture, ObserveCompleted, RestoreTime. Recording — авария, продолжение и сумма|Stream.WaterfallObservedIdentity, WaterfallDecreaseBeforeBoundary. Чужой CRC, устаревшие время и строки, падение канала при растущей сумме внутри интервала через Tick. Проверены остановка, сообщение об ошибке и предыдущая строка|Физическое исчезновение носителя|
+|10 P0 Арифметика|с/в/3|Utils/SpectrumAriphmetics.RebinByEnergy и BackgroundInScaleOf, Arithmetic — переполнение и сложение|Pipeline.RebinThenSubtract, 128 сеток, сравнение каждого округлённого префикса, итогов и исходных массивов|Немонотонные шкалы вне контракта|
+|11 P0 Фон|с/в/3|Utils/SpectrumAriphmetics.Substract, Risk — шум и нормировка|Pipeline.RebinThenSubtract, дробное перераспределение до нормировки по 9 и 6 с, ноль для отрицательных каналов|Модель изменения фона во времени|
+|12 P0 Время|с/в/2|EnergySpectrum.SetCalculatedLiveTime, Exposure — локальное насыщение и часы устройства|Pipeline.CountsThroughNativeAndN42 и WarningConfigToMeasurement, 10 событий при 8 принятых дают 8,75 с из 10, равенство порогу и насыщение|Перегрузка внутри недоступного интервала|
+|13 P0 ROI|с/в/0|Utils/ROIAriphmetics.CalculateNetCountError, CalculateLc/Ld/Lu, Output — границы выделения|Numerical.RoiBackgroundVariance и RoiDetectionLimits, отрицательный результат, дисперсия 280 и 300 при нулевой гипотезе|Зависимые отсчёты и неопределённость модели|
+|14 P0 Активность и доза|с/в/2|DoseRateManager.Calculate, Output — единицы, объём, смесь и диапазон|Numerical.DoseDistanceAndExposure и EfficiencyFloorAndLineCoefficient, центр кристалла, удвоение живого времени, 100 Бк на имп/с|Неподтверждённая геометрия|
+|15 P0 Эффективность|с/в/18|EfficiencyMaker/ResponseMatrix.Evaluate, Analysis — узлы и привязка матрицы|Numerical.ResponseMatrixInterpolatedFeatures и EfficiencyFloorAndLineCoefficient, два максимума между узлами, сумма 1, первое пересечение порога, ошибка и выход за диапазон|Физическое качество кривой и матрицы|
+|16 P1 Настройки|н/с/2|DeviceConfigInfo.Clone → MeasurementController.SetSpectrumTimes, Output — миграция и блокировка записи|Pipeline.WarningConfigToMeasurement, XML профиля, копия, старый XML без порога, предупреждение при 25%|Другие типы приборов|
+|17 P1 Потоки|с/с/7|MeasurementController.TryAcquireTroubleshootLeases, Risk и Recording — гонка двух владельцев и отмена|Stream.ConcurrentDiagnosticLeaseSets, 32 заявки на пересекающиеся наборы, один победитель, освобождение и повторный захват|Полный перебор планировщика|
+|18 P0 Отчёты и экспорт|с/в/2|N42/Util.AddMeasurement, DocumentManager.WriteN42File, Output — CSV и XLSX|Pipeline.CountsThroughNativeAndN42, InactiveBackgroundExportGuard. Чтение N42 по ссылкам на разные шкалы, отдельные времена и счётчики, отказ из-за второго фона с сохранением файла. При повторе сверяются все четыре измерения по идентификаторам|Внешние программы чтения N42|
+
+Отдельный тест `MomentTests.TestPresetStopFollowsTheClock` в полном наборе Amplituda Serial
+сверяет уставку 40 с с часами эмулятора. Два чтения выполняются под одной блокировкой
+`FakeBlockPort`, чтобы виртуальные часы не продвинулись между ними. При `--mutations`
+он проверяет обнаружение запоздалой остановки. В число 98 быстрых методов он не входит.
+
+Для перераспределения seed 2711223. Независимая модель назначает единичные ячейки
+ближайшему центру параболической сетки и отсекает внешние. Восьмые доли и множитель
+3/2 представимы точно. Для пиков допуск в один канал учитывает дискретный максимум.
+Для гладких численных формул допуски учитывают округление double и потерю значащих цифр
+при обратном преобразовании. У FSA сравниваются площади одинаковых окон шириной 39 каналов
+с запасом 1e-8 на суммирование и хвосты. Эти проверки закрепляют действующие вычисления.
+
 ## Маршрут и порядок
 
 1. На входе VCP и TCP передают накопительные снимки. При повторе сумма не растёт.
@@ -84,10 +133,10 @@ JSON. Встроенный стенд TCP прошёл 35/35 на приложе
 
 |Запуск|Назначение|
 |---|---|
-|`python tools/check_all.py --only measurements`|77 обязательных сценариев без подключения к оборудованию. Входят в общий запуск.|
+|`python tools/check_all.py --only measurements`|98 обязательных сценариев без подключения к оборудованию. Входят в общий запуск.|
 |`python tools/check_all.py --probes D:/BqMoni_Claude/<каталог>/probes`|Полная приёмка с актуальными пробами. Для FsaInputCheckProbeP195 скопировать в соседний каталог data файл tools/effmaker/probes/data/P195_NuclideDefinition.xml.|
 |`./tests/coverage/Measure-BecqCoverage.ps1`|Coverlet, WinForms STA и автономные эмуляторы Amplituda. Порог -RequireFull сохранён отдельно.|
-|`python tools/check_measurements.py --stress --mutations`|78 сценариев с 3 млн кадров USB и ускоренными сутками ASWF, контроли журнала ресурсов, затем 48 изменений в отдельных сборках. Нужны код 1 и требуемая причина в указанном тесте. Ключи можно применять отдельно.|
+|`python tools/check_measurements.py --stress --mutations`|99 сценариев с 3 млн кадров USB и ускоренными сутками ASWF, контроли журнала ресурсов, затем 76 изменений в отдельных сборках. Нужны код 1 и требуемая причина в указанном тесте. Ключи можно применять отдельно.|
 |`python tools/check_measurements.py --window`|Настоящая MainForm в отдельной переносимой копии. Блокировка сложения при записи, приоритет предупреждения о потере порта, восстановление статуса, отказ и повтор пересчёта фона, статусы BLE, остановка по уставке с перечитыванием документа.|
 |`python tools/check_measurements.py --channel-limit`|Адресный контроль предела канала, входит и в обычный запуск.|
 |`python tests/atomspectra/run_review_tests.py "$d/bin" "$PWD/BecquerelMonitor" --tcp-only`|Эмулятор TCP, повторное соединение и контрольные ошибки. Задать новый `$env:REST_WORK` внутри D:/BqMoni_Claude. Без ключа добавляются REST и доступные проверки внешнего стенда.|

@@ -126,7 +126,7 @@ static class StorageRiskTests
                     DocumentManager.ReadResultDataFile(path).ResultDataList[1].EnergySpectrum.MeasurementTime == 314.25,
                     "disk full retry or backup");
             }
-            finally { Directory.Delete(dir, true); }
+            finally { RiskTests.DeleteTestDirectory(dir); }
         }
     }
 
@@ -174,7 +174,7 @@ static class StorageRiskTests
                     current.BackgroundSpectrumPathname == path &&
                     current.BackgroundEnergySpectrum.Spectrum.SequenceEqual(new[] { 11, 2, 0 }), "background retry");
             }
-            finally { AppUi.Probe = probe; Directory.Delete(dir, true); }
+            finally { AppUi.Probe = probe; RiskTests.DeleteTestDirectory(dir); }
         }
     }
 
@@ -209,7 +209,7 @@ static class StorageRiskTests
             Save(path, Document());
             Verify(path);
         }
-        finally { Directory.Delete(dir, true); }
+        finally { RiskTests.DeleteTestDirectory(dir); }
     }
 
     static void LegacyIndependentXml()
@@ -238,7 +238,7 @@ static class StorageRiskTests
             Check(DocumentManager.ReadResultDataFile(copy).ResultDataList[1].EnergySpectrum.Spectrum[1] == 9,
                 "legacy re-save");
         }
-        finally { Directory.Delete(dir, true); }
+        finally { RiskTests.DeleteTestDirectory(dir); }
     }
 
     static void MalformedXmlAndChannelLengths()
@@ -268,7 +268,7 @@ static class StorageRiskTests
                 data.ResultDataList[0].EnergySpectrum.Spectrum[1] == int.MaxValue, "length normalization lost counts");
             Check(malformed.SequenceEqual(File.ReadAllBytes(path)), "validation changed source XML");
         }
-        finally { Directory.Delete(dir, true); }
+        finally { RiskTests.DeleteTestDirectory(dir); }
     }
 
     static void AutoSaveLockedPreservesPrevious()
@@ -290,7 +290,7 @@ static class StorageRiskTests
             Check(failed && before.SequenceEqual(File.ReadAllBytes(path)), "autosave replaced locked XML");
             Verify(path);
         }
-        finally { Directory.Delete(dir, true); }
+        finally { RiskTests.DeleteTestDirectory(dir); }
     }
 
     public static int Worker(string[] args)

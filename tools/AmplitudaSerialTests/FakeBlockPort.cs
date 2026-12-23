@@ -314,6 +314,13 @@ namespace AmplitudaSerialTests
             foreach (FakeBlock block in Blocks.Values) block.Advance(milliseconds);
         }
 
+        // Read two views of the same instant without letting the line thread
+        // advance virtual time between them. The reader may re-enter NowMs.
+        internal void WithFixedClock(Action read)
+        {
+            lock (sync) { read(); }
+        }
+
         public long NowMs
         {
             get { lock (sync) { return nowMs; } }

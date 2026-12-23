@@ -304,7 +304,7 @@ static class OutputRiskTests
                 lines.Skip(1).SequenceEqual(new[] { "0,10", "1,40", "2,6" }), "CSV retry");
             Check(fg.Spectrum.SequenceEqual(new[] { 10, 40, 6 }) && bg.Spectrum.SequenceEqual(new[] { 4, 20, 2 }), "CSV mutated input");
         }
-        finally { singleton.SetValue(null, previous); Directory.Delete(dir, true); }
+        finally { singleton.SetValue(null, previous); RiskTests.DeleteTestDirectory(dir); }
     }
 
     static byte[] ImageStub() => Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lS8AAAAASUVORK5CYII=");
@@ -337,7 +337,7 @@ static class OutputRiskTests
                     "workbook measurement fields");
             }
         }
-        finally { CultureInfo.CurrentUICulture = culture; Directory.Delete(dir, true); }
+        finally { CultureInfo.CurrentUICulture = culture; RiskTests.DeleteTestDirectory(dir); }
     }
 
     public static void TestWorkbookRowsAndRetry()
@@ -387,7 +387,7 @@ static class OutputRiskTests
                     "workbook retry rows");
             }
         }
-        finally { Directory.Delete(dir, true); }
+        finally { RiskTests.DeleteTestDirectory(dir); }
     }
 
     public static void TestLegacyConfigAndLockedReplacement()
@@ -414,7 +414,7 @@ static class OutputRiskTests
                 "config retry");
             Check((string)xml.Root.Element("UnknownFutureSetting") == "42", "lost future root setting");
         }
-        finally { AppUi.Probe = probe; Directory.Delete(dir, true); }
+        finally { AppUi.Probe = probe; RiskTests.DeleteTestDirectory(dir); }
     }
 
     public static void TestFutureConfigSections()
@@ -458,6 +458,6 @@ static class OutputRiskTests
                 }
             }
         }
-        finally { Directory.Delete(dir, true); }
+        finally { RiskTests.DeleteTestDirectory(dir); }
     }
 }
