@@ -118,8 +118,11 @@ static class V8GraphsProbe
                 row.Counts[100 + i % 30] = 4;
                 var f = row.Fields;
                 f[1] = new byte[16];
-                f[2] = BitConverter.GetBytes(0.125f);
-                f[3] = BitConverter.GetBytes(20f);
+                if (major == 8)
+                {
+                    f[2] = BitConverter.GetBytes(0.125f);
+                    f[3] = BitConverter.GetBytes(20f);
+                }
                 f[4] = new byte[8];
                 f[5] = BitConverter.GetBytes(row.EndTicks - TimeSpan.TicksPerSecond);
                 f[7] = BitConverter.GetBytes(1000000UL);
@@ -165,34 +168,43 @@ static class V8GraphsProbe
             Wait();
             var active = Field<System.Collections.Generic.List<string>>(doc, "selectedTracks");
             Check(picker.Visible && active.SequenceEqual(new[] { "Band", "Total" }), "default tracks");
+            var config = GlobalConfigManager.GetInstance().GlobalConfig;
+            config.Spectrogram.AdditionalGraphs = new[] { "RowStart", "sensor:test.humidity", "GpsTime", "Pressure" };
+            Doc.GetMethod("ApplyPreferences", All).Invoke(doc, null);
+            Check(active.SequenceEqual(major == 8 ? new[] { "Band", "Total", "Pressure" } : new[] { "Band", "Total" }),
+                "retired graphs restored or supported selection lost");
+            config.Spectrogram.AdditionalGraphs = null;
+            Doc.GetMethod("ApplyPreferences", All).Invoke(doc, null);
             CheckMenus(doc, picker);
             Wait();
             var language = Thread.CurrentThread.CurrentUICulture.Name;
             using (var menu = (ContextMenuStrip)Doc.GetMethod("BuildGraphMenu", All).Invoke(doc, null))
             {
-                var items = menu.Items.OfType<ToolStripMenuItem>().ToDictionary(x => (string)x.Tag);
-                Check(items["Pressure"].Enabled == (major == 8), "opaque v7 pressure");
-                Check(items["sensor:test.humidity"].Enabled && items["RowStart"].Enabled && items["Elapsed"].Enabled,
-                    "standard and named fields");
-                if (major == 7) return;
-                Capture(tabs, Path.Combine(dir, language + "-defaults.png"));
-                foreach (var key in new[] { "DoseComp", "GpsTime", "HeightGps", "GroundSpeed", "Pressure", "Provider" })
-                    Check(items[key].Enabled, key);
-                Check(items.Count == 21, "coordinates or uncertainties in menu");
+                var expected = new[] { "Band", "Total", "Dose", "DoseComp", "Temp", "Pressure", "HeightGps",
+                    "GroundSpeed", "StudyDrift", "StudyWidth", "StudyPrediction" };
+                var entries = menu.Items.OfType<ToolStripMenuItem>().ToArray();
+                Check(entries.Select(x => (string)x.Tag).SequenceEqual(expected), "graph list or order");
+                Check(menu.Items.OfType<ToolStripSeparator>().Count() == 3, "graph groups");
+                var items = entries.ToDictionary(x => (string)x.Tag);
+                foreach (string key in expected.Skip(2).Take(6))
+                    Check(items[key].Enabled == (major == 8), "measurement availability: " + key);
+                foreach (string key in expected.Take(2).Concat(expected.Skip(8)))
+                    Check(items[key].Enabled, "base or analysis track: " + key);
                 menu.CreateControl();
                 menu.PerformLayout();
-                Capture(menu, Path.Combine(dir, language + "-menu.png"));
+                Capture(menu, Path.Combine(dir, language + (major == 7 ? "-missing.png" : "-menu.png")));
+                if (major == 7) return;
+                Capture(tabs, Path.Combine(dir, language + "-defaults.png"));
                 items["Pressure"].PerformClick();
                 items["HeightGps"].PerformClick();
                 Check(!items["GroundSpeed"].Enabled && items["Total"].Enabled && active.Count == 4, "four tracks");
                 Doc.GetMethod("ToggleTrack", All).Invoke(doc, new object[] { "StudyWidth" });
                 Check(active.Count == 4, "fifth track");
                 items["Total"].PerformClick();
-                Check(items["GpsTime"].Enabled, "free slot");
-                items["GpsTime"].PerformClick();
+                Check(items["GroundSpeed"].Enabled, "free slot");
+                items["GroundSpeed"].PerformClick();
                 Wait();
                 var xml = new System.Xml.Serialization.XmlSerializer(typeof(SpectrogramSettings));
-                var config = GlobalConfigManager.GetInstance().GlobalConfig;
                 using (var buffer = new MemoryStream())
                 {
                     xml.Serialize(buffer, config.Spectrogram);

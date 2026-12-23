@@ -377,7 +377,7 @@ namespace BecquerelMonitor
                         prior = point;
                     }
                 }
-                TextAt(g, TrackRange(key, min, max),
+                TextAt(g, TrackRange(min, max),
                     color, x, map.Bottom + 2, width, TextFormatFlags.HorizontalCenter);
             }
         }

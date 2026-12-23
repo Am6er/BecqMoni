@@ -38,23 +38,10 @@
   <data name="GraphPicker" xml:space="preserve"><value>▼  Graphs  {0}/{1}</value></data>
   <data name="GraphPickerTip" xml:space="preserve"><value>Select up to four graphs. Click a selected item to hide it. Unavailable measurements are disabled.</value></data>
   <data name="GraphDoseComp" xml:space="preserve"><value>Compensated dose rate</value></data>
-  <data name="GraphGpsTime" xml:space="preserve"><value>Fix time</value></data>
   <data name="GraphHeightGps" xml:space="preserve"><value>Altitude</value></data>
   <data name="GraphGroundSpeed" xml:space="preserve"><value>Speed</value></data>
   <data name="GraphPressure" xml:space="preserve"><value>Pressure</value></data>
-  <data name="GraphProvider" xml:space="preserve"><value>Position source</value></data>
-  <data name="GraphProviderUnit" xml:space="preserve"><value>Code</value></data>
-  <data name="GraphProviderTip" xml:space="preserve"><value>0 — other, 1 — GPS, 2 — network. Other codes are reserved.</value></data>
-  <data name="GraphRowStart" xml:space="preserve"><value>Interval start</value></data>
-  <data name="GraphElapsed" xml:space="preserve"><value>Elapsed time</value></data>
-  <data name="GraphLegacyTime" xml:space="preserve"><value>ASWF v6 time</value></data>
-  <data name="GraphRowFlags" xml:space="preserve"><value>Row flags</value></data>
-  <data name="GraphSatChannels" xml:space="preserve"><value>Saturated channels</value></data>
-  <data name="GraphSatLost" xml:space="preserve"><value>Lost counts</value></data>
-  <data name="GraphGridChannels" xml:space="preserve"><value>Grid size</value></data>
-  <data name="GraphCoefficient" xml:space="preserve"><value>Coefficient a{0}</value></data>
   <data name="GraphChannelsUnit" xml:space="preserve"><value>ch</value></data>
-  <data name="GraphSeconds" xml:space="preserve"><value>s</value></data>
   <data name="GraphMetres" xml:space="preserve"><value>m</value></data>
   <data name="GraphSpeedUnit" xml:space="preserve"><value>m/s</value></data>
   <data name="GraphPressureUnit" xml:space="preserve"><value>mmHg</value></data>

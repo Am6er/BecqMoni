@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Globalization;
 using System.Linq;
 using System.Windows.Forms;
 using static BecquerelMonitor.WaterfallText;
@@ -12,41 +11,48 @@ namespace BecquerelMonitor
     {
         const int TrackLimit = 4;
         static readonly string[] BaseTracks = { "Band", "Total", "Temp", "Dose", "StudyDrift", "StudyWidth", "StudyPrediction" };
-        static readonly string[] SensorTracks = { "DoseComp", "GpsTime", "HeightGps", "GroundSpeed", "Pressure", "Provider" };
-        static readonly string[] DetailsTracks = { "RowStart", "Elapsed", "LegacyTime", "RowFlags", "SatChannels", "SatLost", "GridChannels" };
+        static readonly string[][] TrackGroups =
+        {
+            new[] { "Band", "Total" },
+            new[] { "Dose", "DoseComp" },
+            new[] { "Temp", "Pressure", "HeightGps", "GroundSpeed" },
+            BaseTracks.Skip(4).ToArray()
+        };
+        static readonly HashSet<string> MenuTracks = new HashSet<string>(TrackGroups.SelectMany(group => group));
         readonly Button graphPicker = new Button { UseVisualStyleBackColor = true, AutoEllipsis = true,
             UseMnemonic = false, TextAlign = ContentAlignment.MiddleLeft, Height = 28 };
         readonly List<string> selectedTracks = new List<string>(TrackLimit);
-        readonly Dictionary<string, string> trackUnits = new Dictionary<string, string>(StringComparer.Ordinal);
+        readonly HashSet<string> availableTracks = new HashSet<string>();
 
         void SetSensorAvailability(bool temperature, bool dose)
         {
-            trackUnits.Clear();
-            if (temperature) trackUnits.Add("Temp", "°C");
-            if (dose) trackUnits.Add("Dose", Get("DoseUnit"));
+            availableTracks.Clear();
+            if (temperature) availableTracks.Add("Temp");
+            if (dose) availableTracks.Add("Dose");
             RestoreTracks();
         }
 
         // Retain fields discovered in earlier views of this file when zooming into a gap.
         void DiscoverTracks(WaterfallOverview data)
         {
-            int before = trackUnits.Count;
+            int before = availableTracks.Count;
             for (int i = 0; i < data.Measurements.Length; ++i)
             {
-                if (!double.IsNaN(data.Temperature[i])) trackUnits["Temp"] = "°C";
-                if (!double.IsNaN(data.Dose[i])) trackUnits["Dose"] = Get("DoseUnit");
+                if (!double.IsNaN(data.Temperature[i])) availableTracks.Add("Temp");
+                if (!double.IsNaN(data.Dose[i])) availableTracks.Add("Dose");
                 var samples = data.Measurements[i];
                 if (samples == null) continue;
-                foreach (var pair in samples) trackUnits[pair.Key] = pair.Value.Unit;
+                foreach (string key in samples.Keys)
+                    if (MenuTracks.Contains(key)) availableTracks.Add(key);
             }
-            if (before == trackUnits.Count) return;
+            if (before == availableTracks.Count) return;
             int oldCount = selectedTracks.Count;
             RestoreTracks(keepSelection: true);
             if (oldCount != selectedTracks.Count) RequestColors();
         }
 
         bool CanPlot(string key) => key == "Band" || key == "Total" || key == "StudyDrift" ||
-            key == "StudyWidth" || key == "StudyPrediction" || trackUnits.ContainsKey(key);
+            key == "StudyWidth" || key == "StudyPrediction" || availableTracks.Contains(key);
 
         void RestoreTracks(bool keepSelection = false)
         {
@@ -87,7 +93,7 @@ namespace BecquerelMonitor
             if (CanPlot("Dose")) settings.DoseRate = selectedTracks.Contains("Dose");
             // Keep preferences for fields absent from this file. Selected fields take priority.
             var missing = (settings.AdditionalGraphs ?? Array.Empty<string>())
-                .Where(x => !string.IsNullOrEmpty(x) && !CanPlot(x));
+                .Where(x => MenuTracks.Contains(x) && !CanPlot(x));
             settings.AdditionalGraphs = selectedTracks.Where(x => !BaseTracks.Take(4).Contains(x))
                 .Concat(missing).Distinct().Take(TrackLimit).ToArray();
             UpdateTrackLabel();
@@ -126,30 +132,19 @@ namespace BecquerelMonitor
                     var item = new ToolStripMenuItem(label.Replace("&", "&&")) { Tag = key };
                     int k = Array.IndexOf(BaseTracks, key);
                     if (k >= 0) item.ToolTipText = Get(k < 4 ? key + "Tip" : "StudyTrackTip");
-                    else if (key == "Provider") item.ToolTipText = Get("GraphProviderTip");
                     item.Click += (sender, args) => { ToggleTrack(key); RefreshItems(); };
                     menu.Items.Add(item);
                 }
             }
-            Group(BaseTracks.Take(4));
-            Group(SensorTracks);
-            Group(BaseTracks.Skip(4));
-            Group(DetailsTracks);
-            Group(trackUnits.Keys.Where(x => x.StartsWith("coef:", StringComparison.Ordinal) ||
-                x.StartsWith("sensor:", StringComparison.Ordinal)).OrderBy(x => x, StringComparer.Ordinal));
+            foreach (var group in TrackGroups) Group(group);
             RefreshItems();
             menu.Closing += (s, e) => { if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked) e.Cancel = true; };
             return menu;
         }
 
-        static string TrackLabel(string key)
-        {
-            if (key.StartsWith("sensor:", StringComparison.Ordinal)) return key.Substring(7);
-            if (key.StartsWith("coef:", StringComparison.Ordinal)) return Format("GraphCoefficient", key.Substring(5));
-            return Get(Array.IndexOf(BaseTracks, key) >= 0 ? key : "Graph" + key);
-        }
+        static string TrackLabel(string key) => Get(Array.IndexOf(BaseTracks, key) >= 0 ? key : "Graph" + key);
 
-        string TrackUnit(string key)
+        static string TrackUnit(string key)
         {
             switch (key)
             {
@@ -157,14 +152,11 @@ namespace BecquerelMonitor
                 case "Temp": return "°C";
                 case "Dose": case "DoseComp": return Get("DoseUnit");
                 case "StudyDrift": return "%";
-                case "StudyWidth": case "GridChannels": case "SatChannels": return Get("GraphChannelsUnit");
-                case "GpsTime": case "RowStart": case "LegacyTime": return "UTC";
-                case "Elapsed": return Get("GraphSeconds");
+                case "StudyWidth": return Get("GraphChannelsUnit");
                 case "HeightGps": return Get("GraphMetres");
                 case "GroundSpeed": return Get("GraphSpeedUnit");
                 case "Pressure": return Get("GraphPressureUnit");
-                case "Provider": return Get("GraphProviderUnit");
-                default: return trackUnits.TryGetValue(key, out string unit) ? unit : null;
+                default: throw new ArgumentOutOfRangeException(nameof(key));
             }
         }
 
@@ -187,19 +179,7 @@ namespace BecquerelMonitor
             return result;
         }
 
-        static string TrackRange(string key, double min, double max)
-        {
-            string Label(double n)
-            {
-                if (key == "GpsTime" || key == "LegacyTime" || key == "RowStart")
-                {
-                    if (n >= -62135596800d && n < 253402300800d)
-                        return DateTimeOffset.FromUnixTimeSeconds((long)Math.Floor(n)).ToString(
-                            Math.Floor(min / 86400) == Math.Floor(max / 86400) ? "HH:mm:ss" : "yyyy-MM-dd HH:mm:ss", Inv);
-                }
-                return n.ToString("G4", Inv);
-            }
-            return Label(min) + (min == max ? "" : " – " + Label(max));
-        }
+        static string TrackRange(double min, double max) =>
+            min.ToString("G4", Inv) + (min == max ? "" : " – " + max.ToString("G4", Inv));
     }
 }
