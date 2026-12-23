@@ -6845,6 +6845,15 @@ namespace BecquerelMonitor.Properties {
         }
 
         /// <summary>
+        ///   Looks up a localized string similar to Could not start audio input..
+        /// </summary>
+        public static string ERRAudioStartFailed {
+            get {
+                return ResourceManager.GetString("ERRAudioStartFailed", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to Audio input has not finished stopping. Try Stop again before restarting or saving the spectrum.
         /// </summary>
         public static string ERRAudioStopPending {
@@ -8960,6 +8969,15 @@ namespace BecquerelMonitor.Properties {
         public static string ERRAmplitudaUsbBlockBusy {
             get {
                 return ResourceManager.GetString("ERRAmplitudaUsbBlockBusy", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Connection lost during Clear. Measurement stopped. Check the device spectrum before restarting..
+        /// </summary>
+        public static string ERRBleClearInterrupted {
+            get {
+                return ResourceManager.GetString("ERRBleClearInterrupted", resourceCulture);
             }
         }
 

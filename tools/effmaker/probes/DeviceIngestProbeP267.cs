@@ -110,7 +110,8 @@ namespace DeviceIngestProbeP267
         static object NewController(string typeName, ResultData rd, string status)
         {
             Type t = App.GetType(typeName, true);
-            object c = FormatterServices.GetUninitializedObject(t);
+            object c = typeName.EndsWith(".AtomSpectraDeviceController", StringComparison.Ordinal)
+                ? Activator.CreateInstance(t) : FormatterServices.GetUninitializedObject(t);
             PulseDetector pd = new PulseDetector();
             pd.EnergySpectrum = rd.EnergySpectrum;
             t.GetField("pulseDetector", F).SetValue(c, pd);
@@ -215,6 +216,7 @@ namespace DeviceIngestProbeP267
             t.GetField("received_lines", F).SetValue(o, new ConcurrentQueue<string>());
             t.GetField("Lock", F).SetValue(o, new object());
             t.GetField("showLock", F).SetValue(o, new object());
+            t.GetField("CommandSync", F).SetValue(o, new object());
             t.GetField("onDataReceivedEvent", F).SetValue(o, new ManualResetEvent(false));
             t.GetField("thread_alive", F).SetValue(o, true);
             IList list = (IList)t.GetField("instances", S).GetValue(null);
@@ -282,7 +284,13 @@ namespace DeviceIngestProbeP267
                         rdA.ResultDataStatus.Recording = true;
                     }
                     ClearQueue(atom);
+                    var sent = (ManualResetEvent)atom.GetType().GetField("onDataReceivedEvent", F).GetValue(atom);
+                    sent.Reset();
+                    var replies = (ConcurrentQueue<string>)atom.GetType().GetField("received_lines", F).GetValue(atom);
+                    var responder = new Thread(() => { if (sent.WaitOne(2000)) replies.Enqueue("-ok"); });
+                    if (scene != "other") responder.Start();
                     ((DeviceController)a).ClearMeasurementResult(rdA);
+                    if (scene != "other") responder.Join();
                     int rst = Sent(atom, "-rst");
                     leases.Remove(guid);
                     switch (scene)
@@ -351,6 +359,7 @@ namespace DeviceIngestProbeP267
                     // Статус «Recording» A слышит от набора B: контроллер остановленного
                     // спектра остаётся подписан на общий экземпляр прибора.
                     object a = NewController(controllerType, rdA, "Recording");
+                    a.GetType().GetField("subscribedInstance", F).SetValue(a, dev);
                     a.GetType().GetField("deviceGuid", F).SetValue(a, guid);
                     MeasurementController mcA = new MeasurementController(null, rdA);
                     mcA.DeviceController = (DeviceController)a;

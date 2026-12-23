@@ -122,6 +122,11 @@ namespace BecquerelMonitor
 
         public override void ClearMeasurementResult(ResultData resultData)
         {
+            TryClearMeasurementResult(resultData);
+        }
+
+        internal override bool TryClearMeasurementResult(ResultData resultData)
+        {
             if (deviceGuid != null)
             {
                 // ⛔ П267 (14.10.2026): прибор пишет ДРУГОЙ спектр — его накопитель
@@ -135,7 +140,7 @@ namespace BecquerelMonitor
                     // П305: начало — по первому пакету следующего набора этого спектра;
                     // прибор не сброшен, и пакет принесёт его накопитель со своим временем.
                     AwaitFirstPacket();
-                    return;
+                    return true;
                 }
                 string deviceStatus = "Unknown";
                 if (this.subscribedInstance != null && this.subscribedInstance.TryReset(out deviceStatus))
@@ -156,8 +161,10 @@ namespace BecquerelMonitor
                             + "and look like a fresh measurement.");
                     }
                     AppUi.Report(string.Format(CultureInfo.InvariantCulture, Properties.Resources.ERRDeviceNotClearedNotConnected, deviceStatus), "", MessageBoxIcon.None);
+                    return false;
                 }
             }
+            return true;
         }
 
         public override bool StartMeasurement(ResultData resultData)
@@ -308,7 +315,7 @@ namespace BecquerelMonitor
         {
             PostToMeasurement(sender, e.RunVersion, () =>
             {
-                if (e.Received >= this.setStartedAt)
+                if (e.Received >= this.setStartedAt && e.Received > startAwaitedSince)
                 {
                     update_hystogram(e);
                 }

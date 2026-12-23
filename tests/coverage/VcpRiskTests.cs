@@ -384,6 +384,72 @@ static class VcpRiskTests
         public override void Post(SendOrPostCallback d, object state) { Work.Enqueue(() => d(state)); }
     }
 
+    // Real attach and deferred preset stop in a WinForms message loop. No port is selected.
+    internal static void VerifyAttachedPreset()
+    {
+        var previous = SynchronizationContext.Current;
+        var context = MainForm.originalContext;
+        var pending = new Pending();
+        try
+        {
+            MainForm.originalContext = pending;
+            using (var r = new Reader())
+            using (var c = new AtomSpectraDeviceController())
+            {
+                var data = new ResultData { EnergySpectrum = new EnergySpectrum(1, 8192) };
+                data.DeviceConfig.Guid = r.Input.GUID;
+                data.DeviceConfig.NumberOfChannels = 8192;
+                data.DeviceConfig.InputDeviceConfig = new AtomSpectraDeviceConfig { ComPortName = null, BaudRate = 600000 };
+                data.ResultDataStatus.PresetTime = 120;
+                var wire = (System.Collections.Concurrent.ConcurrentQueue<byte>)r.Input.GetType()
+                    .GetField("outcomming", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(r.Input);
+                Action<string, string> answer = (command, text) =>
+                {
+                    Check(SpinWait.SpinUntil(() => wire.Contains((byte)165), 6000), "missing " + command);
+                    string packet = System.Text.Encoding.ASCII.GetString(wire.ToArray());
+                    Check(packet.Contains(command) && !packet.Contains("-rst"), "unexpected command at " + command);
+                    while (wire.TryDequeue(out _)) { }
+                    r.Input.OnLineReceived(text);
+                };
+                var reply = System.Threading.Tasks.Task.Run(() =>
+                {
+                    answer("-sta", "-ok");
+                    answer("-inf", "FALL 5 F 1048576 RISE 2");
+                });
+                Check(c.AttachToDevice(data), "attach refused");
+                reply.GetAwaiter().GetResult();
+                var bins = Enumerable.Repeat(4, 8192).ToArray();
+                r.Feed(Packets(bins, 120, 10));
+                pending.Work.Dequeue()();
+                bool done = false;
+                SynchronizationContext.SetSynchronizationContext(new System.Windows.Forms.WindowsFormsSynchronizationContext());
+                var stop = System.Threading.Tasks.Task.Run(() => answer("-sto", "-ok"));
+                Check(c.BeginDeferredStop(data, () => { c.StopMeasurement(data); done = true; }),
+                    "preset did not defer");
+                bins[37] += 11;
+                r.Feed(Packets(bins, 121, 12));
+                Check(pending.Work.Count == 1 && data.EnergySpectrum.ValidPulseCount == 32768, "last frame not queued");
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                while (!done && watch.ElapsedMilliseconds < 8000)
+                {
+                    System.Windows.Forms.Application.DoEvents();
+                    Thread.Sleep(10);
+                }
+                stop.GetAwaiter().GetResult();
+                Check(done && !data.ResultDataStatus.Recording && data.EnergySpectrum.Spectrum.SequenceEqual(bins) &&
+                    data.EnergySpectrum.ValidPulseCount == 32779 && data.EnergySpectrum.TotalPulseCount == 32791 &&
+                    data.EnergySpectrum.MeasurementTime == 121, "preset lost last attached frame");
+                pending.Work.Dequeue()();
+                Check(data.EnergySpectrum.ValidPulseCount == 32779 && !c.StopInProgress, "late preset callback");
+            }
+        }
+        finally
+        {
+            MainForm.originalContext = context;
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+    }
+
     public static void TestQueuedSnapshot()
     {
         var context = MainForm.originalContext;
@@ -412,6 +478,24 @@ static class VcpRiskTests
                 pending.Work.Dequeue()();
                 Check(spectrum.ValidPulseCount == 16384 && spectrum.TotalPulseCount == 16389 &&
                     spectrum.MeasurementTime == 3 && pending.Work.Count == 0, "new VCP snapshot after reset");
+
+                // Keep the same subscription and the local spectrum across a USB failure.
+                var next = Enumerable.Repeat(2, 8192).ToArray();
+                next[8191] += 7;
+                var packets = Packets(next, 9, 6);
+                r.Feed(packets.Take(82));
+                r.Input.OnReadFailure(new IOException("USB interrupted"));
+                r.Input.OnPortOpened();
+                r.Feed(packets.Skip(82));
+                r.Feed(Packets(Enumerable.Repeat(1, 8192).ToArray(), 1, 0));
+                Check(pending.Work.Count == 0 && spectrum.ValidPulseCount == 16384 &&
+                    spectrum.MeasurementTime == 3, "VCP reconnect overwrote document");
+                r.Feed(packets);
+                pending.Work.Dequeue()();
+                Check(spectrum.Spectrum.SequenceEqual(next) && spectrum.ValidPulseCount == 16391 &&
+                    spectrum.TotalPulseCount == 16397 && spectrum.MeasurementTime == 9 &&
+                    data.ResultDataStatus.ElapsedTime.TotalSeconds == 9 && data.ResultDataStatus.Recording,
+                    "VCP growing snapshot after reconnect");
             }
         }
         finally { MainForm.originalContext = context; }
@@ -530,6 +614,85 @@ static class VcpRiskTests
                 receive.Invoke(s, new object[] { source,
                     new AtomSpectraTcpDataReadyArgs(new[] { 0, 0, 100, 11 }, 0, 10, 0, 0) });
                 Check(!s.CanFinishStart && times.Count == 1 && resets == 2, "TCP hidden channel loss at start");
+            }
+            finally { active.SetValue(s, null); }
+        }
+    }
+
+    public static void TestTcpChannelWrap()
+    {
+        const int range = 1 << 27;
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        using (var s = new AtomSpectraTcpSession("offline", 1, 1000, 1000, null))
+        using (var source = new AtomSpectraTcpAcquisition(null, 1000, 1000, "offline"))
+        {
+            var type = s.GetType();
+            var active = type.GetField("acquisition", flags);
+            var receive = type.GetMethod("OnData", flags);
+            var frames = new List<AtomSpectraTcpDataReadyArgs>();
+            int resets = 0;
+            s.DataReady += (sender, frame) => frames.Add(frame);
+            s.BoardReset += (sender, reset) => ++resets;
+            Action<int, int, int, int> send = (bin, other, time, rejected) => receive.Invoke(s, new object[] {
+                source, new AtomSpectraTcpDataReadyArgs(new[] { bin, other }, 17, time, rejected, 19) });
+            Action arm = () => {
+                frames.Clear();
+                resets = 0;
+                type.GetMethod("ArmGuard", flags).Invoke(s, null);
+                send(range - 2, 20, 20000, 7);
+            };
+            active.SetValue(s, source);
+            try
+            {
+                arm();
+                send(3, 21, 20001, 8);
+                send(5, 23, 20002, 8);
+                Check(resets == 0 && frames.Count == 3 && frames[0].Histogram[0] == range - 2 &&
+                    frames[1].Histogram[0] == range + 3 && frames[2].Histogram[0] == range + 5 &&
+                    frames[1].CpuLoad == 17 && frames[1].InvalidPulses == 8 && frames[1].Cps == 19 &&
+                    s.BoardCounts == range + 28 && s.BoardSeconds == 20002, "TCP wrap ledger");
+                send(4, 28, 20003, 9);
+                Check(resets == 1 && frames.Count == 3, "TCP masked loss after wrap");
+                arm();
+                send(3, 21, 20001, 8);
+                var request = new AtomSpectraTcpAcquisition.ClearRequest();
+                var clear = type.GetField("clearRequest", flags);
+                clear.SetValue(s, request);
+                Action<int, int> ack = (bin, t) => receive.Invoke(s, new object[] { source,
+                    new AtomSpectraTcpDataReadyArgs(new[] { bin, 21 }, 0, t, 8, 0)
+                    { WrittenClear = request, ClearAcknowledged = true } });
+                ack(3, 20001);
+                Check(frames.Count == 2 && s.BoardCounts == range + 24 &&
+                    !(bool)type.GetField("clearObserved", flags).GetValue(s), "TCP raw frame confirmed clear");
+                ack(1, 1);
+                Check(frames.Count == 3 && s.BoardCounts == 22 && resets == 0 &&
+                    (bool)type.GetField("clearObserved", flags).GetValue(s), "TCP clear retained wrap");
+                clear.SetValue(s, null);
+
+                arm();
+                int second = 20000;
+                for (int cycle = 1; cycle <= 15; cycle++)
+                {
+                    send(0, 20, ++second, 7);
+                    for (int i = 1; i < 128; i++) send(i * (range / 128), 20, ++second, 7);
+                    send(range - 1, 20, ++second, 7);
+                }
+                Check(resets == 0 && frames.Last().Histogram[0] == int.MaxValue, "TCP exact channel limit");
+                int published = frames.Count;
+                send(0, 20, ++second, 7);
+                Check(resets == 1 && frames.Count == published && s.BoardCounts == (long)int.MaxValue + 20,
+                    "TCP wrap overflow published");
+                foreach (var bad in new Action[] {
+                    () => send(1, 22, 1, 8), () => send(1, 19, 20001, 8),
+                    () => send(1, 20, 20001, 0), () => send(range / 2, 20, 20001, 7),
+                    () => send(1, 21, 20099, 7),
+                    () => { type.GetMethod("OnLost", flags).Invoke(s, new object[] { source, EventArgs.Empty });
+                            send(1, 20, 20001, 7); } })
+                {
+                    arm();
+                    bad();
+                    Check(resets == 1 && frames.Count == 1 && !s.CanFinishStart, "TCP ambiguous rollback accepted");
+                }
             }
             finally { active.SetValue(s, null); }
         }

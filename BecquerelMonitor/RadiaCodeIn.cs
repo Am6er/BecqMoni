@@ -305,6 +305,7 @@ namespace BecquerelMonitor
             return applyStatus(state, true);
         }
 
+        private bool resetInterrupted;
         private bool applyStatus(State state, bool keepStopped)
         {
             RadiaCodeStatusArgs change = null;
@@ -312,6 +313,17 @@ namespace BecquerelMonitor
             lock (stateLock)
             {
                 prevState = this.state;
+                // Never replay a destructive command after losing its connection.
+                // A late completion of the reset must not restart polling either.
+                if (keepStopped && prevState == State.Faulted && resetInterrupted) return false;
+                if (keepStopped && prevState == State.Resetting && state == State.Recording) return false;
+                if (!keepStopped) resetInterrupted = false;
+                if (keepStopped && prevState == State.Resetting && state == State.Reconnecting)
+                {
+                    resetInterrupted = true;
+                    setFailure(Properties.Resources.ERRBleClearInterrupted);
+                    state = State.Faulted;
+                }
                 if (!keepStopped || (prevState != State.Stopped && !HasPendingDisconnect))
                 {
                     if (!keepStopped && (state == State.Starting || state == State.Stopped))
@@ -1285,6 +1297,20 @@ namespace BecquerelMonitor
             }
         }
 
+        // GATT objects can outlive the radio link. A late disconnect notification
+        // must not turn a failed Clear into an ordinary automatic reconnect.
+        private void FinishReset(Func<bool> connected)
+        {
+            bool online;
+            try { online = connected(); }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("BLE connection status after Clear: " + ex.Message);
+                online = false;
+            }
+            setStatusAuto(online ? State.Connected : State.Reconnecting);
+        }
+
         private bool HasActiveConnection()
         {
             lock (connectionLock)
@@ -1514,7 +1540,11 @@ namespace BecquerelMonitor
                             sendTroubleShoot("Send reset spectrum command");
                             WritePacket(RC_RESET_SPECTRUM);
                             Thread.Sleep(1000);
-                            setStatusAuto(State.Connected);
+                            FinishReset(() =>
+                            {
+                                lock (connectionLock)
+                                    return HasActiveConnection() && dev.ConnectionStatus == BluetoothConnectionStatus.Connected;
+                            });
                         }
                         catch (Exception ex)
                         {

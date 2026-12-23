@@ -2,6 +2,7 @@
 using System.Globalization;
 using System.Diagnostics;
 using System.Windows.Forms;
+using System.Threading;
 
 namespace BecquerelMonitor
 {
@@ -14,6 +15,7 @@ namespace BecquerelMonitor
         private ResultData resultData;
         private string status = "Unknown";
         private ObsidianIn subscribedInstance;
+        private int measurementGeneration;
         // ⛔ `AMBER164`, 05.10.2026. Набор запущен ЭТИМ контроллером и не
         // остановлен ни человеком, ни прибором; только поток окон. Разбор — у
         // близнеца, `RadiaCodeDeviceController.measuring`.
@@ -106,6 +108,11 @@ namespace BecquerelMonitor
 
         public override void ClearMeasurementResult(ResultData resultData)
         {
+            TryClearMeasurementResult(resultData);
+        }
+
+        internal override bool TryClearMeasurementResult(ResultData resultData)
+        {
             if (deviceGuid != null)
             {
                 // ⛔ П267 (14.10.2026): прибор пишет ДРУГОЙ спектр — его накопитель
@@ -114,11 +121,11 @@ namespace BecquerelMonitor
                 {
                     Trace.WriteLine("Obsidian: device " + deviceGuid + " is recording another spectrum - clear is local, no Reset");
                     AwaitFirstPacket();   // П305: начало — по первому пакету следующего набора
-                    return;
+                    return true;
                 }
-                if (status == "Connected" || status == "Recording")
+                var input = subscribedInstance;
+                if (input != null && input.TryReset())
                 {
-                    ObsidianIn.getInstance(deviceGuid).sendCommand("Reset");
                     AwaitFirstPacket();   // П305: начало — по первому пакету после сброса
                 }
                 else
@@ -127,16 +134,19 @@ namespace BecquerelMonitor
                     // не обнулённые отсчёты прибора приедут целиком со следующим
                     // же обновлением (`update_hystogram` копирует НАКОПЛЕННУЮ
                     // гистограмму) и будут посчитаны как свежие.
+                    string current = input?.getStateString() ?? status;
                     if (!AppUi.HasWindows)
                     {
                         throw new InvalidOperationException(
-                            "BecqMoni: Obsidian is " + status + ", so its accumulated result was NOT cleared. "
+                            "BecqMoni: Obsidian is " + current + ", so its accumulated result was NOT cleared. "
                             + "A headless run must not continue: the old counts come back with the next update "
                             + "and look like a fresh measurement.");
                     }
-                    AppUi.Report(string.Format(CultureInfo.InvariantCulture, Properties.Resources.ERRDeviceNotClearedNotConnected, status), "", MessageBoxIcon.None);
+                    AppUi.Report(string.Format(CultureInfo.InvariantCulture, Properties.Resources.ERRDeviceNotClearedNotConnected, current), "", MessageBoxIcon.None);
+                    return false;
                 }
             }
+            return true;
         }
 
         public override bool StartMeasurement(ResultData resultData)
@@ -162,6 +172,7 @@ namespace BecquerelMonitor
                     instance.setDeviceSerial(deviceConfig.DeviceSerial, deviceConfig.AddressBLE);
                 }
 
+                Interlocked.Increment(ref measurementGeneration);
                 SubscribeToInstance(instance);
                 measuring = true;
                 currentResultDataStatus.Recording = true;
@@ -183,11 +194,12 @@ namespace BecquerelMonitor
 
         private void ObsidianDeviceController_Status(object sender, ObsidianStatusArgs e)
         {
-            status = e.Status;
-            if (MainForm.originalContext != null)
+            PostToMeasurement(sender, () =>
             {
-                MainForm.originalContext.Post(d => setStatus(e.Status), null);
-            }
+                if (e.StatusVersion.HasValue && ((ObsidianIn)sender).StatusVersion != e.StatusVersion.Value) return;
+                status = e.Status;
+                setStatus(e.Status);
+            });
         }
 
         private void setStatus(string currentStatus)
@@ -244,10 +256,7 @@ namespace BecquerelMonitor
 
         void ObsidianDeviceController_PortFailure(object sender, EventArgs e)
         {
-            if (MainForm.originalContext != null)
-            {
-                MainForm.originalContext.Post(d => port_failure_stop(), null);
-            }
+            PostToMeasurement(sender, port_failure_stop);
         }
 
         private void port_failure_stop()
@@ -269,10 +278,20 @@ namespace BecquerelMonitor
 
         private void DataIn_DataReady(object sender, ObsidianInDataReadyArgs e)
         {
-            if (MainForm.originalContext != null)
+            PostToMeasurement(sender, () =>
             {
-                MainForm.originalContext.Post(d => update_hystogram(e), null);
-            }
+                if (e.Received >= setStartedAt && e.Received > startAwaitedSince) update_hystogram(e);
+            });
+        }
+
+        private void PostToMeasurement(object sender, Action callback)
+        {
+            int generation = Volatile.Read(ref measurementGeneration);
+            MainForm.originalContext?.Post(_ =>
+            {
+                if (generation == measurementGeneration && ReferenceEquals(sender, subscribedInstance))
+                    callback();
+            }, null);
         }
 
         private void update_hystogram(ObsidianInDataReadyArgs e)
@@ -315,6 +334,7 @@ namespace BecquerelMonitor
         public override void StopMeasurement(ResultData resultData)
         {
             ResultDataStatus currentResultDataStatus = resultData.ResultDataStatus;
+            Interlocked.Increment(ref measurementGeneration);
             bool setRunning = measuring;
             measuring = false;
             if (deviceGuid != null)

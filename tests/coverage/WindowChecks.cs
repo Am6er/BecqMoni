@@ -46,6 +46,10 @@ static class WindowChecks
             type.GetMethod("setFailure", Flags).Invoke(inert, new object[] { Resources.ERRBleSnapshot });
             form.ShowDetectorFeature();
             Check(label.Text.Contains(Resources.ERRBleSnapshot), "BLE refusal missing " + type.Name);
+            type.GetMethod("setFailure", Flags).Invoke(inert, new object[] { Resources.ERRBleClearInterrupted });
+            form.ShowDetectorFeature();
+            Check(label.Text.Contains(Resources.ERRBleClearInterrupted) && !label.Text.Contains(Resources.ERRBleSnapshot),
+                "BLE interrupted Clear missing " + type.Name);
             type.GetMethod("clearFailure", Flags).Invoke(inert, null);
             form.ShowDetectorFeature();
             Check(label.Text.Contains("replay") && !label.Text.Contains(Resources.ERRBleSnapshot), "BLE recovery " + type.Name);
@@ -55,6 +59,63 @@ static class WindowChecks
             lock (gate) instances.Remove(inert);
             data.DeviceConfig = oldConfig;
             data.DetectorFeature = oldFeature;
+        }
+    }
+
+    // A silent transport forces the full command timeout without using a socket.
+    // The timer must be dispatched inside the wait, while Stop still owns the session.
+    static void CheckTcpStop(bool reconnect)
+    {
+        using (var s = new AtomSpectraTcpSession("offline", 1, 1000, 1000, null))
+        using (var source = new AtomSpectraTcpAcquisition(null, 1000, 1000, "offline"))
+        using (var controller = new AtomSpectraTcpDeviceController())
+        using (var timer = new Timer { Interval = 30 })
+        {
+            var data = new ResultData();
+            data.ResultDataStatus.Recording = true;
+            source.GetType().GetField("isConnected", Flags).SetValue(source, !reconnect);
+            using (var finish = new System.Threading.ManualResetEventSlim())
+            {
+                var reader = new System.Threading.Thread(() => finish.Wait(8000)) { IsBackground = true };
+                if (reconnect)
+                {
+                    source.GetType().GetField("thread", Flags).SetValue(source, reader);
+                    reader.Start();
+                }
+                try
+                {
+                    s.GetType().GetField("acquisition", Flags).SetValue(s, source);
+                    controller.GetType().GetField("session", Flags).SetValue(controller, s);
+                    bool nested = false;
+                    timer.Tick += (sender, e) =>
+                    {
+                        if (!controller.StopInProgress || !Application.OpenForms.Cast<Form>()
+                            .Any(f => f.Visible && f.Text == Resources.AtomSpectraRestWait)) return;
+                        timer.Stop();
+                        controller.StopMeasurement(data, false);
+                        nested = controller.StopInProgress && data.ResultDataStatus.Recording;
+                    };
+                    timer.Start();
+                    controller.StopMeasurement(data, false);
+                    timer.Stop();
+                    Check(nested && s.StopUnanswered == !reconnect && !controller.StopInProgress &&
+                        !data.ResultDataStatus.Recording && Field(s, "acquisition") == null,
+                        "TCP timeout blocked UI or allowed nested Stop");
+                    Application.DoEvents();
+                }
+                finally
+                {
+                    finish.Set();
+                    if (reconnect) Check(reader.Join(2000), "TCP mock reader stuck");
+                }
+            }
+            if (reconnect)
+            {
+                object[] args = { false };
+                s.GetType().GetMethod("TakeOrphans", Flags).Invoke(s, args);
+                Check((bool)args[0], "no deferred TCP stop after timeout");
+            }
+            Console.WriteLine("Window: TCP " + (reconnect ? "deferred" : "unanswered") + " Stop, timer and nested Stop OK");
         }
     }
 
@@ -82,6 +143,10 @@ static class WindowChecks
             if (form.ActiveDocument == null)
                 Check((bool)typeof(MainForm).GetMethod("CreateDocument", Flags).Invoke(form, null), "document creation");
             Application.DoEvents();
+            VcpRiskTests.VerifyAttachedPreset();
+            Console.WriteLine("Window: VCP attached preset uses the last queued snapshot OK");
+            CheckTcpStop(false);
+            CheckTcpStop(true);
             var doc = form.ActiveDocument;
             var data = doc.ActiveResultData;
             var status = data.ResultDataStatus;

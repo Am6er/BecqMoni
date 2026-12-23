@@ -27,6 +27,7 @@ static class RequiredRiskTests
         FormatChainRiskTests.TestCsvExternalImport,
         FormatChainRiskTests.TestN42ImportKeepsForegroundAndCalibration,
         // 02. Device protocols
+        BleRiskTests.TestBleClearInterrupted,
         BleRiskTests.TestRadiaCodeBlocks,
         BleRiskTests.TestObsidianPayload,
         DeviceRiskTests.TestUsbAtomicLimit,
@@ -43,6 +44,7 @@ static class RequiredRiskTests
         VcpRiskTests.TestQueuedSnapshot,
         VcpRiskTests.TestUnconfirmedClear,
         VcpRiskTests.TestTcpProbeAndDisconnect,
+        VcpRiskTests.TestTcpChannelWrap,
         VcpRiskTests.TestQueuedTcpSnapshot,
         DeviceChainRiskTests.TestSeededRestDocumentLedger,
         DeviceChainRiskTests.TestBrokenRestResponsePreservesDocument,
@@ -61,6 +63,7 @@ static class RequiredRiskTests
         PcmRiskTests.TestPileUpAndBaseline,
         PcmRiskTests.TestClearWhileTriggered,
         // 04. Accumulation
+        AudioRiskTests.TestAudioStartFailure,
         AudioRiskTests.TestAudioStopOnLimit,
         DeviceRiskTests.TestDeferredLimitWarning,
         RiskTests.TestChannelLimit,

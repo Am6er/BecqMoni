@@ -199,7 +199,8 @@ static class BleFirstPacketStartProbeP305
     // «Очистить» — как DCControlPanel.ClearMeasurementResult без окна-вопроса и без показа.
     static void Clear(ResultData rd)
     {
-        rd.MeasurementController.ClearMeasurementResult();
+        if (!rd.MeasurementController.ConfirmAndClearAsking(() => true))
+            throw new InvalidOperationException("Clear refused");
         ResultDataStatus st = rd.ResultDataStatus;
         st.TotalTime = TimeSpan.FromSeconds(0.0);
         st.ElapsedTime = TimeSpan.FromSeconds(0.0);
@@ -264,8 +265,12 @@ static class BleFirstPacketStartProbeP305
     static void Status(object dev, string state)
     {
         Type t = dev.GetType();
+        // Emulate the reader loop completing the preceding Stop before the next operation.
+        FieldInfo completed = t.GetField("disconnectCompleted", F);
+        if (completed != null) completed.SetValue(dev, t.GetField("disconnectRequested", F).GetValue(dev));
         object value = Enum.Parse(t.GetField("state", F).FieldType, state);
-        t.GetMethod("setStatusAuto", F).Invoke(dev, new object[] { value });
+        if (!(bool)t.GetMethod("setStatusAuto", F).Invoke(dev, new object[] { value }))
+            throw new InvalidOperationException("Reader transition refused: " + state);
     }
 
     static string State(object dev)
@@ -282,6 +287,7 @@ static class BleFirstPacketStartProbeP305
     static DateTime Raise(object dev, Type argsType, int deviceSeconds)
     {
         Thread.Sleep(20);
+        if (State(dev) == "Resetting") Status(dev, "Connected");
         if (State(dev) != "Recording") Status(dev, "Recording");
         int[] hist = new int[1024];
         for (int i = 0; i < hist.Length; i++) hist[i] = 1;
@@ -422,9 +428,13 @@ static class BleFirstPacketStartProbeP305
             string afterClear = State(dev);
             int pumped = Ui.Pump();                              // поток окон: прежний пакет, затем статус
             DateTime s62 = d6.StartTime;
+            Expect(d6.EnergySpectrum.ValidPulseCount == 0 && d6.ResultDataStatus.ElapsedTime == TimeSpan.Zero,
+                device + " K6: пакет из очереди восстановил старый спектр после очистки");
             Thread.Sleep(30);
             DateTime p2 = Deliver(dev, argsType, 1);
             DateTime s63 = d6.StartTime;
+            Control(d6.EnergySpectrum.ValidPulseCount == 1024 && d6.ResultDataStatus.ElapsedTime.TotalSeconds == 1,
+                device + " K6: новый пакет не дошёл после очистки");
             Console.WriteLine("  K6 Пуск → пакет {0} (50 с) → пакет {1} в очереди окна → Очистить [{2} … {3}] → пакет {4} (1 с)",
                 Clock(p1), Clock(stale), Clock(c0), Clock(c1), Clock(p2));
             Console.WriteLine("     прибору ушло: {0}; из очереди окна исполнено {1}", afterClear, pumped.ToString(Inv));

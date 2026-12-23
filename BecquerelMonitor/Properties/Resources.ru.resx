@@ -2575,6 +2575,9 @@ http://xptable.sourceforge.net/</value>
   <data name="ERRAudioDeviceDisconnected" xml:space="preserve">
     <value>Устройство отключено от звукового входа!</value>
   </data>
+  <data name="ERRAudioStartFailed" xml:space="preserve">
+    <value>Не удалось запустить звуковой вход.</value>
+  </data>
   <data name="ERRAudioStopPending" xml:space="preserve">
     <value>Звуковой вход ещё не остановлен. Повторите «Стоп» перед новым запуском или сохранением спектра.</value>
   </data>
@@ -3431,6 +3434,9 @@ http://xptable.sourceforge.net/</value>
   </data>
   <data name="ERRAmplitudaUsbBlockBusy" xml:space="preserve">
     <value>Блок Amplituda USB с серийным номером {0} уже набирается в другом документе (другая конфигурация устройства указывает тот же серийный номер или взяла этот блок как «(первый найденный)»). Сначала остановите тот набор.</value>
+  </data>
+  <data name="ERRBleClearInterrupted" xml:space="preserve">
+    <value>Связь прервалась при очистке. Набор остановлен. Перед запуском проверьте спектр в приборе.</value>
   </data>
   <data name="ERRDeviceNotClearedNotConnected" xml:space="preserve">
     <value>Спектр в приборе не очищен: прибор в состоянии {0}. Его отсчёты вернутся со следующим Пуском. Запустите набор и очистите ещё раз.</value>

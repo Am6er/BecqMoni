@@ -633,15 +633,7 @@ namespace BecquerelMonitor
                         "BecqMoni: the device failed at the start of the measurement (" + ex.GetType().Name + "): "
                         + ex.Message + " A headless run must not continue: the spectrum would stay empty.", ex);
                 }
-                if (resultDataStatus.AudioStartCleanupPending)
-                {
-                    AppUi.Report(Resources.ERRAudioStopPending + Environment.NewLine + ex.Message,
-                        Resources.ErrorDialogTitle, MessageBoxIcon.Error);
-                }
-                else
-                {
-                    AppUi.Report(Resources.ERRBTNotSupportedByOS, "", MessageBoxIcon.None);
-                }
+                ReportStartFailure(ex);
                 this.ReleaseDeviceLease();
                 return false;
             }
@@ -666,6 +658,18 @@ namespace BecquerelMonitor
                 Waterfall.Begin(resultData.EnergySpectrum, reference);
             }
             return true;
+        }
+
+        internal void ReportStartFailure(Exception error)
+        {
+            bool pending = resultData.ResultDataStatus.AudioStartCleanupPending;
+            if (pending || deviceController is AudioInputDeviceController)
+            {
+                string message = pending ? Resources.ERRAudioStopPending : Resources.ERRAudioStartFailed;
+                AppUi.Report(message + Environment.NewLine + error.Message, Resources.ErrorDialogTitle, MessageBoxIcon.Error);
+                return;
+            }
+            AppUi.Report(Resources.ERRBTNotSupportedByOS, "", MessageBoxIcon.None);
         }
 
         public bool AttachToDevice()

@@ -136,6 +136,10 @@ namespace BecquerelMonitor
         bool clearObserved;
         long guardTime, guardTotal;
         int[] guardBins;
+        int[] guardRaw;
+        bool continuousSample;
+        long guardAtMs;
+        int guardInvalid;
         // The board as the probe saw it at Start (the first reference of the guard, for every plan but Restart), and the last
         // board numbers known (the probe, then every snapshot given to the document).
         long probeTime, probeTotal, boardTime, boardTotal;
@@ -698,6 +702,13 @@ namespace BecquerelMonitor
 
         public AtomSpectraTcpStopOutcome Stop(int commandTimeoutMs)
         {
+            return StopWithWait(commandTimeoutMs, work => work());
+        }
+
+        // Resolve ownership on the caller thread. Only the transport waits run on a worker.
+        internal AtomSpectraTcpStopOutcome StopWithWait(int commandTimeoutMs,
+            Func<Func<AtomSpectraTcpStopOutcome>, AtomSpectraTcpStopOutcome> wait)
+        {
             if (stopQuestionOpen)
             {
                 // a second Stop (the preset, the timer) while the user is still answering the first: the answer decides, this one does nothing
@@ -737,14 +748,27 @@ namespace BecquerelMonitor
                 DisarmGuard();
             }
 
+            var source = acquisition;
+            if (source == null || guardTripped)
+            {
+                Close();
+                return AtomSpectraTcpStopOutcome.Detached;
+            }
+            var outcome = wait(() => StopTransport(source, commandTimeoutMs));
+            // A modal wait can dispatch a detach or shutdown. Do not close a replacement.
+            if (source != acquisition) return AtomSpectraTcpStopOutcome.Detached;
+            if (outcome == AtomSpectraTcpStopOutcome.Deferred) Orphan();
+            else Close();
+            return outcome;
+        }
+
+        AtomSpectraTcpStopOutcome StopTransport(AtomSpectraTcpAcquisition acquisition, int commandTimeoutMs)
+        {
             if (acquisition.IsConnected)
             {
                 acquisition.CommandOnReconnect = null;
-                if (Command("-sto", commandTimeoutMs))
-                {
-                    Close();
+                if (Command("-sto", commandTimeoutMs, acquisition))
                     return AtomSpectraTcpStopOutcome.Stopped;
-                }
 
                 // A live socket and no answer: the stop is not confirmed, so it is not "Stopped". The link is dropped and -sto goes
                 // again on a new connection; if that does not happen at once it stays deferred, as with no link, and the user is told.
@@ -764,13 +788,11 @@ namespace BecquerelMonitor
             if (acquisition.WaitExit(StopReconnectWaitMs))
             {
                 bool acknowledged = acquisition.ReconnectStopAcknowledged;
-                Close();
                 return acknowledged ? AtomSpectraTcpStopOutcome.StoppedAfterReconnect : AtomSpectraTcpStopOutcome.Unconfirmed;
             }
 
             // The analyzer may keep counting until the deferred -sto reaches it.
             AtomSpectraTcpLog.Warn("Session", "no link at Stop: -sto deferred until " + HostKey(host, port) + " answers");
-            Orphan();
             return AtomSpectraTcpStopOutcome.Deferred;
         }
 
@@ -866,11 +888,12 @@ namespace BecquerelMonitor
             Close();
         }
 
-        bool Command(string command, int timeoutMs)
+        bool Command(string command, int timeoutMs, AtomSpectraTcpAcquisition source = null)
         {
+            source = source ?? acquisition;
             Stopwatch sw = Stopwatch.StartNew();
-            acquisition.SendCommand(command);
-            bool ok = acquisition.WaitForAnswer("-ok", timeoutMs);
+            source.SendCommand(command);
+            bool ok = source.WaitForAnswer("-ok", timeoutMs);
             string text = "sent " + command + " to " + HostKey(host, port) + ": " + (ok ? "-ok" : "no answer") + " in " + sw.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture) + " ms";
             if (ok) AtomSpectraTcpLog.Info("TCP", text); else AtomSpectraTcpLog.Warn("TCP", text);
             return ok;
@@ -879,7 +902,7 @@ namespace BecquerelMonitor
         void OnData(object sender, AtomSpectraTcpDataReadyArgs e)
         {
             AtomSpectraTcpBoardResetArgs reset;
-            if (!Accept(e, sender as AtomSpectraTcpAcquisition, out reset))
+            if (!Accept(ref e, sender as AtomSpectraTcpAcquisition, out reset))
             {
                 if (reset != null)
                 {
@@ -907,6 +930,8 @@ namespace BecquerelMonitor
             lock (guardLock)
             {
                 lastBeforeStart = null;
+                guardRaw = null;
+                continuousSample = false;
                 guardArmed = true;
                 guardTripped = false;
                 // Replace: the document's numbers are given up, the board's smaller spectrum is no reset from outside
@@ -930,7 +955,7 @@ namespace BecquerelMonitor
         // false: the snapshot does not go to the document (reset != null: just found out that the board was reset from outside).
         // A drop of the time, of the total or of any channel is a reset; it is ours when a -rst went to the board
         // OwnResetWindowMs before at most (Clear, Start over, a queued Clear on the reconnect, the console).
-        bool Accept(AtomSpectraTcpDataReadyArgs e, AtomSpectraTcpAcquisition a, out AtomSpectraTcpBoardResetArgs reset)
+        bool Accept(ref AtomSpectraTcpDataReadyArgs e, AtomSpectraTcpAcquisition a, out AtomSpectraTcpBoardResetArgs reset)
         {
             reset = null;
             long total = e.Histogram.Sum(x => (long)x);
@@ -948,14 +973,19 @@ namespace BecquerelMonitor
                         startChanged = true;
                     lastBeforeStart = e;
                 }
+                var rawBins = e.Histogram;
+                bool unfolded = guardRaw != null && !ReferenceEquals(guardRaw, guardBins);
                 int channel = guardHasLast ? FirstDecrease(guardBins, e.Histogram) : -1;
                 bool dropped = guardHasLast && (e.ElapsedTime < guardTime || total < guardTotal || channel >= 0);
                 bool confirmedClear = false;
                 if (clearRequest != null && !clearObserved)
                 {
                     bool empty = e.ElapsedTime == 0 && total == 0;
-                    bool countersReset = guardHasLast && e.ElapsedTime <= guardTime
-                        && (total < guardTotal || channel >= 0);
+                    // A raw frame after a wrap is always below its extended document.
+                    // An acknowledgement at the same second cannot prove a clear then.
+                    bool countersReset = guardHasLast && (unfolded
+                        ? e.ElapsedTime < guardTime
+                        : e.ElapsedTime <= guardTime && (total < guardTotal || channel >= 0));
                     if (a != acquisition || e.WrittenClear != clearRequest || !e.ClearAcknowledged || clearRequest.Cancelled || guardTripped
                         || (!empty && !countersReset))
                         return false;
@@ -964,11 +994,16 @@ namespace BecquerelMonitor
                     Monitor.PulseAll(guardLock);
                 }
                 if (!guardArmed || guardTripped || a != acquisition) return false;
+                if (channel >= 0 && TryExtendCounters(a, ref e, out long extended))
+                {
+                    total = extended;
+                    dropped = false;
+                }
                 if (dropped)
                 {
                     long resetAt = a == null ? long.MinValue : a.ResetWrittenAtMs;
                     // A late reset after a rejected Clear must leave the document intact.
-                    ownReset = confirmedClear || (e.WrittenClear == null
+                    ownReset = confirmedClear || (e.WrittenClear == null && (!unfolded || e.ElapsedTime < guardTime)
                         && resetAt != long.MinValue && a.ClockMs - resetAt <= OwnResetWindowMs);
                     if (!ownReset)
                     {
@@ -977,12 +1012,58 @@ namespace BecquerelMonitor
                         return false;
                     }
                 }
+                guardRaw = rawBins;
+                continuousSample = true;
+                guardAtMs = a == null ? 0 : a.ClockMs;
+                guardInvalid = e.InvalidPulses;
                 guardHasLast = true;
                 guardTime = boardTime = e.ElapsedTime;
                 guardTotal = boardTotal = total;
                 guardBins = e.Histogram;
             }
             if (ownReset) AtomSpectraTcpLog.Info("Session", "counters went down after our -rst: the new acquisition of " + HostKey(host, port) + " goes on");
+            return true;
+        }
+
+        // Only unfold adjacent live samples. A probe, folded document, reconnect or reset
+        // does not establish a wrap. Reject ambiguity rather than inventing a whole cycle.
+        bool TryExtendCounters(AtomSpectraTcpAcquisition a, ref AtomSpectraTcpDataReadyArgs e, out long extended)
+        {
+            const int modulus = 1 << 27;
+            const int mask = modulus - 1;
+            // Deliberately narrow edge window (1/128 of the range). Outside it the
+            // normal reset guard wins, even if an exceptionally fast run could wrap.
+            const int edge = modulus / 128;
+            extended = 0;
+            if (a == null || !continuousSample || guardBins.Length != e.Histogram.Length ||
+                e.ElapsedTime < guardTime || e.InvalidPulses < guardInvalid || clearRequest != null ||
+                (a.ResetWrittenAtMs != long.MinValue && a.ClockMs - a.ResetWrittenAtMs <= OwnResetWindowMs))
+                return false;
+
+            int[] bins = new int[guardBins.Length];
+            bool crossed = false;
+            for (int i = 0; i < bins.Length; ++i)
+            {
+                int previous = guardBins[i], raw = e.Histogram[i];
+                if (raw < 0 || raw > mask) return false;
+                int delta = raw - guardRaw[i];
+                if (delta < 0)
+                {
+                    if (crossed || delta + modulus > edge || guardTime <= NoDataLinkLostMs / 1000 ||
+                        e.ElapsedTime == guardTime || e.ElapsedTime - guardTime > 3 ||
+                        a.ClockMs - guardAtMs > NoDataLinkLostMs) return false;
+                    delta += modulus;
+                    crossed = true;
+                }
+                if (delta > edge || previous > int.MaxValue - delta) return false;
+                bins[i] = previous + delta;
+                extended += bins[i];
+            }
+
+            e = new AtomSpectraTcpDataReadyArgs(bins, e.CpuLoad, e.ElapsedTime, e.InvalidPulses, e.Cps)
+            {
+                WrittenClear = e.WrittenClear, ClearAcknowledged = e.ClearAcknowledged
+            };
             return true;
         }
 
@@ -997,6 +1078,7 @@ namespace BecquerelMonitor
             {
                 if (sender == acquisition)
                 {
+                    continuousSample = false;
                     if (awaitingChoice) startChanged = true;
                     CancelPendingClear();
                 }

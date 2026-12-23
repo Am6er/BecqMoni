@@ -113,5 +113,15 @@
   ["AmplitudaUsbDeviceController.cs", "if (!limitReached) Drain();", "if (false && !limitReached) Drain();", "UsbSessionRiskTests.TestFinalBatchXml", "USB stop lost or repeated the final batch"],
   ["AmplitudaUsbDeviceController.cs", "elapsed = TimeSpan.FromTicks(checked(next * 10));", "elapsed = TimeSpan.FromTicks(unchecked(next * 10));", "UsbSessionRiskTests.TestRefuseClockOverflowBeforeCounts", "USB clock overflow published counts"],
   ["AmplitudaUsbDeviceController.cs", "long next = checked(elapsedMicros + batch.RealMicros);", "long next = batch.RealMicros;", "UsbSessionRiskTests.TestRepeatedResumeLedger", "USB resume ledger seed"],
-  ["AtomSpectraVCPIn.cs", "inPacket = false;\n            filled = 0;\n            if (this.portLost)", "if (this.portLost)", "VcpRiskTests.TestVcpDisconnectBoundaries", "VCP joined"]
+  ["AtomSpectraVCPIn.cs", "inPacket = false;\n            filled = 0;\n            if (this.portLost)", "if (this.portLost)", "VcpRiskTests.TestVcpDisconnectBoundaries", "VCP joined"],
+  ["AtomSpectraTcpSession.cs","if (channel >= 0 && TryExtendCounters","if (false && TryExtendCounters","VcpRiskTests.TestTcpChannelWrap","TCP wrap ledger"],
+  ["MeasurementController.cs","if (pending || deviceController is AudioInputDeviceController)","if (pending)","AudioRiskTests.TestAudioStartFailure","audio failure blamed Bluetooth"],
+  ["ObsidianIn.cs","nextState = State.Faulted;","nextState = State.Reconnecting;","BleRiskTests.TestBleClearInterrupted","BLE silent reconnect after clear ObsidianIn"],
+  ["RadiaCodeIn.cs","state = State.Faulted;","state = State.Reconnecting;","BleRiskTests.TestBleClearInterrupted","BLE silent reconnect after clear RadiaCodeIn"],
+  ["AtomSpectraTcpSession.cs","bool countersReset = guardHasLast && (unfolded","bool countersReset = guardHasLast && (false","VcpRiskTests.TestTcpChannelWrap","TCP raw frame confirmed clear"],
+  ["RadiaCodeDeviceController.cs","&& e.Received > startAwaitedSince","","BleRiskTests.TestBleClearInterrupted","BLE old packet after clear RadiaCodeIn"],
+  ["ObsidianDeviceController.cs","&& e.Received > startAwaitedSince","","BleRiskTests.TestBleClearInterrupted","BLE old packet after clear ObsidianIn"],
+  ["ObsidianDeviceController.cs","generation == measurementGeneration && ReferenceEquals(sender, subscribedInstance)","ReferenceEquals(sender, subscribedInstance)","BleRiskTests.TestBleClearInterrupted","Obsidian stale stop"],
+  ["RadiaCodeIn.cs","online = connected();","online = true;","BleRiskTests.TestBleClearInterrupted","BLE ignored delayed disconnect RadiaCodeIn"],
+  ["ObsidianIn.cs","online = connected();","online = true;","BleRiskTests.TestBleClearInterrupted","BLE ignored delayed disconnect ObsidianIn"]
 ]

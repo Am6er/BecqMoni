@@ -72,6 +72,37 @@ static class AudioRiskTests
             "pulse crossed clear");
     }
 
+    public static void TestAudioStartFailure()
+    {
+        var data = new ResultData { StartTime = new DateTime(2026, 1, 2) };
+        var input = new AudioInputDeviceController();
+        var mc = new MeasurementController(null, data) { DeviceController = input };
+        var status = data.ResultDataStatus;
+        var saved = AppUi.Probe;
+        string report = null;
+        try
+        {
+            AppUi.Probe = (kind, message, title) => { report = message; return false; };
+            var fault = new InvalidOperationException("waveInStart test");
+            status.AudioStartCleanupPending = true;
+            mc.ReportStartFailure(fault);
+            Check(report == Resources.ERRAudioStopPending + Environment.NewLine + fault.Message,
+                "audio cleanup warning lost");
+            status.WaveIn = new WaveIn(-1); // never opened, no audio endpoint or volume change
+            AudioInputDeviceController.ClosePreviousInput(status);
+            mc.ReportStartFailure(fault);
+            Check(!status.AudioStartCleanupPending && status.WaveIn == null && !status.Recording &&
+                report == Resources.ERRAudioStartFailed + Environment.NewLine + fault.Message &&
+                !string.IsNullOrEmpty(Resources.ERRAudioStartFailed) && !report.Contains(Resources.ERRBTNotSupportedByOS),
+                "audio failure blamed Bluetooth");
+        }
+        finally
+        {
+            AppUi.Probe = saved;
+            status.WaveIn?.Dispose();
+        }
+    }
+
     public static void TestAudioStopOnLimit()
     {
         var detector = Detector();

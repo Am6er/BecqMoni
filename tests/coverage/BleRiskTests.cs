@@ -35,6 +35,108 @@ static class BleRiskTests
         throw new Exception(why);
     }
 
+    sealed class UiQueue : System.Threading.SynchronizationContext
+    {
+        internal readonly System.Collections.Generic.Queue<Action> Work = new System.Collections.Generic.Queue<Action>();
+        public override void Post(System.Threading.SendOrPostCallback d, object state) { Work.Enqueue(() => d(state)); }
+    }
+
+    public static void TestBleClearInterrupted()
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+        var saved = AppUi.Probe;
+        var ui = MainForm.originalContext;
+        var pending = new UiQueue();
+        MainForm.originalContext = pending;
+        try
+        {
+            foreach (var type in new[] { typeof(RadiaCodeIn), typeof(ObsidianIn) })
+            {
+                // Inert instances only. The real constructors start BLE discovery and polling.
+                var input = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(type);
+                GC.SuppressFinalize(input);
+                type.GetField("stateLock", flags).SetValue(input, new object());
+                type.GetField("thread_alive", flags).SetValue(input, true);
+                var state = type.GetField("state", flags);
+                Func<string, object> value = name => Enum.Parse(state.FieldType, name);
+                Func<string, bool> auto = name => (bool)type.GetMethod("setStatusAuto", flags)
+                    .Invoke(input, new[] { value(name) });
+                var ctlType = type == typeof(RadiaCodeIn) ? typeof(RadiaCodeDeviceController) : typeof(ObsidianDeviceController);
+                var controller = (DeviceController)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(ctlType);
+                GC.SuppressFinalize(controller);
+                var data = new ResultData();
+                data.DeviceConfig.Guid = Guid.NewGuid().ToString();
+                data.MeasurementController = new MeasurementController(null, data) { DeviceController = controller };
+                ctlType.GetField("deviceGuid", flags).SetValue(controller, data.DeviceConfig.Guid);
+                ctlType.GetField("subscribedInstance", flags).SetValue(controller, input);
+                ctlType.GetField("status", flags)?.SetValue(controller, "Recording"); // stale event
+                string refusal = null;
+                AppUi.Probe = (kind, message, title) => { refusal = message; return false; };
+                state.SetValue(input, value("Reconnecting"));
+                Check(!data.MeasurementController.ConfirmAndClearAsking(() => true) &&
+                    refusal != null && refusal.Contains("Reconnecting"), "BLE disconnected clear accepted " + type.Name);
+                state.SetValue(input, value("Recording"));
+                data.ResultDataStatus.Recording = true;
+                var spectrum = data.EnergySpectrum = new EnergySpectrum(1, 1024);
+                ctlType.GetField("resultData", flags).SetValue(controller, data);
+                ctlType.GetField("resultDataStatus", flags).SetValue(controller, data.ResultDataStatus);
+                ctlType.GetField("pulseDetector", flags).SetValue(controller, new PulseDetector { EnergySpectrum = spectrum });
+                Action<DateTime, int> post = (stamp, n) =>
+                {
+                    var bins = new int[1024];
+                    bins[42] = n;
+                    object frame = type == typeof(RadiaCodeIn)
+                        ? (object)new RadiaCodeInDataReadyArgs(bins, n, n, stamp)
+                        : new ObsidianInDataReadyArgs(bins, n, n, stamp);
+                    ctlType.GetMethod("DataIn_DataReady", flags).Invoke(controller, new[] { input, frame });
+                };
+                post(DateTime.Now.AddSeconds(-1), 73);
+                Check(controller.TryClearMeasurementResult(data) && state.GetValue(input).ToString() == "Resetting",
+                    "BLE reset refused " + type.Name);
+                pending.Work.Dequeue()();
+                Check(spectrum.ValidPulseCount == 0 && spectrum.Spectrum[42] == 0 && spectrum.MeasurementTime == 0,
+                    "BLE old packet after clear " + type.Name);
+                Action<Func<bool>> finish = connected => type.GetMethod("FinishReset", flags)
+                    .Invoke(input, new object[] { connected });
+                Check(!auto("Recording"), "BLE stale poll completed reset " + type.Name);
+                finish(() => true);
+                Check(state.GetValue(input).ToString() == "Connected", "BLE normal reset completion " + type.Name);
+                post(DateTime.Now.AddSeconds(1), 2);
+                pending.Work.Dequeue()();
+                Check(spectrum.ValidPulseCount == 2 && spectrum.Spectrum[42] == 2 && spectrum.MeasurementTime == 2,
+                    "BLE new packet after clear " + type.Name);
+                if (type == typeof(ObsidianIn))
+                {
+                    ctlType.GetMethod("ObsidianDeviceController_Status", flags).Invoke(controller,
+                        new object[] { input, new ObsidianStatusArgs("Faulted") });
+                    ctlType.GetMethod("ObsidianDeviceController_PortFailure", flags).Invoke(controller,
+                        new object[] { input, EventArgs.Empty });
+                    ctlType.GetField("measurementGeneration", flags).SetValue(controller, 1);
+                    pending.Work.Dequeue()();
+                    pending.Work.Dequeue()();
+                    Check(data.ResultDataStatus.Recording, "Obsidian stale stop");
+                }
+                Check(controller.TryClearMeasurementResult(data), "BLE second clear " + type.Name);
+                auto("Reconnecting");
+                Check(state.GetValue(input).ToString() == "Faulted" && !auto("Connected") && !auto("Recording") &&
+                    (string)type.GetProperty("LastFailure").GetValue(input) == BecquerelMonitor.Properties.Resources.ERRBleClearInterrupted,
+                    "BLE silent reconnect after clear " + type.Name);
+                type.GetMethod("setStatus", flags).Invoke(input, new[] { value("Starting") });
+                Check(auto("Connected") && auto("Recording"), "BLE explicit restart blocked " + type.Name);
+                foreach (Func<bool> link in new Func<bool>[] { () => false, () => throw new ObjectDisposedException("BLE") })
+                {
+                    Check(controller.TryClearMeasurementResult(data), "BLE delayed loss setup");
+                    finish(link);
+                    Check(state.GetValue(input).ToString() == "Faulted" && !auto("Reconnecting"),
+                        "BLE ignored delayed disconnect " + type.Name);
+                    type.GetMethod("setStatus", flags).Invoke(input, new[] { value("Starting") });
+                    Check(auto("Connected"), "BLE recovery after delayed loss");
+                }
+            }
+        }
+        finally { AppUi.Probe = saved; MainForm.originalContext = ui; }
+    }
+
     public static void TestRadiaCodeBlocks()
     {
         byte[] raw = RadiaPacket();

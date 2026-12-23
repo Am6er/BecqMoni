@@ -126,10 +126,11 @@ namespace BecquerelMonitor
             {
                 IAtomSpectraSession s0 = session;
                 if (s0 != null) s0.AskStopJoined = manual ? StopJoinedQuestion(s0) : null;   // a joined acquisition - stop it on the board too?
-                // REST Stop behind the wait window, the UI thread does not block on the network
+                // Keep the joined TCP question on this thread. Pump UI events during network waits.
                 AtomSpectraTcpStopOutcome outcome = s0 == null ? AtomSpectraTcpStopOutcome.NotRunning
-                    : s0 is AtomSpectraRestSession ? AtomSpectraRestUi.RunWithWait(delegate { return s0.Stop(CommandTimeoutMs); }, AtomSpectraTcpStopOutcome.NotRunning)
-                    : s0.Stop(CommandTimeoutMs);
+                    : s0 is AtomSpectraTcpSession tcp ? tcp.StopWithWait(CommandTimeoutMs,
+                        work => AtomSpectraRestUi.RunWithWait(work, AtomSpectraTcpStopOutcome.Unconfirmed))
+                    : AtomSpectraRestUi.RunWithWait(delegate { return s0.Stop(CommandTimeoutMs); }, AtomSpectraTcpStopOutcome.NotRunning);
 
                 if (deviceGuid != null)
                 {

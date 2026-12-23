@@ -43838,6 +43838,9 @@ Reason: {1}
   <data name="ERRAudioDeviceDisconnected" xml:space="preserve">
     <value>Device disconnected from audio port!</value>
   </data>
+  <data name="ERRAudioStartFailed" xml:space="preserve">
+    <value>Could not start audio input.</value>
+  </data>
   <data name="ERRAudioStopPending" xml:space="preserve">
     <value>Audio input has not finished stopping. Try Stop again before restarting or saving the spectrum.</value>
   </data>
@@ -44695,6 +44698,9 @@ Close the window and discard it?</value>
   </data>
   <data name="ERRAmplitudaUsbBlockBusy" xml:space="preserve">
     <value>The Amplituda USB device with serial number {0} is already being measured in another document (another device configuration names the same serial number or took this device as "(first found)"). Stop that measurement first.</value>
+  </data>
+  <data name="ERRBleClearInterrupted" xml:space="preserve">
+    <value>Connection lost during Clear. Measurement stopped. Check the device spectrum before restarting.</value>
   </data>
   <data name="ERRDeviceNotClearedNotConnected" xml:space="preserve">
     <value>The spectrum in the device was not cleared: the device is {0}. Its counts will come back with the next Start. Start the measurement and clear it again.</value>

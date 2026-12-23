@@ -379,13 +379,34 @@ namespace BecquerelMonitor
             return applyStatus(nextState, true);
         }
 
+        internal bool TryReset()
+        {
+            return applyStatus(State.Resetting, false);
+        }
+
+        private int statusVersion;
+        internal int StatusVersion => Volatile.Read(ref statusVersion);
+        private bool resetInterrupted;
         private bool applyStatus(State nextState, bool keepStopped)
         {
             string nextStatus;
+            int revision = 0;
             State prevState;
             lock (stateLock)
             {
                 prevState = state;
+                if (nextState == State.Resetting &&
+                    (StopRequested || (prevState != State.Connected && prevState != State.Recording))) return false;
+                // Fail closed on an interrupted Clear, including a late completion after disconnect.
+                if (keepStopped && prevState == State.Faulted && resetInterrupted) return false;
+                if (keepStopped && prevState == State.Resetting && nextState == State.Recording) return false;
+                if (!keepStopped) resetInterrupted = false;
+                if (keepStopped && prevState == State.Resetting && nextState == State.Reconnecting)
+                {
+                    resetInterrupted = true;
+                    setFailure(Properties.Resources.ERRBleClearInterrupted);
+                    nextState = State.Faulted;
+                }
                 if (keepStopped && prevState == State.Stopped)
                 {
                     nextStatus = null;
@@ -393,6 +414,7 @@ namespace BecquerelMonitor
                 else
                 {
                     state = nextState;
+                    revision = Interlocked.Increment(ref statusVersion);
                     nextStatus = GetStateString(nextState);
                 }
             }
@@ -409,7 +431,7 @@ namespace BecquerelMonitor
             }
             if (Status != null)
             {
-                Status(this, new ObsidianStatusArgs(nextStatus));
+                Status(this, new ObsidianStatusArgs(nextStatus) { StatusVersion = revision });
             }
             return true;
         }
@@ -919,6 +941,20 @@ namespace BecquerelMonitor
             }
         }
 
+        // GATT objects can outlive the radio link. A late disconnect notification
+        // must not turn a failed Clear into an ordinary automatic reconnect.
+        private void FinishReset(Func<bool> connected)
+        {
+            bool online;
+            try { online = connected(); }
+            catch (Exception ex)
+            {
+                Trace.WriteLine("BLE connection status after Clear: " + ex.Message);
+                online = false;
+            }
+            setStatusAuto(online ? State.Connected : State.Reconnecting);
+        }
+
         private bool HasActiveConnection()
         {
             lock (connectionLock)
@@ -1115,7 +1151,11 @@ namespace BecquerelMonitor
                             sendTroubleShoot("Send reset spectrum command");
                             WritePacket(OBS_RESET_SPECTRUM);
                             Thread.Sleep(500);
-                            setStatusAuto(State.Connected);
+                            FinishReset(() =>
+                            {
+                                lock (connectionLock)
+                                    return HasActiveConnection() && dev.ConnectionStatus == BluetoothConnectionStatus.Connected;
+                            });
                         }
                         catch (OperationCanceledException) when (StopRequested)
                         {
@@ -1499,6 +1539,8 @@ namespace BecquerelMonitor
         {
             get { return status; }
         }
+
+        internal int? StatusVersion { get; set; }
 
         public ObsidianStatusArgs(string status)
         {
