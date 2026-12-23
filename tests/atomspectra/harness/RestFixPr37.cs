@@ -282,6 +282,17 @@ namespace RestHarness
             Check(fails(new string('[', AtomSpectraJson.MaxDepth + 1) + new string(']', AtomSpectraJson.MaxDepth + 1)), "65 nested arrays are refused");
             Check(!fails("[[1],[2],[[3]],{\"a\":[4]}]"), "siblings do not add up as depth");
 
+            // Copying even one UTF-16 suffix for each of 2048 tokens costs
+            // over 8 MiB. Check the allocation before running the long case so
+            // the quadratic control reports a specific failure instead of timing out.
+            string sample = "[" + string.Join(",", Enumerable.Repeat("0", 2048)) + "]";
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            var parsed = AtomSpectraJson.Parse(sample) as List<object>;
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Check(parsed != null && parsed.Count == 2048, "allocation sample parsed");
+            Check(allocated < 4 * 1024 * 1024, "JSON suffix allocation bound (" + allocated + " bytes)");
+            if (allocated >= 4 * 1024 * 1024) return;
+
             string big = "[" + string.Join(",", Enumerable.Repeat("0", 200000)) + "]";
             var sw = Stopwatch.StartNew();
             var list = AtomSpectraJson.Parse(big) as List<object>;

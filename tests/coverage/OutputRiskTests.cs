@@ -10,6 +10,7 @@ using System.Xml.Linq;
 using BecquerelMonitor;
 using BecquerelMonitor.EfficiencyMaker;
 using BecquerelMonitor.Utils;
+using BecquerelMonitor.FullSpectrumAnalysis;
 
 static class OutputRiskTests
 {
@@ -308,6 +309,98 @@ static class OutputRiskTests
     }
 
     static byte[] ImageStub() => Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lS8AAAAASUVORK5CYII=");
+
+    // Use the entire report builder and the saved SpreadsheetML. The fit is an
+    // independent input in Bq, with Z = activity / one standard deviation.
+    static Dictionary<string, string>[] Workbook(bool saturated = false, bool relative = false)
+    {
+        string dir = Dir(), path = Path.Combine(dir, "all.xlsx");
+        var flags = BindingFlags.Static | BindingFlags.NonPublic;
+        var global = typeof(GlobalConfigManager).GetField("instance", flags);
+        var library = typeof(NuclideDefinitionManager).GetField("instance", flags);
+        object previous = global.GetValue(null), oldLibrary = library.GetValue(null);
+        try
+        {
+            var config = new GlobalConfigManager { GlobalConfig = new GlobalConfigInfo() };
+            Set(config, "isLoaded", true);
+            global.SetValue(null, config);
+            var definitions = new NuclideDefinitionManager { NuclideDefinitionFile = new NuclideDefinitionFile() };
+            Set(definitions, "isLoaded", true);
+            library.SetValue(null, definitions);
+            var fg = Spectrum(new[] { 10, 40, 6 }, 10, 15.25);
+            var bg = Spectrum(new[] { 4, 20, 2 }, 20, 61);
+            var data = new ResultData { EnergySpectrum = fg, BackgroundEnergySpectrum = bg };
+            data.SampleInfo.Weight = 2;
+            data.SampleInfo.Volume = 0.25;
+            if (saturated) fg.SetCalculatedLiveTime(1, 0.125);
+            var doc = (DocEnergySpectrum)FormatterServices.GetUninitializedObject(typeof(DocEnergySpectrum));
+            doc.ResultDataFile = new ResultDataFile();
+            doc.ResultDataFile.ResultDataList.Add(data);
+            Set(doc, "fsaSession", new FsaAnalysisSession());
+            Set(doc, "view", FormatterServices.GetUninitializedObject(typeof(DocEnergySpectrum).GetField("view", Instance).FieldType));
+            var fit = new FsaResult {
+                ResponseMatrixUsed = !relative, LiveTime = 10, BackgroundUsed = true, BackgroundScale = 0.5,
+                Components = new List<FsaComponentResult> {
+                    new FsaComponentResult { Name = "Co-60", Kind = FsaComponentKind.Single,
+                        Curve = new[] { 0.0, 30.0, 0.0 }, CountRate = 12, Z = 6, PeakCounts = 30,
+                        DetectionLimitRate = 3 }
+                }
+            };
+            var sheets = SpectrumReportData.Build(doc, fit, new DoseRate { Rate = 0.75, Error = 0.125 },
+                ResultCorrection.Nothing);
+            SpectrumReportWriter.Write(path, true, sheets, ImageStub(), null);
+            using (var zip = ZipFile.OpenRead(path))
+            {
+                XNamespace ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+                return Enumerable.Range(1, 8).Select(i => {
+                    using (var input = zip.GetEntry("xl/worksheets/sheet" + i + ".xml").Open())
+                        return XDocument.Load(input).Descendants(ns + "c").ToDictionary(
+                            c => (string)c.Attribute("r"), c => c.Value);
+                }).ToArray();
+            }
+        }
+        finally
+        {
+            global.SetValue(null, previous);
+            library.SetValue(null, oldLibrary);
+            RiskTests.DeleteTestDirectory(dir);
+        }
+    }
+
+    public static void TestReportActivityUnits()
+    {
+        var row = Workbook()[1];
+        Check(row["A2"] == "Co-60" && row["E2"] == "12" && row["H2"] == "6" && row["K2"] == "48",
+            "report activity units");
+        // These are exact multiples of powers of two, including the volume.
+        double sigma = 2 * double.Parse(row["D2"], CultureInfo.InvariantCulture);
+        Check(sigma > 0 && double.Parse(row["F2"], CultureInfo.InvariantCulture) == sigma &&
+            double.Parse(row["I2"], CultureInfo.InvariantCulture) == sigma / 2 &&
+            double.Parse(row["L2"], CultureInfo.InvariantCulture) == sigma * 4, "report uncertainty units");
+        Check(row["G2"] == "3" && row["J2"] == "1.5" && row["M2"] == "12", "report detection limits");
+    }
+
+    public static void TestReportBackgroundAndDose()
+    {
+        var sheets = Workbook();
+        Check(sheets[3]["B5"] == "0.5" && sheets[3]["B8"] == "61" && sheets[3]["B9"] == "20"
+            && sheets[3]["B11"] == "26", "report background timing");
+        Check(sheets[6]["B2"] == "0.75" && sheets[6]["B3"] == "0.125", "report dose values");
+    }
+
+    public static void TestReportOverloadSuppressesStaleValues()
+    {
+        var sheets = Workbook(saturated: true);
+        Check(!sheets[1].ContainsKey("E2") && !sheets[6].ContainsKey("B3") &&
+            sheets[6]["B2"] != "0.75" && !sheets[7].Values.Contains("Co-60"), "stale report results");
+    }
+
+    public static void TestReportRelativeFitNoActivity()
+    {
+        var row = Workbook(relative: true)[1];
+        Check(row["A2"] == "Co-60" && !"EFGHIJKLM".Any(col => row.ContainsKey(col + "2")),
+            "relative fit published Bq");
+    }
 
     public static void TestMeasuredWorkbook()
     {

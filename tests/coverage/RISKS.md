@@ -4,6 +4,80 @@
 Область — исходники приложения и оснастка в репозитории. Это карта сценариев, без предположения,
 что один успешный тест защищает весь класс. Подробности прогонов в [журнале](../../handover/handover-2026-12-11-t271-coverage.md).
 
+## Шесть очередей T271 от 23.12.2026
+
+База перед расширением — `9d895423`. В первой очереди добавлено 15 обязательных методов,
+во второй 17, в третьей 17, в четвёртой 18, в пятой 15, в шестой один. Итого 83 новых.
+Быстрая проверка требует 181 метод, нагрузочная добавляет `RecordingRiskTests.TestAcceleratedDay`.
+Воспроизведение на Windows в PowerShell 7 из корня проекта
+
+```powershell
+python -B tools/check_t271.py --quick
+python -B tools/check_t271.py --extended
+python -B tools/check_t271.py --full
+```
+
+Каждая команда печатает путь к `report.json` в отдельном каталоге `D:/BqMoni_Claude/accept-t271-*`.
+В нём остаются логи, исходы этапов, длительности, выполненные методы, исключения и пропуски.
+Успех требует кода 0 и статуса `passed`. При аварийном завершении статус `running` не означает
+успех. Следующий вызов начинает новую сборку. На каждый процесс этапа даётся до часа.
+
+* `--quick` сверяет реестр и запускает обязательные сценарии без приборов. Этот же набор
+  выполняет `python tools/check_all.py --only measurements`.
+* `--extended` добавляет 512 реализаций FSA, 3 млн кадров USB, ускоренные 86 400 строк ASWF,
+  проверку наблюдателя, все автономные Serial и USB, предел канала, окно с отдельной конфигурацией
+  и реальный корпус. Единственный допустимый пропуск — `AccumulatorTests.TestRecordedDump`
+  без физического дампа Amplituda USB. Ускоренная запись моделирует сутки по длительностям строк.
+* `--full` дополнительно требует стенды TCP и REST с отказами, штатный `tools/check_all.py`
+  и все контрольные ошибки. `--jobs 3` задаёт число параллельных изолированных сборок с подменами.
+  Для повторного использования проб есть `--probes D:/BqMoni_Claude/<каталог>/probes`.
+  Из `.appwd.json` берётся исходная пара EXE и проб. Проверки свежести и хешей обязательны.
+  Без параметра создаётся новая пара. Паспортная выборка исключает `ASN16_Cs137` до запуска.
+  У стандартной архивной витрины проекта собственный перечень измерений и эталонов.
+
+Последняя приёмка 23.12.2026 прошла по всем 11 этапам. Получено 181/181 быстрых
+и 182/182 обязательных с нагрузкой. Среди 313 методов общего расширенного запуска один
+ожидаемый пропуск USB. Основные контроли дали 191/191 пар «подмена и метод»,
+TCP 35/35 и 22/22 подмены, REST 278/278 и 143/143 плюс 37/37 подмен.
+Штатная приёмка проекта прошла 52/52. Измерения и границы приведены
+в [журнале](../../handover/handover-2026-12-11-t271-coverage.md).
+
+### Обязательный минимум по подсистемам
+
+Количество указано по основному разделу [реестра](RequiredRiskTests.cs), без двойного
+учёта стыков. Вероятность, обнаружимость, частота правок и адреса исходников приведены
+в таблицах аудита ниже. В последней колонке указаны границы вывода.
+
+|Раздел|Быстрых|Проверяемый результат|Граница|
+|---|---:|---|---|
+|01 Файлы|18|Запись нескольких результатов, время, сохранение при отказе и повторное чтение, импорт Atom, GBS, CSV, N42, LSRM|Файловый кэш после физического отключения питания|
+|02 Приборы|24|Баланс REST после сбросов и повторов, VCP по границам пакета, USB после возобновления, TCP, BLE|Неотличимые серии без признака начала, прошивки и физический USB|
+|03 Импульсы|8|PCM 16/24/32 бит, знак, разбиения буфера, наложения и очистка|Аналоговая часть тракта|
+|04 Накопление|7|Последняя порция USB до XML, очистка и отказ при переполнении|Размеры и скорости реального буфера прибора|
+|05 Калибровка|9|Полином до шестой степени, вырожденные опоры, инверсия, кеш после XML|Нелинейные модели вне поручения|
+|06 FWHM|4|Три модели, смена масштаба и смещение|За пределами синтетических опор параметры прибора отдельно не подтверждены|
+|07 Пики|6|Диапазон, соседи, сортировка по значимости, смещение пика и пуассоновский шум|Статистика ограничена фиксированными входами|
+|08 FSA|10|Порядок компонент, отношение скоростей при разной экспозиции, шкала и ширина, слабые линии|Без вывода о чувствительности конкретного детектора|
+|09 ASWF|14|Баланс, дробное время, авария, продолжение, полная очередь при Tick|Переполнение моделируется заменой очереди. Повтор Capture проверяется отдельно от завершения Tick|
+|10 Арифметика|14|Сохранность входов, точные каналы 5→3→7, нормировка, переполнение|Проверены заданные сетки и случайные выборки|
+|11 Фон|6|Времена, вычитание, смена активной записи и недостоверный фон|Штатная подготовка данных без перерисовки экрана|
+|12 Время|11|Смена часов, насыщение, XML, продолжение и потребители|Старые файлы без признака перегрузки остаются неоднозначными|
+|13 ROI|5|Границы, дисперсия и пределы обнаружения на независимых числах|Отдельная проверка вычислений без ручного выделения мышью|
+|14 Активность и доза|10|Коэффициент и его ошибка, смешанные спектры, обновление кеша и экспозиции|Без метрологической аттестации|
+|15 Эффективность|11|Геометрия, повреждение и замена матрицы, сохранность площади при двух типах переноса|Физические модели и интерполяция сохранены|
+|16 Профили|8|Старый формат, неизвестная версия, настройки входа, GUID и локаль|Синтетический профиль 0.97b. Отдельно проверен предварительный выбор GUID, без гарантий выбора в диалоге|
+|17 Конкурентность|5|Два документа с обратным порядком остановки, отмена, конкурирующее чтение и аренда|Проверяются специально вызванные чередования|
+|18 Экспорт|11|Чтение ячеек восьмилистной книги, единицы, MDA, ошибки, запрет устаревших чисел, двоичный LSRM|Вход FSA книги задан независимо. Оформление и внешние офисные приложения не проверяются|
+
+При добавлении риска P0/P1 указать в первой таблице метод в формате `P0` или `P1`
+с именем `Класс.TestМетод` в обратных кавычках. Добавить метод в соответствующую группу
+`RequiredRiskTests` и контрольную подмену в [mutations.json](mutations.json).
+Формат записи — путь относительно BecquerelMonitor, единственный исходный фрагмент,
+его замена, полное имя метода и фрагмент ожидаемой причины отказа. Падение сборки,
+тайм-аут, другой тест и постороннее исключение не засчитываются. Старые подмены сохранены
+в [check_measurements.py](../../tools/check_measurements.py). Для защиты самого реестра
+каждый запуск проверяет отказ на дополнительном P0 без метода и на удалённом контроле ASWF.
+
 ## Как читать карту
 
 P0 — скрытая порча чисел или потеря записи, P1 — авария, остановка или существенная ошибка,
@@ -31,29 +105,29 @@ JSON. Встроенный стенд TCP прошёл 35/35 на приложе
 
 |Риск|В/С/Ч|Файл, метод и последствие|Защита до аудита|Новые проверки и остаток|
 |---|---|---|---|---|
-|P0|с/в/1|Utils/AtomicFileWriter.Write → DocumentManager.SaveDocument, обрыв стирает предыдущий XML|AMBER201 §2.13, SpectrumFilesProbeP263 для экспорта|Storage + Risk. Проверены блокировка автосохранения, восстановление после исключения и убийство процесса до замены. Пять отказов записи с ERROR_DISK_FULL внутри callback, предыдущий XML и резервная копия целы. Кэш диска, системный Flush(true) и отключение питания вне модели.|
-|P0|с/в/8|DocumentManager.ReadResultDataFile, перепутаны проба, фон или время|AutosaveEmptyTimeProbeP268, StartFromEndProbeP279, tests/lsrm_spe, N42RoundTripProbe|Storage. Два независимо заданных спектра 097b, разрыв XML, длины и повторная проверка каналов. Risk. Снимок VCP после повторной доставки и чтения XML. Остаток — варианты сторонних редакторов.|
-|P0|с/в/4|AtomSpectraDeviceController.ApplyHistogram, повтор снимка удваивает счёт, пропадают отбракованные импульсы|DeviceIngestProbeP267 проверяет последний такт через LiveTime.Calculate, tests/atomspectra для REST|Risk + Vcp. Проверены повтор, сумма 3 000 000 002 и ещё 6 отклонённых, смена поколения до выполнения Post, отказ очистки и повтор. Остаток — устройство без номера измерения.|
-|P0|с/в/2|AtomSpectraVCPIn.ReadPort → ReceiveBytes → PublishStatus, потеря блока и смешение серий|VcpReadProbe, P267 после декодера|Vcp. Проверены фрагментация, CRC, пропуски, дубли, перестановка, новый порт, уменьшение до свёртки, четыре разобранные записи и два новых сырых потока USB, обрыв на 128 границах, потеря статуса и начала. Нет идентификатора серии в протоколе. Физический обрыв не выполнялся.|
-|P0|с/в/1|AtomSpectraTcpSession.PlanTcpStart, Accept → AtomSpectraTcpDeviceController.BeginTcp, чужое измерение при переподключении или подтверждении сброса|SessionHarness, mock_cmd, REST mock|Vcp и TCP. Проверены запрет до старта, сравнение каждого канала, устаревшие сообщения и ответы, смена платы во время вопроса, повтор после отказа. Между последней проверкой и командой нет аппаратной транзакции.|
-|P1|с/с/3|AtomSpectraTcpDeviceController.BuildArgs, UpdateHistogram и AtomSpectraRestAcquisition.PeriodAfter, выход за диапазон при свёртке и ложная свежесть|f5-ctl-length-first, f5-stale-after|Vcp и REST. Проверены переполнение, неполная группа и пороги 7/9/13 с только у текущего клиента. Остаток — задержки реальной сети.|
-|P0|с/в/6|MeasurementController.SetSpectrumTimes → Utils/LiveTime.Effective, неверный знаменатель после остановки|LiveTimePathsProbeP80, DeadTimeZeroProbeP250, AMBER35|Risk + Vcp. Время снимка 40000 − 3000000008/131072 с, сброс и регрессия времени, граница насыщения. Exposure, Output, Analysis, Arithmetic, Recording, ExportExposure и Window проверяют отказ и сохранность исходных данных. Старый XML без Exposure не различает причины нуля.|
-|P0|с/в/1|EnergySpectrum.Increment, Clone, Initialize — границы АЦП, снимок разделяет массив, переполнение|A95, P313AudioPulseProbe|Risk + Audio + Device. Достигнут Int32.MaxValue, следующий импульс отвергнут до изменения данных, запись останавливается с уведомлением. Нужен новый замер при достижении предела.|
-|P0|с/в/4|Utils/SpectrumAriphmetics.RebinByEnergy, BackgroundInScaleOf → Substract, ложный остаток на чужой шкале|AMBER109, BackgroundChannelsProbeA256 сравнивает интеграл через сам RebinByEnergy|Arithmetic + Risk + Storage. Проверены 256 сеток, квадратичная шкала, сложение [5,30,5,0], пересчёт, нормализация, отказ при потере диапазона и переполнении, сохранение прежнего фона. Остаток — иные шкалы приборов.|
-|P0|с/в/4|Utils/SpectrumAriphmetics.SubstractVarianceExcess → FWHMPeakDetector/PeakFinder.find_peaks, ложные пики после отсечения отрицательных значений|журнал П265, корпус и centroid_tests|Risk + Analysis. Проверены дисперсия до отсечения, пустой фон, дублет и слабый пик. Статистика синтетического шума не задаёт частоту ошибок реального прибора.|
-|P0|с/в/0|Utils/ROIAriphmetics.CalculateNetCount, CalculateActivityError, границы выделения EnergySpectrumView и пересчёт в Бк|BqActivityProbe, BqSummingProbeP256|Risk + Output. Проверены оба края выделения, 46 Бк, дисперсия, Бк/кг, Бк/л, нулевая амплитуда и отсутствие массы. Остаток — ошибки исходных коэффициентов.|
-|P0|с/в/24|FullSpectrumAnalysis/FsaAnalyzer.Analyze, ложный состав или пропуск компонента|FsaClosureP195, tools/CORPUS, AMBER237 запрещает зачёт конкурента|Analysis + Risk. Проверены две заданные линии, смесь, отсутствие компонента, пустая проба и единицы. 512 пуассоновских смесей, в текущей выборке совпали 5+2 идентификации. Остаток — слабые и близкие линии, четыре отказа по геометрии.|
-|P0|с/в/18|EfficiencyMaker/ResponseMatrix.Load → FullSpectrumAnalysis/FsaMatrixBinding.Bind, чужая геометрия, FullSpectrumAnalysis/FsaEfficiency.TryEval за диапазоном|matrix_bind, eff_cover, пробы матриц|Analysis. Проверены площадь строк, доли 0,375 и 0,625, интерполяция и запрет экстраполяции, несовпадение геометрии и привязка. Остаток — достоверность физической модели конкретного детектора.|
-|P0|с/в/1|DoseRateManager.Calculate, единицы и время для мощности дозы|DoseRateFromCurveProbe, DoseBinCentreProbe, DoseSumProbeP171|Output. Проверены независимый расчёт при 600 кэВ, изменение эффективности и последний канал. Добавлены три линии и континуум на двух расстояниях при двух кривых. Остаток — реальные геометрии, разреженные опоры и погрешность физической модели.|
-|P0|с/в/10|Waterfall/WaterfallRecording.Begin, FirstPacket, Tick, VerifyForResume → Waterfall/AswfV7Reader.Sum, дубли или потери на стыке|RecordingProbe, V8GraphsProbe, verify_recording.py, aswf/verify.ps1 и BENCHMARK.md|Recording. Проверены обрыв внутри строки, повторная запись с 260-й позиции, повреждение, чтение при записи, отмена, восстановление в приложении и продолжение. За ускоренные сутки проверены все 86 400 строк. Реальная длительность вынесена в журнал.|
-|P0|с/в/0|AmplitudaUsbAccumulator.AddFrame, TakeBatch, Apply и AmplitudaSerialAcquisition.Pump, Compose — счёт и время при разрыве|FakeBlockPort, AcquisitionTests, AccumulatorTests с конкуренцией и TestRecordedDump|Device + Risk. Проверены фрагменты синтетического USB, 3 млн кадров, отказ группы целиком при переполнении и последняя передача Serial. Для Amplituda нет аппаратного дампа.|
-|P0|н/в/2|RadiaCodeIn.cs, RCSpectrum.DecodePacket и приём калибровки, частичный ответ и переполнение дельты|П267 и П305 после декодера|Ble. Шесть способов кодирования, все усечения эталонного пакета, граница времени и знака, независимость массива. Остаток — передача через реальный BLE.|
-|P0|н/в/2|ObsidianIn.ObsidianSpectrumPacket.Decode, потеря старших разрядов времени или канала|П267 и П305 после декодера|Ble. Разные размеры фрагментов, хвост, время 90001 с и Int32.MaxValue, отказ при выходе за диапазон. Остаток — варианты прошивок и восстановление BLE.|
-|P1|с/с/1|CorrelativePulseDetector.DetectPulse → EnergySpectrum.Increment, фильтр и наложение|P313AudioPulseProbe|Audio. Проверены четыре события, из них два приняты, короткие разбиения на границах, очистка параллельно с обработкой и остановка. Остаток — аналоговый тракт и реальное распределение наложений.|
-|P0|с/в/1|PolynomialEnergyCalibration.ChannelToEnergy, EnergyToChannel и PowerFwhmCalibration.ChannelToFwhm, ошибочная энергия и ширина|EnergyToChannelMemoP213, res_form.py|Analysis + Risk. Проверены прямой и обратный ход на 257 точках, экстремум в рабочем диапазоне, FWHM по пяти опорам и между ними. Остаток — обусловленность реальных опор.|
-|P1|с/с/6|MeasurementController.TryAcquireTroubleshootLeases, ReleaseLeaseIfHeld, TryStopRecording, захват занятого порта и зависание|LeaseTests для USB, BoardProbe для платы|Risk + Audio + Recording + Device. Два конкурента, 64 попытки, захват группы без частичного успеха, отложенная ошибка при закрытии и отмена чтения. 512 циклов по два завершения, задержка callback и проверка итогового XML через TryStopAtPreset в WinForms. Полный перебор планировщика не выполнен.|
-|P1|н/с/1|GlobalConfigManager.LoadConfigFile, SaveConfigFile, потеря настроек при миграции|LayoutFileProbe и InputTests защищают отдельные поля|Output. Проверены старый XML, отказ записи с сохранением байтов и повтор. ExtensibleConfigSection сохраняет дополнительные XML-элементы, атрибуты и префиксы восьми разделов. Другие файлы настроек и неизвестные значения уже известных перечислений вне контракта.|
-|P0|с/в/8|DocumentManager.WriteEnergyCsvFile и SpectrumReportWriter.Write, выгружены чужая шкала или время|SpectrumFilesProbeP263, P322N42LiveProbe|Output. Проверены дробное время, неодинаковые отношения Live/Real, независимое чтение CSV и XML внутри XLSX, 64-битные счётчики и 7 отклонённых. Остаток — внешний табличный редактор.|
+|P0 `StorageRiskTests.TestAtomicProcessCrash`|с/в/1|Utils/AtomicFileWriter.Write → DocumentManager.SaveDocument, обрыв стирает предыдущий XML|AMBER201 §2.13, SpectrumFilesProbeP263 для экспорта|Storage + Risk. Проверены блокировка автосохранения, восстановление после исключения и убийство процесса до замены. Пять отказов записи с ERROR_DISK_FULL внутри callback, предыдущий XML и резервная копия целы. Кэш диска, системный Flush(true) и отключение питания вне модели.|
+|P0 `RiskTests.TestSnapshotXml`|с/в/8|DocumentManager.ReadResultDataFile, перепутаны проба, фон или время|AutosaveEmptyTimeProbeP268, StartFromEndProbeP279, tests/lsrm_spe, N42RoundTripProbe|Storage. Два независимо заданных спектра 097b, разрыв XML, длины и повторная проверка каналов. Risk. Снимок VCP после повторной доставки и чтения XML. Остаток — варианты сторонних редакторов.|
+|P0 `DeviceChainRiskTests.TestSeededRestDocumentLedger`|с/в/4|AtomSpectraDeviceController.ApplyHistogram, повтор снимка удваивает счёт, пропадают отбракованные импульсы|DeviceIngestProbeP267 проверяет последний такт через LiveTime.Calculate, tests/atomspectra для REST|Risk + Vcp. Проверены повтор, сумма 3 000 000 002 и ещё 6 отклонённых, смена поколения до выполнения Post, отказ очистки и повтор. Остаток — устройство без номера измерения.|
+|P0 `VcpRiskTests.TestVcpDisconnectBoundaries`|с/в/2|AtomSpectraVCPIn.ReadPort → ReceiveBytes → PublishStatus, потеря блока и смешение серий|VcpReadProbe, P267 после декодера|Vcp. Проверены фрагментация, CRC, пропуски, дубли, перестановка, новый порт, уменьшение до свёртки, четыре разобранные записи и два новых сырых потока USB, обрыв на 128 границах, потеря статуса и начала. Нет идентификатора серии в протоколе. Физический обрыв не выполнялся.|
+|P0 `VcpRiskTests.TestTcpProbeAndDisconnect`|с/в/1|AtomSpectraTcpSession.PlanTcpStart, Accept → AtomSpectraTcpDeviceController.BeginTcp, чужое измерение при переподключении или подтверждении сброса|SessionHarness, mock_cmd, REST mock|Vcp и TCP. Проверены запрет до старта, сравнение каждого канала, устаревшие сообщения и ответы, смена платы во время вопроса, повтор после отказа. Между последней проверкой и командой нет аппаратной транзакции.|
+|P1 `VcpRiskTests.TestQueuedTcpSnapshot`|с/с/3|AtomSpectraTcpDeviceController.BuildArgs, UpdateHistogram и AtomSpectraRestAcquisition.PeriodAfter, выход за диапазон при свёртке и ложная свежесть|f5-ctl-length-first, f5-stale-after|Vcp и REST. Проверены переполнение, неполная группа и пороги 7/9/13 с только у текущего клиента. Остаток — задержки реальной сети.|
+|P0 `TimeChainRiskTests.TestSeparatedOverloads`|с/в/6|MeasurementController.SetSpectrumTimes → Utils/LiveTime.Effective, неверный знаменатель после остановки|LiveTimePathsProbeP80, DeadTimeZeroProbeP250, AMBER35|Risk + Vcp. Время снимка 40000 − 3000000008/131072 с, сброс и регрессия времени, граница насыщения. Exposure, Output, Analysis, Arithmetic, Recording, ExportExposure и Window проверяют отказ и сохранность исходных данных. Старый XML без Exposure не различает причины нуля.|
+|P0 `RiskTests.TestChannelLimit`|с/в/1|EnergySpectrum.Increment, Clone, Initialize — границы АЦП, снимок разделяет массив, переполнение|A95, P313AudioPulseProbe|Risk + Audio + Device. Достигнут Int32.MaxValue, следующий импульс отвергнут до изменения данных, запись останавливается с уведомлением. Нужен новый замер при достижении предела.|
+|P0 `ArithmeticRiskTests.TestQuadraticRebin`|с/в/4|Utils/SpectrumAriphmetics.RebinByEnergy, BackgroundInScaleOf → Substract, ложный остаток на чужой шкале|AMBER109, BackgroundChannelsProbeA256 сравнивает интеграл через сам RebinByEnergy|Arithmetic + Risk + Storage. Проверены 256 сеток, квадратичная шкала, сложение [5,30,5,0], пересчёт, нормализация, отказ при потере диапазона и переполнении, сохранение прежнего фона. Остаток — иные шкалы приборов.|
+|P0 `PipelineRiskTests.TestRebinThenSubtract`|с/в/4|Utils/SpectrumAriphmetics.SubstractVarianceExcess → FWHMPeakDetector/PeakFinder.find_peaks, ложные пики после отсечения отрицательных значений|журнал П265, корпус и centroid_tests|Risk + Analysis. Проверены дисперсия до отсечения, пустой фон, дублет и слабый пик. Статистика синтетического шума не задаёт частоту ошибок реального прибора.|
+|P0 `QuantificationChainRiskTests.TestNetCountAndVarianceTimeRatios`|с/в/0|Utils/ROIAriphmetics.CalculateNetCount, CalculateActivityError, границы выделения EnergySpectrumView и пересчёт в Бк|BqActivityProbe, BqSummingProbeP256|Risk + Output. Проверены оба края выделения, 46 Бк, дисперсия, Бк/кг, Бк/л, нулевая амплитуда и отсутствие массы. Остаток — ошибки исходных коэффициентов.|
+|P0 `AnalysisRiskTests.TestFsaKnownMixture`|с/в/24|FullSpectrumAnalysis/FsaAnalyzer.Analyze, ложный состав или пропуск компонента|FsaClosureP195, tools/CORPUS, AMBER237 запрещает зачёт конкурента|Analysis + Risk. Проверены две заданные линии, смесь, отсутствие компонента, пустая проба и единицы. 512 пуассоновских смесей, в текущей выборке совпали 5+2 идентификации. Остаток — слабые и близкие линии, четыре отказа по геометрии.|
+|P0 `AnalysisRiskTests.TestMatrixBinding`|с/в/18|EfficiencyMaker/ResponseMatrix.Load → FullSpectrumAnalysis/FsaMatrixBinding.Bind, чужая геометрия, FullSpectrumAnalysis/FsaEfficiency.TryEval за диапазоном|matrix_bind, eff_cover, пробы матриц|Analysis. Проверены площадь строк, доли 0,375 и 0,625, интерполяция и запрет экстраполяции, несовпадение геометрии и привязка. Остаток — достоверность физической модели конкретного детектора.|
+|P0 `OutputRiskTests.TestDoseMonoenergeticAndCurveChange`|с/в/1|DoseRateManager.Calculate, единицы и время для мощности дозы|DoseRateFromCurveProbe, DoseBinCentreProbe, DoseSumProbeP171|Output. Проверены независимый расчёт при 600 кэВ, изменение эффективности и последний канал. Добавлены три линии и континуум на двух расстояниях при двух кривых. Остаток — реальные геометрии, разреженные опоры и погрешность физической модели.|
+|P0 `RecordingRiskTests.TestApplicationRecordingRecoveryAndContinuation`|с/в/10|Waterfall/WaterfallRecording.Begin, FirstPacket, Tick, VerifyForResume → Waterfall/AswfV7Reader.Sum, дубли или потери на стыке|RecordingProbe, V8GraphsProbe, verify_recording.py, aswf/verify.ps1 и BENCHMARK.md|Recording. Проверены обрыв внутри строки, повторная запись с 260-й позиции, повреждение, чтение при записи, отмена, восстановление в приложении и продолжение. За ускоренные сутки проверены все 86 400 строк. Реальная длительность вынесена в журнал.|
+|P0 `UsbSessionRiskTests.TestRepeatedResumeLedger`|с/в/0|AmplitudaUsbAccumulator.AddFrame, TakeBatch, Apply и AmplitudaSerialAcquisition.Pump, Compose — счёт и время при разрыве|FakeBlockPort, AcquisitionTests, AccumulatorTests с конкуренцией и TestRecordedDump|Device + Risk. Проверены фрагменты синтетического USB, 3 млн кадров, отказ группы целиком при переполнении и последняя передача Serial. Для Amplituda нет аппаратного дампа.|
+|P0 `BleRiskTests.TestRadiaCodeBlocks`|н/в/2|RadiaCodeIn.cs, RCSpectrum.DecodePacket и приём калибровки, частичный ответ и переполнение дельты|П267 и П305 после декодера|Ble. Шесть способов кодирования, все усечения эталонного пакета, граница времени и знака, независимость массива. Остаток — передача через реальный BLE.|
+|P0 `BleRiskTests.TestObsidianPayload`|н/в/2|ObsidianIn.ObsidianSpectrumPacket.Decode, потеря старших разрядов времени или канала|П267 и П305 после декодера|Ble. Разные размеры фрагментов, хвост, время 90001 с и Int32.MaxValue, отказ при выходе за диапазон. Остаток — варианты прошивок и восстановление BLE.|
+|P1 `PcmRiskTests.TestPileUpAndBaseline`|с/с/1|CorrelativePulseDetector.DetectPulse → EnergySpectrum.Increment, фильтр и наложение|P313AudioPulseProbe|Audio. Проверены четыре события, из них два приняты, короткие разбиения на границах, очистка параллельно с обработкой и остановка. Остаток — аналоговый тракт и реальное распределение наложений.|
+|P0 `CalibrationChainRiskTests.TestHighOrderScaleAndInverse`|с/в/1|PolynomialEnergyCalibration.ChannelToEnergy, EnergyToChannel и PowerFwhmCalibration.ChannelToFwhm, ошибочная энергия и ширина|EnergyToChannelMemoP213, res_form.py|Analysis + Risk. Проверены прямой и обратный ход на 257 точках, экстремум в рабочем диапазоне, FWHM по пяти опорам и между ними. Остаток — обусловленность реальных опор.|
+|P1 `RiskTests.TestLeaseRace`|с/с/6|MeasurementController.TryAcquireTroubleshootLeases, ReleaseLeaseIfHeld, TryStopRecording, захват занятого порта и зависание|LeaseTests для USB, BoardProbe для платы|Risk + Audio + Recording + Device. Два конкурента, 64 попытки, захват группы без частичного успеха, отложенная ошибка при закрытии и отмена чтения. 512 циклов по два завершения, задержка callback и проверка итогового XML через TryStopAtPreset в WinForms. Полный перебор планировщика не выполнен.|
+|P1 `OutputRiskTests.TestLegacyConfigAndLockedReplacement`|н/с/1|GlobalConfigManager.LoadConfigFile, SaveConfigFile, потеря настроек при миграции|LayoutFileProbe и InputTests защищают отдельные поля|Output. Проверены старый XML, отказ записи с сохранением байтов и повтор. ExtensibleConfigSection сохраняет дополнительные XML-элементы, атрибуты и префиксы восьми разделов. Другие файлы настроек и неизвестные значения уже известных перечислений вне контракта.|
+|P0 `OutputRiskTests.TestReportActivityUnits`|с/в/8|DocumentManager.WriteEnergyCsvFile и SpectrumReportWriter.Write, выгружены чужая шкала или время|SpectrumFilesProbeP263, P322N42LiveProbe|Output. Проверены дробное время, неодинаковые отношения Live/Real, независимое чтение CSV и XML внутри XLSX, 64-битные счётчики и 7 отклонённых. Остаток — внешний табличный редактор.|
 |P2|с/н/8|DocumentManager.WriteCsvFile, отказ доступа при экспорте|П263|Output. Проверены сообщение о блокировке, неизменность файла и повтор после освобождения. Сетевой диск не имитировался.|
 |P3|н/н/1|SpectrumReportWriter.Write, оформление таблицы|визуальная приёмка|Output. Проверены подписи, типы ячеек и специальные символы. Внешний вид при печати остаётся визуальной проверкой.|
 
@@ -97,7 +171,7 @@ JSON. Встроенный стенд TCP прошёл 35/35 на приложе
 Отдельный тест `MomentTests.TestPresetStopFollowsTheClock` в полном наборе Amplituda Serial
 сверяет уставку 40 с с часами эмулятора. Два чтения выполняются под одной блокировкой
 `FakeBlockPort`, чтобы виртуальные часы не продвинулись между ними. При `--mutations`
-он проверяет обнаружение запоздалой остановки. В число 98 быстрых методов он не входит.
+он проверяет обнаружение запоздалой остановки. В число быстрых методов он не входит.
 
 Для перераспределения seed 2711223. Независимая модель назначает единичные ячейки
 ближайшему центру параболической сетки и отсекает внешние. Восьмые доли и множитель
@@ -133,10 +207,10 @@ JSON. Встроенный стенд TCP прошёл 35/35 на приложе
 
 |Запуск|Назначение|
 |---|---|
-|`python tools/check_all.py --only measurements`|98 обязательных сценариев без подключения к оборудованию. Входят в общий запуск.|
+|`python tools/check_all.py --only measurements`|181 обязательный сценарий без подключения к оборудованию. Входят в общий запуск.|
 |`python tools/check_all.py --probes D:/BqMoni_Claude/<каталог>/probes`|Полная приёмка с актуальными пробами. Для FsaInputCheckProbeP195 скопировать в соседний каталог data файл tools/effmaker/probes/data/P195_NuclideDefinition.xml.|
 |`./tests/coverage/Measure-BecqCoverage.ps1`|Coverlet, WinForms STA и автономные эмуляторы Amplituda. Порог -RequireFull сохранён отдельно.|
-|`python tools/check_measurements.py --stress --mutations`|99 сценариев с 3 млн кадров USB и ускоренными сутками ASWF, контроли журнала ресурсов, затем 76 изменений в отдельных сборках. Нужны код 1 и требуемая причина в указанном тесте. Ключи можно применять отдельно.|
+|`python tools/check_measurements.py --stress --mutations`|182 сценария с 3 млн кадров USB и ускоренными сутками ASWF, контроли журнала ресурсов, затем 191 изменение в отдельных сборках. Нужны код 1 и требуемая причина в указанном тесте. Ключи можно применять отдельно.|
 |`python tools/check_measurements.py --window`|Настоящая MainForm в отдельной переносимой копии. Блокировка сложения при записи, приоритет предупреждения о потере порта, восстановление статуса, отказ и повтор пересчёта фона, статусы BLE, остановка по уставке с перечитыванием документа.|
 |`python tools/check_measurements.py --channel-limit`|Адресный контроль предела канала, входит и в обычный запуск.|
 |`python tests/atomspectra/run_review_tests.py "$d/bin" "$PWD/BecquerelMonitor" --tcp-only`|Эмулятор TCP, повторное соединение и контрольные ошибки. Задать новый `$env:REST_WORK` внутри D:/BqMoni_Claude. Без ключа добавляются REST и доступные проверки внешнего стенда.|
@@ -185,11 +259,11 @@ JSON. Встроенный стенд TCP прошёл 35/35 на приложе
 
 ```powershell
 $exe = 'D:/BqMoni_Claude/coverage-app/bin/CoverageTests.exe'
-./tests/coverage/recording-soak.ps1 -Executable $exe -OutputDirectory "$d/soak-day" -Seconds 86400 -IntervalMs 1000
-python tests/coverage/check_soak.py "$d/soak-day"
+./tests/coverage/recording-soak.ps1 -Executable $exe -OutputDirectory "$d/soak-600" -Seconds 600 -IntervalMs 1000
+python tests/coverage/check_soak.py "$d/soak-600" --seconds 600
 ```
 
-Запуск на синтетических 16 каналах длится реальные сутки. В файле моделируются разные
+Пример на 16 синтетических каналах длится десять минут. Задавать время явно, в пределах часа. В файле моделируются разные
 длительности строк. Они не равны интервалу таймера. Отдельная ускоренная проверка пишет
 86 400 строк ровно по секунде с продолжением на середине. Для повторного запуска допускается
 лишь собственная запись с меткой сценария. После завершения проверяются все строки,

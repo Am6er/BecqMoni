@@ -175,6 +175,42 @@ static class DeviceRiskTests
         }
     }
 
+    public static void TestTwoIndependentStopsInReverseOrder()
+    {
+        var old = SynchronizationContext.Current;
+        var ui = new UiQueue();
+        var left = new ResultData { EnergySpectrum = new EnergySpectrum(1, 4) };
+        var right = new ResultData { EnergySpectrum = new EnergySpectrum(1, 4) };
+        var a = new LastBatchDevice();
+        var b = new LastBatchDevice();
+        var first = new MeasurementController(null, left) { DeviceController = a };
+        var second = new MeasurementController(null, right) { DeviceController = b };
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(ui);
+            a.Stop.Begin(() => true, () => first.TryStopRecording(false));
+            var delayed = ui.Take();
+            b.Stop.Begin(() => true, () => second.TryStopRecording(false));
+            var recent = ui.Take();
+            recent();
+            Check(a.Stop.Pending && !b.Stop.Pending && left.EnergySpectrum.TotalPulseCount == 0 &&
+                right.EnergySpectrum.TotalPulseCount == 7, "completion crossed documents");
+            delayed();
+            recent();
+            delayed();
+            Check(a.Published == 1 && b.Published == 1 && !a.Stop.Pending && !b.Stop.Pending &&
+                left.EnergySpectrum.Spectrum[1] == 7 && right.EnergySpectrum.Spectrum[1] == 7,
+                "independent stop lost or repeated publication");
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(old);
+            first.ReleaseLeaseIfHeld();
+            second.ReleaseLeaseIfHeld();
+            ui.Callbacks.Dispose();
+        }
+    }
+
     public static void TestUsbAtomicLimit()
     {
         var bins = new[] { 10, int.MaxValue - 1 };

@@ -1,5 +1,9 @@
 """T271. Build the actual application in a fresh lane, without instruments or Coverlet."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -198,9 +202,53 @@ MUTATIONS = [
 ]
 
 
+MUTATIONS.extend(json.loads((SUITE / "mutations.json").read_text(encoding="utf-8")))
+DAY = "RecordingRiskTests.TestAcceleratedDay"
+
+
+def validate_registry():
+    manifest = (SUITE / "RequiredRiskTests.cs").read_text(encoding="utf-8-sig")
+    risks = (SUITE / "RISKS.md").read_text(encoding="utf-8-sig")
+    declared = {p.stem + "." + method for p in SUITE.glob("*RiskTests.cs")
+                for method in re.findall(r"public static void (Test\w+)\(\)", p.read_text(encoding="utf-8-sig"))}
+    controls = {c[3] if "." in c[3] else "RiskTests." + c[3] for c in MUTATIONS}
+    validate_map(manifest, risks, declared, controls)
+    # Positive controls for the gate itself, without modifying the checkout.
+    for bad_map, bad_controls in [(risks + "\n|P0|unmapped|", controls), (risks, controls - {DAY})]:
+        try:
+            validate_map(manifest, bad_map, declared, bad_controls)
+        except ValueError:
+            continue
+        raise RuntimeError("Risk registry accepted an incomplete map")
+    return declared
+
+
+def validate_map(manifest, risks, declared, controls):
+    groups = re.split(r"(?m)^\s*// (\d\d)\. .*?$", manifest)
+    ids = [f"{i:02}" for i in range(1, 19)]
+    if groups[1::2] != ids or re.findall(r"(?m)^\|(\d\d) P[01] ", risks) != ids:
+        raise ValueError("Expected 18 ordered risk groups in RISKS.md and RequiredRiskTests.cs")
+    registered = [DAY]
+    for key, block in zip(ids, groups[2::2]):
+        names = re.findall(r"(?m)^\s*(\w*RiskTests\.Test\w+),\s*$", block)
+        if not names:
+            raise ValueError("No required tests for " + key)
+        registered.extend(names)
+    missing = (declared ^ set(registered)) | (declared ^ {t for t in controls if "RiskTests." in t})
+    if missing or len(set(registered)) != len(registered):
+        raise ValueError(f"Unregistered, repeated or uncontrolled tests: {sorted(missing)}")
+    for row in risks.splitlines():
+        if re.match(r"^\|P[01]\b", row):
+            ref = re.match(r"^\|P[01] `(\w+\.Test\w+)`\|", row)
+            if not ref or ref[1] not in declared:
+                raise ValueError("Unprotected risk: " + row[:100])
+
+
 def inject(work, source, before, after):
     original = ROOT / "BecquerelMonitor" / source
     data = original.read_bytes()
+    newline = "\r\n" if b"\r\n" in data else "\n"
+    before, after = (s.replace("\r\n", "\n").replace("\n", newline) for s in (before, after))
     if data.count(before.encode()) != 1:
         raise ValueError(f"Mutation location changed: {source}: {before}")
     copy = work / original.name
@@ -212,14 +260,29 @@ def inject(work, source, before, after):
         f'<Compile Include={quoteattr(str(copy))}/></ItemGroup></Project>', encoding="utf-8")
 
 
+def run_bounded(args, *, timeout, **kwargs):
+    """Stop only this Windows process tree if a build or a child test hangs."""
+    with subprocess.Popen(args, **kwargs) as proc:
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            if proc.poll() is None:
+                kill = Path(os.environ["SystemRoot"]) / "System32/taskkill.exe"
+                subprocess.run([kill, "/PID", str(proc.pid), "/T", "/F"], check=False, timeout=30)
+                if proc.poll() is None:
+                    proc.kill()
+            raise
+        return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
+
+
 def run(stress=False, mutation=None, channel_limit=False, window=False):
     WORK.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=WORK, prefix="t271-") as directory:
         work = Path(directory)
         if mutation:
             inject(work, *mutation[:3])
-        subprocess.run([POWERSHELL, "-NoProfile", "-File", SUITE / "Measure-BecqCoverage.ps1",
-                        "-RiskBuild", work], cwd=ROOT, check=True, timeout=300)
+        run_bounded([POWERSHELL, "-NoProfile", "-File", SUITE / "Measure-BecqCoverage.ps1",
+                     "-RiskBuild", work], cwd=ROOT, timeout=300).check_returncode()
         args = [work / "bin" / "CoverageTests.exe", "--risk"]
         if window:
             (work / "bin" / ".t271-window-copy").touch()
@@ -231,8 +294,8 @@ def run(stress=False, mutation=None, channel_limit=False, window=False):
         if mutation:
             test = mutation[3]
             args = [args[0], "--one", test if "." in test else "RiskTests." + test]
-        result = subprocess.run(args, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                timeout=180)
+        result = run_bounded(args, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             timeout=180)
         output = result.stdout.decode("utf-8", errors="replace").replace("\r\n", "\n")
         if not mutation:
             print(output, flush=True)
@@ -246,16 +309,21 @@ def run(stress=False, mutation=None, channel_limit=False, window=False):
         if result.returncode != 1 or args[2] not in lines or not any(
                 line.startswith(prefix) and message in line for line in lines):
             sys.exit(f"Missing expected failure in {test}:\n{output}")
-        print(f"Detected {test}: {message}", flush=True)
+        # Emit the newline in the same write so parallel results keep their own lines.
+        sys.stdout.write(f"Detected {test}: {message}\n")
+        sys.stdout.flush()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mutations", action="store_true")
+    parser.add_argument("--jobs", type=int, choices=range(1, 7), default=1,
+                        help="parallel mutation builds in independent temporary directories")
     parser.add_argument("--window", action="store_true", help="check the real WinForms window in a disposable portable copy")
     parser.add_argument("--stress", action="store_true")
     parser.add_argument("--channel-limit", action="store_true", help="verify checked single-bin refusal separately")
     options = parser.parse_args()
+    validate_registry()
     if options.window:
         if options.stress or options.mutations or options.channel_limit:
             parser.error("--window runs separately")
@@ -270,5 +338,14 @@ if __name__ == "__main__":
         subprocess.run([sys.executable, SUITE / "test_soak.py"], cwd=ROOT, check=True, timeout=30)
     run(options.stress)
     if options.mutations:
-        for case in MUTATIONS:
-            run(mutation=case)
+        with ThreadPoolExecutor(max_workers=options.jobs) as pool:
+            jobs = [pool.submit(run, mutation=case) for case in MUTATIONS]
+            failed = 0
+            for case, job in zip(MUTATIONS, jobs):
+                try:
+                    job.result()
+                except (Exception, SystemExit) as exc:
+                    print(f"FAILED {case[3]}: {exc}", flush=True)
+                    failed += 1
+        print(f"Controls detected: {len(jobs) - failed}/{len(jobs)}")
+        sys.exit(int(failed != 0))

@@ -104,7 +104,9 @@ SCENARIOS = [
     ("decrease", ["--counting", "1", "--time", "70000", "--total", "400000", "--decrease-at", "7"]),
     ("ext-reset", ["--counting", "1", "--time", "70000", "--total", "400000", "--external-reset-at", "7", "--stop-at", "7"]),  # reset in the Web UI of a stopped analyzer: 404 stays
     ("nodata-404", ["--counting", "0", "--valid", "0"]),
-    ("link-loss", ["--counting", "1", "--time", "1000", "--total", "100", "--down-from", "6", "--down-for", "10"]),   # refused: Windows retries a refused connect ~2 s, 10 s gives >= 3 failed polls
+    # Include three 2 s connection deadlines, adaptive polling (1, 2, 4 s)
+    # and phase jitter. Ten seconds could reconnect during the third request.
+    ("link-loss", ["--counting", "1", "--time", "1000", "--total", "100", "--down-from", "6", "--down-for", "15"]),
     ("clear-fail", ["--counting", "1", "--time", "5000", "--total", "1000", "--reset-fail"]),
     ("ok-false", ["--counting", "0", "--valid", "0", "--cmd-ok-false"]),
     ("ws-stop-dialog", None),
@@ -452,7 +454,7 @@ MUTATIONS = [
     ("prefix-lost", "the path prefix of the URL is dropped (requests go to /api/... of the proxy root)",
      [("AtomSpectraRestClient.cs", "_baseUrl = u.GetLeftPart(UriPartial.Path).TrimEnd('/');", "_baseUrl = u.GetLeftPart(UriPartial.Authority);")], "prefix-auth", True),
     ("live-rounded", "live time read wrong (57721.2 -> 57721)",
-     [("AtomSpectraRestAcquisition.cs", "                        liveVal = lv;", "                        liveVal = Math.Floor(lv);")], "parse", True),
+     [("AtomSpectraRestAcquisition.cs", "liveVal = o[\"live\"] is double && !double.IsInfinity(lv) ? lv : -1;", "liveVal = o[\"live\"] is double && !double.IsInfinity(lv) ? Math.Floor(lv) : -1;")], "parse", True),
     ("resumed-sto", "a -sto that reached the board without a clear answer is repeated later",
      [("AtomSpectraRestSession.cs", "if (sr != null && !sr.NotSent && !(sr.Ok && !sr.Accepted))", "if (false)")], "deferred-resumed", True),
     ("restart-stale", "after Start over our own reset is not accepted, the new acquisition is taken for a foreign decrease and never reaches the document",
@@ -1132,26 +1134,23 @@ def run_rest_suite(exe_dir, src_dir, work_dir, *, skip_base=False):
     targeted = os.environ.get("REST_TARGET_ONLY") == "1"
     if targeted:
         print("REST mutations: target only, no off-target checks", flush=True)
-    for mid, desc, replacements, target, full in MUTATIONS:
+    def check_mutation(case):
+        mid, desc, replacements, target, full = case
         full = full and not targeted
         mdir = os.path.join(rest_dir, "mut_" + mid)
         try:
             build_src(mdir, src_dir, replacements)
         except RuntimeError as e:
             print(f"REST MUTATION {mid}: BUILD FAIL {e}")
-            continue
+            return False, False, False
         if full:
-            full_total += 1
             res_m = run_many(mdir, SCENARIOS)
         else:
             res_m = run_many(mdir, [s for s in SCENARIOS if s[0] == target])
         failed = failed_scenarios(res_m)
         status = mutation_label(res_m, target)
         is_red = status == "RED"
-        red += is_red
         one = (failed == [target])
-        if full and one:
-            exactly_one += 1
         print(f"REST MUTATION {mid} ({desc}): {status}; red tests: {', '.join(failed) if failed else 'none'}" + (f"; exactly one: {'yes' if one else 'NO'}" if full else ""))
         if full and not one:
             # diagnostics only (the verdict above stands): the off-target red scenario's output and client log
@@ -1160,6 +1159,16 @@ def run_rest_suite(exe_dir, src_dir, work_dir, *, skip_base=False):
                     for line in res_m[n][1].splitlines():
                         if "-> 200" not in line:
                             print(f"    [{mid}/{n}] {line}")
+        return is_red, full, one
+
+    # Targeted runs use one isolated directory and one mock per mutation.
+    # Limit concurrency to that of a normal batch of scenarios.
+    workers = min(4, max(1, int(os.environ.get("REST_MUTATION_JOBS", "1")))) if targeted else 1
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        for detected, full, one in pool.map(check_mutation, MUTATIONS):
+            red += detected
+            full_total += full
+            exactly_one += full and one
 
     print(f"rest mutations red: {red}/{len(MUTATIONS)}")
     print(f"rest key mutations reddening exactly one test: {exactly_one}/{full_total}")

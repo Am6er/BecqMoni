@@ -81,7 +81,7 @@ static class AnalysisRiskTests
         // Evaluate clamps below the grid; FSA separately rejects such library lines.
     }
 
-    static PeakFinder Find(double[] centers, double[] heights)
+    static PeakFinder Find(double[] centers, double[] heights, int left = 20, int right = 230, int limit = 10)
     {
         var spectrum = new EnergySpectrum(1, 256);
         for (int i = 0; i < spectrum.Spectrum.Length; i++)
@@ -93,8 +93,39 @@ static class AnalysisRiskTests
         }
         var filter = new PeakFilter(new SimpleSqrtFwhmCalibration { Coefficients = new[] { 36.0, 0.0 } });
         var finder = new PeakFinder(new Spectrum(spectrum), filter, 5);
-        finder.find_peaks(20, 230, 3, 10);
+        finder.find_peaks(left, right, 3, limit);
         return finder;
+    }
+
+    public static void TestPeakRangeAndNeighbours()
+    {
+        var f = Find(new[] { 45.0, 100.0, 185.0 }, new[] { 240.0, 160.0, 320.0 }, 70, 140);
+        Check(f.centroids.Length == 1 && Math.Abs(f.centroids[0] - 100) <= 1, "peak range");
+        // The ROI background bands must still know about excluded neighbours.
+        Check(f.UnreportedCentroids.Length == 2 && f.UnreportedCentroids.Any(v => Math.Abs(v - 45) <= 1)
+            && f.UnreportedCentroids.Any(v => Math.Abs(v - 185) <= 1), "lost neighbours");
+    }
+
+    public static void TestStrongestPeakSubset()
+    {
+        var f = Find(new[] { 50.0, 105.0, 180.0 }, new[] { 60.0, 140.0, 360.0 }, limit: 2);
+        // Keep the highest SNRs, then restore energy order and matching areas.
+        Check(f.centroids.Length == 2 && Math.Abs(f.centroids[0] - 105) <= 1 &&
+            Math.Abs(f.centroids[1] - 180) <= 1 && f.integrals.Length == 2 &&
+            f.integrals[0] < f.integrals[1] && f.snrs[0] < f.snrs[1], "peak ranking or pairing");
+    }
+
+    public static void TestTranslatedPeakGrid()
+    {
+        var rng = new Random(27131);
+        for (int i = 0; i < 24; i++)
+        {
+            double channel = 32 + 185 * rng.NextDouble();
+            var f = Find(new[] { channel }, new[] { 100 + 300 * rng.NextDouble() });
+            // Integer sampling and the bin-centre convention allow one ADC channel.
+            Check(f.centroids != null && f.centroids.Length == 1 && Math.Abs(f.centroids[0] - channel) <= 1,
+                "translated peak seed 27131 trial " + i);
+        }
     }
 
     public static void TestPeakRecovery()
@@ -177,7 +208,8 @@ static class AnalysisRiskTests
             Console.WriteLine("FSA seed={0} separation={1} B={2} trials={3} A_found={4} B_FP={5} B_FN={6}",
                 seed, separation, height, trials, a, height == 0 ? b : 0, height > 0 ? trials - b : 0);
             // The strong B line has >300 expected counts in total over a flat 20/bin continuum.
-            // The weak line is deliberately near threshold, so report its power separately.
+            // A near-threshold line must neither disappear entirely nor always pass across 64 draws.
+            if (height == 6 && RiskTests.Stress) Check(b > 0 && b < trials, "FSA threshold discrimination");
             Check(a == trials, "FSA strong A missing");
             if (height == 50) Check(b == trials, "FSA strong B missing");
             if (height == 15 && RiskTests.Stress) Check(b >= trials / 2, "FSA intermediate B sensitivity");
@@ -185,11 +217,14 @@ static class AnalysisRiskTests
         }
     }
 
-    static FsaResult AnalyzeMixture(double first, double second, Random rng = null, int center = 160, int overloaded = 0)
+    static FsaResult AnalyzeMixture(double first, double second, Random rng = null, int center = 160, int overloaded = 0,
+        bool reverse = false, double liveTime = 100, int shift = 0)
     {
         const int channels = 256;
         var spectrum = new EnergySpectrum(1, channels) {
-            EnergyCalibration = new PolynomialEnergyCalibration(), LiveTime = 100
+            EnergyCalibration = new PolynomialEnergyCalibration {
+                PolynomialOrder = 1, Coefficients = new[] { (double)shift, 1.0 }
+            }, LiveTime = liveTime
         };
         // Independently sampled Gaussian lines, sigma = 6 / sqrt(8 ln 2).
         double sigma = 6 / Math.Sqrt(8 * Math.Log(2));
@@ -200,8 +235,9 @@ static class AnalysisRiskTests
             spectrum.Spectrum[c] = rng == null ? (int)Math.Round(value) : Poisson(rng, value);
         }
         var a = new float[channels]; var b = new float[channels];
-        a[64] = 1; b[center] = 1;
-        var matrix = new ResponseMatrix { Energies = new[] { 64.0, (double)center }, BinKev = 1, Rows = new[] { a, b } };
+        // Matrix bins are in keV, independent of the measured ADC origin.
+        a[64 + shift] = 1; b[center + shift] = 1;
+        var matrix = new ResponseMatrix { Energies = new[] { 64.0 + shift, center + (double)shift }, BinKev = 1, Rows = new[] { a, b } };
         var analyzer = new FsaAnalyzer {
             MinEnergy = 30, MaxEnergy = 220, RequireGeometry = false,
             CascadeSumming = false, CascadeSumPeaks = false, Backscatter = false, PileUp = false,
@@ -211,8 +247,8 @@ static class AnalysisRiskTests
         FsaMatrixBinding.Bind(analyzer, null, matrix);
         var ca = new FsaComponent("A", FsaComponentKind.Single);
         var cb = new FsaComponent("B", FsaComponentKind.Single);
-        ca.Lines.Add(new FsaLine("A", 64, 100));
-        cb.Lines.Add(new FsaLine("B", center, 100));
+        ca.Lines.Add(new FsaLine("A", 64 + shift, 100));
+        cb.Lines.Add(new FsaLine("B", center + shift, 100));
         EnergySpectrum background = overloaded == 2 ? spectrum.Clone() : null;
         if (overloaded != 0)
         {
@@ -220,9 +256,22 @@ static class AnalysisRiskTests
             invalid.TotalPulseCount = 1000;
             invalid.SetCalculatedLiveTime(100, 0.125);
         }
+        if (shift != 0)
+        {
+            var filter = new PeakFilter(new SimpleSqrtFwhmCalibration { Coefficients = new[] { 36.0, 0.0 } });
+            var peaks = new PeakFinder(new Spectrum(spectrum), filter, 5);
+            peaks.find_peaks(20, 230, 3, 10);
+            Check(peaks.centroids != null && peaks.centroids.Length == 2, "calibrated peak pair");
+            for (int i = 0; i < 2; i++)
+            {
+                Near(i == 0 ? 64 + shift : center + shift,
+                    spectrum.EnergyCalibration.ChannelToEnergy(peaks.centroids[i]), 1, "calibrated peak energy");
+                Near(6, peaks.fwhms[i], 1.5, "calibrated peak width");
+            }
+        }
         var result = analyzer.Analyze(spectrum, background,
             new SimpleSqrtFwhmCalibration { Coefficients = new[] { 36.0, 0.0 } },
-            new List<FsaComponent> { ca, cb }, null);
+            reverse ? new List<FsaComponent> { cb, ca } : new List<FsaComponent> { ca, cb }, null);
         if (overloaded != 0) Check(analyzer.Refusal == FsaRefusal.NoLiveTime, "FSA exposure refusal");
         return result;
     }
@@ -260,6 +309,50 @@ static class AnalysisRiskTests
         Near(area, a.Curve.Sum(), area * 0.04, "A area");
         Near(area / 2, b.Curve.Sum(), area * 0.02, "B area");
         Check(result.Components.All(c => c.Name == "A" || c.Name == "B"), "unexpected identity");
+    }
+
+    public static void TestFsaComponentPermutation()
+    {
+        var direct = AnalyzeMixture(800, 400, center: 74);
+        var swapped = AnalyzeMixture(800, 400, center: 74, reverse: true);
+        foreach (var name in new[] { "A", "B" })
+        {
+            var a = direct.Components.Single(c => c.Name == name);
+            var b = swapped.Components.Single(c => c.Name == name);
+            // Same two columns, allow 0.1% for iterative stopping and summation order.
+            Check(a.PeakCounts > 0 && a.Z > 0, "unidentified component");
+            Near(a.PeakCounts, b.PeakCounts, a.PeakCounts * 0.001, "FSA order counts");
+            Near(a.Z, b.Z, a.Z * 0.001, "FSA order significance");
+        }
+    }
+
+    public static void TestFsaRateExposure()
+    {
+        var first = AnalyzeMixture(700, 300, liveTime: 40);
+        var second = AnalyzeMixture(700, 300, liveTime: 160);
+        foreach (var name in new[] { "A", "B" })
+        {
+            var a = first.Components.Single(c => c.Name == name);
+            var b = second.Components.Single(c => c.Name == name);
+            // Identical counts and matrix. Only the denominator of CPS changes.
+            Check(a.CountRate > 0 && b.CountRate > 0, "FSA missing rate");
+            Near(a.CountRate, b.CountRate * 4, a.CountRate * 1e-8, "FSA rate exposure");
+            Near(a.PeakCounts, b.PeakCounts, 1e-6, "FSA exposure changed counts");
+        }
+    }
+
+    public static void TestCalibratedPeaksToFsa()
+    {
+        var fit = AnalyzeMixture(600, 300, shift: 17);
+        foreach (var name in new[] { "A", "B" })
+        {
+            var line = fit.Components.Single(c => c.Name == name);
+            int maximum = Array.IndexOf(line.Curve, line.Curve.Max());
+            Near(name == "A" ? 64 : 160, maximum, 1, "FSA shifted channel");
+            // Same analytic Gaussian area and 4% continuum allowance as for the unshifted fit.
+            double area = (name == "A" ? 600 : 300) * 6 * Math.Sqrt(Math.PI / (4 * Math.Log(2)));
+            Near(area, line.Curve.Sum(), area * 0.04, "FSA shifted area");
+        }
     }
 
     public static void TestFsaBlank()

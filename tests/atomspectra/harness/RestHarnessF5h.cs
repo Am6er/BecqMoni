@@ -94,9 +94,11 @@ namespace RestHarness
         // sees a per-attempt count: an answered attempt now resets the counter (MarkAnswered in the loop), so this one uses attempts without an answer.
         static void F5hCountHang()
         {
-            var a = new AtomSpectraRestAcquisition(Client(), 10, 8192);
+            // Three 30% deadlines and two 200 ms pauses leave 1.6 s for
+            // scheduling. At 10 s a delayed timeout could exhaust the retry budget.
+            var a = new AtomSpectraRestAcquisition(Client(), 20, 8192);
             bool p = a.PollOnce();
-            Console.WriteLine("hanging board, period 10 s: " + p + ", retries " + a.Retries + ", failures " + a.Failures);
+            Console.WriteLine("hanging board, period 20 s: " + p + ", retries " + a.Retries + ", failures " + a.Failures);
             Check(!p && a.Retries == 2 && a.Failures == 1, "three attempts, one skipped poll");
             Check(F5dCount("poll failed (1 in a row)") == 1, "one failure in a row for the period");
             Check(F5dCount("poll failed (2 in a row)") == 0 && F5dCount("poll failed (3 in a row)") == 0, "not one per attempt");

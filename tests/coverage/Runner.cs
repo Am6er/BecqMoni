@@ -31,7 +31,7 @@ static class Runner
             foreach (var arg in args)
                 if (arg != "--risk" && arg != "--stress") return 2;
         bool quick = Array.IndexOf(args, "--risk") >= 0;
-        RiskTests.Stress = Array.IndexOf(args, "--stress") >= 0;
+        RiskTests.Stress = Array.IndexOf(args, "--stress") >= 0 || one == "RecordingRiskTests.TestAcceleratedDay";
         var risk = new System.Collections.Generic.HashSet<MethodInfo>();
         int count = 0, errors = 0, usb = 0, serial = 0;
         foreach (var type in Assembly.GetExecutingAssembly().GetTypes())
@@ -49,12 +49,16 @@ static class Runner
                 if (critical) risk.Add(method);
                 if (type.Namespace == "AmplitudaSerialTests") serial++;
                 if (type.Namespace == "AmplitudaUsbTests") usb++;
+                // Creating a WinForms control can install a synchronization context.
+                // This headless STA has no message pump for subsequent async tests.
+                var context = System.Threading.SynchronizationContext.Current;
                 try { method.Invoke(null, null); }
                 catch (TargetInvocationException e)
                 {
                     Console.Error.WriteLine(type.FullName + "." + method.Name + ": " + e.InnerException);
                     errors++;
                 }
+                finally { System.Threading.SynchronizationContext.SetSynchronizationContext(context); }
             }
         }
         errors += AmplitudaSerialTests.T.Failed + AmplitudaUsbTests.T.Failed;
