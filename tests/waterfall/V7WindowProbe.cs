@@ -7,6 +7,7 @@ using System.Threading;
 using System.Windows.Forms;
 using System.Diagnostics;
 using BecquerelMonitor;
+using WeifenLuo.WinFormsUI.Docking;
 
 // Run beside an isolated Release build, with a private copy of config.
 // Arguments: complete v6 fixture and a fresh output directory.
@@ -188,6 +189,202 @@ static class V7WindowProbe
         Console.WriteLine("PASS event grouping, selection and gap context");
     }
 
+    // The asynchronous document handlers must finish on the WinForms thread.
+    static void RunWindowCheck(Action check)
+    {
+        Exception failure = null;
+        using (var dispatcher = new Control())
+        {
+            dispatcher.CreateControl();
+            dispatcher.BeginInvoke((Action)(() =>
+            {
+                try { check(); }
+                catch (Exception ex) { failure = ex; }
+                finally { Application.ExitThread(); }
+            }));
+            Application.Run();
+        }
+        if (failure != null) throw new Exception("window check failed", failure);
+    }
+
+    static void ReadyDocument(Form doc)
+    {
+        Pump(() => Field<string>(doc, "error") != null || (!Field<bool>(doc, "reading") &&
+            Field<object>(doc, "render") == null && Field<object>(doc, "frame") != null &&
+            Field<object>(doc, "Selection") != null));
+        Check(Field<string>(doc, "error") == null, Field<string>(doc, "error"));
+    }
+
+    static void ShowTools(Form panel, Form doc, Button button)
+    {
+        var tools = Field<TabControl>(doc, "Tools");
+        panel.Controls.Add(tools);
+        tools.SelectedTab = (TabPage)button.Parent.Parent;
+        Check(button.CanSelect && button.Enabled, "unavailable button " + button.Text);
+    }
+
+    const string SelectionMetadata = "{\"kind\":\"export\",\"source\":\"native\",\"calibration\":[0,3]}";
+
+    static void CheckSelectionDefaults(string path)
+    {
+        RunWindowCheck(() =>
+        {
+            foreach (int channels in new[] { 128, 1 })
+            {
+                int rows = channels > 1 ? 257 : 1;
+                string file = channels > 1 ? path : path + ".single.aswf";
+                using (var writer = Aswf.AswfWriter.CreateLive(file, channels, SelectionMetadata))
+                using (var doc = (Form)Activator.CreateInstance(Doc, All, null, new object[] { file }, null))
+                using (var panel = new Form())
+                {
+                    void Add(int row)
+                    {
+                        var bins = new uint[channels];
+                        bins[0] = 3;
+                        bins[channels - 1] += (uint)row;
+                        writer.Write(bins, 1000000);
+                    }
+                    for (int row = 1; row <= rows; row++) Add(row);
+                    doc.ClientSize = new Size(1200, 780);
+                    panel.ClientSize = new Size(320, 720);
+                    foreach (var form in new[] { doc, panel })
+                    {
+                        form.ShowInTaskbar = false;
+                        form.StartPosition = FormStartPosition.Manual;
+                        form.Location = new Point(-16000, -16000);
+                        form.Show();
+                    }
+                    Field<System.Windows.Forms.Timer>(doc, "poll").Stop();
+                    ReadyDocument(doc);
+                    var from = Field<NumericUpDown>(doc, "from");
+                    var to = Field<NumericUpDown>(doc, "to");
+                    var hide = Field<CheckBox>(doc, "hideLast");
+                    var all = Field<Button>(doc, "selectAllRows");
+                    ShowTools(panel, doc, all);
+                    void Verify(int first, int last)
+                    {
+                        ReadyDocument(doc);
+                        var selection = Field<object>(doc, "Selection");
+                        var expected = new long[channels];
+                        for (int row = first; row <= last; row++)
+                        {
+                            expected[0] += 3;
+                            expected[channels - 1] += row;
+                        }
+                        Check(Field<long>(doc, "First") == first - 1 && Field<long>(doc, "Last") == last - 1 &&
+                            from.Value == first && to.Value == last, "row boundaries");
+                        var spectrum = (EnergySpectrum)Doc.GetMethod("ToSpectrum", All).Invoke(doc, new[] { selection });
+                        var calibration = spectrum.EnergyCalibration as PolynomialEnergyCalibration;
+                        Check(calibration != null && calibration.PolynomialOrder == 1 &&
+                            calibration.Coefficients.SequenceEqual(new[] { 0d, 3d }), "exported energy calibration");
+                        Check(Field<long[]>(selection, "Counts").SequenceEqual(expected) &&
+                            Field<long>(selection, "Total") == expected.Sum() &&
+                            spectrum.Spectrum.Select(n => (long)n).SequenceEqual(expected), "selection and exported counts");
+                    }
+                    Verify(1, rows);
+                    Check(hide.Checked == (channels > 1) && hide.Enabled == (channels > 1), "initial last channel");
+                    if (rows > 1)
+                    {
+                        from.Value = 2;
+                        to.Value = 3;
+                        Verify(2, 3);
+                        Doc.GetMethod("FitRows", All).Invoke(doc, null);
+                        ReadyDocument(doc);
+                        Check(Field<long>(doc, "top") == 1 && Field<long>(doc, "bottom") == 2, "zoom to manual rows");
+                        all.PerformClick();
+                        Verify(1, rows);
+                        Check(hide.Checked && Field<long>(doc, "top") == 1 && Field<long>(doc, "bottom") == 2,
+                            "select all changed viewport or last channel");
+                        hide.Checked = false;
+                        // CheckSource defers appends while the new map is rendering.
+                        ReadyDocument(doc);
+                    }
+                    Add(rows + 1);
+                    var poll = Field<System.Windows.Forms.Timer>(doc, "poll");
+                    poll.Start();
+                    Doc.GetMethod("CheckSource", All).Invoke(doc, null);
+                    Pump(() => Field<string>(doc, "error") != null || Field<long>(doc, "count") == rows + 1);
+                    poll.Stop();
+                    Verify(1, rows);
+                    Check(Field<long>(doc, "count") == rows + 1, "append not indexed");
+                    all.PerformClick();
+                    Verify(1, rows + 1);
+                    Check(!hide.Checked && hide.Enabled == (channels > 1), "selection changed last channel");
+                    writer.Complete();
+                }
+            }
+        });
+        Console.WriteLine("PASS initial and manual rows, select all outside zoom, append, one channel and export");
+    }
+
+    static void CheckDisplayTabs(string path)
+    {
+        RunWindowCheck(() =>
+        {
+            using (var host = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+                Location = new Point(-16000, -16000), ClientSize = new Size(1400, 800) })
+            using (var tools = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+                Location = new Point(-16000, -16000), ClientSize = new Size(320, 720) })
+            {
+                var dock = new DockPanel { Dock = DockStyle.Fill, DocumentStyle = DocumentStyle.DockingWindow,
+                    Theme = new VS2015LightTheme() };
+                host.Controls.Add(dock);
+                host.Show();
+                tools.Show();
+                DockContent OpenTab(string file, int channels)
+                {
+                    using (var writer = Aswf.AswfWriter.CreateLive(file, channels, SelectionMetadata))
+                    {
+                        var bins = new uint[channels];
+                        bins[channels - 1] = 9;
+                        for (int i = 0; i < 3; i++) writer.Write(bins, 1000000);
+                        writer.Complete();
+                    }
+                    var doc = (DockContent)Activator.CreateInstance(Doc, All, null, new object[] { file }, null);
+                    doc.Show(dock, DockState.Document);
+                    ReadyDocument(doc);
+                    return doc;
+                }
+                var a = OpenTab(path, 128);
+                var first = Field<CheckBox>(a, "hideLast");
+                Check(first.Checked, "first tab startup");
+                first.Checked = false;
+                Field<NumericUpDown>(a, "from").Value = 2;
+                ReadyDocument(a);
+                var b = OpenTab(path + ".b.aswf", 128);
+                var second = Field<CheckBox>(b, "hideLast");
+                Check(!first.Checked && second.Checked, "opening another tab changed last channel");
+                Field<ComboBox>(b, "palette").SelectedIndex = 1;
+                Check(Field<ComboBox>(a, "palette").SelectedIndex == 1 && !first.Checked && second.Checked,
+                    "palette shared last-channel state");
+                Field<NumericUpDown>(a, "gain").Value = 2;
+                Check(Field<NumericUpDown>(b, "gain").Value == 2 && !first.Checked && second.Checked,
+                    "gain shared last-channel state");
+                first.Checked = true;
+                second.Checked = false;
+                Check(first.Checked && !second.Checked, "manual change shared across tabs");
+                var single = OpenTab(path + ".single.aswf", 1);
+                var only = Field<CheckBox>(single, "hideLast");
+                Field<CheckBox>(single, "relative").Checked = true;
+                Check(!only.Enabled && !only.Checked && first.Checked && !second.Checked &&
+                    Field<CheckBox>(a, "relative").Checked, "single-channel time preference");
+                var reset = Field<Button>(single, "resetDisplay");
+                ShowTools(tools, single, reset);
+                reset.PerformClick();
+                ReadyDocument(single);
+                Check(!first.Checked && !second.Checked && !only.Checked && !only.Enabled &&
+                    Field<ComboBox>(a, "palette").SelectedIndex == 0 && Field<NumericUpDown>(b, "gain").Value == 1 &&
+                    !Field<CheckBox>(a, "relative").Checked, "explicit reset across tabs");
+                a.Activate();
+                ReadyDocument(a);
+                Check(Field<int>(Field<object>(Field<object>(a, "frame"), "View"), "Right") == 128 &&
+                    Field<long>(a, "First") == 1 && Field<long>(a, "Last") == 2 &&
+                    Field<long>(Field<object>(a, "Selection"), "Total") == 18, "reactivated tab view and manual rows");
+            }
+        });
+        Console.WriteLine("PASS independent last channels, shared palette, gain, time, global reset and manual rows");
+    }
+
     static void CheckCompression(string dir, string language)
     {
         Thread.CurrentThread.CurrentUICulture = new System.Globalization.CultureInfo(language);
@@ -227,12 +424,32 @@ static class V7WindowProbe
                     Field<object>(doc, "render") == null);
                 return Field<object>(doc, "frame");
             }
+            Frame();
+            Check(box.Visible && box.Items.Cast<int>().SequenceEqual(new[] { 1024, 512 }) &&
+                (int)box.SelectedItem == 1024, "1024 default and choices");
+            var hide = Field<CheckBox>(doc, "hideLast");
+            Check(hide.Checked, "last channel visible at startup");
+            box.SelectedItem = 512;
+            var hidden = Frame();
+            var hiddenView = Field<object>(hidden, "View");
+            var pixels = Field<float[]>(Field<object>(hidden, "Data"), "Values");
+            int width = Math.Min(1920, Field<Rectangle>(hiddenView, "Map").Width);
+            Check(Field<int>(hiddenView, "Width") == width && Field<int>(hiddenView, "Right") == 1023 &&
+                width > 512 && pixels.Length == 2 * width, "hidden channel viewport");
+            // At screen resolution the centre of each pixel samples a pair of channels.
+            for (int x = 0; x < width; x++)
+            {
+                int pair = (int)((x + 0.5) * 1023 / width / 2);
+                float expected = pair == 250 ? 9 : 0;
+                Check(pixels[x] == (pair == 50 ? 11 : expected) &&
+                    pixels[width + x] == (pair == 50 ? 10 : expected), "hidden channel pixel " + x);
+            }
+            box.SelectedItem = 1024;
+            hide.Checked = false;
             var original = Frame();
             var data = Field<object>(original, "Data");
             var selection = Field<object>(doc, "Selection");
             var counts = (long[])Field<long[]>(selection, "Counts").Clone();
-            Check(box.Visible && box.Items.Cast<int>().SequenceEqual(new[] { 1024, 512 }) &&
-                (int)box.SelectedItem == 1024, "1024 default and choices");
             var canvas = Field<Control>(doc, "canvas");
             var map = (Rectangle)Doc.GetMethod("MapBounds", All).Invoke(doc, null);
             var plot = (Rectangle)Doc.GetMethod("SpectrumBounds", All).Invoke(doc, new object[] { map });
@@ -454,7 +671,14 @@ static class V7WindowProbe
             Ready();
             object original = Stamp();
             var first = Field<float[]>(Map(), "Values");
+            Check(Field<long>(doc, "First") == 0 && Field<long>(doc, "Last") == 512 &&
+                Field<long>(Field<object>(doc, "Selection"), "Total") == 256 * 17 + 257 * 31, "mask 31 full selection");
+            var to = Field<NumericUpDown>(doc, "to");
+            to.Value = 256;
+            Ready();
             Check(Field<long>(Field<object>(doc, "Selection"), "Total") == 256 * 17, "mask 31 selection");
+            to.Value = 513;
+            Ready();
             if (Field<object>(original, "verified") == null)
             {
                 var lease = Doc.Assembly.GetType("BecquerelMonitor.WaterfallReadLease", true);
@@ -874,6 +1098,8 @@ static class V7WindowProbe
             }
         }
         finally { Thread.CurrentThread.CurrentUICulture = culture; }
+        CheckSelectionDefaults(Path.Combine(dir, "selection-defaults.aswf"));
+        CheckDisplayTabs(Path.Combine(dir, "display-tabs.aswf"));
         CheckFollow(Path.Combine(dir, "follow.aswf"));
         CheckAppendOnlyWindow(Path.Combine(dir, "reuse31.aswf"));
         CheckSummaryWindow(Path.Combine(dir, "summary.aswf"));

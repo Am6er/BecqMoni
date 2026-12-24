@@ -465,6 +465,9 @@ class WaterfallProbe
         var type = doc.GetType();
         var time = Field<VScrollBar>(doc, "timeScroll");
         var x = Field<HScrollBar>(doc, "channelScroll");
+        var hide = Field<CheckBox>(doc, "hideLast");
+        bool prior = hide.Checked;
+        hide.Checked = false; // Test the full 8192-channel scroll range first.
         void Set(string name, object value) => type.GetField(name, All).SetValue(doc, value);
         void Sync() => type.GetMethod("UpdateBarState", All).Invoke(doc, null);
         void Move(ScrollBar bar, ScrollEventType action, int pos)
@@ -546,8 +549,6 @@ class WaterfallProbe
         Check(Field<long>(doc, "top") == rows - 13, "one row at 64-bit offset");
         Move(time, ScrollEventType.First, 0);
         Check(Field<long>(doc, "top") == 0 && Field<long>(doc, "bottom") == 11, "first time page");
-        var hide = Field<CheckBox>(doc, "hideLast");
-        bool prior = hide.Checked;
         hide.Checked = true;
         Set("left", 0); Set("right", 8192);
         type.GetMethod("ZoomX", All).Invoke(doc, new object[] { 0.5, 1.0 });
@@ -564,7 +565,7 @@ class WaterfallProbe
         Form NewDoc() => (Form)Activator.CreateInstance(type, All, null, new object[] { "probe.aswf" }, null);
         try
         {
-            config.Spectrogram = new SpectrogramSettings { IntervalSeconds = 5, Temperature = false, DoseRate = true };
+            config.Spectrogram = new SpectrogramSettings { IntervalSeconds = 5, Temperature = false, DoseRate = true, HideLastChannel = false };
             using (var doc = NewDoc())
             {
                 var prefs = config.Spectrogram;
@@ -602,22 +603,34 @@ class WaterfallProbe
                 Field<NumericUpDown>(doc, "gamma").Value = 1.8m;
                 Field<NumericUpDown>(doc, "clip").Value = 0.123m;
                 Field<TrackBar>(doc, "smoothing").Value = 4;
-                Field<CheckBox>(doc, "hideLast").Checked = Field<CheckBox>(doc, "relative").Checked = true;
+                var hide = Field<CheckBox>(doc, "hideLast");
+                Check(hide.Checked, "new tab must hide the last channel");
+                hide.Checked = false;
+                Field<CheckBox>(doc, "relative").Checked = true;
                 var showTips = Field<CheckBox>(doc, "showCanvasTips");
                 Check(showTips.Checked, "canvas tips enabled by default");
                 Field<ToolTip>(doc, "canvasTips").Active = true;
                 showTips.Checked = false;
                 Check(!Field<ToolTip>(doc, "canvasTips").Active, "hide active canvas tip");
+                Check(!hide.Checked && !prefs.HideLastChannel, "manual visibility before saving");
             }
             var serializer = new System.Xml.Serialization.XmlSerializer(typeof(GlobalConfigInfo));
             using (var buffer = new MemoryStream())
             {
                 serializer.Serialize(buffer, config);
                 buffer.Position = 0;
+                var xml = new System.Xml.XmlDocument();
+                xml.Load(buffer);
+                Check(xml.SelectSingleNode("/GlobalConfigInfo/Spectrogram/HideLastChannel")?.InnerText == "false",
+                    "missing or changed last-channel XML setting");
+                buffer.Position = 0;
                 config.Spectrogram = ((GlobalConfigInfo)serializer.Deserialize(buffer)).Spectrogram;
+                Check(!config.Spectrogram.HideLastChannel, "last-channel XML round trip");
             }
             using (var doc = NewDoc())
             {
+                Check(Field<CheckBox>(doc, "hideLast").Checked && !config.Spectrogram.HideLastChannel,
+                    "new tab must hide the last channel without changing the saved false value");
                 type.GetMethod("SetSensorAvailability", All).Invoke(doc, new object[] { true, true });
                 Check(Field<System.Collections.Generic.List<string>>(doc, "selectedTracks").SequenceEqual(
                     new[] { "Dose" }) && Field<CheckBox>(doc, "common").Checked &&
@@ -702,6 +715,18 @@ class WaterfallProbe
                     count++;
                 }
                 var tips = Field<ToolTip>(doc, "tips");
+                var selectAll = Field<Button>(doc, "selectAllRows");
+                bool ru = language == "ru-RU";
+                Check(selectAll.Text == (ru ? "Выделить всё" : "Select all"), language + " select-all caption");
+                string expectedTip = ru
+                    ? "Выделить все строки документа, включая строки за пределами видимой области."
+                    : "Select all rows in the document, including rows outside the current view.";
+                Check(tips.GetToolTip(selectAll) == AppUi.WrapTip(expectedTip), language + " select-all tooltip");
+                string hideLastTip = ru
+                    ? "Скрыть последний канал на карте и нижнем графике. Импульсы этого канала учитываются в общей сумме и в создаваемом спектре."
+                    : "Hide the last channel on the map and the spectrum plot below it. Its counts are included in the total and in the spectrum you create.";
+                Check(tips.GetToolTip(Field<CheckBox>(doc, "hideLast")) == AppUi.WrapTip(hideLastTip),
+                    language + " hide-last-channel tooltip");
                 var tools = Field<TabControl>(doc, "Tools");
                 Check(tools.ShowToolTips, "tab tips disabled");
                 foreach (TabPage page in tools.TabPages)

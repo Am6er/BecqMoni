@@ -94,13 +94,13 @@ static partial class AnalysisProbe
         return code;
     }
 
-    static string Fixture(string dir, bool pulse)
+    static string Fixture(string dir, bool pulse, int rows = 96)
     {
-        string path = Path.Combine(dir, pulse ? "pulse.aswf" : "steady.aswf");
+        string path = Path.Combine(dir, rows > 256 ? "restore.aswf" : pulse ? "pulse.aswf" : "steady.aswf");
         using (var writer = Aswf.AswfWriter.CreateLive(path, 1024, "{\"kind\":\"export\",\"source\":\"native\",\"calibration\":[0,3]}"))
         {
             long time = 17970000000000000;
-            for (int i = 0; i < 96; i++)
+            for (int i = 0; i < rows; i++)
             {
                 int live = 1 + i % 2;
                 if (i == 64) time += 600000000;
@@ -314,6 +314,8 @@ static partial class AnalysisProbe
         if (args[0] == "--live") { LiveSearch(dir); return; }
         bool synthetic = args[0] == "--pulse" || args[0] == "--steady";
         if (synthetic) path = Fixture(dir, args[0] == "--pulse");
+        bool restoreLong = args[0] == "--restore-long";
+        if (restoreLong) path = Fixture(dir, true, 513);
 
         CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(args[2]);
         GlobalConfigManager.GetInstance().GlobalConfig.Spectrogram = new SpectrogramSettings();
@@ -365,6 +367,30 @@ static partial class AnalysisProbe
             doc.Show(); right.Show(); Ready();
             Console.WriteLine("Opened {0} rows, {1} tabs", F<long>("count"), tabs.TabCount);
             Check(tabs.TabCount == 5, "tab count");
+            long initialLast = F<long>("count") - 1;
+            Check(F<long>("First") == 0 && F<long>("Last") == initialLast, "initial selection");
+            if (restoreLong)
+            {
+                Check(initialLast == 512, "long fixture size");
+                void Restore(long first, long last)
+                {
+                    var counts = Field<long[]>(F<object>("Selection"), "Counts");
+                    Invoke("SaveReview");
+                    Invoke("SelectRows", 24L, 39L, false);
+                    Ready();
+                    Check(F<long>("First") == 24 && F<long>("Last") == 39, "temporary review selection");
+                    Invoke("ReturnToSelection");
+                    Ready();
+                    Check(F<long>("First") == first && F<long>("Last") == last &&
+                        counts.SequenceEqual(Field<long[]>(F<object>("Selection"), "Counts")), "restored rows and sums");
+                }
+                Restore(0, initialLast);
+                Invoke("SelectRows", 300L, 400L, true);
+                Ready();
+                Restore(300, 400);
+                Console.WriteLine("PASS full and manual selections restored beyond row 256");
+                return;
+            }
 #if PLOT_SCALE
             if (args.Length > 3 && args[3] == "scales")
             {
@@ -766,7 +792,7 @@ static partial class AnalysisProbe
                 right.ClientSize = new Size(326,440);
                 Shot("05-narrow");
                 Invoke("ReturnToSelection"); Ready();
-                Check(F<long>("First")==0 && F<long>("Last")==Math.Min(255,F<long>("count")-1),"restore");
+                Check(F<long>("First")==0 && F<long>("Last")==initialLast,"restore");
             }
             tabs.SelectedIndex = 4;
             var segments = F<ComboBox>("regimes");

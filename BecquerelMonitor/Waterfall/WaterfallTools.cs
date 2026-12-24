@@ -20,6 +20,7 @@ namespace BecquerelMonitor
         bool updatingLines;
         readonly TextBox bandStart = new TextBox(), bandEnd = new TextBox();
         readonly Label bgStatus = Caption(), qualityText = Caption(), eventInfo = Caption();
+        readonly Button selectAllRows = ButtonFor("SelectAllRows");
         readonly Button create = ButtonFor("Create"), pin = ButtonFor("Pin");
         readonly Button resetDisplay = ButtonFor("ResetDisplay");
         readonly ComboBox preview = Options("Overlay", "Subtract", "NoPreview");
@@ -154,7 +155,6 @@ namespace BecquerelMonitor
             gamma.Value = Math.Max(gamma.Minimum, Math.Min(gamma.Maximum, settings.Gamma));
             clip.Value = Math.Max(clip.Minimum, Math.Min(clip.Maximum, settings.LimitCps));
             smoothing.Value = Math.Max(smoothing.Minimum, Math.Min(smoothing.Maximum, settings.Smoothing));
-            hideLast.Checked = settings.HideLastChannel;
             relative.Checked = settings.RelativeTime;
             showCanvasTips.Checked = settings.ShowCanvasToolTips;
         }
@@ -173,7 +173,7 @@ namespace BecquerelMonitor
             finally { restoring = false; }
         }
 
-        void RememberPreferences()
+        void RememberPreferences(bool resetLastChannel = false)
         {
             var settings = SpectrogramSettings.Current;
             settings.SharedScale = common.Checked;
@@ -184,7 +184,6 @@ namespace BecquerelMonitor
             settings.Gamma = gamma.Value;
             settings.LimitCps = clip.Value;
             settings.Smoothing = smoothing.Value;
-            settings.HideLastChannel = hideLast.Checked;
             settings.RelativeTime = relative.Checked;
             settings.ShowCanvasToolTips = showCanvasTips.Checked;
 
@@ -196,20 +195,24 @@ namespace BecquerelMonitor
                 if (other == this || other.closed) continue;
                 bool timeChanged = other.relative.Checked != settings.RelativeTime;
                 other.ApplyPreferences();
-                if (!other.Visible) continue;
-                if (timeChanged) other.UpdateEvents();
-                other.RequestColors();
+                if (other.Visible && timeChanged) other.UpdateEvents();
+                if (resetLastChannel && other.hideLast.Checked)
+                    other.hideLast.Checked = false; // CheckedChanged requests a new frame.
+                else if (other.Visible) other.RequestColors();
             }
         }
 
         void BuildTools()
         {
             ApplyPreferences();
+            // Last-channel visibility belongs to this tab. Only an explicit
+            // display reset shows the last channel in all open documents.
+            hideLast.Checked = true;
             Tools.ShowToolTips = Tools.Multiline = true;
             var page = Page("Select");
             Line(page, LabelFor("First"), LabelFor("Last"));
             Line(page, from, to);
-            Line(page, create);
+            Line(page, selectAllRows, create);
             Line(page, LabelFor("Background"));
             var clear = ButtonFor("Clear");
             var external = ButtonFor("External");
@@ -221,6 +224,7 @@ namespace BecquerelMonitor
             Line(page, AnalysisButton("AnalysisSelected", AnalyzeSelection));
             from.ValueChanged += (s, e) => { if (!syncing) SelectRows((long)from.Value - 1, Math.Max(Last, (long)from.Value - 1)); };
             to.ValueChanged += (s, e) => { if (!syncing) SelectRows(Math.Min(First, (long)to.Value - 1), (long)to.Value - 1); };
+            selectAllRows.Click += (s, e) => SelectRows(0, count - 1);
             create.Click += (s, e) => ExportSelection();
             pin.Click += (s, e) => PinBackground();
             clear.Click += (s, e) => ClearBackground();
@@ -329,7 +333,7 @@ namespace BecquerelMonitor
                 smoothingValue.Text = smoothing.Value.ToString(Inv);
                 colorsChanged(s, e);
             };
-            hideLast.CheckedChanged += displayChanged;
+            hideLast.CheckedChanged += (s, e) => { if (!restoring) RequestFrame(); };
             relative.CheckedChanged += (s, e) =>
             {
                 if (restoring) return;
@@ -349,12 +353,14 @@ namespace BecquerelMonitor
                 try
                 {
                     SpectrogramSettings.Current.DisplayChannels = 0;
+                    SpectrogramSettings.Current.HideLastChannel = false;
+                    hideLast.Checked = false;
                     ApplyDisplay(new SpectrogramSettings());
                     // Several slider positions round to 1.0 at the low end.
                     gainSlider.Value = 100;
                 }
                 finally { restoring = false; }
-                RememberPreferences();
+                RememberPreferences(resetLastChannel: true);
                 UpdateEvents();
                 RequestFrame();
             };
@@ -603,7 +609,7 @@ namespace BecquerelMonitor
                 from.Maximum = to.Maximum = Math.Max(1, count);
                 from.Value = Math.Min(from.Maximum, First + 1);
                 to.Value = Math.Min(to.Maximum, Last + 1);
-                from.Enabled = to.Enabled = count > 0;
+                from.Enabled = to.Enabled = selectAllRows.Enabled = count > 0;
             }
             finally { syncing = false; }
             var data = Selection;

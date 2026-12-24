@@ -24,6 +24,7 @@
   <data name="Proceed" xml:space="preserve"><value>Create a spectrum with these limitations?</value></data>
   <data name="Rows" xml:space="preserve"><value>Rows {0}–{1}</value></data>
   <data name="Incompatible" xml:space="preserve"><value>Select one background with {0} channels, matching calibration and positive live time.</value></data>
+  <data name="SelectAllRows" xml:space="preserve"><value>Select all</value></data>
   <data name="Create" xml:space="preserve"><value>Create spectrum</value></data>
   <data name="Pin" xml:space="preserve"><value>Use selection</value></data>
   <data name="Overlay" xml:space="preserve"><value>Overlay</value></data>
@@ -191,6 +192,7 @@
   <data name="FirstTip" xml:space="preserve"><value>First row included in the sum. Row numbers start at 1.</value></data>
   <data name="LastTip" xml:space="preserve"><value>Last row included in the sum. Use the same row number in both fields to inspect one row.</value></data>
   <data name="SummaryTip" xml:space="preserve"><value>Time, counts and channels of the selected rows across the full spectrum.</value></data>
+  <data name="SelectAllRowsTip" xml:space="preserve"><value>Select all rows in the document, including rows outside the current view.</value></data>
   <data name="CreateTip" xml:space="preserve"><value>Open the sum of all channels in a new spectrum tab. Requires a valid energy calibration and a non-overlapping background.</value></data>
   <data name="PinTip" xml:space="preserve"><value>Use the selected rows as background, then select a separate sample interval.</value></data>
   <data name="ClearTip" xml:space="preserve"><value>Remove the background while keeping the current selection.</value></data>
@@ -221,7 +223,7 @@
   <data name="GammaTip" xml:space="preserve"><value>Linear scale from 0.1 to 5.0 in steps of 0.1. Adjusts the brightness of midtones on the map.</value></data>
   <data name="ClipTip" xml:space="preserve"><value>Set the count rate at the top of the colour scale. Use 0 for automatic scaling.</value></data>
   <data name="SmoothTip" xml:space="preserve"><value>Average up to 5 neighbouring display rows on each side, stopping at event boundaries. Set to 0 for no smoothing.</value></data>
-  <data name="HideLastTip" xml:space="preserve"><value>Hide the last channel on the map. It remains in the spectrum and count totals.</value></data>
+  <data name="HideLastTip" xml:space="preserve"><value>Hide the last channel on the map and the spectrum plot below it. Its counts are included in the total and in the spectrum you create.</value></data>
   <data name="RelativeTip" xml:space="preserve"><value>Switch between local time and seconds from the first visible row.</value></data>
   <data name="ShowCanvasTipsTip" xml:space="preserve"><value>Show tooltips over the map, graphs and summed spectrum. The gesture bar above the map stays visible.</value></data>
   <data name="EventInfoTip" xml:space="preserve"><value>The marker count refers to the current view. Zoom in to separate nearby events.</value></data>

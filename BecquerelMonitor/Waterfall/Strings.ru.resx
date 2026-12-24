@@ -24,6 +24,7 @@
   <data name="Proceed" xml:space="preserve"><value>Создать спектр с этими ограничениями?</value></data>
   <data name="Rows" xml:space="preserve"><value>Строки {0}–{1}</value></data>
   <data name="Incompatible" xml:space="preserve"><value>Нужен один фон на {0} каналов с той же калибровкой и положительным живым временем.</value></data>
+  <data name="SelectAllRows" xml:space="preserve"><value>Выделить всё</value></data>
   <data name="Create" xml:space="preserve"><value>Создать спектр</value></data>
   <data name="Pin" xml:space="preserve"><value>Из выделения</value></data>
   <data name="Overlay" xml:space="preserve"><value>Наложить</value></data>
@@ -191,6 +192,7 @@
   <data name="FirstTip" xml:space="preserve"><value>Первая строка, которая войдёт в сумму. Нумерация начинается с 1.</value></data>
   <data name="LastTip" xml:space="preserve"><value>Последняя строка включается в сумму. Для одной строки укажите одинаковые номера в обоих полях.</value></data>
   <data name="SummaryTip" xml:space="preserve"><value>Время, число импульсов и каналов для выделенных строк по всему спектру.</value></data>
+  <data name="SelectAllRowsTip" xml:space="preserve"><value>Выделить все строки документа, включая строки за пределами видимой области.</value></data>
   <data name="CreateTip" xml:space="preserve"><value>Открыть сумму всех каналов в новой вкладке спектра. Нужна калибровка энергии. Интервалы фона и пробы не должны пересекаться.</value></data>
   <data name="PinTip" xml:space="preserve"><value>Взять выделенные строки за фон. Затем выделите отдельный интервал пробы.</value></data>
   <data name="ClearTip" xml:space="preserve"><value>Убрать фон и сохранить текущее выделение.</value></data>
@@ -221,7 +223,7 @@
   <data name="GammaTip" xml:space="preserve"><value>Линейная шкала от 0.1 до 5.0 с шагом 0.1. Изменяет яркость полутонов на карте.</value></data>
   <data name="ClipTip" xml:space="preserve"><value>Задать верхнюю границу цветовой шкалы в имп/с. Для автоматического выбора укажите 0.</value></data>
   <data name="SmoothTip" xml:space="preserve"><value>От 0 до 5 соседних строк карты с каждой стороны до границы события. При 0 сглаживание выключено.</value></data>
-  <data name="HideLastTip" xml:space="preserve"><value>Скрыть последний канал на карте. Он останется в спектре и сумме импульсов.</value></data>
+  <data name="HideLastTip" xml:space="preserve"><value>Скрыть последний канал на карте и нижнем графике. Импульсы этого канала учитываются в общей сумме и в создаваемом спектре.</value></data>
   <data name="RelativeTip" xml:space="preserve"><value>Переключить местное время и секунды от первой видимой строки.</value></data>
   <data name="ShowCanvasTipsTip" xml:space="preserve"><value>Показывать подсказки при наведении на карту, графики и суммарный спектр. Полоса жестов над картой остаётся видимой.</value></data>
   <data name="EventInfoTip" xml:space="preserve"><value>Число меток относится к текущему виду. Приблизьте участок, чтобы разделить близкие события.</value></data>
