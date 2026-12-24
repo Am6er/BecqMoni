@@ -430,6 +430,40 @@
   <data name="AnalysisAny" xml:space="preserve"><value>All changes</value></data>
   <data name="AnalysisCounts" xml:space="preserve"><value>Count changes</value></data>
   <data name="AnalysisShift" xml:space="preserve"><value>Possible drift</value></data>
+  <data name="SpectrumShift" xml:space="preserve"><value>Spectrum shift</value></data>
+  <data name="ShiftDetails" xml:space="preserve"><value>Spectrum shift · {2} {0}% · rows {3} · reference {4} · moving lines {1} · stationary {5} · {6}</value></data>
+  <data name="ShiftScale" xml:space="preserve"><value>Shift scale</value></data>
+  <data name="ShiftEnergyScale" xml:space="preserve"><value>Energy</value></data>
+  <data name="ShiftChannelScale" xml:space="preserve"><value>Channel</value></data>
+  <data name="ShiftChecked" xml:space="preserve"><value>Profiles compared</value></data>
+  <data name="ShiftUnresolved" xml:space="preserve"><value>Insufficient profile data. A change in composition is possible.</value></data>
+  <data name="ShiftUnavailable" xml:space="preserve"><value>Spectrum shift detection is available only in archive mode without active recording.</value></data>
+  <data name="ShiftJournal" xml:space="preserve"><value>Shift {0}% · {1}</value></data>
+  <data name="ShiftJournalShare" xml:space="preserve"><value>Share {0}</value></data>
+  <data name="ShiftShareChange" xml:space="preserve"><value>Share change</value></data>
+  <data name="DriftLongRow" xml:space="preserve"><value>Row longer than 3600 s excluded</value></data>
+  <data name="DriftExtended" xml:space="preserve"><value>Extended window. Rows {0}, net counts {1}</value></data>
+  <data name="DriftNoContribution" xml:space="preserve"><value>No positive excess in original window. Omitted from plot</value></data>
+  <data name="ShiftJournalRate" xml:space="preserve"><value>Count rate {0}</value></data>
+  <data name="ShiftNoComparison" xml:space="preserve"><value>Spectrum shift could not be assessed. No pair of windows had two usable line matches.</value></data>
+  <data name="ShiftCount" xml:space="preserve"><value>Spectrum shift episodes</value></data>
+  <data name="ShiftPeak" xml:space="preserve"><value>Largest absolute shift</value></data>
+  <data name="ShiftMeasurements" xml:space="preserve"><value>Spectrum shift measurements by episode</value></data>
+  <data name="ShiftValue" xml:space="preserve"><value>Shift from reference (%)</value></data>
+  <data name="ShiftWindow" xml:space="preserve"><value>Shift window (rows)</value></data>
+  <data name="ShiftProfile" xml:space="preserve"><value>Reference profile (rows)</value></data>
+  <data name="ShiftLines" xml:space="preserve"><value>Moving lines</value></data>
+  <data name="ShiftStable" xml:space="preserve"><value>Stationary lines</value></data>
+  <data name="ShiftPairs" xml:space="preserve"><value>Compared profile pairs</value></data>
+  <data name="DriftIdentity" xml:space="preserve"><value>Peak identity uncertain</value></data>
+  <data name="DriftOriginal" xml:space="preserve"><value>Original window (rows)</value></data>
+  <data name="DriftSegment" xml:space="preserve"><value>Segment</value></data>
+  <data name="DriftBreak" xml:space="preserve"><value>Break before window</value></data>
+  <data name="DriftPlotted" xml:space="preserve"><value>Included in plot</value></data>
+  <data name="DriftReferenceId" xml:space="preserve"><value>Reference ID</value></data>
+  <data name="DriftNominalEnergy" xml:space="preserve"><value>Nominal energy (keV)</value></data>
+  <data name="DriftNominalChannel" xml:space="preserve"><value>Nominal channel</value></data>
+  <data name="ShiftSignal" xml:space="preserve"><value>Area / error</value></data>
   <data name="AnalysisNew" xml:space="preserve"><value>Change search</value></data>
   <data name="AnalysisManual" xml:space="preserve"><value>Compare selected rows with background…</value></data>
   <data name="AnalysisVariability" xml:space="preserve"><value>Variability in view (SDIQ / SDU)</value></data>
@@ -711,6 +745,22 @@
   <data name="StudyReportFit" xml:space="preserve"><value>Reference on selected scale</value></data>
   <data name="StudyReportMask" xml:space="preserve"><value>Rows and exclusions</value></data>
   <data name="DriftCalculate" xml:space="preserve"><value>Calculate</value></data>
+  <data name="DriftPlotButton" xml:space="preserve"><value>Shift plot</value></data>
+  <data name="DriftDeltaChannel" xml:space="preserve"><value>Δ channels</value></data>
+  <data name="DriftRelativePercent" xml:space="preserve"><value>Channel shift from reference (%)</value></data>
+  <data name="DriftReferenceRows" xml:space="preserve"><value>Reference rows</value></data>
+  <data name="DriftReadFailed" xml:space="preserve"><value>Window read failed</value></data>
+  <data name="DriftPartial" xml:space="preserve"><value>Partial window after a read error</value></data>
+  <data name="DriftSaved" xml:space="preserve"><value>Last result saved for the report · {0} = {1}</value></data>
+  <data name="ShiftRateChange" xml:space="preserve"><value>Count rate change</value></data>
+  <data name="DriftInvalidInput" xml:space="preserve"><value>Enter a positive number.</value></data>
+  <data name="DriftReference" xml:space="preserve"><value>First reference · rows {0}    |    Parts with a reference · {1}    |    Each part starts at its first accepted window.</value></data>
+  <data name="DriftNoReference" xml:space="preserve"><value>No accepted window with a valid peak channel.</value></data>
+  <data name="DriftTooFew" xml:space="preserve"><value>The plot requires at least two distinct valid windows in the same part.</value></data>
+  <data name="DriftPlotTitle" xml:space="preserve"><value>Channel shift · first reference in rows {0}</value></data>
+  <data name="DriftPlotAxis" xml:space="preserve"><value>Row number at the centre of the measured interval</value></data>
+  <data name="DriftPlotHint" xml:space="preserve"><value>Orange marks references, purple marks extended windows. Click a point to select its table row. Scroll to zoom, right-click to reset.</value></data>
+  <data name="DriftPlotValue" xml:space="preserve"><value>Rows {0}    |    Channel shift {1} %    |    Reference rows {2}</value></data>
   <data name="DriftQuick" xml:space="preserve"><value>Quick K-40 overview</value></data>
   <data name="DriftRows" xml:space="preserve"><value>Rows</value></data>
   <data name="DriftTime" xml:space="preserve"><value>Time</value></data>
@@ -722,7 +772,7 @@
   <data name="DriftTemperature" xml:space="preserve"><value>Temperature</value></data>
   <data name="DriftStatus" xml:space="preserve"><value>Status</value></data>
   <data name="DriftRejected" xml:space="preserve"><value>Rejected</value></data>
-  <data name="DriftPercent" xml:space="preserve"><value>Shift (%)</value></data>
+  <data name="DriftPercent" xml:space="preserve"><value>Deviation from input value (%)</value></data>
   <data name="MapStandard" xml:space="preserve"><value>Standard view</value></data>
   <data name="MapQuantityTip" xml:space="preserve"><value>Standard view uses the selected aggregation. Derived layers use sums without smoothing. Choose an event or compare a selection to supply the reference.</value></data>
   <data name="StudyDrift" xml:space="preserve"><value>K-40 shift</value></data>
@@ -738,7 +788,7 @@
   <data name="StudyScopeMin" xml:space="preserve"><value>At least 3 blocks for a comparison. The first {0} blocks train the forecast.</value></data>
   <data name="StudyStillCold" xml:space="preserve"><value>No completed forecast yet. Extend the range or check the training period.</value></data>
   <data name="StudyFallback" xml:space="preserve"><value>Showing standard view. This layer needs an eligible reference.</value></data>
-  <data name="StudyDriftHint" xml:space="preserve"><value>Choose energy in keV. Double-click a row to return to the map. Temperature is from the first row.</value></data>
+  <data name="StudyDriftHint" xml:space="preserve"><value>Search within ±8%. Integration up to 60 min within each segment. Temperature from the first row.</value></data>
   <data name="StudyOverlaps" xml:space="preserve"><value>Some lines overlap or have insufficient support. No combined estimate.</value></data>
   <data name="StudyManualScope" xml:space="preserve"><value>Manual comparison · search limited to the sample and neighboring reference span</value></data>
   <data name="StudyLimit" xml:space="preserve"><value>Detection limit, cps</value></data>

@@ -13,7 +13,7 @@ namespace BecquerelMonitor
         TableLayoutPanel marksTable, hitsTable, referenceTable;
         readonly Panel card = new Panel { Dock = DockStyle.Fill };
         readonly ComboBox searchScope = Options("AnalysisWhole", "AnalysisSelection");
-        readonly ComboBox filterHits = Options("AnalysisAny", "AnalysisCounts", "AnalysisShift");
+        readonly ComboBox filterHits = Options("AnalysisAny", "AnalysisCounts", "AnalysisShift", "SpectrumShift");
         readonly ComboBox mapMode = Options("MapStandard", "MapDelta", "MapSdu", "MapRate", "MapRelative", "MapPearson", "MapPositive", "MapPoisson", "MapShape", "MapBackground", "MapCorrected", "MapRaw");
         readonly ComboBox plotMode = Options("AnalysisSample", "Overlay", "Subtract");
         readonly CheckBox includeBand = Check("AnalysisBand"), variability = Check("AnalysisVariability");
@@ -200,9 +200,12 @@ namespace BecquerelMonitor
             hitList.BeginUpdate();
             try
             {
+                ShiftOption(filterHits,found.Settings.Model==0);
                 hitList.Items.Clear();
-                foreach (var hit in found.Hits.Concat(found.Rises).OrderBy(h => h.First))
-                    if ((filterHits.SelectedIndex == 0 || hit.Drift == (filterHits.SelectedIndex == 2)) && (hitFilter == null || hitFilter(hit)))
+                foreach (var hit in found.Hits.Concat(found.Rises).Concat(found.Shifts).OrderBy(h => h.First))
+                    if ((filterHits.SelectedIndex == 0 || filterHits.SelectedIndex == 1 && !hit.Drift && !hit.ShiftOnly ||
+                        filterHits.SelectedIndex == 2 && hit.Drift || filterHits.SelectedIndex == 3 && hit.SpectrumShift) &&
+                        (hitFilter == null || hitFilter(hit)))
                         hitList.Items.Add(DescribeHit(hit));
             }
             finally { hitList.EndUpdate(); updatingReview = false; }
@@ -213,6 +216,8 @@ namespace BecquerelMonitor
                 resultSummary.Text = Format("FlowFound",hitList.Items.Count,found.EventCount) + " · " + ModelName(found.Settings.Model);
                 if (found.Settings.Model == 0 && (found.Overview?.Limited == true || found.Overview?.Available == false))
                     resultSummary.Text += Environment.NewLine + ArchiveWindowNote(found, null);
+                if(found.Settings.Model!=0) resultSummary.Text+=Environment.NewLine+Get("ShiftUnavailable");
+                else if(!found.ShiftCompared) resultSummary.Text+=Environment.NewLine+Get("ShiftNoComparison");
                 if (found.Limited) resultSummary.Text += Environment.NewLine + Get("StudyPartial");
                 if (found.InitialUnstable) resultSummary.Text += Environment.NewLine + Get("StudyUnstable");
                 hitList.SelectedIndex = 0;
@@ -223,6 +228,8 @@ namespace BecquerelMonitor
                 string summary = searchSummary.Text;
                 if (found.Settings.Model == 0 && !summary.Contains(Get("StudyArchiveWindow")))
                     summary += Environment.NewLine + ArchiveWindowNote(found, null);
+                if(found.Settings.Model!=0 && !summary.Contains(Get("ShiftUnavailable")))
+                    summary+=Environment.NewLine+Get("ShiftUnavailable");
                 resultSummary.Text = summary + Environment.NewLine +
                     Get(found.EventCount > 0 ? "AnalysisFiltered" : found.Valid == 0 ? "AnalysisIncomplete" : "AnalysisNone");
                 RequestFrame();
@@ -572,19 +579,37 @@ namespace BecquerelMonitor
                 showEvidence.Parent.Visible = !rise;
                 if (rise)
                 {
-                    riseStep.Text = Format("ReviewRise", h.StepHours);
+                    riseStep.Text = Format("ReviewRise", h.StepHours) + (h.SpectrumShift ? " · " + ShiftText(h) : "");
                     ShowRates(riseValues, h.Observed/h.Exposure, h.ReferenceCounts/h.ReferenceSeconds);
                     riseChart.Bind(found, h);
                     riseRows.Text = Format("CpsRiseRows", RowSpan(h.First,h.Last), RowSpan(h.SearchLeft,h.First-1), h.Restarts);
                     return;
                 }
-                windowDetails.Text = manualReview ? "" : ArchiveWindowDetails(found, h);
+                windowDetails.Text = manualReview || h.ShiftOnly ? "" : ArchiveWindowDetails(found, h);
                 detailsToggle.Visible = comparison != null;
                 values[0].Parent.Visible = !manualReview && h.Exposure > 0;
                 if (!manualReview && h.Exposure > 0)
-                    ShowRates(values, h.Observed/h.Exposure, h.Expected/h.Exposure);
-                brief.Text = manualReview ? "" : DescribeHit(h).Subject + "   ·   " + Get("Cps");
-                if (!manualReview && h.Model == 0 && !h.Shape && found?.Settings != null &&
+                {
+                    if(h.Shape && !(h.ReferenceSeconds>0))
+                    {
+                        values[0].Text=values[2].Text="—";
+                        values[1].Text=N(h.Observed/h.Exposure);
+                    }
+                    else ShowRates(values, h.Observed/h.Exposure,
+                        h.Shape ? h.ReferenceCounts/h.ReferenceSeconds : h.Expected/h.Exposure);
+                }
+                brief.Text = manualReview ? "" : h.ShiftOnly ? ShiftText(h) :
+                    h.Shape ? EventBand(h)+" · "+Get("Cps")+Environment.NewLine+ShapeChanges(h) :
+                    DescribeHit(h).Subject + "   ·   " + Get("Cps");
+                if(!manualReview && h.Shape && h.SpectrumShift) brief.Text+=Environment.NewLine+ShiftText(h);
+                if (!manualReview && h.ShiftOnly)
+                {
+                    values[0].Text=DescribeHit(h).Change;
+                    values[1].Text+=" "+Get("Cps");
+                    values[2].Text+=" "+Get("Cps");
+                    brief.Text+=Environment.NewLine+Get("ShiftRateChange")+" · "+RateChange(h.Observed,h.Expected);
+                }
+                if (!manualReview && !h.ShiftOnly && h.Model == 0 && !h.Shape && found?.Settings != null &&
                     h.LocalP > 0 && h.LocalP <= 1 && found.Tests > 0)
                     brief.Text += "   ·   " + Format("ReviewAdjusted",
                         Math.Min(1, h.LocalP * found.Tests).ToString("G3", Inv));

@@ -100,8 +100,10 @@ namespace BecquerelMonitor
                 NumberText(comparison.SampleFwhm), NumberText(comparison.BackgroundCenter), NumberText(comparison.BackgroundFwhm));
             if (!manualReview && found != null)
             {
-                description += Environment.NewLine + Format("AnalysisScore", activeHit.Observed, activeHit.Expected, activeHit.Score)
-                    + Environment.NewLine + Format("AnalysisTests", Get(activeHit.Shape ? "AnalysisByShape" : "AnalysisByTime"), found.Tests);
+                if (activeHit.SpectrumShift) description += Environment.NewLine + ShiftText(activeHit);
+                if (!activeHit.ShiftOnly)
+                    description += Environment.NewLine + Format("AnalysisScore", activeHit.Observed, activeHit.Expected, activeHit.Score)
+                        + Environment.NewLine + Format("AnalysisTests", Get(activeHit.Shape ? "AnalysisByShape" : "AnalysisByTime"), found.Tests);
             }
             if (comparison.Aligned)
                 description += Environment.NewLine + Format("AnalysisLost", comparison.LostLow, comparison.LostHigh);

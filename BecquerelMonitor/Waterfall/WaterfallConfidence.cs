@@ -56,7 +56,7 @@ namespace BecquerelMonitor
         {
             // CheckChannels compares measured rows even during a forecast search.
             if (r?.Settings == null || h == null || h.Model != 0 ||
-                h.Shape || h.StepHours > 0) return "";
+                h.Shape || h.ShiftOnly || h.StepHours > 0) return "";
             decimal level = r.Settings.ConfidencePercent;
             if (!Interval(h.Observed, h.ReferenceCounts, h.Exposure, h.ReferenceSeconds, level,
                 out double lo, out double hi)) return "";

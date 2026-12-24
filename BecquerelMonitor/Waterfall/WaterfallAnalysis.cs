@@ -199,7 +199,8 @@ namespace BecquerelMonitor
                 resultSummary.Text = searchSummary.Text;
                 if (defaults != SearchDefaults) searchSummary.Text = Get("PreviousAnalysis");
                 updatingReview = true;
-                filterHits.SelectedIndex = selectedKind;
+                ShiftOption(filterHits,result.Settings.Model==0);
+                filterHits.SelectedIndex = selectedKind>=0 && selectedKind<filterHits.Items.Count ? selectedKind : 0;
                 updatingReview = false;
                 ShowJournal(false);
                 Tools.SelectedTab = eventPage;
@@ -234,7 +235,8 @@ namespace BecquerelMonitor
             manualReview = manual;
             if (!choices.TryGetValue(hit, out choice))
             {
-                choice = new ViewChoice { Reference = hit.BeforeFirst >= 0 ? 0 : 2, Layer=Math.Max(0,mapDisplay.SelectedIndex) };
+                choice = new ViewChoice { Reference = hit.BeforeFirst >= 0 ? 0 : 2, Layer=Math.Max(0,mapDisplay.SelectedIndex),
+                    Align = !hit.SpectrumShift };
                 if (!RecordingNow && hit.BeforeFirst >= 0 && hit.AfterFirst >= 0) choice.Reference = 1;
                 if (!manual) choices.Add(hit, choice);
             }

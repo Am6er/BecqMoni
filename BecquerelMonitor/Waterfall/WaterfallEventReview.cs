@@ -24,6 +24,7 @@ namespace BecquerelMonitor
 
         static string EventTime(Hit h)
         {
+            if(h.Start==DateTime.MinValue || h.End==DateTime.MinValue) return "—";
             var a = h.Start.ToLocalTime();
             var b = h.End.ToLocalTime();
             string clock = (h.End - h.Start).TotalMinutes < 2 ? "HH:mm:ss" : "HH:mm";
@@ -49,6 +50,14 @@ namespace BecquerelMonitor
             return delta.ToString("+0.##;-0.##;0", Inv) + "%";
         }
 
+        // For a shape test Expected is normalized by total counts, not by time.
+        static string BandRateChange(Hit h) => h.Exposure>0 && h.ReferenceSeconds>0
+            ? RateChange(h.Observed/h.Exposure,h.ReferenceCounts/h.ReferenceSeconds) : "—";
+
+        static string ShapeChanges(Hit h) =>
+            Format("ShiftJournalShare",RateChange(h.Observed,h.Expected))+" · "+
+            Format("ShiftJournalRate",BandRateChange(h));
+
         sealed class HitItem
         {
             internal Hit Hit;
@@ -56,8 +65,20 @@ namespace BecquerelMonitor
             public override string ToString() => Period + " · " + Duration + " · " + Subject + " · " + Change;
         }
 
+        static string ShiftScale(Hit h) => Get(h.ShiftEnergy ? "ShiftEnergyScale" : "ShiftChannelScale");
+
+        static string ShiftText(Hit h)
+        {
+            var source=h.ShiftSource ?? h;
+            return (h.ShiftWindows==null ? "" : Get("ShiftPeak")+" · ")+
+                Format("ShiftDetails",source.ShiftPercent.ToString("+0.##;-0.##;0",Inv),source.ShiftLines,
+                ShiftScale(source),RowSpan(source.First,source.Last),RowSpan(source.BeforeFirst,source.BeforeLast),
+                source.StableLines,source.ProfilePairs>=2 ? Get("ShiftChecked") : Get("ShiftUnresolved"));
+        }
+
         string EventBand(Hit h)
         {
+            if (h.ShiftOnly) return Get("SpectrumShift");
             if (h.StepHours > 0) return Get("CpsRise");
             if (h.Low < 0) return Get("AnalysisTotal");
             if (calibration == null) return Format("AnalysisChannels", h.Low, h.High);
@@ -68,9 +89,17 @@ namespace BecquerelMonitor
         {
             string subject = EventBand(h);
             if (h.Shape) subject = Format("FlowFraction", subject);
-            if (h.Drift) subject = Get("AnalysisShift") + " · " + subject;
+            if (h.SpectrumShift)
+            {
+                var source=h.ShiftSource ?? h;
+                subject=h.ShiftOnly ? Get("SpectrumShift")+" · "+ShiftScale(source) :
+                    Format("ShiftJournal",source.ShiftPercent.ToString("+0.##;-0.##;0",Inv),ShiftScale(source))+" · "+subject;
+            }
+            else if (h.Drift) subject = Get("AnalysisShift") + " · " + subject;
             return new HitItem { Hit = h, Period = EventTime(h), Duration = ExposureText(h.Exposure),
-                Subject = subject, Change = RateChange(h.Observed, h.Expected) };
+                Subject = subject, Change = h.ShiftOnly ? h.ShiftPercent.ToString("+0.##;-0.##;0",Inv)+"%" :
+                    h.Shape ? ShapeChanges(h) :
+                    h.SpectrumShift ? Format("ShiftJournalRate",RateChange(h.Observed,h.Expected)) : RateChange(h.Observed,h.Expected) };
         }
 
         void SetUpJournal()
@@ -103,15 +132,26 @@ namespace BecquerelMonitor
                     box.Width = w;
                     TextRenderer.DrawText(e.Graphics, right, e.Font, box, color, flags | TextFormatFlags.Right);
                 }
-                Row(rect.Top, item.Period, item.Duration, e.ForeColor);
-                Row(rect.Top + rect.Height / 2, item.Subject, item.Change, ink);
+                if(item.Hit.Shape)
+                {
+                    Row(rect.Top, item.Period+" · "+item.Duration,
+                        Format("ShiftJournalRate",BandRateChange(item.Hit)), e.ForeColor);
+                    Row(rect.Top + rect.Height / 2, item.Subject,
+                        Format("ShiftJournalShare",RateChange(item.Hit.Observed,item.Hit.Expected)), ink);
+                }
+                else
+                {
+                    Row(rect.Top, item.Period, item.Duration, e.ForeColor);
+                    Row(rect.Top + rect.Height / 2, item.Subject, item.Change, ink);
+                }
                 e.Graphics.DrawLine(SystemPens.ControlLight, rect.Left, rect.Bottom-1, rect.Right, rect.Bottom-1);
                 e.DrawFocusRectangle();
             };
         }
 
         static string RiseText(Hit h) => Format("CpsRiseRates", h.ReferenceCounts/h.ReferenceSeconds,
-            h.Observed/h.Exposure, RateChange(h.Observed,h.Expected), h.StepHours);
+            h.Observed/h.Exposure, RateChange(h.Observed,h.Expected), h.StepHours) +
+            (h.SpectrumShift ? Environment.NewLine + ShiftText(h) : "");
 
         void DescribeSelection(Hit h)
         {
@@ -123,6 +163,9 @@ namespace BecquerelMonitor
             string kind = Get(h.Shape ? "FlowShape" : h.Model != 0 ? "FlowForecast" : "FlowNeighbour");
             hitPreview.Text = Format("FlowCounts", h.Observed, h.Expected) + Environment.NewLine +
                 Format("FlowExposure", h.Exposure, kind);
+            if (h.Shape) hitPreview.Text += Environment.NewLine + ShapeChanges(h);
+            if (h.ShiftOnly) hitPreview.Text = ShiftText(h);
+            else if (h.SpectrumShift) hitPreview.Text += Environment.NewLine + ShiftText(h);
             if (h.Low >= 0) hitPreview.Text += " · " + Format("AnalysisChannels", h.Low, h.High);
             if (h.EpisodeLast > h.Last) hitPreview.Text += Environment.NewLine + Format("FlowContinues",h.EpisodeLast+1);
         }

@@ -111,6 +111,7 @@ namespace BecquerelMonitor
                     previous = point;
                 }
 
+                if(start==DateTime.MinValue || end==DateTime.MinValue) return;
                 var localStart = start.ToLocalTime();
                 var localEnd = end.ToLocalTime();
                 string format = localStart.Date == localEnd.Date ? "HH:mm" : "dd.MM HH:mm";
