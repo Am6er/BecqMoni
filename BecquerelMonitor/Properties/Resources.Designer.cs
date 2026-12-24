@@ -6949,6 +6949,18 @@ namespace BecquerelMonitor.Properties {
             }
         }
 
+        public static string ERRVcpStopUnconfirmed {
+            get {
+                return ResourceManager.GetString("ERRVcpStopUnconfirmed", resourceCulture);
+            }
+        }
+
+        public static string ERRVcpFinalSnapshot {
+            get {
+                return ResourceManager.GetString("ERRVcpFinalSnapshot", resourceCulture);
+            }
+        }
+
         public static string ERRVcpResetUnconfirmed {
             get {
                 return ResourceManager.GetString("ERRVcpResetUnconfirmed", resourceCulture);

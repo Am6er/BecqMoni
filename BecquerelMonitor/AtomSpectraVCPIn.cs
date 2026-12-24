@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.IO.Ports;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace BecquerelMonitor
 {
@@ -211,6 +212,7 @@ namespace BecquerelMonitor
         /// <summary>Отказ цикла чтения: порт уходит на переоткрытие, как и прежде.</summary>
         internal void OnReadFailure(Exception ex)
         {
+            stoppedRead?.Complete.TrySetResult(false);
             if (IsPortIoFailure(ex))
             {
                 if (!this.portLost)
@@ -269,6 +271,44 @@ namespace BecquerelMonitor
             return true;
         }
 
+        // Called with CommandSync held after an acknowledged -sto. A streaming
+        // frame already in flight is not proof of the stopped counter values.
+        private sealed class StoppedRead
+        {
+            internal int Series, Channels;
+            internal bool Started;
+            internal bool Incomplete;
+            internal readonly TaskCompletionSource<bool> Complete = new TaskCompletionSource<bool>();
+        }
+
+        private volatile StoppedRead stoppedRead;
+        private volatile bool discardStoppedTail;
+
+        internal bool ReadStoppedSnapshot(int timeoutMs, int channels)
+        {
+            int epoch = Series;
+            // Only retry after a terminal status proves that a damaged reply ended.
+            // Two outstanding -sho replies cannot be distinguished on this wire.
+            for (int attempt = 0; attempt < 2; ++attempt)
+            {
+                if (portLost || !thread_alive || epoch != Series) return false;
+                var request = new StoppedRead { Series = epoch, Channels = channels };
+                stoppedRead = request;
+                try
+                {
+                    sendCommand(ShowCommand);
+                    if (!request.Complete.Task.Wait(timeoutMs))
+                    {
+                        discardStoppedTail = true;
+                        return false;
+                    }
+                    if (!request.Incomplete) return request.Complete.Task.Result;
+                }
+                finally { stoppedRead = null; }
+            }
+            return false;
+        }
+
         /// <summary>Время последнего ответа на `-sho`; <c>DateTime.MinValue</c> — не было.</summary>
         public DateTime LastShowAnswer
         {
@@ -290,6 +330,25 @@ namespace BecquerelMonitor
             if (cr != -1)
             {
                 line = line.Substring(0, cr);
+            }
+            var request = stoppedRead;
+            // A timed-out response must not satisfy the next command or supply
+            // an old histogram after BeginSeries. Replies are ordered on the port.
+            if (discardStoppedTail)
+            {
+                if (line == "-ok stopped") return;
+                if (line == "-ok" || line == ShowAnswer)
+                {
+                    filled = 0;
+                    discardStoppedTail = false;
+                }
+            }
+            if (request != null && line == "-ok stopped")
+            {
+                // Both the marker and the blocks are processed on the reader.
+                filled = 0;
+                request.Started = true;
+                return;
             }
             if (ShowAnswer.Equals(line))
             {
@@ -652,14 +711,26 @@ namespace BecquerelMonitor
         {
             bool complete = filled == hystogram.Length;
             filled = 0;
+            if (discardStoppedTail)
+            {
+                discardStoppedTail = false;
+                return;
+            }
+            var request = stoppedRead;
             if (!complete || (packet_length != 10 && packet_length < 14))
             {
                 Interlocked.Increment(ref rejectedSnapshots);
                 snapshotRejected = true;
+                if (request != null && request.Started && request.Series == readerSeries)
+                {
+                    request.Incomplete = true;
+                    request.Complete.TrySetResult(false);
+                }
                 return;
             }
+            if (request != null && (!request.Started || request.Series != readerSeries)) return;
             int channels = channelCount();
-            if (channels < 0) return; // configuration was removed
+            if (channels < 0 || (request != null && request.Channels != channels)) return;
             int elapsed = Word(0) & 0x7FFFFFF;
             int rejected = packet_length >= 14 ? Word(10) : 0;
             int[] bins = AtomSpectraRestSpectrum.ChannelsSupported(channels)
@@ -680,6 +751,8 @@ namespace BecquerelMonitor
             previousSeconds = elapsed;
             previousRejected = rejected;
             DataReady?.Invoke(this, frame);
+            // The controller must have latched the snapshot before Stop can detach.
+            request?.Complete.TrySetResult(bins.Length > 0);
         }
 
         private bool Regressed(int elapsed, int rejected)

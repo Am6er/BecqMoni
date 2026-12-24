@@ -43889,6 +43889,12 @@ Turn it on in Windows settings and search again.</value>
   <data name="ERRAtomSpectraSnapshot" xml:space="preserve">
     <value>{0} · Incomplete or inconsistent spectrum. Waiting for a valid snapshot.</value>
   </data>
+  <data name="ERRVcpStopUnconfirmed" xml:space="preserve">
+    <value>The device did not confirm the stop. It may still be counting. Check its spectrum before starting again.</value>
+  </data>
+  <data name="ERRVcpFinalSnapshot" xml:space="preserve">
+    <value>The device stopped, but its final spectrum could not be confirmed. The last received spectrum may be incomplete. Check the device before clearing it.</value>
+  </data>
   <data name="ERRVcpResetUnconfirmed" xml:space="preserve">
     <value>The device did not confirm the reset. Your data have been kept. Save the spectrum and retry Clear or create a new document to continue.</value>
   </data>

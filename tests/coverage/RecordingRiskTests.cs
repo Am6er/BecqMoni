@@ -248,6 +248,52 @@ static class RecordingRiskTests
         finally { RiskTests.DeleteTestDirectory(dir); }
     }
 
+    public static void TestVcpStoppedWaterfall()
+    {
+        string dir = DirectoryForTest();
+        try
+        {
+            foreach (int deadUs in new[] { 0, 14 })
+            {
+                string path = Path.Combine(dir, "stop" + deadUs + ".aswf");
+                var s = new BecquerelMonitor.EnergySpectrum(1, Channels);
+                var data = new BecquerelMonitor.ResultData { EnergySpectrum = s };
+                data.DeviceConfig.InputDeviceConfig = new BecquerelMonitor.AtomSpectraDeviceConfig {
+                    BaudRate = 600000, DeadTimeValue = deadUs / 1e6
+                };
+                var recorder = new BecquerelMonitor.WaterfallRecording { FilePath = path, IntervalSeconds = 1, Enabled = true };
+                Action<int, int> frame = (second, counts) =>
+                {
+                    s.Spectrum[1] = counts;
+                    s.ValidPulseCount = s.TotalPulseCount = counts;
+                    BecquerelMonitor.MeasurementController.SetSpectrumTimes(s, second, data.DeviceConfig, false);
+                };
+                Check(recorder.Prepare(data), "VCP record prepare");
+                recorder.Begin(s, BecquerelMonitor.WaterfallReference.FirstPacket);
+                frame(119, 1000);
+                recorder.FirstPacket(s);
+                frame(120, 1100);
+                recorder.Tick(s);
+                frame(121, 1300);
+                recorder.Tick(s);
+                // The post-stop response has 128 additional counts at the same board second.
+                frame(121, 1428);
+                recorder.Tick(s);
+                recorder.Stop(s);
+                Check(SpinWait.SpinUntil(() => !recorder.Busy, 10000) && recorder.LastError == null,
+                    "VCP final interval refused " + recorder.LastError);
+                using (var r = AswfReader.Open(path))
+                {
+                    var rows = r.ReadAll().ToArray();
+                    Check(rows.Length == 2 && rows[0].Counts[1] == 100 && rows[1].Counts[1] == 328 &&
+                        rows[0].DurationUs == (ulong)(1000000 - 100 * deadUs) &&
+                        rows[1].DurationUs == (ulong)(1000000 - 328 * deadUs), "VCP final interval lost counts or live time");
+                }
+            }
+        }
+        finally { RiskTests.DeleteTestDirectory(dir); }
+    }
+
     public static void TestApplicationRecordingRecoveryAndContinuation()
     {
         string dir = DirectoryForTest();

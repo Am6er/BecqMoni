@@ -435,31 +435,10 @@ namespace BecquerelMonitor
             }
             this.mainFormClosing = true;
             MainForm.ApplicationClosing = true;
-            foreach (DocEnergySpectrum docEnergySpectrum in this.MeasurementDocuments.ToList())
+            var closingDocuments = this.MeasurementDocuments.ToList();
+            StopDevicesForExit(closingDocuments);
+            foreach (DocEnergySpectrum docEnergySpectrum in closingDocuments)
             {
-                // Stop and shut down controllers of ALL ResultData, not just the active
-                // one - otherwise non-active recordings kept their worker threads alive
-                // past application close.
-                this.StopRecordingOrTesting(docEnergySpectrum, false);   // the program closes: no question
-                foreach (ResultData resultData in docEnergySpectrum.ResultDataFile.ResultDataList)
-                {
-                    DeviceController dc = resultData.MeasurementController != null
-                        ? resultData.MeasurementController.DeviceController
-                        : null;
-                    if (dc is AtomSpectraDeviceController)
-                    {
-                        ((AtomSpectraDeviceController)dc).applicationCLose();
-                    }
-                    if (dc is RadiaCodeDeviceController)
-                    {
-                        ((RadiaCodeDeviceController)dc).applicationCLose();
-                    }
-                    if (dc is ObsidianDeviceController)
-                    {
-                        ((ObsidianDeviceController)dc).applicationCLose();
-                    }
-                }
-
                 if (!docEnergySpectrum.IsNamed && !docEnergySpectrum.Dirty && documentManager.DocumentList.Contains(docEnergySpectrum))
                 {
                     this.UnsubscribeDocumentEvent(docEnergySpectrum);
@@ -2083,6 +2062,19 @@ namespace BecquerelMonitor
                 }
             }
             return true;
+        }
+
+        internal void StopDevicesForExit(IList<DocEnergySpectrum> documents)
+        {
+            // Each applicationCLose shuts down every reader of its type. All documents
+            // must finish their own Stop and final snapshot before the first global shutdown.
+            foreach (var doc in documents)
+                StopRecordingOrTesting(doc, false);
+            var devices = documents.SelectMany(doc => doc.ResultDataFile.ResultDataList)
+                .Select(data => data.MeasurementController?.DeviceController).ToList();
+            devices.OfType<AtomSpectraDeviceController>().FirstOrDefault()?.applicationCLose();
+            devices.OfType<RadiaCodeDeviceController>().FirstOrDefault()?.applicationCLose();
+            devices.OfType<ObsidianDeviceController>().FirstOrDefault()?.applicationCLose();
         }
 
         // Token: 0x06000A79 RID: 2681 RVA: 0x0003E5A8 File Offset: 0x0003C7A8

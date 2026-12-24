@@ -62,6 +62,42 @@ static class WindowChecks
         }
     }
 
+    sealed class ExitVcp : AtomSpectraDeviceController
+    {
+        internal AtomSpectraVCPIn Input;
+        internal bool StoppedWithPort;
+        public override void StopMeasurement(ResultData data)
+        {
+            StoppedWithPort = ReferenceEquals(Input, AtomSpectraVCPIn.tryGetInstance(data.DeviceConfig.Guid));
+            data.ResultDataStatus.Recording = false;
+        }
+    }
+
+    static void CheckVcpExit(MainForm form)
+    {
+        using (var first = new DocEnergySpectrum("first.xml"))
+        using (var second = new DocEnergySpectrum("second.xml"))
+        using (var a = new ExitVcp())
+        using (var b = new ExitVcp())
+        {
+            Action<DocEnergySpectrum, ExitVcp> start = (doc, controller) =>
+            {
+                var data = new ResultData();
+                data.DeviceConfig.Guid = Guid.NewGuid().ToString();
+                doc.ResultDataFile = new ResultDataFile();
+                doc.ResultDataFile.ResultDataList.Add(data);
+                data.MeasurementController = new MeasurementController(doc, data) { DeviceController = controller };
+                data.ResultDataStatus.Recording = true;
+                controller.Input = AtomSpectraVCPIn.getInstance(data.DeviceConfig.Guid); // no COM port
+            };
+            start(first, a);
+            start(second, b);
+            form.StopDevicesForExit(new[] { first, second });
+            Check(a.StoppedWithPort && b.StoppedWithPort && AtomSpectraVCPIn.tryGetInstance(a.Input.GUID) == null &&
+                AtomSpectraVCPIn.tryGetInstance(b.Input.GUID) == null, "global VCP teardown preceded second Stop");
+        }
+    }
+
     // A silent transport forces the full command timeout without using a socket.
     // The timer must be dispatched inside the wait, while Stop still owns the session.
     static void CheckTcpStop(bool reconnect)
@@ -290,6 +326,8 @@ static class WindowChecks
             GlobalConfigManager.GetInstance().GlobalConfig.SoundConfig.MeasurementCompletion = "";
             DeviceRiskTests.VerifyPresetSave(Path.Combine(dir.FullName, "preset-final.xml"));
             Console.WriteLine("Window: close pending preset, last poll and XML replay OK");
+            CheckVcpExit(form);
+            Console.WriteLine("Window: two VCP documents stopped before port shutdown OK");
         }
         return 0;
     }

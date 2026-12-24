@@ -5,6 +5,8 @@ using System.Threading;
 using BecquerelMonitor;
 using BecquerelMonitor.Properties;
 using WinMM;
+using CoreAudioApi;
+using CoreAudioApi.Interfaces;
 
 static class AudioRiskTests
 {
@@ -72,8 +74,64 @@ static class AudioRiskTests
             "pulse crossed clear");
     }
 
+    // In-memory Core Audio endpoint. No recording device is opened or adjusted.
+    sealed class InputLevel : IAudioEndpointVolume
+    {
+        internal float Level = 0.9f;
+        internal int Writes;
+        public int SetMasterVolumeLevelScalar(float v, Guid id) { Level = v; ++Writes; return 0; }
+        public int GetMasterVolumeLevelScalar(out float v) { v = Level; return 0; }
+        public int GetChannelCount(out int n) { n = 1; return 0; }
+        public int QueryHardwareSupport(out uint flags) { flags = 0; return 0; }
+        public int GetVolumeRange(out float min, out float max, out float step) { min = -60; max = 0; step = 1; return 0; }
+        public int GetVolumeStepInfo(out uint n, out uint total) { n = 90; total = 101; return 0; }
+        public int RegisterControlChangeNotify(IAudioEndpointVolumeCallback cb) => throw new NotSupportedException();
+        public int UnregisterControlChangeNotify(IAudioEndpointVolumeCallback cb) => throw new NotSupportedException();
+        public int SetMasterVolumeLevel(float v, Guid id) => throw new NotSupportedException();
+        public int GetMasterVolumeLevel(out float v) => throw new NotSupportedException();
+        public int SetChannelVolumeLevel(uint n, float v, Guid id) => throw new NotSupportedException();
+        public int SetChannelVolumeLevelScalar(uint n, float v, Guid id) => throw new NotSupportedException();
+        public int GetChannelVolumeLevel(uint n, out float v) => throw new NotSupportedException();
+        public int GetChannelVolumeLevelScalar(uint n, out float v) => throw new NotSupportedException();
+        public int SetMute(bool mute, Guid id) => throw new NotSupportedException();
+        public int GetMute(out bool mute) => throw new NotSupportedException();
+        public int VolumeStepUp(Guid id) => throw new NotSupportedException();
+        public int VolumeStepDown(Guid id) => throw new NotSupportedException();
+    }
+
+    static void CheckVolumeRestore()
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var endpoint = new InputLevel();
+        var data = new ResultData { EnergySpectrum = new EnergySpectrum(1, 16) };
+        var status = data.ResultDataStatus;
+        using (var volume = new AudioEndpointVolume(endpoint))
+        using (var wave = new WaveIn(-1))
+        {
+            status.PreviousAudioVolume = 0.375f;
+            status.AudioVolumeEndpoint = volume;
+            // P305: Start fails synchronously before it could enter WinMM.
+            var worker = typeof(WaveIn).GetField("bufferMaintainerThread", flags);
+            worker.SetValue(wave, new Thread(() => { }));
+            bool refused = false;
+            try
+            {
+                typeof(AudioInputDeviceController).GetMethod("BeginRecording", flags)
+                    .Invoke(new AudioInputDeviceController(), new object[] { data, wave, 0 });
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException)
+            {
+                refused = true;
+            }
+            finally { worker.SetValue(wave, null); }
+            Check(refused && !status.Recording && status.AudioVolumeEndpoint == null &&
+                endpoint.Writes == 1 && volume.MasterVolumeLevelScalar == 0.375f, "audio level not restored on failed start");
+        }
+    }
+
     public static void TestAudioStartFailure()
     {
+        CheckVolumeRestore();
         var data = new ResultData { StartTime = new DateTime(2026, 1, 2) };
         var input = new AudioInputDeviceController();
         var mc = new MeasurementController(null, data) { DeviceController = input };

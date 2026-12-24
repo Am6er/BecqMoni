@@ -19,6 +19,7 @@ namespace BecquerelMonitor
         private AtomSpectraVCPInDataReadyArgs latestSnapshot;
         private readonly DeferredDeviceStop deferredStop = new DeferredDeviceStop();
         private DateTime stopSentAt;
+        private bool missingStoppedSnapshot;
 
         public override bool StopInProgress => deferredStop.Pending;
         internal override bool DeferredStopPending => deferredStop.Pending;
@@ -507,18 +508,29 @@ namespace BecquerelMonitor
             }
             lock (device.CommandSync)
             {
+                missingStoppedSnapshot = false;
                 device.sendCommand("-sto");
                 stopSentAt = DateTime.Now;
-                return device.waitForAnswer("-ok", 1000);
+                bool acknowledged = device.waitForAnswer("-ok", 1000);
+                // At streaming speeds the last periodic frame predates the physical stop.
+                // Keep the existing polling path for slow links (38400 and 115200).
+                if (acknowledged && device.BaudRate > 115200 && ReferenceEquals(device, subscribedInput))
+                {
+                    // 8192 32-bit bins, ten serial bits per byte plus framing and latency.
+                    int budget = 1000 + 400000000 / device.BaudRate;
+                    missingStoppedSnapshot = !device.ReadStoppedSnapshot(budget, pulseDetector.EnergySpectrum.Spectrum.Length);
+                }
+                return acknowledged;
             }
         }
 
         public override void StopMeasurement(ResultData resultData)
         {
             if (deviceGuid == null) return;
+            bool acknowledged;
             try
             {
-                bool acknowledged = deferredStop.Pending ? deferredStop.Result
+                acknowledged = deferredStop.Pending ? deferredStop.Result
                     : StopBoard(AtomSpectraVCPIn.getInstance(deviceGuid), PresetReached(resultData));
                 // Closing can wait synchronously while the reader's last Post is
                 // still queued. Publish its snapshot before saving the document.
@@ -544,6 +556,16 @@ namespace BecquerelMonitor
                 resultData.ResultDataStatus.Recording = false;
                 SubscribeToData(null);
                 deferredStop.Reset();
+            }
+            if (!acknowledged || missingStoppedSnapshot)
+            {
+                string message = acknowledged ? Resources.ERRVcpFinalSnapshot : Resources.ERRVcpStopUnconfirmed;
+                // Do not block lease release, the ASWF flush or preset autosave on a modal warning.
+                var ui = MainForm.originalContext;
+                if (ui != null && !MainForm.ApplicationClosing)
+                    ui.Post(_ => AppUi.Report(message, Resources.ErrorDialogTitle, MessageBoxIcon.Warning), null);
+                else
+                    System.Diagnostics.Trace.WriteLine(message);
             }
         }
 

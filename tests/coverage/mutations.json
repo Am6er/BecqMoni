@@ -88,7 +88,7 @@
   ["EnergySpectrumView.cs", "this.activeResultDataIndex = value;", "this.activeResultDataIndex = 0;", "QuantificationChainRiskTests.TestSelectionRefreshAndBackgroundSwitch", "replacement background"],
   ["EnergySpectrumView.cs", "if (this.LiveTimeRefusal != null || this.activeResultData?.BackgroundEnergySpectrum?.HasUnreliableLiveTime == true)", "if (this.LiveTimeRefusal != null)", "QuantificationChainRiskTests.TestUnreliableBackgroundInvalidatesSelection", "unreliable background accepted"],
   ["Waterfall/WaterfallRecording.cs", "if (haveRows && !(calibration ?? Array.Empty<double>()).SequenceEqual(coeff ?? Array.Empty<double>()))", "if (false)", "RecordingChainRiskTests.TestChangedScaleStopsRecording", "changed scale not rejected"],
-  ["Waterfall/WaterfallRecording.cs", "if (live < lastLive - 0.000001)", "if (false)", "RecordingChainRiskTests.TestClockRollbackStopsRecording", "clock rollback not rejected"],
+  ["Waterfall/WaterfallRecording.cs", "if (live < (streamingVcp ? vcpLiveFloor : lastLive) - 0.000001)", "if (false)", "RecordingChainRiskTests.TestClockRollbackStopsRecording", "clock rollback not rejected"],
   ["Waterfall/WaterfallRecording.cs", "Math.Round(total * 1000000, MidpointRounding.AwayFromZero)", "Math.Floor(total * 1000000)", "RecordingChainRiskTests.TestFractionalDurationNoDrift", "fractional cumulative rounding"],
   ["Waterfall/WaterfallRecording.cs", "Calibration = coeff }))", "Calibration = coeff }) && false)", "RecordingChainRiskTests.TestFullQueueRefusesWithoutLosingRetry", "full queue accepted snapshot"],
   ["Waterfall/WaterfallRecording.cs", "try { Capture(spectrum, false); }\n            catch (InvalidDataException ex) { End(ex.Message); }", "try { Capture(spectrum, false); }\n            catch (InvalidDataException) { }", "RecordingChainRiskTests.TestFullQueueStopsRecordingWithoutPublishing", "full queue did not stop"],
@@ -123,5 +123,11 @@
   ["ObsidianDeviceController.cs","&& e.Received > startAwaitedSince","","BleRiskTests.TestBleClearInterrupted","BLE old packet after clear ObsidianIn"],
   ["ObsidianDeviceController.cs","generation == measurementGeneration && ReferenceEquals(sender, subscribedInstance)","ReferenceEquals(sender, subscribedInstance)","BleRiskTests.TestBleClearInterrupted","Obsidian stale stop"],
   ["RadiaCodeIn.cs","online = connected();","online = true;","BleRiskTests.TestBleClearInterrupted","BLE ignored delayed disconnect RadiaCodeIn"],
-  ["ObsidianIn.cs","online = connected();","online = true;","BleRiskTests.TestBleClearInterrupted","BLE ignored delayed disconnect ObsidianIn"]
+  ["ObsidianIn.cs","online = connected();","online = true;","BleRiskTests.TestBleClearInterrupted","BLE ignored delayed disconnect ObsidianIn"],
+  ["AtomSpectraDeviceController.cs","acknowledged && device.BaudRate > 115200","false && device.BaudRate > 115200","VcpRiskTests.TestStoppedSnapshot","missing VCP -sho"],
+  ["AtomSpectraVCPIn.cs","!request.Started || request.Series != readerSeries","request.Series != readerSeries","VcpRiskTests.TestStoppedSnapshot","VCP stopped counts unmarked"],
+  ["AtomSpectraDeviceController.cs","if (!acknowledged || missingStoppedSnapshot)","if (missingStoppedSnapshot)","VcpRiskTests.TestStoppedSnapshot","VCP stop warning unanswered"],
+  ["AtomSpectraVCPIn.cs","attempt < 2; ++attempt","attempt < 1; ++attempt","VcpRiskTests.TestStoppedSnapshot","missing VCP -sho"],
+  ["AudioInputDeviceController.cs","endpointVolume.MasterVolumeLevelScalar = status.PreviousAudioVolume;","endpointVolume.MasterVolumeLevelScalar = 0.9f;","AudioRiskTests.TestAudioStartFailure","audio level not restored on failed start"],
+  ["Waterfall/WaterfallRecording.cs","streamingVcp = input is AtomSpectraDeviceConfig","streamingVcp = false && input is AtomSpectraDeviceConfig","RecordingRiskTests.TestVcpStoppedWaterfall","VCP final interval refused"]
 ]

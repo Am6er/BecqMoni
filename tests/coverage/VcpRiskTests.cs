@@ -423,7 +423,14 @@ static class VcpRiskTests
                 pending.Work.Dequeue()();
                 bool done = false;
                 SynchronizationContext.SetSynchronizationContext(new System.Windows.Forms.WindowsFormsSynchronizationContext());
-                var stop = System.Threading.Tasks.Task.Run(() => answer("-sto", "-ok"));
+                var stop = System.Threading.Tasks.Task.Run(() =>
+                {
+                    answer("-sto", "-ok");
+                    answer("-sho", "-ok stopped");
+                    var final = (int[])bins.Clone();
+                    final[37] += 128; // Same whole second, more counts than the last streaming snapshot.
+                    r.Feed(Packets(final, 121, 13));
+                });
                 Check(c.BeginDeferredStop(data, () => { c.StopMeasurement(data); done = true; }),
                     "preset did not defer");
                 bins[37] += 11;
@@ -436,11 +443,12 @@ static class VcpRiskTests
                     Thread.Sleep(10);
                 }
                 stop.GetAwaiter().GetResult();
+                bins[37] += 128;
                 Check(done && !data.ResultDataStatus.Recording && data.EnergySpectrum.Spectrum.SequenceEqual(bins) &&
-                    data.EnergySpectrum.ValidPulseCount == 32779 && data.EnergySpectrum.TotalPulseCount == 32791 &&
+                    data.EnergySpectrum.ValidPulseCount == 32907 && data.EnergySpectrum.TotalPulseCount == 32920 &&
                     data.EnergySpectrum.MeasurementTime == 121, "preset lost last attached frame");
-                pending.Work.Dequeue()();
-                Check(data.EnergySpectrum.ValidPulseCount == 32779 && !c.StopInProgress, "late preset callback");
+                while (pending.Work.Count > 0) pending.Work.Dequeue()();
+                Check(data.EnergySpectrum.ValidPulseCount == 32907 && !c.StopInProgress, "late preset callback");
             }
         }
         finally
@@ -499,6 +507,91 @@ static class VcpRiskTests
             }
         }
         finally { MainForm.originalContext = context; }
+    }
+
+    public static void TestStoppedSnapshot()
+    {
+        var old = MainForm.originalContext;
+        var probe = AppUi.Probe;
+        try
+        {
+            foreach (string mode in new[] { "complete", "retry", "unmarked", "partial", "offline", "unanswered" })
+            using (var r = new Reader())
+            using (var c = new AtomSpectraDeviceController())
+            {
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var pending = new Pending();
+                MainForm.originalContext = pending;
+                string warning = null;
+                AppUi.Probe = (kind, message, caption) => { warning = message; return false; };
+                var data = new ResultData { EnergySpectrum = new EnergySpectrum(1, 8192) };
+                data.DeviceConfig.Guid = r.Input.GUID;
+                data.DeviceConfig.InputDeviceConfig = new AtomSpectraDeviceConfig();
+                data.ResultDataStatus.Recording = true;
+                data.ResultDataStatus.PresetTime = 500;
+                c.PulseDetector.EnergySpectrum = data.EnergySpectrum;
+                c.GetType().GetField("resultData", flags).SetValue(c, data);
+                c.GetType().GetField("deviceGuid", flags).SetValue(c, r.Input.GUID);
+                c.GetType().GetField("resultDataStatus", flags).SetValue(c, data.ResultDataStatus);
+                c.GetType().GetMethod("SubscribeToData", flags).Invoke(c, new object[] { r.Input });
+                var bins = Enumerable.Repeat(1, 8192).ToArray();
+                r.Feed(Packets(bins, 51, 2));
+                pending.Work.Dequeue()();
+                var wire = (System.Collections.Concurrent.ConcurrentQueue<byte>)r.Input.GetType()
+                    .GetField("outcomming", flags).GetValue(r.Input);
+                Action<string> expect = command =>
+                {
+                    Check(SpinWait.SpinUntil(() => wire.Contains((byte)165), 3000), "missing VCP " + command);
+                    Check(System.Text.Encoding.ASCII.GetString(wire.ToArray()).Contains(command), "wrong VCP command");
+                    while (wire.TryDequeue(out _)) { }
+                };
+                var board = System.Threading.Tasks.Task.Run(() =>
+                {
+                    expect("-sto");
+                    if (mode == "unanswered") return;
+                    r.Input.OnLineReceived("-ok");
+                    expect("-sho");
+                    bins[42] += 128;
+                    if (mode != "unmarked") r.Input.OnLineReceived("-ok stopped");
+                    var packets = Packets(bins, 51, 4);
+                    if (mode == "partial" || mode == "retry") r.Feed(packets.Skip(1));
+                    else if (mode == "offline") r.Input.OnReadFailure(new IOException("USB interrupted"));
+                    else r.Feed(packets);
+                    if (mode == "retry")
+                    {
+                        expect("-sho");
+                        r.Input.OnLineReceived("-ok stopped");
+                        r.Feed(packets);
+                    }
+                });
+                c.StopMeasurement(data);
+                board.GetAwaiter().GetResult();
+                Check(warning == null && !data.ResultDataStatus.Recording, "VCP warning blocked stop " + mode);
+                while (pending.Work.Count != 0) pending.Work.Dequeue()();
+                bool ok = mode == "complete" || mode == "retry";
+                var s = data.EnergySpectrum;
+                Check(s.MeasurementTime == 51 && s.ValidPulseCount == (ok ? 8320 : 8192) &&
+                    s.TotalPulseCount == (ok ? 8324 : 8194) && s.Spectrum[42] == (ok ? 129 : 1),
+                    "VCP stopped counts " + mode);
+                if (mode == "partial") expect("-sho");
+                if (mode == "unmarked")
+                {
+                    int received = r.Frames.Count;
+                    r.Input.BeginSeries();
+                    r.Input.OnLineReceived("-ok stopped");
+                    r.Feed(Packets(bins, 51, 4));
+                    r.Input.OnLineReceived("-ok");
+                    Check(r.Input.waitForAnswer("-ok", 100) && r.Frames.Count == received, "VCP late stopped reply");
+                    r.Feed(Packets(new int[8192], 1, 0));
+                    Check(r.Frames.Count == received + 1, "VCP new series suppressed");
+                }
+                Check(wire.All(b => b == 0xff), "unexpected extra VCP command " + mode);
+                string expected = mode == "unanswered" ? BecquerelMonitor.Properties.Resources.ERRVcpStopUnconfirmed
+                    : BecquerelMonitor.Properties.Resources.ERRVcpFinalSnapshot;
+                Check(ok ? warning == null : warning == expected && !string.IsNullOrEmpty(expected), "VCP stop warning " + mode);
+            }
+        }
+        finally { MainForm.originalContext = old; AppUi.Probe = probe; }
     }
 
     public static void TestUnconfirmedClear()

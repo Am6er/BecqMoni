@@ -115,6 +115,9 @@ namespace BecquerelMonitor
         long measuredSeconds, roundedLiveSeconds, writtenUs;
         long rows, lost, savedUs, priorUs;
         bool awaitPacket, fromZero, haveRows;
+        bool streamingVcp;
+        double vcpMeasured, vcpLiveFloor;
+        double[] vcpCalibration;
         BlockingCollection<Sample> queue;
         TaskCompletionSource<bool> completed;
         volatile Exception failure;
@@ -148,6 +151,9 @@ namespace BecquerelMonitor
                 if (device?.Guid != null && DeviceConfigManager.GetInstance().DeviceConfigMap.TryGetValue(device.Guid, out var saved)
                     && saved?.InputDeviceConfig != null && saved.InputDeviceConfig.GetType() == input?.GetType())
                     input = saved.InputDeviceConfig;
+                streamingVcp = input is AtomSpectraDeviceConfig vcp && vcp.BaudRate > 115200;
+                vcpMeasured = 0;
+                vcpCalibration = null;
                 string configured = input?.InstrumentSerialNumber;
                 serial = string.IsNullOrWhiteSpace(configured) ? DocumentManager.SerialOfSpectrum(data) : configured.Trim();
                 expectedSerial = null;
@@ -341,7 +347,7 @@ namespace BecquerelMonitor
             if (spectrum?.Spectrum?.Length != previous.Length || spectrum.Spectrum.Any(v => v < 0))
                 throw new InvalidDataException(Get("RecordChannels"));
             measurementOrigin = spectrum.MeasurementTime;
-            liveOrigin = lastLive = Live(spectrum);
+            vcpLiveFloor = liveOrigin = lastLive = Live(spectrum);
             Array.Copy(spectrum.Spectrum, previous, previous.Length);
             Array.Copy(previous, latest, previous.Length);
         }
@@ -383,7 +389,7 @@ namespace BecquerelMonitor
                 // this packet, then count the first fresh interval in full.
                 Array.Clear(previous, 0, previous.Length);
                 Array.Clear(latest, 0, latest.Length);
-                measurementOrigin = liveOrigin = lastLive = 0;
+                vcpLiveFloor = measurementOrigin = liveOrigin = lastLive = 0;
                 awaitPacket = false;
                 Tick(spectrum);
             }
@@ -432,8 +438,26 @@ namespace BecquerelMonitor
             if (spectrum?.Spectrum?.Length != previous.Length)
                 throw new InvalidDataException(Get("RecordChannels"));
             if (continuation != null || legacyContinuation != null) CheckSerial(spectrum.SerialNumber?.ToString());
+            double measured = spectrum.MeasurementTime - measurementOrigin;
+            if (streamingVcp)
+            {
+                // -sho after -sto can add counts without advancing the whole-second clock.
+                // Keep the most recent second mutable until the clock advances or Stop
+                // supplies its final counts. Never edit a row already handed to the writer.
+                if (measured < vcpMeasured) throw new InvalidDataException(Get("RecordClock"));
+                if (measured > vcpMeasured)
+                {
+                    if (vcpMeasured >= measuredSeconds + interval)
+                        WriteInterval(vcpMeasured, lastLive, vcpCalibration, false);
+                    vcpLiveFloor = lastLive;
+                    vcpMeasured = measured;
+                }
+            }
             double live = Live(spectrum);
-            if (live < lastLive - 0.000001) throw new InvalidDataException(Get("RecordClock"));
+            // Within one VCP second more pulses may reduce calculated live time.
+            // It must still be monotone across distinct device seconds.
+            if (live < (streamingVcp ? vcpLiveFloor : lastLive) - 0.000001)
+                throw new InvalidDataException(Get("RecordClock"));
             if (live > lastLive) lastEnd = DateTime.UtcNow.Ticks - UnixEpochTicks;
             lastLive = live;
             // A reset can be hidden by subsequent counts before the next
@@ -450,9 +474,17 @@ namespace BecquerelMonitor
             // Schedule by elapsed measurement time. Even a small dead time makes a
             // one-second snapshot fall short of one live second. A delayed snapshot
             // closes just one row and advances the schedule past the missed ticks.
-            double measured = spectrum.MeasurementTime - measurementOrigin;
+            if (streamingVcp && !final)
+            {
+                vcpCalibration = coeff;
+                return;
+            }
             if (!final && measured + 0.000001 < measuredSeconds + interval) return;
+            WriteInterval(measured, live, coeff, final);
+        }
 
+        void WriteInterval(double measured, double live, double[] coeff, bool final)
+        {
             // Difference cumulative microseconds so fractional rounding never accumulates.
             double total = live - liveOrigin;
             long totalUs = checked((long)Math.Round(total * 1000000, MidpointRounding.AwayFromZero));
