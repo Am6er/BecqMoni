@@ -274,7 +274,7 @@ You must be completely sure, what you are doing.</value>
     <value>270, 72</value>
   </data>
   <data name="deadTimeBtn.Location" type="System.Drawing.Point, System.Drawing">
-    <value>20, 550</value>
+    <value>20, 517</value>
   </data>
   <data name="deadTimeLbl.Size" type="System.Drawing.Size, System.Drawing">
     <value>71, 13</value>
@@ -349,7 +349,7 @@ You must be completely sure, what you are doing.</value>
     <value>AtomSpectraVCPDeviceForm</value>
   </data>
   <data name="CommandLineOut.Size" type="System.Drawing.Size, System.Drawing">
-    <value>428, 370</value>
+    <value>428, 303</value>
   </data>
   <data name="&gt;&gt;CommandLineIn.Name" xml:space="preserve">
     <value>CommandLineIn</value>
@@ -382,7 +382,7 @@ You must be completely sure, what you are doing.</value>
     <value>System.Windows.Forms.TextBox, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </data>
   <data name="deadTimeLbl.Location" type="System.Drawing.Point, System.Drawing">
-    <value>200, 555</value>
+    <value>200, 522</value>
   </data>
   <data name="label1.Size" type="System.Drawing.Size, System.Drawing">
     <value>56, 13</value>
@@ -403,4 +403,107 @@ You must be completely sure, what you are doing.</value>
   <metadata name="$this.Localizable" type="System.Boolean, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089">
     <value>True</value>
   </metadata>
+  <data name="backupButton.Location" type="System.Drawing.Point, System.Drawing">
+    <value>20, 481</value>
+  </data>
+  <data name="backupButton.Size" type="System.Drawing.Size, System.Drawing">
+    <value>210, 28</value>
+  </data>
+  <data name="backupButton.TabIndex" type="System.Int32, mscorlib">
+    <value>106</value>
+  </data>
+  <data name="restoreButton.Location" type="System.Drawing.Point, System.Drawing">
+    <value>238, 481</value>
+  </data>
+  <data name="restoreButton.Size" type="System.Drawing.Size, System.Drawing">
+    <value>210, 28</value>
+  </data>
+  <data name="restoreButton.TabIndex" type="System.Int32, mscorlib">
+    <value>107</value>
+  </data>
+  <data name="backupButton.Text" xml:space="preserve">
+    <value>Back up configuration</value>
+  </data>
+  <data name="restoreButton.Text" xml:space="preserve">
+    <value>Restore configuration</value>
+  </data>
+  <data name="ConfigFilter" xml:space="preserve">
+    <value>AtomSpectra configuration (*.txt)|*.txt</value>
+  </data>
+  <data name="ConfigSaved" xml:space="preserve">
+    <value>Configuration saved to {0}</value>
+  </data>
+  <data name="ConfigRaw" xml:space="preserve">
+    <value>Saved the device response to {0}
+Check the backup before restoring. {1}</value>
+  </data>
+  <data name="ConfigInvalid" xml:space="preserve">
+    <value>Invalid or mismatched configuration field {0}.</value>
+  </data>
+  <data name="ConfigSkipped" xml:space="preserve">
+    <value>Missing or invalid data in disabled tables ({0}). These tables will not be written to the device.</value>
+  </data>
+  <data name="ConfigTimeout" xml:space="preserve">
+    <value>no reply</value>
+  </data>
+  <data name="ConfigWorking" xml:space="preserve">
+    <value>Please wait…</value>
+  </data>
+  <data name="ConfigConfirm" xml:space="preserve">
+    <value>Restore settings from {0}
+to the device on {1} (firmware {2}, POT {3})?
+
+Check that this file belongs to this detector. The operation may change the high voltage and will replace the internal backup after verification. The current settings will be saved next to the file. Keep the device connected.</value>
+  </data>
+  <data name="ConfigFirmware" xml:space="preserve">
+    <value>backup firmware {0}, device firmware {1} or different DEV</value>
+  </data>
+  <data name="ConfigStopped" xml:space="preserve">
+    <value>Stop acquisition and make sure the port is free. The instrument must confirm that it is stopped.</value>
+  </data>
+  <data name="ConfigPartial" xml:space="preserve">
+    <value>Restoration interrupted. Some settings may already have changed.</value>
+  </data>
+  <data name="ConfigOriginal" xml:space="preserve">
+    <value>Settings before restoration were saved to {0}</value>
+  </data>
+  <data name="ConfigRejected" xml:space="preserve">
+    <value>The device did not confirm {0} ({1}).</value>
+  </data>
+  <data name="ConfigCycle" xml:space="preserve">
+    <value>Power-cycle the instrument and restore the same file again. Matching settings will be kept.</value>
+  </data>
+  <data name="ConfigDone" xml:space="preserve">
+    <value>Configuration verified. The instrument confirmed saving its internal backup.</value>
+  </data>
+  <data name="ConfigRestart" xml:space="preserve">
+    <value>Base settings verified. PileUp is still disabled. The internal backup has not been replaced.</value>
+  </data>
+  <data name="ConfigContinue" xml:space="preserve">
+    <value>Power the instrument off and back on. Wait for {0} (SN {1}) to reconnect. Continue with PileUp now?</value>
+  </data>
+  <data name="&gt;&gt;backupButton.Name" xml:space="preserve">
+    <value>backupButton</value>
+  </data>
+  <data name="&gt;&gt;backupButton.Type" xml:space="preserve">
+    <value>System.Windows.Forms.Button, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="&gt;&gt;backupButton.Parent" xml:space="preserve">
+    <value>$this</value>
+  </data>
+  <data name="&gt;&gt;backupButton.ZOrder" xml:space="preserve">
+    <value>10</value>
+  </data>
+  <data name="&gt;&gt;restoreButton.Name" xml:space="preserve">
+    <value>restoreButton</value>
+  </data>
+  <data name="&gt;&gt;restoreButton.Type" xml:space="preserve">
+    <value>System.Windows.Forms.Button, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="&gt;&gt;restoreButton.Parent" xml:space="preserve">
+    <value>$this</value>
+  </data>
+  <data name="&gt;&gt;restoreButton.ZOrder" xml:space="preserve">
+    <value>11</value>
+  </data>
 </root>

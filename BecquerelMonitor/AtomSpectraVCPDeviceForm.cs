@@ -6,7 +6,9 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
+using System.IO;
 using System.IO.Ports;
+using Config = BecquerelMonitor.AtomSpectraConfiguration;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -263,6 +265,150 @@ namespace BecquerelMonitor
             this.deviceConfigForm.SetActiveDeviceConfigDirty();
         }
 
+        private string TransferConfiguration(AtomSpectraVCPIn device, int version, string path,
+            Config target, Action<string> onSaved, string previousSerial, Action<string> onRestart)
+        {
+            int failures = device.ConnectionFailures;
+            string Exchange(string command)
+            {
+                if (closing || connectionVersion != version) throw new OperationCanceledException();
+                return device.ExchangeConfiguration(command, failures);
+            }
+            if (target == null)
+            {
+                string info = Config.Capture(Exchange, allowIncomplete: true);
+                SaveBackup(path, info);
+                try { return Config.Text("Saved", path) + Config.Parse(info).Warning; }
+                catch (InvalidDataException ex) { return Config.Text("Raw", path, ex.Message); }
+            }
+            string ReadSerial()
+            {
+                string[] lines = Exchange("-cal").TrimEnd().Split(new[] { "\r\n" }, StringSplitOptions.None);
+                string serial = lines[lines.Length - 1];
+                if (lines.Length < 11 || serial.Length != 8 || !uint.TryParse(serial, NumberStyles.HexNumber,
+                    CultureInfo.InvariantCulture, out _)) throw new InvalidDataException(Config.Text("Invalid", "SN"));
+                return serial;
+            }
+            if (previousSerial != null && ReadSerial() != previousSerial)
+                throw new InvalidDataException(Config.Text("Invalid", "SN"));
+            bool done = target.Restore(Exchange, info =>
+            {
+                string copy = Path.Combine(Path.GetDirectoryName(path), "AtomSpectra-" + device.COMPort
+                    + "-before-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture) + ".txt");
+                if (File.Exists(copy)) throw new IOException(copy);
+                SaveBackup(copy, info);
+                onSaved(copy);
+            }, afterRestart: previousSerial != null);
+            if (done) return Config.Text("Done") + target.Warning;
+            onRestart(ReadSerial());
+            return Config.Text("Restart");
+        }
+
+        private static void SaveBackup(string path, string info)
+        {
+            byte[] data = new UTF8Encoding(false).GetBytes(info);
+            Utils.AtomicFileWriter.Write(path, stream => stream.Write(data, 0, data.Length), true);
+        }
+
+        private async void Configuration_Click(object sender, EventArgs e)
+        {
+            if (commandPending) return;
+            bool restore = sender == restoreButton;
+            string title = ((Button)sender).Text;
+            string port = comPortsBox.SelectedItem as string;
+            int version = connectionVersion;
+            string originalPath = null;
+            string message;
+            var icon = MessageBoxIcon.Information;
+            Control host = (Control)FindForm() ?? this;
+            commandPending = true;
+            try
+            {
+                if (string.IsNullOrWhiteSpace(port) || port == "-------")
+                    throw new InvalidOperationException(Resources.ERREmptyPortName);
+                int baud = GetEffectiveBaudRate();
+                string path;
+                using (FileDialog dialog = restore ? (FileDialog)new OpenFileDialog() : new SaveFileDialog())
+                {
+                    dialog.Title = title;
+                    dialog.Filter = Config.Text("Filter");
+                    dialog.DefaultExt = "txt";
+                    dialog.RestoreDirectory = true;
+                    if (!restore) dialog.FileName = "AtomSpectra-" + port + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".txt";
+                    if (dialog.ShowDialog(this) != DialogResult.OK || !CanShowCommandResult(version)) return;
+                    path = dialog.FileName;
+                }
+
+                Config target = null;
+                if (restore)
+                {
+                    if (new FileInfo(path).Length > 131072) throw new InvalidDataException(Config.Text("Invalid", "-inf"));
+                    target = Config.Parse(File.ReadAllText(path));
+                    if (!AppUi.AskYesNo(this, Config.Text("Confirm", path, port, target.Version, target.Voltage) + target.Warning,
+                        title, MessageBoxIcon.Warning, true)) return;
+                }
+                if (!CanShowCommandResult(version)) return;
+                string previousSerial = null;
+                while (true)
+                {
+                    var guids = GetPortProfileGuids(port, out string profile);
+                    string previousStatus = label3.Text;
+                    string requestRestart = null;
+                    host.Enabled = false;
+                    UseWaitCursor = true;
+                    label3.Text = Config.Text("Working");
+                    try
+                    {
+                        message = await Task.Run(() =>
+                        {
+                            lock (commandLock)
+                            {
+                                if (closing || connectionVersion != version) return null;
+                                return ReadCommand(port, baud, null, AtomSpectraVCPIn.findByPort(port), guids, profile, version,
+                                    device => TransferConfiguration(device, version, path, target,
+                                        copy => originalPath = copy, previousSerial, serial => requestRestart = serial));
+                            }
+                        });
+                    }
+                    finally
+                    {
+                        if (!host.IsDisposed) host.Enabled = true;
+                        if (CanShowCommandResult(version))
+                        {
+                            UseWaitCursor = false;
+                            label3.Text = previousStatus;
+                        }
+                    }
+                    if (requestRestart == null || !CanShowCommandResult(version)) break;
+                    // The port and all leases have been released before the user cycles power.
+                    if (!AppUi.AskYesNo(this, message + Environment.NewLine + Config.Text("Continue", port, requestRestart),
+                        title, MessageBoxIcon.Warning, true))
+                    {
+                        icon = MessageBoxIcon.Warning;
+                        message += Environment.NewLine + Config.Text("Cycle");
+                        break;
+                    }
+                    if (!CanShowCommandResult(version)) return;
+                    previousSerial = requestRestart;
+                }
+            }
+            catch (Exception ex)
+            {
+                message = (originalPath == null ? "" : Config.Text("Partial") + Environment.NewLine) + ex.Message;
+                icon = MessageBoxIcon.Error;
+            }
+            finally
+            {
+                commandPending = false;
+            }
+            if (CanShowCommandResult(version) && !string.IsNullOrEmpty(message))
+            {
+                if (originalPath != null) message += Environment.NewLine + Config.Text("Original", originalPath);
+                CommandLineOut.Text = message + Environment.NewLine + CommandLineOut.Text;
+                AppUi.Report(message, title, icon);
+            }
+        }
+
         private async void CommandLineIn_KeyDown(object sender, KeyEventArgs e)
         {
             if (e.KeyCode != Keys.Return) return;
@@ -331,12 +477,14 @@ namespace BecquerelMonitor
         }
 
         private string ReadCommand(string comPort, int baudRate, string command,
-            AtomSpectraVCPIn device, HashSet<string> guids, string profile, int version)
+            AtomSpectraVCPIn device, HashSet<string> guids, string profile, int version,
+            Func<AtomSpectraVCPIn, string> configuration = null)
         {
             if (string.IsNullOrWhiteSpace(comPort)) throw new InvalidOperationException(Resources.ERREmptyPortName);
             if (device != null) guids.Add(device.GUID);
             if (!MeasurementController.TryAcquireTroubleshootLeases(guids))
             {
+                if (configuration != null) throw new InvalidOperationException(Config.Text("Stopped"));
                 if (device == null)
                     throw new InvalidOperationException(Resources.VCPCommandPortBusy);
                 lock (device.CommandSync)
@@ -373,9 +521,15 @@ namespace BecquerelMonitor
                 {
                     if (closing || version != connectionVersion) return string.Empty;
                     if (temporary != null) temporary.setPort(comPort, baudRate);
-                    device.sendCommand(command);
+                    if (configuration == null) device.sendCommand(command);
                 }
-                return device.getCommandOutput(2000);
+                if (configuration == null) return device.getCommandOutput(2000);
+                lock (device.CommandSync)
+                {
+                    if (device.BaudRate != baudRate || !string.Equals(device.COMPort, comPort, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException(Resources.VCPCommandPortBusy);
+                    return configuration(device);
+                }
             }
             finally
             {
@@ -469,6 +623,7 @@ namespace BecquerelMonitor
             int version;
             lock (pageLock) version = ++connectionVersion;
             var guids = GetPortProfileGuids(comPort, out string profile);
+            this.backupButton.Enabled = this.restoreButton.Enabled = false;
             this.button1.Enabled = false;
             this.comPortsBox.Enabled = false;
             this.baudratesBox.Enabled = false;
@@ -515,6 +670,7 @@ namespace BecquerelMonitor
                         break;
                 }
 
+                this.backupButton.Enabled = this.restoreButton.Enabled = true;
                 this.button1.Enabled = true;
                 this.comPortsBox.Enabled = true;
                 this.baudratesBox.Enabled = true;

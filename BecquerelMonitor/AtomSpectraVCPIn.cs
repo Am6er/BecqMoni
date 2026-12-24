@@ -212,6 +212,11 @@ namespace BecquerelMonitor
         /// <summary>Отказ цикла чтения: порт уходит на переоткрытие, как и прежде.</summary>
         internal void OnReadFailure(Exception ex)
         {
+            lock (Lock)
+            {
+                connectionFailures++;
+                if (configurationPending) DiscardConfigurationBytes();
+            }
             stoppedRead?.Complete.TrySetResult(false);
             if (IsPortIoFailure(ex))
             {
@@ -478,6 +483,44 @@ namespace BecquerelMonitor
         // One response queue per connection. Keep a live query and its reply
         // together even when the controller clears or stops the measurement.
         internal readonly object CommandSync = new object();
+
+        // Called only under CommandSync and an exclusive port lease. Never replay a
+        // pending configuration write on the next instrument after a USB disconnect.
+        private int connectionFailures;
+        private bool configurationPending;
+        internal int ConnectionFailures => Volatile.Read(ref connectionFailures);
+
+        private void DiscardConfigurationBytes()
+        {
+            while (outcomming.TryDequeue(out _)) { }
+        }
+
+        internal string ExchangeConfiguration(string command, int failures)
+        {
+            lock (Lock)
+            {
+                if (!thread_alive || portLost || failures != connectionFailures)
+                    throw new InvalidOperationException(Resources.VCPCommandPortBusy);
+                configurationPending = true;
+                sendCommand(command);
+            }
+            try
+            {
+                string reply = command == "-inf" || command == "-cal"
+                    ? ReadQueryReply(command, 3000) : getCommandOutput(3000);
+                if (failures != ConnectionFailures) throw new InvalidOperationException(
+                    string.Format(System.Globalization.CultureInfo.InvariantCulture, Resources.ERRAtomSpectraPortLost, name));
+                return reply;
+            }
+            finally
+            {
+                lock (Lock)
+                {
+                    DiscardConfigurationBytes();
+                    configurationPending = false;
+                }
+            }
+        }
 
         public void sendCommand(string command)
         {

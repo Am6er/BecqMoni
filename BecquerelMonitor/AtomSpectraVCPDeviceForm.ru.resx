@@ -155,4 +155,65 @@
   <data name="button1.Text" xml:space="preserve">
     <value>Обновить</value>
   </data>
+  <data name="backupButton.Text" xml:space="preserve">
+    <value>Бекап конфигурации</value>
+  </data>
+  <data name="restoreButton.Text" xml:space="preserve">
+    <value>Восстановление конфигурации</value>
+  </data>
+  <data name="ConfigFilter" xml:space="preserve">
+    <value>Конфигурация AtomSpectra (*.txt)|*.txt</value>
+  </data>
+  <data name="ConfigSaved" xml:space="preserve">
+    <value>Конфигурация сохранена в {0}</value>
+  </data>
+  <data name="ConfigRaw" xml:space="preserve">
+    <value>Ответ прибора сохранён в {0}
+Перед восстановлением проверьте бекап. {1}</value>
+  </data>
+  <data name="ConfigInvalid" xml:space="preserve">
+    <value>Некорректное значение или расхождение в конфигурации прибора ({0}).</value>
+  </data>
+  <data name="ConfigSkipped" xml:space="preserve">
+    <value>В отключённых таблицах ({0}) данные отсутствуют или некорректны. Эти таблицы не записываются в прибор.</value>
+  </data>
+  <data name="ConfigTimeout" xml:space="preserve">
+    <value>нет ответа</value>
+  </data>
+  <data name="ConfigWorking" xml:space="preserve">
+    <value>Подождите…</value>
+  </data>
+  <data name="ConfigConfirm" xml:space="preserve">
+    <value>Восстановить настройки из файла {0}
+на приборе {1} (прошивка {2}, POT {3})?
+
+Убедитесь, что файл от этого детектора. При восстановлении может измениться высокое напряжение. После проверки программа заменит внутреннюю копию в приборе. Текущие настройки сохранит рядом с файлом. Не отключайте прибор.</value>
+  </data>
+  <data name="ConfigFirmware" xml:space="preserve">
+    <value>прошивка в файле {0}, в приборе {1} или отличается DEV</value>
+  </data>
+  <data name="ConfigStopped" xml:space="preserve">
+    <value>Остановите набор и убедитесь, что порт свободен. Прибор должен подтвердить остановку.</value>
+  </data>
+  <data name="ConfigPartial" xml:space="preserve">
+    <value>Восстановление прервано. Часть настроек могла измениться.</value>
+  </data>
+  <data name="ConfigOriginal" xml:space="preserve">
+    <value>Настройки до восстановления сохранены в {0}</value>
+  </data>
+  <data name="ConfigRejected" xml:space="preserve">
+    <value>Прибор не подтвердил команду {0} ({1}).</value>
+  </data>
+  <data name="ConfigCycle" xml:space="preserve">
+    <value>Выключите и включите прибор, затем повторите восстановление из того же файла. Совпадающие настройки сохранятся.</value>
+  </data>
+  <data name="ConfigDone" xml:space="preserve">
+    <value>Конфигурация проверена. Прибор подтвердил сохранение внутренней копии.</value>
+  </data>
+  <data name="ConfigRestart" xml:space="preserve">
+    <value>Основные настройки проверены. Коррекция PileUp пока отключена. Внутренняя копия в приборе ещё не заменена.</value>
+  </data>
+  <data name="ConfigContinue" xml:space="preserve">
+    <value>Выключите и включите прибор. Дождитесь подключения к {0} (SN {1}). Продолжить восстановление PileUp?</value>
+  </data>
 </root>

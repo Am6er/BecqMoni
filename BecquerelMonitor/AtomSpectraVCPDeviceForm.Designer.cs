@@ -40,6 +40,8 @@ namespace BecquerelMonitor
             this.deadTimeLbl = new System.Windows.Forms.Label();
             this.deadTimeBtn = new System.Windows.Forms.Button();
             this.button1 = new System.Windows.Forms.Button();
+            this.backupButton = new System.Windows.Forms.Button();
+            this.restoreButton = new System.Windows.Forms.Button();
             this.SuspendLayout();
             // 
             // comPortsBox
@@ -110,6 +112,12 @@ namespace BecquerelMonitor
             // 
             // AtomSpectraVCPDeviceForm
             // 
+            resources.ApplyResources(this.backupButton, "backupButton");
+            this.backupButton.Name = "backupButton";
+            this.backupButton.Click += new System.EventHandler(this.Configuration_Click);
+            resources.ApplyResources(this.restoreButton, "restoreButton");
+            this.restoreButton.Name = "restoreButton";
+            this.restoreButton.Click += new System.EventHandler(this.Configuration_Click);
             resources.ApplyResources(this, "$this");
             this.Controls.Add(this.deadTimeBtn);
             this.Controls.Add(this.deadTimeLbl);
@@ -121,7 +129,11 @@ namespace BecquerelMonitor
             this.Controls.Add(this.label1);
             this.Controls.Add(this.baudratesBox);
             this.Controls.Add(this.comPortsBox);
+            this.Controls.Add(this.backupButton);
+            this.Controls.Add(this.restoreButton);
             this.Name = "AtomSpectraVCPDeviceForm";
+            this.Controls.SetChildIndex(this.restoreButton, 0);
+            this.Controls.SetChildIndex(this.backupButton, 0);
             this.Controls.SetChildIndex(this.comPortsBox, 0);
             this.Controls.SetChildIndex(this.baudratesBox, 0);
             this.Controls.SetChildIndex(this.label1, 0);
@@ -148,6 +160,8 @@ namespace BecquerelMonitor
         private System.Windows.Forms.Label label3;
         private System.Windows.Forms.Label deadTimeLbl;
         private System.Windows.Forms.Button deadTimeBtn;
+        private System.Windows.Forms.Button backupButton;
+        private System.Windows.Forms.Button restoreButton;
         private System.Windows.Forms.Button button1;
     }
 }
