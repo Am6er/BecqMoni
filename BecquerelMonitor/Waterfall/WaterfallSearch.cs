@@ -35,6 +35,22 @@ namespace BecquerelMonitor
             internal WaterfallCpsOverview Overview;
             internal readonly List<Hit> Rises = new List<Hit>();
             internal readonly List<Hit> Shifts = new List<Hit>();
+            internal IEnumerable<Hit> BackgroundExclusions
+            {
+                get
+                {
+                    foreach(var h in Hits) yield return h;
+                    foreach(var h in Shifts) yield return h;
+                }
+            }
+
+            internal bool Busy(long first,long last)
+            {
+                foreach(var h in BackgroundExclusions)
+                    if(h.First<=last && Math.Max(h.Last,h.EpisodeLast)>=first) return true;
+                return false;
+            }
+
             internal int EventCount => Hits.Count + Rises.Count + Shifts.Count;
             internal List<WaterfallCpsOverview.Period> Periods;
         }
@@ -458,7 +474,6 @@ namespace BecquerelMonitor
             double pendingSeconds;
             readonly double[] prefix;
             readonly List<Hit> candidates=new List<Hit>();
-            readonly Dictionary<long,List<Hit>> partialVotes=new Dictionary<long,List<Hit>>();
             readonly Track[] scales;
             readonly double[] axis;
 
@@ -582,21 +597,50 @@ namespace BecquerelMonitor
                 }
                 // A translated narrow peak may cover both centres. Compare
                 // the flanks at equal offsets, allowing a common rate change.
-                // For a three-bin peak allow one count of rounding on a
-                // populated flank. A missing flank still changes support.
+                // Allow one count of rounding on populated flanks. The
+                // comparison radius also includes the distance travelled,
+                // so it must not control this tolerance. Keep empty bins exact.
                 int r=Math.Max(Math.Abs(y-x),Math.Max(p.Radius,q.Radius));
                 if(Math.Min(x,y)<r || Math.Max(x,y)+r>=a.Length) return true;
+                // Estimate each continuum from the flanks, excluding both
+                // the maximum and the two endpoints (one can be the other line).
+                // A remaining shoulder is evidence of two occupied components.
+                double baseA=0, baseB=0;
+                if(r>1)
+                {
+                    for(int i=1;i<r;i++)
+                    {
+                        baseA+=(double)a[x-i]+a[x+i];
+                        baseB+=(double)b[y-i]+b[y+i];
+                    }
+                    baseA/=2*(r-1);
+                    baseB/=2*(r-1);
+                }
+                double heightA=a[x]-baseA, heightB=b[y]-baseB;
                 for(int i=-r;i<=r;i++)
                 {
-                    double difference=a[x+i]*(double)b[y]-b[y+i]*(double)a[x];
-                    if(difference==0) continue;
-                    if(r!=1 || a[x+i]==0 || b[y+i]==0 ||
-                        Math.Abs(difference)>Math.Max(a[x],b[y])) return true;
+                    if(i==0) continue;
+                    double u=a[x+i],v=b[y+i];
+                    double raw=u*b[y]-v*a[x];
+                    if(u==v || raw==0) continue;
+                    if(u>0 && v>0 && Math.Abs(raw)<=Math.Max(a[x],b[y])) continue;
+                    if(r==1 || heightA<=0 || heightB<=0) return true;
+                    // Allow different additive offsets as well as peak scale.
+                    // Keep changes of support exact on a zero continuum.
+                    double residual=(u-baseA)*heightB-(v-baseB)*heightA;
+                    if(residual==0) continue;
+                    if(u==0 || v==0 || Math.Abs(residual)>Math.Max(heightA,heightB)) return true;
                 }
                 return false;
             }
 
-            ShapeCheck Mixture(Window a, Window b, long[] counts, double shift, out int paired)
+            struct Vote
+            {
+                internal Peak From, To;
+                internal double Transfer;
+            }
+
+            ShapeCheck Mixture(Window a, long[] counts, double shift, Vote[] votes, int index, int size, out int paired)
             {
                 // As weight moves to the other member of a close pair, its
                 // shoulder appears on the leading side in the reference,
@@ -604,11 +648,10 @@ namespace BecquerelMonitor
                 paired=0;
                 double before=0, after=0, broadening=0;
                 int fitted=0, shared=0;
-                foreach(var p in a.Lines)
+                for(int i=index;i<index+size;i++)
                 {
-                    var q=Nearest(b.Lines,p);
-                    if(q==null || Nearest(a.Lines,q)!=p ||
-                        Math.Sign(q.Center-p.Center)!=Math.Sign(shift)) continue;
+                    var p=votes[i].From;
+                    var q=votes[i].To;
                     if(Math.Max(p.Radius,q.Radius)<4 && SharedBins(a.Spectrum,counts,p,q)) shared++;
                     if(Math.Abs(q.Center-p.Center)>1.5*p.Radius) continue;
                     if(!Profile(a.Spectrum,p,out double left,out double width)) continue;
@@ -656,9 +699,9 @@ namespace BecquerelMonitor
             {
                 var counts=track.Counts;
                 var votes=new double[a.Lines.Count];
-                var transfers=weak ? new double[a.Lines.Count] : null;
+                var matches=new Vote[a.Lines.Count];
                 int count=0;
-                int stable=0;
+                int stable=0, matched=0;
                 foreach(var p in a.Lines)
                 {
                     var q=Nearest(b.Lines,p);
@@ -666,20 +709,22 @@ namespace BecquerelMonitor
                         Math.Max(p.Radius,q.Radius)>2.5*Math.Min(p.Radius,q.Radius)) continue;
                     double origin=Position(p.Center);
                     if(!(origin>0)) continue;
-                    double shift=100*(Position(q.Center)/origin-1);
+                    double shift=100*(Position(q.Center)-origin)/origin;
                     double uncertainty=Math.Sqrt(p.Error*p.Error+q.Error*q.Error);
                     double delta=Math.Abs(q.Center-p.Center);
                     if(Math.Abs(shift)>14) continue;
+                    // A comparison is possible even below the reporting threshold.
+                    matched++;
                     if(delta<=2*uncertainty || Math.Abs(shift)<0.35) { stable++; continue; }
                     double transfer=weak ? Transfer(a,counts,p,q) : 0;
                     bool needsTransfer=q.Score<6 || delta<4*uncertainty;
                     if(needsTransfer && (transfer<16 || delta<2.5*uncertainty)) continue;
                     if(delta<0.12*Math.Max(p.Radius,q.Radius) || Math.Abs(shift)<0.7) continue;
                     votes[count]=shift;
-                    if(weak) transfers[count]=needsTransfer ? -transfer : transfer;
+                    matches[count]=new Vote { From=p, To=q, Transfer=needsTransfer ? -transfer : transfer };
                     count++;
                 }
-                if(count+stable>=2) result.ShiftCompared=true;
+                if(matched>=2) result.ShiftCompared=true;
                 // Pool only the first undisturbed windows for the reference
                 // profile. Neither peak positions nor event exposure changes.
                 if(!borrowed && a.QuietWindows<6)
@@ -690,22 +735,14 @@ namespace BecquerelMonitor
                     }
                     else a.QuietWindows=6;
                 }
-                if(count==1 && stable==0 && !weak)
-                {
-                    // One moving line cannot start an event. Retain it only
-                    // as evidence inside a separately confirmed longer one.
-                    if(!partialVotes.TryGetValue(b.First,out var lines))
-                        partialVotes.Add(b.First,lines=new List<Hit>());
-                    lines.Add(new Hit { Last=b.Last,BeforeFirst=a.First,BeforeLast=a.Last,ShiftPercent=votes[0] });
-                }
                 if(count<2) return;
-                Array.Sort(votes,transfers,0,count);
+                Array.Sort(votes,matches,0,count);
                 int best=0, index=0;
                 for(int i=0;i<count;i++)
                 {
                     int j=i+1;
                     while(j<count && Math.Sign(votes[j])==Math.Sign(votes[i]) &&
-                        votes[j]-votes[i]<=Math.Max(0.65,0.25*Math.Min(Math.Abs(votes[i]),Math.Abs(votes[j])))) j++;
+                        votes[j]-votes[i]<=Math.Max(GroupingFloor,0.25*Math.Min(Math.Abs(votes[i]),Math.Abs(votes[j])))) j++;
                     if(j-i>best) { best=j-i; index=i; }
                 }
                 if(best<2 || best<=stable || best*2<=count) return;
@@ -717,21 +754,41 @@ namespace BecquerelMonitor
                     bool needed=false;
                     for(int k=index;k<index+best;k++)
                     {
-                        if(transfers[k]<0) needed=true;
-                        double value=Math.Abs(transfers[k]);
+                        if(matches[k].Transfer<0) needed=true;
+                        double value=Math.Abs(matches[k].Transfer);
                         if(value>first) { second=first; first=value; }
                         else if(value>second) second=value;
                     }
                     if(needed && (second<16 || first+second<64)) return;
                 }
                 double median=(votes[index+(best-1)/2]+votes[index+best/2])/2;
-                var shape=Mixture(a,b,counts,median,out int pairs);
+                var shape=Mixture(a,counts,median,matches,index,best,out int pairs);
+                // Near zero, a brief redistribution within unresolved peaks
+                // can mimic agreement: the tolerance bands around a stationary
+                // and a moving group overlap up to twice the grouping tolerance.
+                // Only in this ambiguous region require two fast displacements
+                // of at least one initial profile sigma. Wider shifts should
+                // not be lost solely because the peaks themselves are broad.
+                bool ambiguous=pairs<2 && track.Duration<300 && Math.Abs(median)<=2*GroupingFloor;
+                int separated=0;
+                if(ambiguous)
+                {
+                    for(int k=index;k<index+best;k++)
+                    {
+                        var p=matches[k].From;
+                        var q=matches[k].To;
+                        if(Math.Abs(q.Center-p.Center)>=Math.Min(p.Radius,q.Radius)/2.5) separated++;
+                    }
+                }
                 if(shape==ShapeCheck.Mixed || shape==ShapeCheck.Unresolved && stable>0)
                 {
                     track.Mixtures.Add(new Hit { First=b.First,Last=b.Last,BeforeFirst=a.First,
                         BeforeLast=a.Last,ShiftPercent=median });
                     return;
                 }
+                // Missing support is not evidence of a mixture. Do not veto
+                // an independently measured shift on a different time scale.
+                if(ambiguous && separated<2) return;
                 candidates.Add(new Hit { First=b.First,Last=b.Last,Start=b.Start,End=b.End,
                     Exposure=b.Seconds,Observed=b.Total,Expected=a.Total*b.Seconds/a.Seconds,
                     BeforeFirst=a.First,BeforeLast=a.Last,ReferenceSeconds=a.Seconds,ReferenceCounts=a.Total,
@@ -740,10 +797,11 @@ namespace BecquerelMonitor
                     StableLines=stable,ProfilePairs=pairs,ProfileRows=a.ProfileRows });
             }
 
+            const double GroupingFloor=0.65; // Percentage points.
             static bool Consistent(double x,double y)
             {
                 return Math.Sign(x)==Math.Sign(y) &&
-                    Math.Abs(x-y)<=Math.Max(0.65,0.25*Math.Min(Math.Abs(x),Math.Abs(y)));
+                    Math.Abs(x-y)<=Math.Max(GroupingFloor,0.25*Math.Min(Math.Abs(x),Math.Abs(y)));
             }
 
             // A new reference may already contain a measured shift. Keep
@@ -849,14 +907,19 @@ namespace BecquerelMonitor
                 }
                 else if(reference!=null && reference.ProfileLast<w.First && usable)
                 {
-                    int strong=0;
-                    foreach(var line in reference.Lines)
-                        if(line.Score*Math.Sqrt(w.Seconds/reference.Seconds)>=4) strong++;
-                    if(weak || strong>=2)
+                    // Preserve strong matches. If a short window has no decision,
+                    // try the same two-line transfer test as at 120 seconds.
+                    int found=candidates.Count, veto=t.Mixtures.Count;
+                    w.Lines=Locate(t.Counts,prefix,1,t.Counts.Length-2,1,Math.Max(1,t.Counts.Length/16),3.7,token);
+                    if(!weak)
                     {
-                        w.Lines=Locate(t.Counts,prefix,1,t.Counts.Length-2,1,Math.Max(1,t.Counts.Length/16),weak?3.7:6,token);
-                        if(w.Lines.Count>=2) Compare(reference,w,t,true,weak);
+                        var all=w.Lines;
+                        w.Lines=all.FindAll(p=>p.Score>=6);
+                        if(w.Lines.Count>=2) Compare(reference,w,t,true,false);
+                        w.Lines=all;
                     }
+                    if(w.Lines.Count>=2 && candidates.Count==found && t.Mixtures.Count==veto)
+                        Compare(reference,w,t,true,true);
                 }
                 Array.Clear(t.Counts,0,t.Counts.Length);
                 t.Current=null;
@@ -874,9 +937,10 @@ namespace BecquerelMonitor
                 foreach(var track in fast)
                 {
                     if(track.Current!=null && track.Current.Seconds+seconds>track.Duration) FinishFast(track);
-                    // At the fastest scale, a row spanning at least half
-                    // the target is itself a usable time bin. Do not split it.
-                    bool single=track==fast[0] && seconds>=track.Duration/2 && seconds<fast[1].Duration;
+                    // Keep consecutive indivisible rows on the same track,
+                    // even when their durations straddle the 120 s boundary.
+                    // Large windows are built independently below.
+                    bool single=track==fast[0] && seconds>=track.Duration/2 && seconds<=tracks[tracks.Length-1].Duration;
                     if(single && track.Current!=null) FinishFast(track);
                     if(!single && seconds>track.Duration) { track.Reference=null; continue; }
                     Append(track,row,start,end,seconds,total,bins,wide);
@@ -950,34 +1014,39 @@ namespace BecquerelMonitor
                 return false;
             }
 
-            // Substitute a measured enclosing window only when its boundaries
-            // agree with the smaller windows and one interior slot is missing.
-            // Use its actual counts and live time, never interpolate the gap.
-            void CoverSingleGap(List<Hit> accepted,int start,Hit enclosing)
+            // Keep a measured envelope when compatible shorter observations
+            // span both halves. Nested measurements are evidence, not extra
+            // counts or exposure. Never join opposite directions or parts.
+            static void Cover(List<Hit> accepted,int start,Hit enclosing)
             {
-                if(accepted[start].First!=enclosing.First) return;
-                int gap=-1;
-                for(int i=start;i<accepted.Count;i++)
+                int end=start, agreeing=0;
+                long middle=enclosing.First+(enclosing.Last-enclosing.First)/2;
+                bool left=false, right=false;
+                while(end<accepted.Count && accepted[end].First<=enclosing.Last)
                 {
-                    var h=accepted[i];
-                    if(h.Last>enclosing.Last || h.BeforeFirst!=enclosing.BeforeFirst ||
-                        h.BeforeLast!=enclosing.BeforeLast || !Consistent(h.ShiftPercent,enclosing.ShiftPercent)) return;
-                    if(i>start && accepted[i-1].Last+1!=h.First)
-                    {
-                        if(gap>=0) return;
-                        var left=accepted[i-1];
-                        if(h.First-left.Last-1>Math.Min(left.Last-left.First+1,h.Last-h.First+1)) return;
-                        if(!partialVotes.TryGetValue(left.Last+1,out var lines) ||
-                            !lines.Exists(v=>v.Last==h.First-1 && v.BeforeFirst==h.BeforeFirst &&
-                                v.BeforeLast==h.BeforeLast && Consistent(v.ShiftPercent,enclosing.ShiftPercent))) return;
-                        gap=i;
-                    }
-                    if(h.Last!=enclosing.Last) continue;
-                    if(gap<0) return;
-                    accepted.RemoveRange(start,i-start+1);
-                    accepted.Insert(start,enclosing);
-                    return;
+                    var h=accepted[end++];
+                    if(h.First<enclosing.First || h.Last>enclosing.Last ||
+                        Math.Sign(h.ShiftPercent)!=Math.Sign(enclosing.ShiftPercent)) return;
+                    // Compare the measured interval, not its most displaced child.
+                    var measured=h.ShiftWindows==null ? h : h.ShiftWindows[0];
+                    if(!Consistent(measured.ShiftPercent,enclosing.ShiftPercent)) continue;
+                    agreeing++;
+                    if(h.First<=middle) left=true;
+                    if(h.Last>middle) right=true;
                 }
+                if(!left || !right || agreeing<2 || 2*agreeing<=end-start) return;
+                var episode=enclosing.NewEpisode();
+                for(int i=start;i<end;i++) IncludeEvidence(episode,accepted[i]);
+                accepted.RemoveRange(start,end-start);
+                accepted.Insert(start,episode);
+            }
+
+            static void IncludeEvidence(Hit episode,Hit h)
+            {
+                if(h.ShiftWindows==null) episode.ShiftWindows.Add(h);
+                else episode.ShiftWindows.AddRange(h.ShiftWindows);
+                var peak=h.ShiftSource ?? h;
+                if(Math.Abs(peak.ShiftPercent)>Math.Abs(episode.ShiftPercent)) Attribute(episode,peak);
             }
 
             internal void Break()
@@ -1015,7 +1084,7 @@ namespace BecquerelMonitor
                     }
                     if(lo<accepted.Count && accepted[lo].First<=h.Last)
                     {
-                        CoverSingleGap(accepted,lo,h);
+                        Cover(accepted,lo,h);
                         continue;
                     }
                     accepted.Insert(lo,h);
@@ -1029,9 +1098,6 @@ namespace BecquerelMonitor
                     through=h.Last;
                 }
                 candidates.RemoveAll(h=>h.Last<cutoff || h.First<=through);
-                var expired=new List<long>();
-                foreach(var key in partialVotes.Keys) if(key<cutoff) expired.Add(key);
-                foreach(var key in expired) partialVotes.Remove(key);
                 foreach(var scale in scales) scale.Mixtures.RemoveAll(h=>h.Last<cutoff);
             }
 
@@ -1060,13 +1126,12 @@ namespace BecquerelMonitor
                     return;
                 }
                 if(previous.ShiftWindows==null) shifts[last]=previous=previous.NewEpisode();
-                previous.ShiftWindows.Add(h);
+                IncludeEvidence(previous,h);
                 previous.Last=previous.SearchRight=h.Last;
                 previous.End=h.End;
                 previous.Exposure+=h.Exposure;
                 previous.Observed+=h.Observed;
                 previous.Expected+=h.Expected;
-                if(Math.Abs(h.ShiftPercent)>Math.Abs(previous.ShiftPercent)) Attribute(previous,h);
             }
 
             static int FirstOverlap(List<Hit> sorted,long first)
@@ -1091,7 +1156,16 @@ namespace BecquerelMonitor
                     // Use the cached maximum only if its actual window
                     // intersects the hit, never just its extended episode.
                     if(peak.Last>=h.First && peak.First<=h.Last) Attribute(h,peak);
-                    else if(episode.ShiftWindows!=null) Match(h,episode.ShiftWindows);
+                    else if(episode.ShiftWindows!=null)
+                    {
+                        // Nested windows overlap. Only the episode list is disjoint.
+                        foreach(var w in episode.ShiftWindows)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if(w.First<=h.Last && w.Last>=h.First &&
+                                (!h.SpectrumShift || Math.Abs(w.ShiftPercent)>Math.Abs(h.ShiftPercent))) Attribute(h,w);
+                        }
+                    }
                 }
             }
 

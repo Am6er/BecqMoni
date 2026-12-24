@@ -17,7 +17,10 @@ namespace BecquerelMonitor
         public double Percent = double.NaN, Fwhm = double.NaN, AreaRate = double.NaN, Temperature = double.NaN;
         public double Skew=double.NaN, Residual=double.NaN, AreaError=double.NaN;
         public bool ReadFailed, AfterReadFailure, RowTooLong, Extended;
-        public double OriginalNet=double.NaN;
+        public double OriginalNet=double.NaN, OriginalSignificance=double.NaN;
+        // A pooled fit must also have local support at the measured position.
+        public bool OriginalPositionSupported;
+        public bool Supported => !Extended || OriginalSignificance>=2 && OriginalPositionSupported;
         public bool HasTime => !ReadFailed && Start!=DateTime.MinValue && End!=DateTime.MinValue && End>=Start;
         public double PlotRow => First+1.0+0.5*(Last-First);
         public int PlotPrevious=-1;
@@ -54,7 +57,7 @@ namespace BecquerelMonitor
                     segment++;
                 }
                 delta[i] = percent[i] = double.NaN;
-                if (p != null && !p.Rejected && Finite(p.Channel) && p.Channel > 0)
+                if (p != null && !p.Rejected && p.Supported && Finite(p.Channel) && p.Channel > 0)
                 {
                     if (reference < 0) reference = i;
                     double channel = points[reference].Channel;
@@ -88,7 +91,7 @@ namespace BecquerelMonitor
                 var p = points[i];
                 if(p!=null) { p.Plotted=false; p.PlotPrevious=-1; }
                 if(p==null || p.Rejected || references[i]<0 || !Finite(shifts[i]) ||
-                    p.Extended && !(p.OriginalNet>0))
+                    !p.Supported)
                 {
                     previous=-1;
                     continue;
@@ -102,6 +105,36 @@ namespace BecquerelMonitor
                 previous=i;
             }
             return indices.OrderBy(i=>points[i].PlotRow).ToArray();
+        }
+
+        // Test the first moment about the pooled centre against a local line
+        // of the fitted width. Include counting noise from both side estimates.
+        // A single occupied bin contains no width information of its own.
+        internal static bool LocalPosition(long[] original,int a,int b,int side,
+            double center,double sigma,double net)
+        {
+            if(!(net>0) || !(sigma>0)) return false;
+            double left=0,right=0;
+            for(int i=0;i<side;i++)
+            {
+                left+=original[a+i];
+                right+=original[b-1-i];
+            }
+            left/=side; right/=side;
+            double moment=0,variance=net*sigma*sigma,l=0,r=0;
+            int occupied=0,only=-1;
+            for(int i=a+side;i<b-side;i++)
+            {
+                double dx=i-center, u=(i-a-0.5*(side-1))/(b-a-side);
+                double background=left*(1-u)+right*u;
+                if(original[i]>0) { occupied++; only=i; }
+                moment+=(original[i]-background)*dx;
+                variance+=background*dx*dx;
+                l+=dx*(1-u); r+=dx*u;
+            }
+            if(occupied==1) return Math.Abs(only-center)<=0.5;
+            variance+=(l*l*left+r*r*right)/side;
+            return occupied>1 && Math.Abs(moment)<=2*Math.Sqrt(variance);
         }
 
         public static WaterfallDriftPoint[] Read(IWaterfallReader reader, long[] first, long[] last,
@@ -239,13 +272,16 @@ namespace BecquerelMonitor
                         next=edges[j+1];
                     }
                     if(p.BreakBefore) previous=null;
-                    if(history.Count==0) { p.Rejected=p.RowTooLong=true; continue; }
+                    // An overlapping anchor can have no new rows after a failed
+                    // read. Only Retain can establish that a row exceeds 3600 s.
+                    if(history.Count==0) { p.Rejected=true; continue; }
                     Array.Clear(counts,0,counts.Length);
                     var cursor=history.Last;
                     var slice=new AswfSlice { Counts=counts,End=cursor.Value.Item2.End };
                     void Include(long begin,AswfSlice chunk)
                     {
                         p.First=begin;
+                        p.Temperature=double.NaN;
                         slice.Start=chunk.Start;
                         slice.Seconds+=chunk.Seconds;
                         for(int i=0;i<counts.Length;i++) counts[i]=checked(counts[i]+chunk.Counts[i]);
@@ -292,7 +328,7 @@ namespace BecquerelMonitor
                     bool Measure()
                     {
                         p.Extended=p.First<originalFirst;
-                        p.OriginalNet=double.NaN;
+                        p.OriginalNet=p.OriginalSignificance=double.NaN;
                         p.Start=slice.Start; p.End=slice.End; p.Seconds=slice.Seconds;
                         if(slice.Seconds>3600) return false;
                         double predicted=Predicted();
@@ -368,6 +404,10 @@ namespace BecquerelMonitor
                             for(int i=0;i<side;i++) sides+=(decimal)original[a+i]+original[b-1-i];
                             for(int i=a+side;i<b-side;i++) middle+=original[i];
                             p.OriginalNet=(double)(middle-sides*(b-a-2*side)/(2*side));
+                            double weight=(b-a-2*side)/(2.0*side);
+                            double originalNoise=(double)middle+weight*weight*(double)sides;
+                            p.OriginalPositionSupported=LocalPosition(original,a,b,side,center,sigma,p.OriginalNet);
+                            if(originalNoise>0) p.OriginalSignificance=p.OriginalNet/Math.Sqrt(originalNoise);
                         }
                         p.Sigma=sigma; p.Gain=gain;
                         p.Significance=sum/Math.Sqrt(totalNoise);
@@ -396,7 +436,7 @@ namespace BecquerelMonitor
                         if(duration==3600 && cursor!=null && slice.Seconds<3600) IncludeHourTail();
                         if(slice.Seconds>before) p.Rejected=!Measure();
                     }
-                    if(!p.Rejected) previous=p;
+                    if(!p.Rejected && p.Supported) previous=p;
                 }
                 catch(OperationCanceledException) { throw; }
                 catch(System.IO.InvalidDataException)
@@ -406,6 +446,7 @@ namespace BecquerelMonitor
                     p.ReadFailed=p.Rejected=p.BreakBefore=true;
                     p.Seconds=0;
                     p.First=first[k];
+                    p.Temperature=double.NaN;
                     p.Start=p.End=default(DateTime);
                 }
             }
@@ -425,8 +466,8 @@ namespace BecquerelMonitor
             if(p.RowTooLong) state=Get("DriftLongRow")+(state.Length==0 ? "" : " · "+state);
             if(p.Extended)
             {
-                string detail=Format("DriftExtended",RowSpan(p.OriginalFirst,p.OriginalLast),N(p.OriginalNet));
-                if(!p.Rejected && !(p.OriginalNet>0)) detail+=" · "+Get("DriftNoContribution");
+                string detail=Format("DriftExtended",RowSpan(p.OriginalFirst,p.OriginalLast),N(p.OriginalNet),N(p.OriginalSignificance));
+                if(!p.Rejected && !p.Supported) detail+=" · "+Get(p.OriginalSignificance>=2 ? "DriftPositionMismatch" : "DriftNoContribution");
                 state=detail+(state.Length==0 ? "" : " · "+state);
             }
             return p.AfterReadFailure ? Get("DriftPartial")+(state.Length==0 ? "" : " · "+state) : state;
@@ -434,6 +475,19 @@ namespace BecquerelMonitor
 
         static string DriftSaved(WaterfallDriftPoint p) => Format("DriftSaved",
             Get(p.Calibrated ? "DriftNominalEnergy" : "DriftNominalChannel"),p.Energy.ToString("R",Inv));
+
+        string DriftReportScope(WaterfallDriftPoint[] data, bool hasReference)
+        {
+            int failed=data.Count(p=>p.ReadFailed);
+            if(hasReference && (failed==0 || driftResult==null))
+                driftResult=data;
+            string current=Format("DriftReadCount",failed);
+            if(driftResult==data)
+                return failed==0 ? "" : current+" · "+Get("DriftExportCurrent");
+            if(driftResult==null) return current+" · "+Get("DriftExportNone");
+            return current+Environment.NewLine+Get("DriftExportPrevious")+" · "+
+                DriftSaved(driftResult[0])+" · "+Format("DriftReadCount",driftResult.Count(p=>p.ReadFailed));
+        }
 
         void ShowDriftDialog()
         {
@@ -520,15 +574,13 @@ namespace BecquerelMonitor
                     int initial=-1, count=0;
                     foreach(int i in plotIndices)
                         if(references[i]==i) { if(initial<0) initial=i; count++; }
-                    scope.Text=initial<0 ? Get("DriftNoReference") : Format("DriftReference",DriftRange(data[initial]),count);
+                    scope.Text=initial<0 ? Get("DriftNoReference") : Format("DriftReference",PlotReference(data[initial]),count);
                     if(!comparable) status.Text=Get("DriftTooFew");
                     points=data;
                     grid.RowCount=data.Length;
                     graph.Enabled=comparable;
-                    if(initial>=0 && (driftResult==null || !data.Any(p=>p.ReadFailed)))
-                        driftResult=data;
-                    else if(driftResult?.Length>0)
-                        scope.Text=DriftSaved(driftResult[0]);
+                    string report=DriftReportScope(data,initial>=0);
+                    if(report.Length>0) scope.Text+=Environment.NewLine+report;
                 }
                 if(driftResult?.Length>0) Display(driftResult);
                 energy.TextChanged+=(s,e)=>ResetResults();
@@ -585,12 +637,17 @@ namespace BecquerelMonitor
         }
         static string DriftRange(WaterfallDriftPoint p) => (p.First+1)+"–"+(p.Last+1);
 
+        static string PlotReference(WaterfallDriftPoint p) =>
+            p.Calibrated && !double.IsNaN(p.EnergyCenter) && !double.IsInfinity(p.EnergyCenter)
+                ? Format("DriftMeasured",DriftRange(p),p.EnergyCenter.ToString("0.###",Inv),p.Energy.ToString("0.###",Inv))
+                : DriftRange(p);
+
         static int ShowShiftPlot(Form owner, WaterfallDriftPoint[] data, long[] first, long[] last,
             int[] references, double[] shifts, int[] valid)
         {
             if (!valid.Any(i=>references[i]!=i)) return -1;
             using (var dialog = new WaterfallAnalysisForm {
-                Name="DriftPlotDialog", Text=Format("DriftPlotTitle",DriftRange(data[references[valid[0]]])),
+                Name="DriftPlotDialog", Text=Format("DriftPlotTitle",PlotReference(data[references[valid[0]]])),
                 StartPosition=FormStartPosition.CenterParent, ClientSize=new Size(860,440), MinimumSize=new Size(480,300) })
             {
                 var plot = new Canvas { Name="DriftPlot", Dock=DockStyle.Fill, BackColor=Color.White };
@@ -632,7 +689,7 @@ namespace BecquerelMonitor
                     int i=Hit(e.Location);
                     plot.Cursor=i<0 ? Cursors.Default : Cursors.Hand;
                     info.Text=i<0 ? Get("DriftPlotHint") : Format("DriftPlotValue",DriftRange(data[i]),
-                        NumberText(shifts[i]),DriftRange(data[references[i]]))+
+                        NumberText(shifts[i]),PlotReference(data[references[i]]))+
                         (data[i].Extended ? Environment.NewLine+DriftState(data[i]) : "");
                 };
                 plot.MouseLeave+=(s,e)=>info.Text=Get("DriftPlotHint");

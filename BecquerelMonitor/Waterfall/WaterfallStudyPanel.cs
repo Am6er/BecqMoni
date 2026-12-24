@@ -600,6 +600,14 @@ namespace BecquerelMonitor
         {
             if(found==null || !(hitList.SelectedItem is HitItem item)) return;
             var h=item.Hit;
+            if(h.ShiftOnly)
+            {
+                int index=found.Shifts.IndexOf(h);
+                if(index<0) return;
+                Tables("StudyWindows",SearchEvidence(found,h),
+                    EpisodeMeasurements(found.Hits.Count+index+1,h));
+                return;
+            }
             if (h.StepHours > 0)
             {
                 Tables("CpsRise", RiseText(h) + Environment.NewLine + Get("CpsRiseHint"), RiseTable(new[] { h }));

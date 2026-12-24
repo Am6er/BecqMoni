@@ -188,7 +188,7 @@ namespace BecquerelMonitor
             var h=activeHit;
             if(h==null || h.BeforeFirst<0 || h.AfterFirst<0 || RecordingNow || comparison==null || comparing!=null)
             { MessageBox.Show(this,Get("StudySideMissing"));return; }
-            var scan=manualCoverage??found; var version=stamp; var a=analysisSample; var scale=calibration; var current=choice;
+            var original=found; var scan=manualCoverage??found; var version=stamp; var a=analysisSample; var scale=calibration; var current=choice;
             var labels = eventLibrary;
             var options=new PairOptions(current);
             var companions=current.Companions;
@@ -203,9 +203,10 @@ namespace BecquerelMonitor
                         {
                             var coverage=scan!=null && scan.Parts.Any(p=>p.First<=h.BeforeFirst && p.Last>=h.AfterLast)
                                 ? scan : Scan.Run(file,h.BeforeFirst,h.AfterLast,-1,-1,token,null);
-                            if(!coverage.Parts.Any(p=>p.First<=h.BeforeFirst && p.Last>=h.AfterLast) ||
-                                coverage.Hits.Any(e=>e.First<=h.BeforeLast && Math.Max(e.Last,e.EpisodeLast)>=h.BeforeFirst ||
-                                    e.First<=h.AfterLast && Math.Max(e.Last,e.EpisodeLast)>=h.AfterFirst))
+                            if(original?.Busy(h.BeforeFirst,h.BeforeLast)==true || original?.Busy(h.AfterFirst,h.AfterLast)==true ||
+                                !coverage.Parts.Any(p=>p.First<=h.BeforeFirst && p.Last>=h.AfterLast) ||
+                                coverage.Busy(h.BeforeFirst,h.BeforeLast) ||
+                                coverage.Busy(h.AfterFirst,h.AfterLast))
                                 throw new InvalidOperationException(Get("AnalysisBusyRange"));
                             var blocks=TimeBlocks(file,h.First,h.Last,token);
                             var left=CleanSum(file,h.BeforeFirst,h.BeforeLast,token);

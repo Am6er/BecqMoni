@@ -23,7 +23,7 @@ namespace BecquerelMonitor
         readonly Button latestRow=ButtonFor("StudyLatest");
         readonly Button lineHistory = ButtonFor("AnalysisHistory");
         readonly Button findButton = ButtonFor("FindChanges"), newSearch = ButtonFor("AnalysisNew"),
-            detail = ButtonFor("AnalysisReview"), openPair = ButtonFor("AnalysisOpen"),
+            peakDetail = ButtonFor("ShiftOpenPeak"), detail = ButtonFor("AnalysisReview"), openPair = ButtonFor("AnalysisOpen"),
             before = ButtonFor("AnalysisBefore"), both = ButtonFor("AnalysisBoth"), after = ButtonFor("AnalysisAfter"),
             nextHit = ButtonFor("AnalysisNext"), prevHit = ButtonFor("AnalysisPrev"), backHit = ButtonFor("AnalysisBack");
         readonly ProgressBar searchProgress = new ProgressBar { Height = 14, Visible = false };
@@ -93,7 +93,16 @@ namespace BecquerelMonitor
             Line(hitsTable, LabelFor("FlowBasis"));
             Line(hitsTable, hitList);
             Line(hitsTable, hitPreview);
-            Line(hitsTable, detail);
+            Line(hitsTable, detail, peakDetail);
+            peakDetail.Enabled = false;
+            peakDetail.Click += (s,e) =>
+            {
+                if (!(hitList.SelectedItem is HitItem item) || item.Hit.ShiftSource == null) return;
+                PreviewPeak(item.Hit);
+                ShowJournal(true);
+                FocusHit();
+                backHit.Focus();
+            };
             detail.BackColor = Color.LightBlue;
             detail.UseVisualStyleBackColor = false;
             Line(hitsTable, newSearch, AnalysisButton("AnalysisReturn", ReturnToSelection));
@@ -102,6 +111,7 @@ namespace BecquerelMonitor
             detail.Click += (s,e) => ShowHit();
             hitList.SelectedIndexChanged += (s,e) =>
             {
+                peakDetail.Enabled = (hitList.SelectedItem as HitItem)?.Hit.ShiftSource != null;
                 if (!updatingReview && hitList.SelectedItem is HitItem item)
                 {
                     DescribeSelection(item.Hit);
@@ -472,6 +482,14 @@ namespace BecquerelMonitor
             FocusHit();
         }
 
+        void PreviewPeak(Hit episode)
+        {
+            // Reopen the measured pair, even after the user tried a custom background.
+            var peak = episode.ShiftSource;
+            choices.Remove(peak);
+            PreviewHit(peak, false);
+        }
+
         void ShowHit()
         {
             if (!(hitList.SelectedItem is HitItem item)) return;
@@ -530,7 +548,7 @@ namespace BecquerelMonitor
         {
             long a = (long)pickFirst.Value - 1, b = (long)pickLast.Value - 1;
             if (a > b || a <= Last && b >= First || RecordingNow && b >= First ||
-                found != null && found.Hits.Any(h => h.First <= b && Math.Max(h.Last, h.EpisodeLast) >= a))
+                found?.Busy(a,b) == true)
             {
                 pickInfo.Text = Get("AnalysisBusyRange");
                 return;
@@ -613,6 +631,8 @@ namespace BecquerelMonitor
                     h.LocalP > 0 && h.LocalP <= 1 && found.Tests > 0)
                     brief.Text += "   ·   " + Format("ReviewAdjusted",
                         Math.Min(1, h.LocalP * found.Tests).ToString("G3", Inv));
+                if (!manualReview && h.ShiftSource != null)
+                    brief.Text += Environment.NewLine + Format("ShiftEventRows",RowSpan(h.First,h.Last));
                 brief.Visible = !manualReview;
                 ExpandReview(manualReview || comparison == null);
                 before.Enabled = h.BeforeFirst >= 0;
@@ -643,6 +663,12 @@ namespace BecquerelMonitor
                 reviewValue.Text = issue ?? "";
                 if (comparison == null)
                 {
+                    if (shiftReference != null)
+                    {
+                        reviewValue.Text = findingSummary.Text = Get("ShiftPreview");
+                        referenceSummary.Text = referenceInfo.Text = Format("ShiftOverlay",RangeText());
+                        return;
+                    }
                     referenceInfo.Text = issue;
                     if (issue != Get("Reading")) findingSummary.Text = Get("FlowNeedReference");
                     return;

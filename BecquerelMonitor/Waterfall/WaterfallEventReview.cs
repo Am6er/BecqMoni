@@ -94,6 +94,7 @@ namespace BecquerelMonitor
                 var source=h.ShiftSource ?? h;
                 subject=h.ShiftOnly ? Get("SpectrumShift")+" · "+ShiftScale(source) :
                     Format("ShiftJournal",source.ShiftPercent.ToString("+0.##;-0.##;0",Inv),ShiftScale(source))+" · "+subject;
+                if(source.ProfilePairs<2) subject=Get("ShiftTentative")+" · "+subject;
             }
             else if (h.Drift) subject = Get("AnalysisShift") + " · " + subject;
             return new HitItem { Hit = h, Period = EventTime(h), Duration = ExposureText(h.Exposure),

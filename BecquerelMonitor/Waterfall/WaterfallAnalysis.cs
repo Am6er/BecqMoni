@@ -48,6 +48,8 @@ namespace BecquerelMonitor
         CancellationTokenSource finding, comparing;
         WaterfallComparison comparison;
         AswfSlice analysisBackground, analysisSample;
+        // A busy measurement reference can be drawn, never subtracted or transferred.
+        AswfSlice shiftReference;
         Interval[] analysisRanges;
         bool pickingReference, updatingReview, manualReview;
         internal Action<AswfSlice, AswfSlice, string, BackgroundMode> OpenComparison;
@@ -92,7 +94,7 @@ namespace BecquerelMonitor
             comparison = null;
             manualCoverage = null;
             activeHit = null;
-            analysisSample = analysisBackground = null;
+            analysisSample = analysisBackground = shiftReference = null;
             analysisRanges = null;
             pickingReference = false;
             choice = null;
@@ -236,8 +238,14 @@ namespace BecquerelMonitor
             if (!choices.TryGetValue(hit, out choice))
             {
                 choice = new ViewChoice { Reference = hit.BeforeFirst >= 0 ? 0 : 2, Layer=Math.Max(0,mapDisplay.SelectedIndex),
-                    Align = !hit.SpectrumShift };
+                    Plot = hit.ShiftOnly ? 1 : 0, Align = !hit.SpectrumShift };
                 if (!RecordingNow && hit.BeforeFirst >= 0 && hit.AfterFirst >= 0) choice.Reference = 1;
+                if (!manual && !hit.ShiftOnly && found!=null)
+                {
+                    bool leftUsable=hit.BeforeFirst>=0 && !found.Busy(hit.BeforeFirst,hit.BeforeLast);
+                    bool rightUsable=hit.AfterFirst>=0 && !RecordingNow && !found.Busy(hit.AfterFirst,hit.AfterLast);
+                    if(leftUsable!=rightUsable) choice.Reference=leftUsable ? 0 : 2;
+                }
                 if (!manual) choices.Add(hit, choice);
             }
             follow.Checked = false;
@@ -273,6 +281,15 @@ namespace BecquerelMonitor
             var hit = new Hit { First = First, Last = Last };
             if (First > 0) { hit.BeforeFirst = Math.Max(0, First - span); hit.BeforeLast = First - 1; }
             if (Last < count - 1) { hit.AfterFirst = Last + 1; hit.AfterLast = Math.Min(count - 1, Last + span); }
+            TrimReference(hit,found);
+            PreviewHit(hit, true);
+            Tools.SelectedTab = eventPage;
+            ShowJournal(true);
+        }
+
+        static void TrimReference(Hit hit, WaterfallSearch.Result found)
+        {
+            long First=hit.First, Last=hit.Last;
             // Trim each side to the nearest uninterrupted stretch that has
             // already passed the search mask. Never skip over a gap to find a reference.
             if (found!=null)
@@ -282,7 +299,7 @@ namespace BecquerelMonitor
                 {
                     if(hit.BeforeFirst>=0) hit.BeforeFirst=Math.Max(hit.BeforeFirst,part.First);
                     if(hit.AfterFirst>=0) hit.AfterLast=Math.Min(hit.AfterLast,part.Last);
-                    foreach(var e in found.Hits)
+                    foreach(var e in found.BackgroundExclusions)
                     {
                         long end=Math.Max(e.Last,e.EpisodeLast);
                         if(hit.BeforeFirst>=0 && e.First<First) hit.BeforeFirst=Math.Max(hit.BeforeFirst,end+1);
@@ -292,9 +309,6 @@ namespace BecquerelMonitor
                     if(hit.AfterFirst>hit.AfterLast) hit.AfterFirst=hit.AfterLast=-1;
                 }
             }
-            PreviewHit(hit, true);
-            Tools.SelectedTab = eventPage;
-            ShowJournal(true);
         }
 
         Interval[] References()
@@ -367,12 +381,14 @@ namespace BecquerelMonitor
             var options = new PairOptions(choice);
             int reference = choice.Reference;
             bool live = RecordingNow;
+            bool measurement = !transfer && sample.ShiftOnly && reference == 0;
+            bool busy = false;
             var known = searched;
             var prior = analysisSample;
             var priorBg = analysisBackground;
             if (!transfer)
             {
-                analysisSample = analysisBackground = null;
+                analysisSample = analysisBackground = shiftReference = null;
                 manualCoverage = null;
                 comparison = null;
                 if(NeedsReference(mapDisplay.SelectedIndex)) RequestFrame();
@@ -388,8 +404,7 @@ namespace BecquerelMonitor
                     if (r.First < 0 || r.First > r.Last || r.Last >= count || r.First <= sample.Last && r.Last >= sample.First ||
                         writer != null && r.Last >= sample.First)
                         throw new InvalidDataException(Get("Overlap"));
-                    if (search != null && search.Hits.Any(e => e.First <= r.Last && Math.Max(e.Last, e.EpisodeLast) >= r.First))
-                        throw new InvalidDataException(Get("AnalysisBusyRange"));
+                    busy |= search?.Busy(r.First,r.Last) == true;
                     lo = Math.Min(lo, r.First); hi = Math.Max(hi, r.Last);
                 }
                 var pair = await Task.Run(() =>
@@ -405,7 +420,8 @@ namespace BecquerelMonitor
                         }
                         var coverage = search!=null && known!=null && known.First<=start && known.Last>=end ? search :
                             WaterfallSearch.Run(file,start,end,-1,-1,token,null);
-                        if (coverage.Hits.Any(e => ranges.Any(r => e.First <= r.Last && Math.Max(e.Last, e.EpisodeLast) >= r.First)))
+                        bool previewOnly = busy || ranges.Any(r => coverage.Busy(r.First,r.Last));
+                        if (previewOnly && !measurement)
                             throw new InvalidDataException(Get("AnalysisBusyRange"));
                         if (!coverage.Parts.Any(p => p.First <= lo && p.Last >= hi))
                             throw new InvalidDataException(Get("AnalysisIncomplete"));
@@ -414,8 +430,8 @@ namespace BecquerelMonitor
                         var a = Combine(blocks);
                         var sides = ranges.Select(r => CleanSum(file, r.First, r.Last, token)).ToArray();
                         var b = Combine(sides);
-                        var calculated = options.Build(a,b,scaleSnapshot,suspect,blocks,sides);
-                        var checks = CheckEvent(file,coverage,sample,reference,options,a,blocks,calculated,sides,
+                        var calculated = previewOnly ? null : options.Build(a,b,scaleSnapshot,suspect,blocks,sides);
+                        var checks = previewOnly ? null : CheckEvent(file,coverage,sample,reference,options,a,blocks,calculated,sides,
                             scaleSnapshot,suspect,live,token);
                         ValidateSource(version, writer);
                         if(coverage!=search && !transfer)
@@ -432,8 +448,14 @@ namespace BecquerelMonitor
                 if (closed || comparing != job || sample != activeHit || First != sample.First || Last != sample.Last) return;
                 if (transfer && (!SameSlice(prior, pair.a) || !SameSlice(priorBg, pair.b))) throw new IOException(Get("Retry"));
                 analysisSample = pair.a;
-                analysisBackground = pair.b;
                 analysisRanges = ranges;
+                if (pair.calculated == null)
+                {
+                    shiftReference = pair.b;
+                    choice.Layer = 0;
+                    variability.Checked = false;
+                }
+                else analysisBackground = pair.b;
                 comparison = pair.calculated;
                 eventChecks = pair.checks;
                 if(!transfer) manualCoverage=pair.coverage!=search ? pair.coverage : null;
@@ -463,7 +485,7 @@ namespace BecquerelMonitor
             {
                 if (comparing == job && !closed)
                 {
-                    analysisBackground = analysisSample = null;
+                    analysisBackground = analysisSample = shiftReference = null;
                     comparison = null;
                     UpdateReview(ex.Message);
                 }

@@ -65,7 +65,7 @@ namespace BecquerelMonitor
                 BandLow=choice?.BandLow??0,BandHigh=choice?.BandHigh??0,
                 LineNames=names,Library=library,Search=search,Hit=activeHit,Pair=comparison,Sample=analysisSample,Reference=analysisBackground,
                 Scale=calibration,Companions=choice?.Companions,Candidate=choice?.Candidate,Anchors=choice?.Anchors,
-                Background=analysisRanges==null ? "" : RangeText(),Research=manualCoverage==null ? researchResult : null,External=manualCoverage==null ? externalResult : null
+                Background=analysisBackground==null || analysisRanges==null ? "" : RangeText(),Research=manualCoverage==null ? researchResult : null,External=manualCoverage==null ? externalResult : null
             };
         }
 
@@ -105,6 +105,26 @@ namespace BecquerelMonitor
 
         static string JoinValues(double[] values) => string.Join(" ",(values??Array.Empty<double>()).Select(x=>x.ToString("R",Inv)));
 
+        static StudyTable ShiftMeasurementTable() => new StudyTable(Get("ShiftMeasurements"),"ID",Get("ShiftWindow"),
+                "UTC start","UTC end","s","X",Get("ShiftScale"),Get("ShiftValue"),Get("DriftReferenceRows"),
+                Get("ShiftProfile"),Get("ShiftLines"),Get("ShiftStable"),Get("ShiftPairs"));
+
+        static void AddShiftMeasurement(StudyTable measurements,int id,Scan.Hit w)
+        {
+            string Utc(DateTime t) => t==DateTime.MinValue ? "" : t.ToString("O",Inv);
+            measurements.Add(w.First,w.Last,id,RowSpan(w.First,w.Last),Utc(w.Start),
+                        Utc(w.End),w.Exposure,w.Observed,ShiftScale(w),w.ShiftPercent,
+                        RowSpan(w.BeforeFirst,w.BeforeLast),w.ProfileRows,w.ShiftLines,w.StableLines,w.ProfilePairs);
+        }
+
+        static StudyTable EpisodeMeasurements(int id,Scan.Hit episode)
+        {
+            var table=ShiftMeasurementTable();
+            if(episode.ShiftWindows==null) AddShiftMeasurement(table,id,episode);
+            else foreach(var w in episode.ShiftWindows) AddShiftMeasurement(table,id,w);
+            return table;
+        }
+
         static IEnumerable<StudyTable> ReportTables(ReportData d,CancellationToken token)
         {
             var r=d.Search;
@@ -114,7 +134,7 @@ namespace BecquerelMonitor
             Property("BecqMoni",typeof(DocWaterfall).Assembly.GetName().Version);
             Property("Algorithm","AMBER346/2");
             if(d.Drift?.Length>0) Property(Get("AnalysisStability"),DriftSaved(d.Drift[0]));
-            Property(Get("SpectrumShift"),options.Model==0 ? "v4" : Get("ShiftUnavailable"));
+            Property(Get("SpectrumShift"),options.Model==0 ? "v5" : Get("ShiftUnavailable"));
             if (options.Model == 0 || options.SingleChannels)
                 Property("ConfidencePercent", options.ConfidencePercent);
             if (options.Model == 0)
@@ -234,7 +254,7 @@ namespace BecquerelMonitor
                     shift==null ? "" : RowSpan(shift.First,shift.Last),
                     shift==null ? "" : RowSpan(shift.BeforeFirst,shift.BeforeLast),
                     shift?.ProfileRows,shift?.ShiftLines,shift?.StableLines,shift?.ProfilePairs,
-                    h.Shape ? BandRateChange(h) : h.ShiftOnly ? RateChange(h.Observed,h.Expected) : "",
+                    h.Shape ? BandRateChange(h) : h.SpectrumShift ? RateChange(h.Observed,h.Expected) : "",
                     h.Shape ? RateChange(h.Observed,h.Expected) : "");
                 foreach(var e in h.Support) proof.Add(e.First,e.Last,id,RowSpan(e.First,e.Last),e.Low,e.High,e.Seconds,e.Observed,
                     e.Expected,Math.Sign(e.Observed-e.Expected)*Math.Abs(e.Score),RowSpan(e.Left,e.Right),e.Shape);
@@ -242,10 +262,7 @@ namespace BecquerelMonitor
             yield return events;
             // Export the exact source of every episode maximum, including
             // weaker windows that may be the only overlap of a count event.
-            StudyTable Measurements() => new StudyTable(Get("ShiftMeasurements"),"ID",Get("ShiftWindow"),
-                "UTC start","UTC end","s","X",Get("ShiftScale"),Get("ShiftValue"),Get("DriftReferenceRows"),
-                Get("ShiftProfile"),Get("ShiftLines"),Get("ShiftStable"),Get("ShiftPairs"));
-            var measurements=Measurements();
+            var measurements=ShiftMeasurementTable();
             id=r.Hits.Count;
             foreach(var episode in r.Shifts)
             {
@@ -255,10 +272,8 @@ namespace BecquerelMonitor
                 {
                     token.ThrowIfCancellationRequested();
                     var w=episode.ShiftWindows==null ? episode : episode.ShiftWindows[i];
-                    measurements.Add(w.First,w.Last,id,RowSpan(w.First,w.Last),Timestamp(w.Start),
-                        Timestamp(w.End),w.Exposure,w.Observed,ShiftScale(w),w.ShiftPercent,
-                        RowSpan(w.BeforeFirst,w.BeforeLast),w.ProfileRows,w.ShiftLines,w.StableLines,w.ProfilePairs);
-                    if(measurements.Rows.Count==4096) { yield return measurements; measurements=Measurements(); }
+                    AddShiftMeasurement(measurements,id,w);
+                    if(measurements.Rows.Count==4096) { yield return measurements; measurements=ShiftMeasurementTable(); }
                 }
             }
             if(measurements.Rows.Count>0) yield return measurements;

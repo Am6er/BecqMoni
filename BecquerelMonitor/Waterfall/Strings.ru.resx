@@ -436,14 +436,19 @@
   <data name="ShiftEnergyScale" xml:space="preserve"><value>Энергия</value></data>
   <data name="ShiftChannelScale" xml:space="preserve"><value>Канал</value></data>
   <data name="ShiftChecked" xml:space="preserve"><value>Профили сопоставлены</value></data>
+  <data name="ShiftTentative" xml:space="preserve"><value>Не подтверждено</value></data>
+  <data name="ShiftPreview" xml:space="preserve"><value>Опора пересекает событие. Показаны исходные спектры. Для вычитания выберите фон вне событий.</value></data>
+  <data name="ShiftOverlay" xml:space="preserve"><value>Исходные спектры · эпизод и опора (строки {0}, голубой) · имп/с на канал</value></data>
+  <data name="DriftMeasured" xml:space="preserve"><value>{0} · измерено {1} кэВ (запрос {2} кэВ)</value></data>
   <data name="ShiftUnresolved" xml:space="preserve"><value>Данных для сравнения профилей недостаточно. Возможна смена состава.</value></data>
   <data name="ShiftUnavailable" xml:space="preserve"><value>Поиск сдвига спектра доступен только в архивной модели при остановленной записи.</value></data>
   <data name="ShiftJournal" xml:space="preserve"><value>Сдвиг {0} % · {1}</value></data>
   <data name="ShiftJournalShare" xml:space="preserve"><value>Доля {0}</value></data>
   <data name="ShiftShareChange" xml:space="preserve"><value>Изменение доли</value></data>
   <data name="DriftLongRow" xml:space="preserve"><value>Строка длительностью более 3600 с исключена</value></data>
-  <data name="DriftExtended" xml:space="preserve"><value>Окно расширено. Строки {0}, после вычета фона {1} имп.</value></data>
-  <data name="DriftNoContribution" xml:space="preserve"><value>В исходном окне нет превышения над фоном. Точка скрыта</value></data>
+  <data name="DriftExtended" xml:space="preserve"><value>Окно расширено. Строки {0}, после вычета фона {1} имп., площадь/ошибка {2}</value></data>
+  <data name="DriftPositionMismatch" xml:space="preserve"><value>Исходное окно не подтверждает положение пика. Точка скрыта.</value></data>
+  <data name="DriftNoContribution" xml:space="preserve"><value>Площадь/ошибка в исходном окне ниже 2 или не определена. Точка скрыта</value></data>
   <data name="ShiftJournalRate" xml:space="preserve"><value>Скорость счёта {0}</value></data>
   <data name="ShiftNoComparison" xml:space="preserve"><value>Сдвиг спектра не оценён. Ни для одной пары окон не удалось сопоставить две пригодные линии.</value></data>
   <data name="ShiftCount" xml:space="preserve"><value>Эпизоды сдвига спектра</value></data>
@@ -964,4 +969,11 @@
   <data name="ReviewRise" xml:space="preserve"><value>Длительный подъём   ·   имп/с   ·   шаг {0} ч</value></data>
   <data name="ReviewAdjusted" xml:space="preserve"><value>p с поправкой {0}</value></data>
   <data name="ReviewExpected" xml:space="preserve"><value>Ожидание поиска</value></data>
+  <data name="ShiftOpenPeak" xml:space="preserve"><value>Открыть максимум</value></data>
+  <data name="ShiftEventRows" xml:space="preserve"><value>Строки события {0}</value></data>
+  <data name="ShiftMapReference" xml:space="preserve"><value>Опора</value></data>
+  <data name="DriftReadCount" xml:space="preserve"><value>Окон с ошибкой чтения: {0}</value></data>
+  <data name="DriftExportCurrent" xml:space="preserve"><value>В отчёте текущая таблица</value></data>
+  <data name="DriftExportNone" xml:space="preserve"><value>Для отчёта нет данных о сдвиге</value></data>
+  <data name="DriftExportPrevious" xml:space="preserve"><value>В отчёте предыдущий расчёт</value></data>
 </root>

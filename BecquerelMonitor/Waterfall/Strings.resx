@@ -436,14 +436,19 @@
   <data name="ShiftEnergyScale" xml:space="preserve"><value>Energy</value></data>
   <data name="ShiftChannelScale" xml:space="preserve"><value>Channel</value></data>
   <data name="ShiftChecked" xml:space="preserve"><value>Profiles compared</value></data>
+  <data name="ShiftTentative" xml:space="preserve"><value>Unconfirmed</value></data>
+  <data name="ShiftPreview" xml:space="preserve"><value>The reference overlaps an event. Only the original spectra are shown. Select a clean background to subtract.</value></data>
+  <data name="ShiftOverlay" xml:space="preserve"><value>Original spectra · episode and reference (rows {0}, cyan) · cps/channel</value></data>
+  <data name="DriftMeasured" xml:space="preserve"><value>{0} · measured {1} keV (requested {2} keV)</value></data>
   <data name="ShiftUnresolved" xml:space="preserve"><value>Insufficient profile data. A change in composition is possible.</value></data>
   <data name="ShiftUnavailable" xml:space="preserve"><value>Spectrum shift detection is available only in archive mode without active recording.</value></data>
   <data name="ShiftJournal" xml:space="preserve"><value>Shift {0}% · {1}</value></data>
   <data name="ShiftJournalShare" xml:space="preserve"><value>Share {0}</value></data>
   <data name="ShiftShareChange" xml:space="preserve"><value>Share change</value></data>
   <data name="DriftLongRow" xml:space="preserve"><value>Row longer than 3600 s excluded</value></data>
-  <data name="DriftExtended" xml:space="preserve"><value>Extended window. Rows {0}, net counts {1}</value></data>
-  <data name="DriftNoContribution" xml:space="preserve"><value>No positive excess in original window. Omitted from plot</value></data>
+  <data name="DriftExtended" xml:space="preserve"><value>Extended window. Rows {0}, net counts {1}, area/error {2}</value></data>
+  <data name="DriftPositionMismatch" xml:space="preserve"><value>The original window does not confirm the fitted peak position. Point hidden.</value></data>
+  <data name="DriftNoContribution" xml:space="preserve"><value>Original area/error below 2 or undefined. Omitted from plot</value></data>
   <data name="ShiftJournalRate" xml:space="preserve"><value>Count rate {0}</value></data>
   <data name="ShiftNoComparison" xml:space="preserve"><value>Spectrum shift could not be assessed. No pair of windows had two usable line matches.</value></data>
   <data name="ShiftCount" xml:space="preserve"><value>Spectrum shift episodes</value></data>
@@ -964,4 +969,11 @@
   <data name="ReviewRise" xml:space="preserve"><value>Sustained rise   ·   cps   ·   step {0} h</value></data>
   <data name="ReviewAdjusted" xml:space="preserve"><value>adjusted p {0}</value></data>
   <data name="ReviewExpected" xml:space="preserve"><value>Search estimate</value></data>
+  <data name="ShiftOpenPeak" xml:space="preserve"><value>Open peak shift</value></data>
+  <data name="ShiftEventRows" xml:space="preserve"><value>Event rows {0}</value></data>
+  <data name="ShiftMapReference" xml:space="preserve"><value>Reference</value></data>
+  <data name="DriftReadCount" xml:space="preserve"><value>Failed windows: {0}</value></data>
+  <data name="DriftExportCurrent" xml:space="preserve"><value>Report uses this table</value></data>
+  <data name="DriftExportNone" xml:space="preserve"><value>No drift data for report</value></data>
+  <data name="DriftExportPrevious" xml:space="preserve"><value>Report uses the previous calculation</value></data>
 </root>

@@ -193,9 +193,9 @@ namespace BecquerelMonitor
 
             DrawRange(g, map, First, Last, false);
             if (pickingReference) DrawRange(g, map, (long)pickFirst.Value - 1, (long)pickLast.Value - 1, true);
-            else if (analysisBackground != null)
+            else if (analysisBackground != null || shiftReference != null)
             {
-                foreach (var range in analysisRanges) DrawRange(g, map, range.First, range.Last, true);
+                foreach (var range in analysisRanges) DrawRange(g, map, range.First, range.Last, true, shiftReference != null);
             }
             else if (Background != null && BackgroundPath == null) DrawRange(g, map, bgFirst, bgLast, true);
             DrawBand(g, map);
@@ -215,6 +215,8 @@ namespace BecquerelMonitor
                 var plot = SpectrumBounds(map);
                 if (frame.Profile != null || comparison != null)
                     TextAt(g, AnalysisPlotTitle(), Ink, plot.Left, plot.Top - LineHeight - 3, plot.Width);
+                else if (shiftReference != null)
+                    TextAt(g, Format("ShiftOverlay",RangeText()), Ink, plot.Left, plot.Top - LineHeight - 3, plot.Width);
                 else if (Selection != null)
                     TextAt(g, Get(Subtract ? "Net" : "Sum") + "   ·   " + Get(cps.Checked ? "Cps" : "Counts") +
                         (Background != null && preview.SelectedIndex == 0 ? "    + " + Get("Background") : ""),
@@ -222,6 +224,8 @@ namespace BecquerelMonitor
                 if (e.ClipRectangle.Bottom <= plot.Top - LineHeight / 2) return;
                 if (frame.Profile != null) DrawVariability(g, plot);
                 else if (comparison != null) DrawComparison(g, plot);
+                else if (shiftReference != null)
+                    DrawPair(g, plot, view.Left, view.Right, 1, view.Scale, analysisSample, shiftReference, null);
                 else DrawSpectrum(g, plot);
                 DrawBand(g, plot);
                 axisY = plot.Bottom + 1;
@@ -278,7 +282,7 @@ namespace BecquerelMonitor
             }
         }
 
-        void DrawRange(Graphics g, Rectangle map, long start, long last, bool bg)
+        void DrawRange(Graphics g, Rectangle map, long start, long last, bool bg, bool overlay = false)
         {
             if (last < frame.View.Top || start >= frame.View.End) return;
             int y = RowY(start, map);
@@ -293,7 +297,7 @@ namespace BecquerelMonitor
                 int tracksLeft = TracksLeft(map);
                 g.FillRectangle(brush, tracksLeft, y, Math.Max(0, ChartRight - tracksLeft), height);
                 if (height >= LineHeight && map.Width > 150)
-                    TextAt(g, (bg ? Get("Background") + " " : "") + Format("Rows", start + 1, last + 1),
+                    TextAt(g, (bg ? Get(overlay ? "ShiftMapReference" : "Background") + " " : "") + Format("Rows", start + 1, last + 1),
                         color, map.Right - 185, y + 1, 180, TextFormatFlags.Right);
             }
         }
@@ -557,7 +561,7 @@ namespace BecquerelMonitor
             TextAt(g, Get("Band") + "    " + Axis(bandLow).ToString("0.##", Inv) + " – " +
                 Axis(bandHigh).ToString("0.##", Inv) + " " + kev.Text, Lines[0], x, y, w);
             if (Selection == null) return;
-            var shownBg = analysisBackground ?? Background;
+            var shownBg = shiftReference == null ? analysisBackground ?? Background : null;
             double seconds = analysisBackground?.Seconds ?? (Background == null ? 0 : BackgroundTime);
             long total = 0;
             double background = 0;
