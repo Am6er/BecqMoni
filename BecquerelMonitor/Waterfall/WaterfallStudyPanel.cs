@@ -27,12 +27,26 @@ namespace BecquerelMonitor
         SpectrogramSearchSettings SearchDefaults => SpectrogramSettings.Current.Search;
         bool useSeed;
         readonly Label scopeInfo=Caption();
-        readonly ComboBox searchKind=Options("AnalysisAny","AnalysisCounts","AnalysisShift");
+        readonly ComboBox searchKind=Options("AnalysisAny","AnalysisCounts","AnalysisShift","SpectrumShift");
         WaterfallDriftPoint[] driftResult;
+
+        static void ShiftOption(ComboBox box,bool available)
+        {
+            if(available && box.Items.Count==3) box.Items.Add(Get("SpectrumShift"));
+            if(!available && box.Items.Count==4)
+            {
+                if(box.SelectedIndex==3) box.SelectedIndex=0;
+                // SelectionChanged may have refreshed the same list.
+                if(box.Items.Count==4) box.Items.RemoveAt(3);
+            }
+        }
 
         void ShowScope()
         {
-            if (count<=0 || closed || searchScope==null) return;
+            if(closed || searchScope==null) return;
+            bool shifts=studyModel.SelectedIndex==0 && !RecordingNow;
+            ShiftOption(searchKind,shifts);
+            if(count<=0) return;
             if(activeHit!=null) latestRow.Visible=RecordingNow;
             string range=searchScope.SelectedIndex==1 ? RowSpan(First,Last) : RowSpan(0,count-1);
             if(useSeed && studyModel.SelectedIndex>0) range=RowSpan(First,count-1);
@@ -41,6 +55,7 @@ namespace BecquerelMonitor
             if (found!=null && found.Blocks.Count>0)
                 info+=Environment.NewLine+UTC(found.Blocks[0].Start)+" – "+UTC(found.Blocks.Last().End)+" UTC";
             else if(studyModel.SelectedIndex>0) info+=Environment.NewLine+Format("StudyScopeMin",SearchDefaults.Warmup);
+            if(!shifts) info+=Environment.NewLine+Get("ShiftUnavailable");
             scopeInfo.Text=info;
         }
 
@@ -66,7 +81,7 @@ namespace BecquerelMonitor
         }
         static string ModelName(int model) => Get(ModelKeys[model]);
         static string N(double n) => double.IsNaN(n) ? "—" : n.ToString("G7", Inv);
-        static string UTC(DateTime t) => t.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss.fff",Inv);
+        static string UTC(DateTime t) => t==DateTime.MinValue ? "" : t.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss.fff",Inv);
         static string RowSpan(long a, long b) => (a+1).ToString(Inv)+"–"+(b+1).ToString(Inv);
 
         Scan.Settings StudySettings(bool live)
@@ -74,6 +89,7 @@ namespace BecquerelMonitor
             var searchDefaults = SearchDefaults;
             int m = studyModel.SelectedIndex;
             if (live && m == 0) studyModel.SelectedIndex = m = 4;
+            ShiftOption(searchKind,m==0 && !live);
             return new Scan.Settings
             {
                 Live=live, Model=m, Warmup=searchDefaults.Warmup, Restart=searchDefaults.Restart,
@@ -146,6 +162,7 @@ namespace BecquerelMonitor
         static string ArchiveWindowDetails(Scan.Result r, Scan.Hit h)
         {
             if (h == null || h.StepHours > 0) return "";
+            if (h.ShiftOnly) return ShiftText(h);
             string note = ArchiveWindowNote(r, h);
             if (note.Length == 0) return "";
             // The later review can trim or replace the reference. Reconstruct the
@@ -163,6 +180,8 @@ namespace BecquerelMonitor
             string s = ModelName(r.Settings.Model) + " · " +
                 Format("AnalysisCoverage", searched, r.Valid, r.Skipped, r.Segments, r.EventCount);
             if (r.Settings.Model == 0) s += Environment.NewLine + ArchiveWindowNote(r, null);
+            if(r.Settings.Model>0) s+=Environment.NewLine+Get("ShiftUnavailable");
+            else if(!r.ShiftCompared) s+=Environment.NewLine+Get("ShiftNoComparison");
             if(r.Settings.Model>0) s += Environment.NewLine+Format("StudySummary",r.Trained,r.TrainingTime/3600,r.Ready,r.ReadyTime/3600,r.Rejected,r.Pending);
             if(r.Settings.Model>0 && r.Ready==0) s+=Environment.NewLine+Get("StudyStillCold");
             long windows = r.Hits.Sum(h => (long)h.Support.Count);
@@ -545,12 +564,12 @@ namespace BecquerelMonitor
         static StudyTable RiseTable(IEnumerable<Scan.Hit> rises)
         {
             var table = new StudyTable(Get("CpsRise"), "UTC start", "UTC end", Get("StudyRows"), Get("CpsStep"),
-                Get("StudyExposure"), Get("Cps"), Get("CpsReference"), Get("CpsPrevious"), Get("CpsRestarts"));
+                Get("StudyExposure"), Get("Cps"), Get("CpsReference"), Get("CpsPrevious"), Get("CpsRestarts"),Get("SpectrumShift"));
             table.RiseItems = rises.ToArray();
             foreach (var h in table.RiseItems)
                 table.Add(h.First,h.Last,UTC(h.Start),UTC(h.End),RowSpan(h.First,h.Last),h.StepHours,
                     h.Exposure,N(h.Observed/h.Exposure),RowSpan(h.SearchLeft,h.First-1),
-                    N(h.ReferenceCounts/h.ReferenceSeconds),h.Restarts);
+                    N(h.ReferenceCounts/h.ReferenceSeconds),h.Restarts,h.SpectrumShift ? ShiftText(h) : "");
             return table;
         }
 
@@ -565,6 +584,8 @@ namespace BecquerelMonitor
         {
             string text=Format("StudyOriginal",ModelName(h.Model),h.SearchLeft+1,h.SearchRight+1,
                 h.Exposure,h.ReferenceSeconds,h.Observed,h.Expected);
+            if(h.ShiftOnly) return ArchiveWindowDetails(r,h);
+            if(h.SpectrumShift) text+=Environment.NewLine+ShiftText(h);
             if (h.Model == 0) text += Environment.NewLine + ArchiveWindowDetails(r, h);
             if(h.Expected==0 && h.Observed>0) text+=Environment.NewLine+Get("StudyUnsupported");
             if(h.Model!=0) text+=Environment.NewLine+Get("StudyForecastOnly");
@@ -579,6 +600,14 @@ namespace BecquerelMonitor
         {
             if(found==null || !(hitList.SelectedItem is HitItem item)) return;
             var h=item.Hit;
+            if(h.ShiftOnly)
+            {
+                int index=found.Shifts.IndexOf(h);
+                if(index<0) return;
+                Tables("StudyWindows",SearchEvidence(found,h),
+                    EpisodeMeasurements(found.Hits.Count+index+1,h));
+                return;
+            }
             if (h.StepHours > 0)
             {
                 Tables("CpsRise", RiseText(h) + Environment.NewLine + Get("CpsRiseHint"), RiseTable(new[] { h }));
@@ -588,7 +617,7 @@ namespace BecquerelMonitor
                 Get("StudyExpected"),"√D",Get("StudyMode"),Get("StudyRows")+" ±");
             string Band(int a,int b)=>a<0 ? Get("AnalysisTotal") : Format("AnalysisChannels",a,b);
             table.Add(h.First,h.Last,RowSpan(h.First,h.Last),h.Exposure,Band(h.Low,h.High),h.Observed,h.Expected,h.Score,
-                Get(h.Shape ? "AnalysisByShape":"AnalysisByTime"),RowSpan(h.SearchLeft,h.SearchRight));
+                Get(h.ShiftOnly ? "SpectrumShift" : h.Shape ? "AnalysisByShape":"AnalysisByTime"),RowSpan(h.SearchLeft,h.SearchRight));
             foreach(var e in h.Support) table.Add(e.First,e.Last,RowSpan(e.First,e.Last),e.Seconds,Band(e.Low,e.High),
                 e.Observed,e.Expected,Math.Sign(e.Observed-e.Expected)*Math.Abs(e.Score),Get(e.Shape?"AnalysisByShape":"AnalysisByTime"),RowSpan(e.Left,e.Right));
             Tables("StudyWindows",SearchEvidence(found,h),table);

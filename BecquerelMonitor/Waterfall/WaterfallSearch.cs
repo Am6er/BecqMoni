@@ -15,7 +15,7 @@ namespace BecquerelMonitor
             internal readonly List<Hit> Singles = new List<Hit>();
             internal double[] Previous;
             internal double PreviousSeconds;
-            internal bool InitialUnstable;
+            internal bool InitialUnstable, ShiftCompared;
             internal Settings Settings;
             internal int Groups, Channels;
             internal readonly List<Block> Blocks = new List<Block>();
@@ -34,7 +34,24 @@ namespace BecquerelMonitor
             public int Segments;
             internal WaterfallCpsOverview Overview;
             internal readonly List<Hit> Rises = new List<Hit>();
-            internal int EventCount => Hits.Count + Rises.Count;
+            internal readonly List<Hit> Shifts = new List<Hit>();
+            internal IEnumerable<Hit> BackgroundExclusions
+            {
+                get
+                {
+                    foreach(var h in Hits) yield return h;
+                    foreach(var h in Shifts) yield return h;
+                }
+            }
+
+            internal bool Busy(long first,long last)
+            {
+                foreach(var h in BackgroundExclusions)
+                    if(h.First<=last && Math.Max(h.Last,h.EpisodeLast)>=first) return true;
+                return false;
+            }
+
+            internal int EventCount => Hits.Count + Rises.Count + Shifts.Count;
             internal List<WaterfallCpsOverview.Period> Periods;
         }
         internal sealed class Segment { public long First, Last; public double Rate; }
@@ -43,7 +60,28 @@ namespace BecquerelMonitor
         {
             public long First, Last, BeforeFirst = -1, BeforeLast = -1, AfterFirst = -1, AfterLast = -1;
             public int Low = -1, High = -1;
-            public bool Drift, Shape;
+            public bool Drift, Shape, SpectrumShift, ShiftOnly;
+            public int ShiftLines, StableLines, ProfilePairs;
+            public bool ShiftEnergy;
+            public string ProfileRows;
+            // ShiftSource remains the extreme window for drill-down and matching.
+            // Only a measurement spanning this exact interval can represent the whole.
+            public Hit ShiftSource, ShiftEnvelope;
+            public bool AsymmetricShift;
+            internal Hit ShiftSummary => ShiftEnvelope ?? ShiftSource ?? this;
+            internal bool TentativeShift => AsymmetricShift || ProfilePairs<2;
+            public List<Hit> ShiftWindows;
+
+            // Keep the measured windows separate from the episode summary.
+            internal Hit NewEpisode()
+            {
+                var episode=(Hit)MemberwiseClone();
+                episode.ShiftWindows=new List<Hit> { this };
+                episode.ShiftSource=this;
+                episode.Support=new List<Evidence>();
+                return episode;
+            }
+            public double ShiftPercent = double.NaN;
             public double Observed, Expected, Score;
             public double Exposure, ReferenceSeconds, ReferenceCounts, LocalP = double.NaN;
             public long SearchLeft, SearchRight;
@@ -125,6 +163,7 @@ namespace BecquerelMonitor
             long rowsInBlock = 0;
             int segmentStart = 0;
             var online = settings.Model > 0;
+            var shifts = online ? null : new ShiftMonitor(result,token);
             if (!online) result.Overview = new WaterfallCpsOverview();
             var monitor = online ? new Monitor(result, dimensions, token) : null;
             var recent = new List<Block>(5);
@@ -156,6 +195,7 @@ namespace BecquerelMonitor
                 }
                 else
                 {
+                    shifts.Break();
                     Analyze(blocks, segmentStart, blocks.Count, result, low, high, groups, channels, peakLo, peakHi, token);
                     blocks.Clear();
                 }
@@ -264,6 +304,7 @@ namespace BecquerelMonitor
                 }
                 if (!online)
                 {
+                    shifts.Observe(i,start,end,seconds,prefix[channels],bins,wide);
                     // Only the overview may retain a short pause across a session restart.
                     // The detector and its reference always respect the original breaks.
                     double pause = (start - previousEnd).TotalSeconds;
@@ -294,11 +335,876 @@ namespace BecquerelMonitor
                 result.Rises.AddRange(result.Overview.Rises);
             }
             FinalizeSearch(result, token);
+            shifts?.Mark(result.Hits);
+            shifts?.Mark(result.Rises);
             result.Hits.Sort((a,b) => a.First.CompareTo(b.First));
             progress?.Invoke(100);
             return result;
         }
 
+
+
+        // Multiscale box filter. Scores rank local maxima only; they are not
+        // corrected probabilities. Each accepted feature owns both side bands.
+        internal sealed class Peak
+        {
+            internal double Center, Error, Score;
+            internal int Radius;
+        }
+
+        internal static List<Peak> Locate(long[] counts, double[] prefix, int low, int high,
+            int minRadius, int maxRadius, double threshold, CancellationToken token = default(CancellationToken))
+        {
+            token.ThrowIfCancellationRequested();
+            int n = counts.Length;
+            low = Math.Max(0, low);
+            high = Math.Min(n-1, high);
+            var candidates = new List<Peak>();
+            int start = Math.Max(0, low - 2*maxRadius - 1);
+            prefix[start] = 0;
+            for (int i=start; i<=Math.Min(n-1, high+2*maxRadius+1); i++)
+                prefix[i+1] = prefix[i] + counts[i];
+            for (int r=minRadius; r<=maxRadius; r=Math.Max(r+1, r*3/2))
+            {
+                token.ThrowIfCancellationRequested();
+                int step=Math.Max(1,r/4);
+                double Score(int i)
+                {
+                    double left=prefix[i-r]-prefix[i-2*r];
+                    double right=prefix[i+2*r+1]-prefix[i+r+1];
+                    double mid=prefix[i+r+1]-prefix[i-r];
+                    double scale=(2*r+1.0)/(2*r);
+                    if (mid<=0 || mid<=2*scale*Math.Max(left,right)) return 0;
+                    return (mid-scale*(left+right))/Math.Sqrt(mid+scale*scale*(left+right));
+                }
+                int end=Math.Min(high,n-1-2*r);
+                double previous=0;
+                for (int i=Math.Max(low,2*r); i<=end; i+=step)
+                {
+                    if(((i/step)&255)==0) token.ThrowIfCancellationRequested();
+                    double score=Score(i);
+                    // Quantised lines can have a flat maximum, especially one-bin peaks.
+                    bool top=score>=threshold && score>=previous && (i+step>end || score>=Score(i+step));
+                    previous=score;
+                    if (!top) continue;
+                    double left=(prefix[i-r]-prefix[i-2*r])/r;
+                    double right=(prefix[i+2*r+1]-prefix[i+r+1])/r;
+                    double sum=0, moment=0, noise=0, lx=0, rx=0;
+                    for (int d=-r; d<=r; d++)
+                    {
+                        double t=0.5+d/(3.0*r+1);
+                        double net=counts[i+d]-left*(1-t)-right*t;
+                        sum+=net;
+                        moment+=net*d;
+                        noise+=counts[i+d]*(double)d*d;
+                        lx+=d*(1-t);
+                        rx+=d*t;
+                    }
+                    if (!(sum>0) || Math.Abs(moment)>0.55*r*sum) continue;
+                    double center=i+moment/sum;
+                    if (center<low || center>high) continue;
+                    candidates.Add(new Peak { Center=center, Radius=r, Score=score,
+                        Error=Math.Max(0.03,Math.Sqrt(noise+(left*lx*lx+right*rx*rx)/r)/sum) });
+                }
+            }
+            candidates.Sort((a,b)=>a.Score==b.Score ? a.Radius.CompareTo(b.Radius) : b.Score.CompareTo(a.Score));
+            var peaks=new List<Peak>();
+            foreach (var peak in candidates)
+            {
+                token.ThrowIfCancellationRequested();
+                bool overlap=false;
+                foreach (var other in peaks)
+                    if (Math.Abs(other.Center-peak.Center)<=2*(peak.Radius+other.Radius))
+                    { overlap=true; break; }
+                if (!overlap) peaks.Add(peak);
+                if (peaks.Count>=24) break;
+            }
+            return peaks;
+        }
+
+        // Compare non-overlapping live-time windows with the first usable
+        // reference. Short windows borrow a completed longer reference.
+        // Never carry spectra across EndPart.
+        sealed class ShiftMonitor
+        {
+            sealed class Window
+            {
+                internal long First, Last;
+                internal DateTime Start, End;
+                internal double Seconds, Total;
+                internal List<Peak> Lines;
+                internal long[] Spectrum;
+                internal int QuietWindows;
+                internal string ProfileRows;
+                internal long ProfileLast;
+                internal Window PreviousProfile;
+                internal static string Rows(Window w) =>
+                    string.Format(System.Globalization.CultureInfo.InvariantCulture,"{0}–{1}",w.First+1,w.Last+1);
+                internal void Seed(long[] counts)
+                {
+                    Spectrum=(long[])counts.Clone();
+                    ProfileRows=Rows(this);
+                    ProfileLast=Last;
+                    QuietWindows=1;
+                }
+                internal void Pool(Window w,long[] counts)
+                {
+                    // A fast window may straddle the latest profile update.
+                    PreviousProfile=null;
+                    PreviousProfile=(Window)MemberwiseClone();
+                    Spectrum=(long[])Spectrum.Clone();
+                    for(int i=0;i<counts.Length;i++) Spectrum[i]+=counts[i];
+                    ProfileRows+=", "+Rows(w);
+                    ProfileLast=w.Last;
+                    QuietWindows++;
+                }
+            }
+            sealed class Track
+            {
+                internal readonly long[] Counts;
+                internal readonly double Duration;
+                internal Window Current, Reference;
+                internal bool Borrowed;
+                internal readonly List<Hit> Mixtures=new List<Hit>();
+                internal Track(int channels, double duration)
+                {
+                    Counts=new long[channels];
+                    Duration=duration;
+                }
+            }
+            readonly Result result;
+            readonly Track[] tracks;
+            readonly Track[] fast;
+            readonly CancellationToken token;
+            double pendingSeconds;
+            readonly double[] prefix;
+            readonly List<Hit> candidates=new List<Hit>();
+            readonly Track[] scales;
+            readonly double[] axis;
+
+            internal ShiftMonitor(Result search, CancellationToken token)
+            {
+                result=search;
+                int n=search.Channels;
+                this.token=token;
+                prefix=new double[n+1];
+                fast=new[]{new Track(n,30),new Track(n,120)};
+                tracks=new[]{new Track(n,300),new Track(n,1800),new Track(n,3600)};
+                scales=new[]{fast[0],fast[1],tracks[0],tracks[1],tracks[2]};
+                var cal=search.Calibration;
+                if (cal==null || cal.Length<2 || cal.Length>8) return;
+                var energy=new double[n];
+                for(int i=0;i<n;i++)
+                {
+                    for(int k=cal.Length-1;k>=0;k--) energy[i]=energy[i]*i+cal[k];
+                    if(double.IsNaN(energy[i]) || double.IsInfinity(energy[i]) ||
+                        i>0 && energy[i]<=energy[i-1]) return;
+                }
+                axis=energy;
+            }
+
+            double Position(double channel)
+            {
+                if(axis==null) return channel;
+                int i=(int)channel;
+                return axis[i]+(axis[i+1]-axis[i])*(channel-i);
+            }
+
+            static Peak Nearest(List<Peak> lines, Peak target)
+            {
+                Peak best=null;
+                foreach(var p in lines)
+                    if(best==null || Math.Abs(p.Center-target.Center)<Math.Abs(best.Center-target.Center)) best=p;
+                return best;
+            }
+
+            // Estimate the odd residual after fitting a Gaussian and a local
+            // straight background. Project out position as well as width:
+            // a centroid error alone must not be evidence for a doublet.
+            bool Profile(long[] counts, Peak p, out double skew, out double width)
+            {
+                skew=width=0;
+                if(p.Radius<4 || p.Score<10) return false;
+                int lo=Math.Max(0,(int)Math.Round(p.Center)-2*p.Radius);
+                int hi=Math.Min(counts.Length-1,(int)Math.Round(p.Center)+2*p.Radius);
+                double center=p.Center, sigma=p.Radius/2.5;
+                double background=0, slope=0, amplitude=0;
+                var m=new double[6,8];
+                var basis=new double[6];
+                for(int pass=0;pass<6;pass++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    int n=pass==5 ? 6 : 5;
+                    Array.Clear(m,0,m.Length);
+                    for(int i=lo;i<=hi;i++)
+                    {
+                        double u=(i-center)/sigma;
+                        double g=Math.Exp(-0.5*u*u);
+                        basis[0]=1; basis[1]=u; basis[2]=g;
+                        basis[3]=g*u; basis[4]=g*u*u; basis[5]=g*u*u*u;
+                        double weight=1/Math.Max(1,background+slope*u+amplitude*g);
+                        for(int j=0;j<n;j++)
+                        {
+                            double v=weight*basis[j];
+                            for(int k=0;k<n;k++) m[j,k]+=v*basis[k];
+                            m[j,6]+=v*counts[i];
+                        }
+                    }
+                    // Last column gives the variance of the cubic coefficient.
+                    m[5,7]=1;
+                    for(int j=0;j<n;j++)
+                    {
+                        double pivot=m[j,j];
+                        if(!(pivot>1e-12)) return false;
+                        for(int k=j;k<8;k++) m[j,k]/=pivot;
+                        for(int r=0;r<n;r++) if(r!=j)
+                        {
+                            double factor=m[r,j];
+                            for(int k=j;k<8;k++) m[r,k]-=factor*m[j,k];
+                        }
+                    }
+                    background=m[0,6]; slope=m[1,6]; amplitude=m[2,6];
+                    if(!(amplitude>0)) return false;
+                    if(n==6)
+                    {
+                        if(!(m[5,7]>0)) return false;
+                        skew=m[5,6]/Math.Sqrt(m[5,7]);
+                        width=sigma;
+                        return !double.IsNaN(skew) && !double.IsInfinity(skew);
+                    }
+                    double dx=m[3,6]/amplitude, ds=m[4,6]/amplitude;
+                    if(pass==4 && (Math.Abs(dx)>0.12 || Math.Abs(ds)>0.12)) return false;
+                    center+=sigma*Math.Max(-0.6,Math.Min(0.6,dx));
+                    sigma*=1+Math.Max(-0.25,Math.Min(0.25,ds));
+                    if(!(sigma>=0.18*p.Radius && sigma<=0.72*p.Radius) ||
+                        Math.Abs(center-p.Center)>0.45*p.Radius) return false;
+                }
+                return false;
+            }
+
+            enum ShapeCheck { Unresolved, Mixed, Clear, Asymmetric }
+
+            // Distinguish a reversal between populated bins from the
+            // translation of isolated single-bin peaks onto empty support.
+            static bool SharedBins(long[] a,long[] b,Peak p,Peak q)
+            {
+                int x=(int)Math.Round(p.Center), y=(int)Math.Round(q.Center);
+                if(x==y) return true;
+                if(!(a[x]>a[y] && b[y]>b[x] && a[y]>0 && b[x]>0)) return false;
+                // Even a weak component can be resolved on empty support:
+                // a common empty bin separates the two occupied centres.
+                if(a[y]<Math.Sqrt(a[x]) || b[x]<Math.Sqrt(b[y]))
+                {
+                    bool separated=false;
+                    for(int i=Math.Min(x,y)+1;i<Math.Max(x,y);i++)
+                        if(a[i]==0 && b[i]==0) { separated=true; break; }
+                    if(!separated) return false;
+                }
+                // A translated narrow peak may cover both centres. Compare
+                // the flanks at equal offsets, allowing a common rate change.
+                // Allow one count of rounding on populated flanks. The
+                // comparison radius also includes the distance travelled,
+                // so it must not control this tolerance. Keep empty bins exact.
+                int r=Math.Max(Math.Abs(y-x),Math.Max(p.Radius,q.Radius));
+                if(Math.Min(x,y)<r || Math.Max(x,y)+r>=a.Length) return true;
+                // Estimate each continuum from the flanks, excluding both
+                // the maximum and the two endpoints (one can be the other line).
+                // A remaining shoulder is evidence of two occupied components.
+                double baseA=0, baseB=0;
+                if(r>1)
+                {
+                    for(int i=1;i<r;i++)
+                    {
+                        baseA+=(double)a[x-i]+a[x+i];
+                        baseB+=(double)b[y-i]+b[y+i];
+                    }
+                    baseA/=2*(r-1);
+                    baseB/=2*(r-1);
+                }
+                double heightA=a[x]-baseA, heightB=b[y]-baseB;
+                for(int i=-r;i<=r;i++)
+                {
+                    if(i==0) continue;
+                    double u=a[x+i],v=b[y+i];
+                    double raw=u*b[y]-v*a[x];
+                    if(u==v || raw==0) continue;
+                    if(u>0 && v>0 && Math.Abs(raw)<=Math.Max(a[x],b[y])) continue;
+                    if(r==1 || heightA<=0 || heightB<=0) return true;
+                    // Allow different additive offsets as well as peak scale.
+                    // Keep changes of support exact on a zero continuum.
+                    double residual=(u-baseA)*heightB-(v-baseB)*heightA;
+                    if(residual==0) continue;
+                    if(u==0 || v==0 || Math.Abs(residual)>Math.Max(heightA,heightB)) return true;
+                }
+                return false;
+            }
+
+            struct Vote
+            {
+                internal Peak From, To;
+                internal double Transfer;
+            }
+
+            ShapeCheck Mixture(Window a, long[] counts, double shift, Vote[] votes, int index, int size, out int paired)
+            {
+                // As weight moves to the other member of a close pair, its
+                // shoulder appears on the leading side in the reference,
+                // then on the trailing side. During a ramp the line broadens.
+                paired=0;
+                double before=0, after=0, broadening=0;
+                int fitted=0, shared=0;
+                for(int i=index;i<index+size;i++)
+                {
+                    var p=votes[i].From;
+                    var q=votes[i].To;
+                    if(Math.Max(p.Radius,q.Radius)<4 && SharedBins(a.Spectrum,counts,p,q)) shared++;
+                    if(Math.Abs(q.Center-p.Center)>1.5*p.Radius) continue;
+                    if(!Profile(a.Spectrum,p,out double left,out double width)) continue;
+                    before+=Math.Max(-4,Math.Min(4,left))*Math.Sign(shift);
+                    fitted++;
+                    if(!Profile(counts,q,out double right,out double width2)) continue;
+                    after-=Math.Max(-4,Math.Min(4,right))*Math.Sign(shift);
+                    broadening+=Math.Max(-0.3,Math.Min(0.3,width2/width-1));
+                    paired++;
+                }
+                return ClassifyProfiles(fitted,paired,shared,before,after,broadening);
+            }
+
+            static ShapeCheck ClassifyProfiles(int fitted,int paired,int shared,double before,double after,double broadening)
+            {
+                if(shared>=2) return ShapeCheck.Mixed;
+                if(fitted<2) return ShapeCheck.Unresolved;
+                double leading=before/Math.Sqrt(fitted);
+                if(paired>=2)
+                {
+                    double trailing=after/Math.Sqrt(paired);
+                    if(leading>1.5 && broadening>0.09*paired) return ShapeCheck.Mixed;
+                    if(leading>1 && trailing>1 && leading+trailing>4.6) return ShapeCheck.Mixed;
+                    // A persistent tail on the same side is compatible with
+                    // a translating asymmetric peak.
+                    if(trailing < -2 && broadening<0.06*paired) return ShapeCheck.Clear;
+                    // A leading shoulder alone does not establish a change of
+                    // composition. Retain the candidate, explicitly tentative,
+                    // if all fitted profiles are paired, the aggregate tail
+                    // stays on the same side and the peaks do not widen overall.
+                    if(leading>3.2 && shared==0 && paired==fitted && trailing<0 && broadening<=0)
+                        return ShapeCheck.Asymmetric;
+                }
+                return leading>3.2 ? ShapeCheck.Mixed : paired>=2 ? ShapeCheck.Clear : ShapeCheck.Unresolved;
+            }
+
+            // Weak peaks need independent evidence of redistribution between
+            // two disjoint bands. Condition on the counts in both bands so
+            // that a common rate change contributes no evidence.
+            static double Transfer(Window a,long[] counts,Peak p,Peak q)
+            {
+                int x=(int)Math.Round(p.Center), y=(int)Math.Round(q.Center);
+                int r=Math.Min((Math.Abs(y-x)-1)/2,Math.Min(p.Radius,q.Radius)*2/3);
+                if(r<2 || r<Math.Max(p.Radius,q.Radius)/3) return 0;
+                double ax=0,ay=0,bx=0,by=0;
+                for(int i=-r;i<=r;i++)
+                {
+                    ax+=a.Spectrum[x+i]; ay+=a.Spectrum[y+i];
+                    bx+=counts[x+i]; by+=counts[y+i];
+                }
+                if(!(ax>ay && by>bx)) return 0;
+                return Gain(ax,bx,ax+ay,bx+by)+Gain(ay,by,ax+ay,bx+by);
+            }
+
+            void Compare(Window a, Window b, Track track, bool borrowed, bool weak)
+            {
+                var counts=track.Counts;
+                var votes=new double[a.Lines.Count];
+                var matches=new Vote[a.Lines.Count];
+                int count=0;
+                int stable=0, matched=0;
+                foreach(var p in a.Lines)
+                {
+                    var q=Nearest(b.Lines,p);
+                    if(q==null || Nearest(a.Lines,q)!=p ||
+                        Math.Max(p.Radius,q.Radius)>2.5*Math.Min(p.Radius,q.Radius)) continue;
+                    double origin=Position(p.Center);
+                    if(!(origin>0)) continue;
+                    double shift=100*(Position(q.Center)-origin)/origin;
+                    double uncertainty=Math.Sqrt(p.Error*p.Error+q.Error*q.Error);
+                    double delta=Math.Abs(q.Center-p.Center);
+                    if(Math.Abs(shift)>14) continue;
+                    // A comparison is possible even below the reporting threshold.
+                    matched++;
+                    if(delta<=2*uncertainty || Math.Abs(shift)<0.35) { stable++; continue; }
+                    double transfer=weak ? Transfer(a,counts,p,q) : 0;
+                    bool needsTransfer=q.Score<6 || delta<4*uncertainty;
+                    if(needsTransfer && (transfer<16 || delta<2.5*uncertainty)) continue;
+                    if(delta<0.12*Math.Max(p.Radius,q.Radius) || Math.Abs(shift)<0.7) continue;
+                    votes[count]=shift;
+                    matches[count]=new Vote { From=p, To=q, Transfer=needsTransfer ? -transfer : transfer };
+                    count++;
+                }
+                if(matched>=2) result.ShiftCompared=true;
+                // Pool only the first undisturbed windows for the reference
+                // profile. Neither peak positions nor event exposure changes.
+                if(!borrowed && a.QuietWindows<6)
+                {
+                    if(count==0 && stable>=Math.Max(2,a.Lines.Count/2))
+                    {
+                        a.Pool(b,counts);
+                    }
+                    else a.QuietWindows=6;
+                }
+                if(count<2) return;
+                Array.Sort(votes,matches,0,count);
+                int best=0, index=0;
+                for(int i=0;i<count;i++)
+                {
+                    int j=i+1;
+                    while(j<count && Math.Sign(votes[j])==Math.Sign(votes[i]) &&
+                        votes[j]-votes[i]<=Math.Max(GroupingFloor,0.25*Math.Min(Math.Abs(votes[i]),Math.Abs(votes[j])))) j++;
+                    if(j-i>best) { best=j-i; index=i; }
+                }
+                if(best<2 || best<=stable || best*2<=count) return;
+                if(weak)
+                {
+                    // Negative entries identify votes requiring an extra
+                    // transfer test. Consider only peaks in the winning group.
+                    double first=0, second=0;
+                    bool needed=false;
+                    for(int k=index;k<index+best;k++)
+                    {
+                        if(matches[k].Transfer<0) needed=true;
+                        double value=Math.Abs(matches[k].Transfer);
+                        if(value>first) { second=first; first=value; }
+                        else if(value>second) second=value;
+                    }
+                    if(needed && (second<16 || first+second<64)) return;
+                }
+                double median=(votes[index+(best-1)/2]+votes[index+best/2])/2;
+                var shape=Mixture(a,counts,median,matches,index,best,out int pairs);
+                // Near zero, a brief redistribution within unresolved peaks
+                // can mimic agreement: the tolerance bands around a stationary
+                // and a moving group overlap up to twice the grouping tolerance.
+                // Only in this ambiguous region require two fast displacements
+                // of at least one initial profile sigma. Wider shifts should
+                // not be lost solely because the peaks themselves are broad.
+                bool ambiguous=pairs<2 && track.Duration<300 && Math.Abs(median)<=2*GroupingFloor;
+                int separated=0;
+                if(ambiguous)
+                {
+                    for(int k=index;k<index+best;k++)
+                    {
+                        var p=matches[k].From;
+                        var q=matches[k].To;
+                        if(Math.Abs(q.Center-p.Center)>=Math.Min(p.Radius,q.Radius)/2.5) separated++;
+                    }
+                }
+                if(shape==ShapeCheck.Mixed || shape==ShapeCheck.Unresolved && stable>0)
+                {
+                    track.Mixtures.Add(new Hit { First=b.First,Last=b.Last,BeforeFirst=a.First,
+                        BeforeLast=a.Last,ShiftPercent=median });
+                    return;
+                }
+                // Missing support is not evidence of a mixture. Do not veto
+                // an independently measured shift on a different time scale.
+                if(ambiguous && separated<2) return;
+                candidates.Add(new Hit { First=b.First,Last=b.Last,Start=b.Start,End=b.End,
+                    Exposure=b.Seconds,Observed=b.Total,Expected=a.Total*b.Seconds/a.Seconds,
+                    BeforeFirst=a.First,BeforeLast=a.Last,ReferenceSeconds=a.Seconds,ReferenceCounts=a.Total,
+                    SearchLeft=a.First,SearchRight=b.Last,Score=double.NaN,ShiftOnly=true,SpectrumShift=true,
+                    ShiftLines=best,ShiftPercent=median,ShiftEnergy=axis!=null,
+                    AsymmetricShift=shape==ShapeCheck.Asymmetric,
+                    StableLines=stable,ProfilePairs=pairs,ProfileRows=a.ProfileRows });
+            }
+
+            const double GroupingFloor=0.65; // Percentage points.
+            static bool Consistent(double x,double y)
+            {
+                return Math.Sign(x)==Math.Sign(y) &&
+                    Math.Abs(x-y)<=Math.Max(GroupingFloor,0.25*Math.Min(Math.Abs(x),Math.Abs(y)));
+            }
+
+            // A new reference may already contain a measured shift. Keep
+            // the original reference only if at least two of its lines in
+            // the aggregate agree with the motion seen inside that window.
+            Window InitialReference(Window w)
+            {
+                foreach(var t in fast)
+                {
+                    var early=t.Reference;
+                    if(early==null || early.First!=w.First || early.Last>=w.Last) continue;
+                    foreach(var h in candidates)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if(h.BeforeFirst!=early.First || h.BeforeLast!=early.Last ||
+                            h.First<=early.Last || h.Last>w.Last || WithinMixture(h)) continue;
+                        int moving=0;
+                        foreach(var p in early.Lines)
+                        {
+                            var q=Nearest(w.Lines,p);
+                            if(q==null || Nearest(early.Lines,q)!=p) continue;
+                            double origin=Position(p.Center);
+                            if(!(origin>0) || !Consistent(h.ShiftPercent,100*(Position(q.Center)/origin-1))) continue;
+                            if(++moving>=2) return early;
+                        }
+                    }
+                }
+                return null;
+            }
+
+            // A long first window can average two different line ratios.
+            // Require two disjoint observations against the same earlier
+            // reference. Reuse that reference for both directions, including
+            // the apparent reverse motion when the original ratio returns.
+            Window EarlierReference(Window w)
+            {
+                var early=tracks[0].Reference;
+                if(early==null || early.First!=w.First || early.Last>=w.Last) return null;
+                foreach(var scale in scales)
+                {
+                    bool positive=false, negative=false;
+                    foreach(var m in scale.Mixtures)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if(m.BeforeFirst!=early.First || m.BeforeLast!=early.Last ||
+                            m.First<=early.Last || m.Last>w.Last) continue;
+                        if(m.ShiftPercent>0 ? positive : negative) return early;
+                        if(m.ShiftPercent>0) positive=true; else negative=true;
+                    }
+                }
+                return null;
+            }
+
+            void Finish(Track t)
+            {
+                var w=t.Current;
+                if(w==null) return;
+                w.Lines=Locate(t.Counts,prefix,1,t.Counts.Length-2,1,Math.Max(1,t.Counts.Length/16),6,token);
+                if(w.Lines.Count>=2)
+                {
+                    if(t.Reference==null)
+                    {
+                        t.Reference=EarlierReference(w) ?? InitialReference(w);
+                        t.Borrowed=t.Reference!=null;
+                        if(t.Reference==null)
+                        {
+                            w.Seed(t.Counts);
+                            t.Reference=w;
+                        }
+                    }
+                    else Compare(t.Reference,w,t,t.Borrowed,false);
+                }
+                Array.Clear(t.Counts,0,t.Counts.Length);
+                t.Current=null;
+            }
+
+            void FinishFast(Track t)
+            {
+                var w=t.Current;
+                if(w==null) return;
+                var reference=tracks[0].Reference;
+                bool weak=t.Duration>30;
+                if(weak && reference!=null && reference.Lines.Count<4)
+                    for(int i=1;i<tracks.Length;i++)
+                    {
+                        var longer=tracks[i].Reference;
+                        if(longer!=null && longer.Last<w.First && longer.First==reference.First)
+                            reference=longer;
+                    }
+                // Bootstrap from a local reference until a longer one is available.
+                if(reference==null || reference.Last>=w.First) reference=t.Reference;
+                if(reference!=null && reference.ProfileLast>=w.First) reference=reference.PreviousProfile;
+                bool usable=w.Seconds>=0.75*t.Duration ||
+                    !weak && w.First==w.Last && w.Seconds>=t.Duration/2;
+                if(reference==null && usable)
+                {
+                    w.Lines=Locate(t.Counts,prefix,1,t.Counts.Length-2,1,Math.Max(1,t.Counts.Length/16),6,token);
+                    if(w.Lines.Count>=2)
+                    {
+                        t.Reference=InitialReference(w);
+                        if(t.Reference==null) { w.Seed(t.Counts); t.Reference=w; }
+                    }
+                }
+                else if(reference!=null && reference.ProfileLast<w.First && usable)
+                {
+                    // Preserve strong matches. If a short window has no decision,
+                    // try the same two-line transfer test as at 120 seconds.
+                    int found=candidates.Count, veto=t.Mixtures.Count;
+                    w.Lines=Locate(t.Counts,prefix,1,t.Counts.Length-2,1,Math.Max(1,t.Counts.Length/16),3.7,token);
+                    if(!weak)
+                    {
+                        var all=w.Lines;
+                        w.Lines=all.FindAll(p=>p.Score>=6);
+                        if(w.Lines.Count>=2) Compare(reference,w,t,true,false);
+                        w.Lines=all;
+                    }
+                    if(w.Lines.Count>=2 && candidates.Count==found && t.Mixtures.Count==veto)
+                        Compare(reference,w,t,true,true);
+                }
+                Array.Clear(t.Counts,0,t.Counts.Length);
+                t.Current=null;
+            }
+
+            internal void Observe(long row,DateTime start,DateTime end,double seconds, double total,
+                int[] bins,uint[] wide)
+            {
+                pendingSeconds+=seconds;
+                if(pendingSeconds>=tracks[tracks.Length-1].Duration)
+                {
+                    Drain(row);
+                    pendingSeconds=0;
+                }
+                foreach(var track in fast)
+                {
+                    if(track.Current!=null && track.Current.Seconds+seconds>track.Duration) FinishFast(track);
+                    // Keep consecutive indivisible rows on the same track,
+                    // even when their durations straddle the 120 s boundary.
+                    // Large windows are built independently below.
+                    bool single=track==fast[0] && seconds>=track.Duration/2 && seconds<=tracks[tracks.Length-1].Duration;
+                    if(single && track.Current!=null) FinishFast(track);
+                    if(!single && seconds>track.Duration) { track.Reference=null; continue; }
+                    Append(track,row,start,end,seconds,total,bins,wide);
+                    if(single || track.Current.Seconds>=track.Duration) FinishFast(track);
+                }
+                // Flush already propagated previous rows to every longer track.
+                // A long row must enter each eligible track exactly once.
+                var t=tracks[0];
+                if(seconds>t.Duration)
+                {
+                    if(seconds>tracks[tracks.Length-1].Duration) { Break(); return; }
+                    Flush();
+                    foreach(var track in tracks)
+                    {
+                        if(seconds>track.Duration) { Finish(track); track.Reference=null; continue; }
+                        if(track.Current!=null && track.Current.Seconds+seconds>track.Duration) Finish(track);
+                        Append(track,row,start,end,seconds,total,bins,wide);
+                        if(track.Current.Seconds>=track.Duration) Finish(track);
+                    }
+                    return;
+                }
+                if(t.Current!=null && t.Current.Seconds+seconds>t.Duration) Flush();
+                Append(t,row,start,end,seconds,total,bins,wide);
+                if(t.Current.Seconds>=t.Duration) Flush();
+            }
+
+            static void Append(Track t,long row,DateTime start,DateTime end,double seconds,double total,
+                int[] bins,uint[] wide)
+            {
+                var w=t.Current ?? (t.Current=new Window { First=row,Start=start });
+                w.Last=row; w.End=end; w.Seconds+=seconds; w.Total+=total;
+                if(wide==null) for(int i=0;i<bins.Length;i++) t.Counts[i]+=bins[i];
+                else for(int i=0;i<t.Counts.Length;i++) t.Counts[i]+=wide[i];
+            }
+
+            void Flush()
+            {
+                var w=tracks[0].Current;
+                if(w==null) return;
+                for(int j=1;j<tracks.Length;j++)
+                {
+                    var t=tracks[j];
+                    if(t.Current!=null && t.Current.Seconds+w.Seconds>t.Duration) Finish(t);
+                    var v=t.Current ?? (t.Current=new Window { First=w.First,Start=w.Start });
+                    v.Last=w.Last; v.End=w.End; v.Seconds+=w.Seconds; v.Total+=w.Total;
+                    for(int i=0;i<t.Counts.Length;i++) t.Counts[i]+=tracks[0].Counts[i];
+                    if(v.Seconds>=t.Duration) Finish(t);
+                }
+                Finish(tracks[0]);
+            }
+
+            bool WithinMixture(Hit h)
+            {
+                // A shorter spectrum may not resolve the shoulders. Require
+                // full containment, the same reference and compatible motion.
+                foreach(var scale in scales)
+                {
+                    // Windows at each individual scale are disjoint.
+                    var list=scale.Mixtures;
+                    int lo=0, hi=list.Count;
+                    while(lo<hi)
+                    {
+                        int mid=lo+(hi-lo)/2;
+                        if(list[mid].Last<h.Last) lo=mid+1; else hi=mid;
+                    }
+                    if(lo==list.Count) continue;
+                    var m=list[lo];
+                    if(m.First<=h.First && m.BeforeFirst==h.BeforeFirst && m.BeforeLast==h.BeforeLast &&
+                        Consistent(m.ShiftPercent,h.ShiftPercent)) return true;
+                }
+                return false;
+            }
+
+            // Keep a measured envelope when compatible shorter observations
+            // span both halves. Nested measurements are evidence, not extra
+            // counts or exposure. Never join opposite directions or parts.
+            static void Cover(List<Hit> accepted,int start,Hit enclosing)
+            {
+                int end=start, agreeing=0;
+                long middle=enclosing.First+(enclosing.Last-enclosing.First)/2;
+                bool left=false, right=false;
+                while(end<accepted.Count && accepted[end].First<=enclosing.Last)
+                {
+                    var h=accepted[end++];
+                    if(h.First<enclosing.First || h.Last>enclosing.Last ||
+                        Math.Sign(h.ShiftPercent)!=Math.Sign(enclosing.ShiftPercent)) return;
+                    // Compare the measured interval, not its most displaced child.
+                    var measured=h.ShiftWindows==null ? h : h.ShiftWindows[0];
+                    if(!Consistent(measured.ShiftPercent,enclosing.ShiftPercent)) continue;
+                    agreeing++;
+                    if(h.First<=middle) left=true;
+                    if(h.Last>middle) right=true;
+                }
+                if(!left || !right || agreeing<2 || 2*agreeing<=end-start) return;
+                var episode=enclosing.NewEpisode();
+                for(int i=start;i<end;i++) IncludeEvidence(episode,accepted[i]);
+                accepted.RemoveRange(start,end-start);
+                episode.ShiftEnvelope=enclosing;
+                accepted.Insert(start,episode);
+            }
+
+            static void IncludeEvidence(Hit episode,Hit h)
+            {
+                if(h.ShiftWindows==null) episode.ShiftWindows.Add(h);
+                else episode.ShiftWindows.AddRange(h.ShiftWindows);
+                var peak=h.ShiftSource ?? h;
+                if(Math.Abs(peak.ShiftPercent)>Math.Abs(episode.ShiftPercent)) Attribute(episode,peak);
+            }
+
+            internal void Break()
+            {
+                token.ThrowIfCancellationRequested();
+                foreach(var t in fast) { FinishFast(t); t.Reference=null; }
+                Flush();
+                foreach(var t in tracks) { Finish(t); t.Reference=null; }
+                Drain(long.MaxValue);
+                pendingSeconds=0;
+            }
+
+            // Resolve at most a few hours of candidates at a time. Keep any
+            // interval that could still be covered by an unfinished window.
+            void Drain(long boundary)
+            {
+                token.ThrowIfCancellationRequested();
+                foreach(var scale in scales)
+                    if(scale.Current!=null) boundary=Math.Min(boundary,scale.Current.First);
+                long cutoff=boundary;
+                foreach(var h in candidates) if(h.Last>=boundary) cutoff=Math.Min(cutoff,h.First);
+                // Prefer the shortest supported windows. Do not count the same
+                // displacement a second time at a coarser time scale.
+                candidates.Sort((a,b)=>a.Exposure==b.Exposure ? a.First.CompareTo(b.First) : a.Exposure.CompareTo(b.Exposure));
+                var accepted=new List<Hit>();
+                foreach(var h in candidates)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if(WithinMixture(h)) continue;
+                    int lo=0, hi=accepted.Count;
+                    while(lo<hi)
+                    {
+                        int mid=lo+(hi-lo)/2;
+                        if(accepted[mid].Last<h.First) lo=mid+1; else hi=mid;
+                    }
+                    if(lo<accepted.Count && accepted[lo].First<=h.Last)
+                    {
+                        Cover(accepted,lo,h);
+                        continue;
+                    }
+                    accepted.Insert(lo,h);
+                }
+                long through=-1;
+                foreach(var h in accepted)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if(h.Last>=cutoff) break;
+                    AddWindow(h);
+                    through=h.Last;
+                }
+                candidates.RemoveAll(h=>h.Last<cutoff || h.First<=through);
+                foreach(var scale in scales) scale.Mixtures.RemoveAll(h=>h.Last<cutoff);
+            }
+
+            static void Attribute(Hit target,Hit source)
+            {
+                target.SpectrumShift=true;
+                target.ShiftSource=source;
+                target.ShiftEnvelope=null;
+                target.AsymmetricShift=source.AsymmetricShift;
+                target.ShiftLines=source.ShiftLines;
+                target.ShiftPercent=source.ShiftPercent;
+                target.ShiftEnergy=source.ShiftEnergy;
+                target.ProfileRows=source.ProfileRows;
+                target.ProfilePairs=source.ProfilePairs;
+                target.StableLines=source.StableLines;
+            }
+
+            void AddWindow(Hit h)
+            {
+                var shifts=result.Shifts;
+                int last=shifts.Count-1;
+                var previous=last<0 ? null : shifts[last];
+                if(previous==null || previous.Last+1!=h.First ||
+                    previous.BeforeFirst!=h.BeforeFirst || previous.BeforeLast!=h.BeforeLast ||
+                    previous.ShiftEnergy!=h.ShiftEnergy || !Consistent(previous.ShiftPercent,h.ShiftPercent))
+                {
+                    shifts.Add(h);
+                    return;
+                }
+                if(previous.ShiftWindows==null) shifts[last]=previous=previous.NewEpisode();
+                IncludeEvidence(previous,h);
+                // An appended measurement extends beyond the old envelope.
+                previous.ShiftEnvelope=null;
+                previous.Last=previous.SearchRight=h.Last;
+                previous.End=h.End;
+                previous.Exposure+=h.Exposure;
+                previous.Observed+=h.Observed;
+                previous.Expected+=h.Expected;
+            }
+
+            static int FirstOverlap(List<Hit> sorted,long first)
+            {
+                int lo=0, hi=sorted.Count;
+                while(lo<hi)
+                {
+                    int mid=lo+(hi-lo)/2;
+                    if(sorted[mid].Last<first) lo=mid+1; else hi=mid;
+                }
+                return lo;
+            }
+
+            void Match(Hit h,List<Hit> windows)
+            {
+                for(int i=FirstOverlap(windows,h.First);i<windows.Count && windows[i].First<=h.Last;i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var episode=windows[i];
+                    var peak=episode.ShiftSource ?? episode;
+                    if(h.SpectrumShift && Math.Abs(h.ShiftPercent)>=Math.Abs(peak.ShiftPercent)) continue;
+                    // Use the cached maximum only if its actual window
+                    // intersects the hit, never just its extended episode.
+                    if(peak.Last>=h.First && peak.First<=h.Last)
+                    {
+                        Attribute(h,peak);
+                        if(h.First==episode.First && h.Last==episode.Last)
+                            h.ShiftEnvelope=episode.ShiftEnvelope;
+                    }
+                    else if(episode.ShiftWindows!=null)
+                    {
+                        // Nested windows overlap. Only the episode list is disjoint.
+                        foreach(var w in episode.ShiftWindows)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if(w.First<=h.Last && w.Last>=h.First &&
+                                (!h.SpectrumShift || Math.Abs(w.ShiftPercent)>Math.Abs(h.ShiftPercent))) Attribute(h,w);
+                        }
+                    }
+                }
+            }
+
+            internal void Mark(List<Hit> hits)
+            {
+                foreach(var h in hits)
+                {
+                    token.ThrowIfCancellationRequested();
+                    Match(h,result.Shifts);
+                }
+            }
+        }
 
         sealed class Candidate
         {

@@ -56,14 +56,14 @@ namespace BecquerelMonitor
             var checks=new EventChecks();
             if(live || reference==3 || h.BeforeFirst<0 || h.AfterFirst<0 ||
                 !coverage.Parts.Any(p=>p.First<=h.BeforeFirst && p.Last>=h.AfterLast) ||
-                coverage.Hits.Any(e=>e.First<=h.BeforeLast && Math.Max(e.Last,e.EpisodeLast)>=h.BeforeFirst ||
-                    e.First<=h.AfterLast && Math.Max(e.Last,e.EpisodeLast)>=h.AfterFirst)) return checks;
+                coverage.Busy(h.BeforeFirst,h.BeforeLast) ||
+                coverage.Busy(h.AfterFirst,h.AfterLast)) return checks;
 
             if(h.Low<0 && h.Exposure>0 && h.Model==0)
             {
                 checks.Low=Math.Min(h.BeforeFirst,h.SearchLeft);
                 checks.High=Math.Max(h.AfterLast,h.SearchRight);
-                checks.OtherHits=coverage.Hits.Any(e=>e!=h && e.First<=checks.High &&
+                checks.OtherHits=coverage.BackgroundExclusions.Any(e=>e!=h && e.First<=checks.High &&
                     Math.Max(e.Last,e.EpisodeLast)>=checks.Low);
                 checks.Trend=WaterfallEventTrend.Evaluate(coverage,h.First,h.Last,checks.Low,checks.High,token);
             }
@@ -189,9 +189,10 @@ namespace BecquerelMonitor
             var lines=new List<string>();
             if(!manualReview)
             {
-                string kind=Get(h.Shape ? "FlowShape" : h.Model!=0 ? "FlowForecast" : "FlowNeighbour");
+                if(h.SpectrumShift) lines.Add(ShiftText(h));
+                string kind=Get(h.ShiftOnly ? "SpectrumShift" : h.Shape ? "FlowShape" : h.Model!=0 ? "FlowForecast" : "FlowNeighbour");
                 string subject=h.Low<0 ? Get("AnalysisTotal") : Format("AnalysisChannels",h.Low,h.High);
-                lines.Add(Format("EventSearch",subject,kind,h.Observed,h.Expected,RateChange(h.Observed,h.Expected),h.Exposure));
+                lines.Add(Format("EventSearch",subject,kind,h.Observed,h.Expected,h.Shape ? ShapeChanges(h) : RateChange(h.Observed,h.Expected),h.Exposure));
                 string confidence = WaterfallConfidence.Describe(found,h);
                 lines.Add(string.IsNullOrEmpty(confidence) ? Get("EventNoP") : confidence);
                 if(h.Low>=0) lines.Add(RawBand(h.Low,h.High+1,h.Shape));

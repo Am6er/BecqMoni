@@ -15,6 +15,7 @@ namespace BecquerelMonitor
             public long First, Last;
             public double Delta, Error;
             public DateTime End;
+            public string TimeText => End==DateTime.MinValue ? "—" : End.ToString("dd.MM HH:mm:ss", Inv);
         }
 
         // Every point uses the same side bands and the same measured reference as the card.
@@ -86,7 +87,7 @@ namespace BecquerelMonitor
                     int k = Row(e.Y);
                     selected = Column(e.X);
                     var p = points[k, selected];
-                    info.Text = p.End.ToString("dd.MM HH:mm:ss", Inv) + "   " + Format("AnalysisRows", p.First + 1, p.Last + 1) + "   " +
+                    info.Text = p.TimeText + "   " + Format("AnalysisRows", p.First + 1, p.Last + 1) + "   " +
                         Format("AnalysisDifference", pair.Lines[k].Energy, p.Delta, p.Error);
                     plot.Invalidate();
                 };
@@ -142,8 +143,8 @@ namespace BecquerelMonitor
                         points = data;
                         cols = data.GetLength(1);
                         info.Text = Format("AnalysisRows", a + 1, b + 1) + "      " +
-                            points[0, 0].End.ToString("dd.MM HH:mm:ss", Inv) + " → " +
-                            points[0, cols - 1].End.ToString("dd.MM HH:mm:ss", Inv);
+                            points[0, 0].TimeText + " → " +
+                            points[0, cols - 1].TimeText;
                         plot.Invalidate();
                     }
                     catch (Exception ex) { if (!token.IsCancellationRequested) info.Text = ex.Message; }

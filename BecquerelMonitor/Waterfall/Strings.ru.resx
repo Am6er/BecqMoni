@@ -419,6 +419,52 @@
   <data name="AnalysisAny" xml:space="preserve"><value>Все изменения</value></data>
   <data name="AnalysisCounts" xml:space="preserve"><value>Изменения счёта</value></data>
   <data name="AnalysisShift" xml:space="preserve"><value>Возможный дрейф</value></data>
+  <data name="SpectrumShift" xml:space="preserve"><value>Сдвиг спектра</value></data>
+  <data name="ShiftDetails" xml:space="preserve"><value>Сдвиг спектра · {2} {0} % · строки {3} · опора {4} · сместились {1} линий · неподвижных {5} · {6}</value></data>
+  <data name="ShiftScale" xml:space="preserve"><value>Шкала сдвига</value></data>
+  <data name="ShiftEnergyScale" xml:space="preserve"><value>Энергия</value></data>
+  <data name="ShiftChannelScale" xml:space="preserve"><value>Канал</value></data>
+  <data name="ShiftChecked" xml:space="preserve"><value>Профили сопоставлены. Проверьте, не изменился ли состав.</value></data>
+  <data name="ShiftTentative" xml:space="preserve"><value>Не подтверждено</value></data>
+  <data name="ShiftPreview" xml:space="preserve"><value>Опора пересекает событие. Показаны исходные спектры. Для вычитания выберите фон вне событий.</value></data>
+  <data name="ShiftOverlay" xml:space="preserve"><value>Исходные спектры · эпизод и опора (строки {0}, голубой) · имп/с на канал</value></data>
+  <data name="DriftMeasured" xml:space="preserve"><value>{0} · измерено {1} кэВ (запрос {2} кэВ)</value></data>
+  <data name="ShiftUnresolved" xml:space="preserve"><value>Данных для сравнения профилей недостаточно. Возможна смена состава.</value></data>
+  <data name="ShiftUnavailable" xml:space="preserve"><value>Поиск сдвига спектра доступен только в архивной модели при остановленной записи.</value></data>
+  <data name="ShiftJournal" xml:space="preserve"><value>Возможный сдвиг {0} % · {1}</value></data>
+  <data name="ShiftJournalShare" xml:space="preserve"><value>Доля {0}</value></data>
+  <data name="ShiftShareChange" xml:space="preserve"><value>Изменение доли</value></data>
+  <data name="DriftLongRow" xml:space="preserve"><value>Строка длительностью более 3600 с исключена</value></data>
+  <data name="DriftExtended" xml:space="preserve"><value>Окно расширено. Строки {0}, после вычета фона {1} имп., площадь/ошибка {2}</value></data>
+  <data name="DriftPositionMismatch" xml:space="preserve"><value>Исходное окно не подтверждает положение пика. Точка скрыта.</value></data>
+  <data name="DriftNoContribution" xml:space="preserve"><value>Площадь/ошибка в исходном окне ниже 2 или не определена. Точка скрыта</value></data>
+  <data name="ShiftJournalRate" xml:space="preserve"><value>Скорость счёта {0}</value></data>
+  <data name="ShiftNoComparison" xml:space="preserve"><value>Сдвиг спектра не оценён. Ни для одной пары окон не удалось сопоставить две пригодные линии.</value></data>
+  <data name="ShiftCount" xml:space="preserve"><value>Эпизоды сдвига спектра</value></data>
+  <data name="ShiftCandidate" xml:space="preserve"><value>Возможный сдвиг спектра</value></data>
+  <data name="ShiftCaution" xml:space="preserve"><value>Изменение состава тоже может сместить максимумы. Перед коррекцией шкалы проверьте отдельные линии.</value></data>
+  <data name="ShiftAssessment" xml:space="preserve"><value>Оценка профилей</value></data>
+  <data name="ShiftWhole" xml:space="preserve"><value>Весь эпизод</value></data>
+  <data name="ShiftPeakDetails" xml:space="preserve"><value>{0} % · строки {1} · опора {2} · {3}</value></data>
+  <data name="ShiftPairCount" xml:space="preserve"><value>Пар профилей</value></data>
+  <data name="ShiftAsymmetric" xml:space="preserve"><value>Не подтверждено. Асимметричные опорные профили.</value></data>
+  <data name="ShiftPeak" xml:space="preserve"><value>Максимальный по модулю сдвиг</value></data>
+  <data name="ShiftMeasurements" xml:space="preserve"><value>Измерения сдвига спектра по эпизодам</value></data>
+  <data name="ShiftValue" xml:space="preserve"><value>Сдвиг от опоры (%)</value></data>
+  <data name="ShiftWindow" xml:space="preserve"><value>Окно сдвига (строки)</value></data>
+  <data name="ShiftProfile" xml:space="preserve"><value>Опорный профиль (строки)</value></data>
+  <data name="ShiftLines" xml:space="preserve"><value>Число сместившихся линий</value></data>
+  <data name="ShiftStable" xml:space="preserve"><value>Число неподвижных линий</value></data>
+  <data name="ShiftPairs" xml:space="preserve"><value>Число сопоставленных пар профилей</value></data>
+  <data name="DriftIdentity" xml:space="preserve"><value>Идентичность линии не установлена</value></data>
+  <data name="DriftOriginal" xml:space="preserve"><value>Исходное окно (строки)</value></data>
+  <data name="DriftSegment" xml:space="preserve"><value>Участок</value></data>
+  <data name="DriftBreak" xml:space="preserve"><value>Разрыв перед окном</value></data>
+  <data name="DriftPlotted" xml:space="preserve"><value>Включено в график</value></data>
+  <data name="DriftReferenceId" xml:space="preserve"><value>Номер опоры</value></data>
+  <data name="DriftNominalEnergy" xml:space="preserve"><value>Номинальная энергия (кэВ)</value></data>
+  <data name="DriftNominalChannel" xml:space="preserve"><value>Номинальный канал</value></data>
+  <data name="ShiftSignal" xml:space="preserve"><value>Площадь / ошибка</value></data>
   <data name="AnalysisNew" xml:space="preserve"><value>Изменить поиск</value></data>
   <data name="AnalysisManual" xml:space="preserve"><value>Сравнить выделение с фоном…</value></data>
   <data name="AnalysisVariability" xml:space="preserve"><value>Изменчивость в обзоре (SDIQ / SDU)</value></data>
@@ -700,6 +746,22 @@
   <data name="StudyReportFit" xml:space="preserve"><value>Фон на выбранной шкале</value></data>
   <data name="StudyReportMask" xml:space="preserve"><value>Строки и исключения</value></data>
   <data name="DriftCalculate" xml:space="preserve"><value>Рассчитать</value></data>
+  <data name="DriftPlotButton" xml:space="preserve"><value>График сдвига</value></data>
+  <data name="DriftDeltaChannel" xml:space="preserve"><value>Δ канала</value></data>
+  <data name="DriftRelativePercent" xml:space="preserve"><value>Сдвиг канала от опоры (%)</value></data>
+  <data name="DriftReferenceRows" xml:space="preserve"><value>Строки опоры</value></data>
+  <data name="DriftReadFailed" xml:space="preserve"><value>Ошибка чтения окна</value></data>
+  <data name="DriftPartial" xml:space="preserve"><value>Неполное окно после ошибки чтения</value></data>
+  <data name="DriftSaved" xml:space="preserve"><value>Последний результат для отчёта · {0} = {1}</value></data>
+  <data name="ShiftRateChange" xml:space="preserve"><value>Изменение скорости счёта</value></data>
+  <data name="DriftInvalidInput" xml:space="preserve"><value>Введите положительное число.</value></data>
+  <data name="DriftReference" xml:space="preserve"><value>Первая опора · строки {0}    |    Участков с опорой · {1}    |    Опора каждого участка — первое принятое окно.</value></data>
+  <data name="DriftNoReference" xml:space="preserve"><value>Нет принятых окон с пригодным значением канала пика.</value></data>
+  <data name="DriftTooFew" xml:space="preserve"><value>Для графика нужны хотя бы два разных пригодных окна на одном участке.</value></data>
+  <data name="DriftPlotTitle" xml:space="preserve"><value>Сдвиг канала · первая опора в строках {0}</value></data>
+  <data name="DriftPlotAxis" xml:space="preserve"><value>Номер строки в середине интервала накопления</value></data>
+  <data name="DriftPlotHint" xml:space="preserve"><value>Оранжевые точки — опоры, фиолетовые — оценки по расширенным окнам. Щелчок по точке выделит строку таблицы. Колесо меняет масштаб, правая кнопка его сбрасывает.</value></data>
+  <data name="DriftPlotValue" xml:space="preserve"><value>Строки {0}    |    Сдвиг канала {1} %    |    Опора · строки {2}</value></data>
   <data name="DriftQuick" xml:space="preserve"><value>Быстрый обзор K-40</value></data>
   <data name="DriftRows" xml:space="preserve"><value>Строки</value></data>
   <data name="DriftTime" xml:space="preserve"><value>Время</value></data>
@@ -711,7 +773,7 @@
   <data name="DriftTemperature" xml:space="preserve"><value>Температура</value></data>
   <data name="DriftStatus" xml:space="preserve"><value>Состояние</value></data>
   <data name="DriftRejected" xml:space="preserve"><value>Отказ</value></data>
-  <data name="DriftPercent" xml:space="preserve"><value>Сдвиг (%)</value></data>
+  <data name="DriftPercent" xml:space="preserve"><value>Отклонение от введённого значения (%)</value></data>
   <data name="MapStandard" xml:space="preserve"><value>Обычный вид</value></data>
   <data name="MapQuantityTip" xml:space="preserve"><value>Обычный вид учитывает способ объединения. Расчётные слои используют суммы без сглаживания. Для выбора фона откройте событие или сравните выделение.</value></data>
   <data name="StudyDrift" xml:space="preserve"><value>Дрейф K-40</value></data>
@@ -727,7 +789,7 @@
   <data name="StudyScopeMin" xml:space="preserve"><value>Для сравнения нужно хотя бы 3 блока. Первые {0} блоков обучают прогноз.</value></data>
   <data name="StudyStillCold" xml:space="preserve"><value>Готового прогноза пока нет. Расширьте область или проверьте длительность обучения.</value></data>
   <data name="StudyFallback" xml:space="preserve"><value>Показан обычный вид. Для выбранного слоя нужен пригодный фон.</value></data>
-  <data name="StudyDriftHint" xml:space="preserve"><value>Выберите энергию в кэВ. Двойной щелчок по строке вернёт к карте. Температура взята из первой строки окна.</value></data>
+  <data name="StudyDriftHint" xml:space="preserve"><value>Поиск в пределах ±8 %. Накопление до 60 мин в пределах участка. Температура из первой строки окна.</value></data>
   <data name="StudyOverlaps" xml:space="preserve"><value>Часть линий перекрывается или слаба. Сводной оценки нет.</value></data>
   <data name="StudyManualScope" xml:space="preserve"><value>Ручное сравнение · проверена область пробы и выбранного фона</value></data>
   <data name="StudyLimit" xml:space="preserve"><value>Предел обнаружения, имп/с</value></data>
@@ -903,4 +965,11 @@
   <data name="ReviewRise" xml:space="preserve"><value>Длительный подъём   ·   имп/с   ·   шаг {0} ч</value></data>
   <data name="ReviewAdjusted" xml:space="preserve"><value>p с поправкой {0}</value></data>
   <data name="ReviewExpected" xml:space="preserve"><value>Ожидание поиска</value></data>
+  <data name="ShiftOpenPeak" xml:space="preserve"><value>Открыть максимум</value></data>
+  <data name="ShiftEventRows" xml:space="preserve"><value>Строки события {0}</value></data>
+  <data name="ShiftMapReference" xml:space="preserve"><value>Опора</value></data>
+  <data name="DriftReadCount" xml:space="preserve"><value>Окон с ошибкой чтения: {0}</value></data>
+  <data name="DriftExportCurrent" xml:space="preserve"><value>В отчёте текущая таблица</value></data>
+  <data name="DriftExportNone" xml:space="preserve"><value>Для отчёта нет данных о сдвиге</value></data>
+  <data name="DriftExportPrevious" xml:space="preserve"><value>В отчёте предыдущий расчёт</value></data>
 </root>
