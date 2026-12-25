@@ -746,6 +746,20 @@
   <data name="StudyReportFit" xml:space="preserve"><value>Фон на выбранной шкале</value></data>
   <data name="StudyReportMask" xml:space="preserve"><value>Строки и исключения</value></data>
   <data name="DriftCalculate" xml:space="preserve"><value>Рассчитать</value></data>
+  <data name="DriftTable" xml:space="preserve"><value>Таблица</value></data>
+  <data name="DriftCalculating" xml:space="preserve"><value>Идёт расчёт сдвига канала…</value></data>
+  <data name="DriftNavigator" xml:space="preserve"><value>Навигатор по записи</value></data>
+  <data name="DriftRegular" xml:space="preserve"><value>Обычное окно</value></data>
+  <data name="DriftExtendedCheck" xml:space="preserve"><value>Расширенное окно</value></data>
+  <data name="DriftAnchor" xml:space="preserve"><value>Опора</value></data>
+  <data name="DriftFullRange" xml:space="preserve"><value>Весь диапазон</value></data>
+  <data name="DriftZoomOut" xml:space="preserve"><value>Отдалить</value></data>
+  <data name="DriftZoomIn" xml:space="preserve"><value>Приблизить</value></data>
+  <data name="DriftPrev" xml:space="preserve"><value>Предыдущая точка</value></data>
+  <data name="DriftNext" xml:space="preserve"><value>Следующая точка</value></data>
+  <data name="DriftNotPlotted" xml:space="preserve"><value>Для строк {0} нет отдельной точки на графике.</value></data>
+  <data name="DriftEmpty" xml:space="preserve"><value>Нет видимых точек</value></data>
+  <data name="DriftWindow" xml:space="preserve"><value>Строки {0}–{1}    ·    {2}    ·    ×{3}</value></data>
   <data name="DriftPlotButton" xml:space="preserve"><value>График сдвига</value></data>
   <data name="DriftDeltaChannel" xml:space="preserve"><value>Δ канала</value></data>
   <data name="DriftRelativePercent" xml:space="preserve"><value>Сдвиг канала от опоры (%)</value></data>
@@ -760,7 +774,7 @@
   <data name="DriftTooFew" xml:space="preserve"><value>Для графика нужны хотя бы два разных пригодных окна на одном участке.</value></data>
   <data name="DriftPlotTitle" xml:space="preserve"><value>Сдвиг канала · первая опора в строках {0}</value></data>
   <data name="DriftPlotAxis" xml:space="preserve"><value>Номер строки в середине интервала накопления</value></data>
-  <data name="DriftPlotHint" xml:space="preserve"><value>Оранжевые точки — опоры, фиолетовые — оценки по расширенным окнам. Щелчок по точке выделит строку таблицы. Колесо меняет масштаб, правая кнопка его сбрасывает.</value></data>
+  <data name="DriftPlotHint" xml:space="preserve"><value>Щелчок по точке выделяет строку в таблице. Перетаскивание сдвигает диапазон, колесо меняет масштаб, правая кнопка восстанавливает весь диапазон.</value></data>
   <data name="DriftPlotValue" xml:space="preserve"><value>Строки {0}    |    Сдвиг канала {1} %    |    Опора · строки {2}</value></data>
   <data name="DriftQuick" xml:space="preserve"><value>Быстрый обзор K-40</value></data>
   <data name="DriftRows" xml:space="preserve"><value>Строки</value></data>

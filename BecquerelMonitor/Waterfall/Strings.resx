@@ -746,6 +746,20 @@
   <data name="StudyReportFit" xml:space="preserve"><value>Reference on selected scale</value></data>
   <data name="StudyReportMask" xml:space="preserve"><value>Rows and exclusions</value></data>
   <data name="DriftCalculate" xml:space="preserve"><value>Calculate</value></data>
+  <data name="DriftTable" xml:space="preserve"><value>Table</value></data>
+  <data name="DriftCalculating" xml:space="preserve"><value>Calculating channel shifts…</value></data>
+  <data name="DriftNavigator" xml:space="preserve"><value>Recording navigator</value></data>
+  <data name="DriftRegular" xml:space="preserve"><value>Regular window</value></data>
+  <data name="DriftExtendedCheck" xml:space="preserve"><value>Extended window</value></data>
+  <data name="DriftAnchor" xml:space="preserve"><value>Reference</value></data>
+  <data name="DriftFullRange" xml:space="preserve"><value>Full range</value></data>
+  <data name="DriftZoomOut" xml:space="preserve"><value>Zoom out</value></data>
+  <data name="DriftZoomIn" xml:space="preserve"><value>Zoom in</value></data>
+  <data name="DriftPrev" xml:space="preserve"><value>Previous point</value></data>
+  <data name="DriftNext" xml:space="preserve"><value>Next point</value></data>
+  <data name="DriftNotPlotted" xml:space="preserve"><value>Rows {0} have no separate point on the plot.</value></data>
+  <data name="DriftEmpty" xml:space="preserve"><value>No visible points</value></data>
+  <data name="DriftWindow" xml:space="preserve"><value>Rows {0}–{1}    ·    {2}    ·    ×{3}</value></data>
   <data name="DriftPlotButton" xml:space="preserve"><value>Shift plot</value></data>
   <data name="DriftDeltaChannel" xml:space="preserve"><value>Δ channels</value></data>
   <data name="DriftRelativePercent" xml:space="preserve"><value>Channel shift from reference (%)</value></data>
@@ -760,7 +774,7 @@
   <data name="DriftTooFew" xml:space="preserve"><value>The plot requires at least two distinct valid windows in the same part.</value></data>
   <data name="DriftPlotTitle" xml:space="preserve"><value>Channel shift · first reference in rows {0}</value></data>
   <data name="DriftPlotAxis" xml:space="preserve"><value>Row number at the centre of the measured interval</value></data>
-  <data name="DriftPlotHint" xml:space="preserve"><value>Orange marks references, purple marks extended windows. Click a point to select its table row. Scroll to zoom, right-click to reset.</value></data>
+  <data name="DriftPlotHint" xml:space="preserve"><value>Select a point to highlight its row in the table. Drag to pan, scroll to zoom or right-click to reset.</value></data>
   <data name="DriftPlotValue" xml:space="preserve"><value>Rows {0}    |    Channel shift {1} %    |    Reference rows {2}</value></data>
   <data name="DriftQuick" xml:space="preserve"><value>Quick K-40 overview</value></data>
   <data name="DriftRows" xml:space="preserve"><value>Rows</value></data>
