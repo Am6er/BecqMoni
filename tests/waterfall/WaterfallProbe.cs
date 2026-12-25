@@ -690,7 +690,9 @@ class WaterfallProbe
             Update();
             var group = Field<GroupBox>(panel, "selectionGroup");
             var tips = Field<ToolTip>(panel, "toolTip1");
-            var cells = group.Controls[0].Controls.Cast<Control>().ToArray();
+            var table = Field<TextBox>(panel, "selectionStart").Parent;
+            Check(group.Contains(table), "selected interval table outside group");
+            var cells = table.Controls.Cast<Control>().ToArray();
             Check(cells.Length == 12 && cells.All(c => !string.IsNullOrWhiteSpace(tips.GetToolTip(c)) &&
                 !tips.GetToolTip(c).EndsWith("Tip", StringComparison.Ordinal)), "selected interval tooltips");
             Check(cells.OfType<TextBox>().All(c => c.ReadOnly && c.Text == "—"), "stale selection after clear");

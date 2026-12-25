@@ -158,7 +158,10 @@ static class V8GraphsProbe
                 form.Location = new Point(-16000, -16000);
                 form.Show();
             }
-            tabs.SelectedTab = (TabPage)picker.Parent.Parent;
+            Control page = picker.Parent;
+            while (page != null && !(page is TabPage)) page = page.Parent;
+            Check(page is TabPage, "Graph picker inside tools tab");
+            tabs.SelectedTab = (TabPage)page;
             void Wait()
             {
                 Pump(() => Field<string>(doc, "error") != null || (Field<object>(doc, "Selection") != null &&

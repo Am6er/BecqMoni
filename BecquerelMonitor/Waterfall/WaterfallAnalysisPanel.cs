@@ -37,6 +37,7 @@ namespace BecquerelMonitor
         static Button AnalysisButton(string key, Action run)
         {
             var button = ButtonFor(key);
+            button.Name = key;
             button.AutoSize = false;
             button.Height = button.Font.Height + 14;
             button.Click += (s, e) => run();
@@ -70,30 +71,79 @@ namespace BecquerelMonitor
 
         void AddAnalysisTips(Control parent)
         {
+            // Nested fields now receive disabled-control mouse messages here.
+            if (parent is TableLayoutPanel && parent.Parent is TableLayoutPanel)
+            {
+                parent.MouseMove += (s, e) =>
+                {
+                    var target = parent.GetChildAtPoint(e.Location, GetChildAtPointSkip.Invisible);
+                    string text = target != null && !target.Enabled ? tips.GetToolTip(target) : "";
+                    if (tips.GetToolTip(parent) != text) tips.SetToolTip(parent, text);
+                };
+                parent.MouseLeave += (s, e) => tips.SetToolTip(parent, "");
+            }
             foreach (Control child in parent.Controls)
             {
+                if (child is Label && child.Tag is string key) Tip(child, key);
                 if (string.IsNullOrEmpty(tips.GetToolTip(child)) || tips.GetToolTip(child).EndsWith("Tip", StringComparison.Ordinal))
                     Tip(child, "AnalysisPageTip");
                 if (!(child is NumericUpDown)) AddAnalysisTips(child);
             }
         }
 
+        bool chooseInitialJournal = true;
+
+        void JournalSwitch(TableLayoutPanel parent, bool marks)
+        {
+            Button Mode(string key, bool showMarks)
+            {
+                var button = AnalysisButton(key, () =>
+                {
+                    if (marks != showMarks) ShowJournal(false, showMarks);
+                });
+                if (marks == showMarks)
+                {
+                    button.FlatStyle = FlatStyle.Flat;
+                    button.UseVisualStyleBackColor = false;
+                    button.BackColor = button.FlatAppearance.MouseDownBackColor =
+                        button.FlatAppearance.MouseOverBackColor = SystemColors.Highlight;
+                    button.ForeColor = SystemColors.HighlightText;
+                    button.FlatAppearance.BorderColor = SystemColors.Highlight;
+                }
+                return button;
+            }
+            ToolPair(parent, Mode("DockFound", false), Mode("DockMarks", true));
+        }
+
+        void StartSearch()
+        {
+            expandSearch();
+            Tools.SelectedTab = analysisPage;
+            findButton.Focus();
+        }
+
         void BuildAnalysis(TableLayoutPanel marks)
         {
             marksTable = marks;
             eventPage = (TabPage)marks.Parent;
-            Line(marks, AnalysisButton("AnalysisFound", () => ShowJournal(false)));
             hitsTable = Section();
-            hitsTable.Visible = false;
+            marksTable.Visible = false;
             eventPage.Controls.Add(hitsTable);
             SetUpJournal();
-            Line(hitsTable, resultSummary);
+            var journal = ToolGroup(hitsTable, "DockJournal", out expandJournal);
+            JournalSwitch(journal, false);
+            ToolPair(journal, LabelFor("DockFilter"), filterHits, true);
+            ToolRow(journal, AnalysisButton("StudyFilter", FilterJournal));
+            ToolRow(journal, resultSummary);
             resultSummary.Text = Get("AnalysisIdle");
-            Line(hitsTable, filterHits, AnalysisButton("AnalysisMarks", () => ShowJournal(false, true)));
-            Line(hitsTable, LabelFor("FlowBasis"));
-            Line(hitsTable, hitList);
-            Line(hitsTable, hitPreview);
-            Line(hitsTable, detail, peakDetail);
+            ToolRow(journal, hitList);
+            var selected = ToolGroup(hitsTable, "DockEvent", out expandSelected);
+            hitPreview.BorderStyle = BorderStyle.FixedSingle;
+            hitPreview.Padding = new Padding(5);
+            ToolRow(selected, hitPreview);
+            ToolPair(selected, detail, AnalysisButton("DockWindows", ShowWindows));
+            ToolPair(selected, peakDetail, AnalysisButton("AnalysisReturn", ReturnToSelection));
+            ToolRow(selected, newSearch);
             peakDetail.Enabled = false;
             peakDetail.Click += (s,e) =>
             {
@@ -103,11 +153,8 @@ namespace BecquerelMonitor
                 FocusHit();
                 backHit.Focus();
             };
-            detail.BackColor = Color.LightBlue;
-            detail.UseVisualStyleBackColor = false;
-            Line(hitsTable, newSearch, AnalysisButton("AnalysisReturn", ReturnToSelection));
-            Line(hitsTable, AnalysisButton("StudyWindows", ShowWindows), AnalysisButton("StudyFilter", FilterJournal));
-            newSearch.Click += (s,e) => Tools.SelectedTab = analysisPage;
+            newSearch.Text = Get("DockNew");
+            newSearch.Click += (s,e) => StartSearch();
             detail.Click += (s,e) => ShowHit();
             hitList.SelectedIndexChanged += (s,e) =>
             {
@@ -128,28 +175,59 @@ namespace BecquerelMonitor
             BuildReviewCard();
             var page = Page("Analysis");
             analysisPage = (TabPage)page.Parent;
+            var search = ToolGroup(page, "DockSearch", out expandSearch);
             findButton.BackColor = Color.LightBlue;
             findButton.UseVisualStyleBackColor = false;
-            Line(page, findButton);
-            Line(page, searchProgress);
-            Line(page, scopeInfo);
-            Line(page, LabelFor("FlowStart"));
-            Line(page, LabelFor("AnalysisScope"), searchScope);
-            Line(page, LabelFor("StudyWhat"), searchKind);
-            Line(page, includeBand);
-            Line(page, LabelFor("StudyMode"), studyModel);
-            Line(page, AnalysisButton("StudyConfigure", ConfigureStudy));
-            Line(page, searchSummary);
-            Line(page, AnalysisButton("AnalysisManual", CompareSelection));
-            Line(page, archiveTools);
-            archiveTools.Visible = false;
-            Line(archiveTools, AnalysisButton("StudyReview", ShowAudit), AnalysisButton("StudyMethods", ShowResearch));
-            Line(archiveTools, AnalysisButton("StudyExternal", ShowExternal), AnalysisButton("StudyReport", ExportStudy));
-            Line(archiveTools, AnalysisButton("AnalysisFound", () => { ShowJournal(false); Tools.SelectedTab = eventPage; }),
-                AnalysisButton("AnalysisStability", ShowStability));
-            Line(archiveTools, LabelFor("AnalysisRegimes"));
-            Line(archiveTools, regimes);
-            Line(archiveTools, goRegime);
+            // Keep Cancel and the progress bar accessible until the search
+            // restores the idle caption, even when switching between tabs.
+            var searchToggle = page.Controls["DockSearch"];
+            findButton.TextChanged += (s,e) =>
+            {
+                bool running = findButton.Text == Get("CancelAnalysis");
+                if (running) expandSearch();
+                searchToggle.Enabled = !running;
+            };
+            ToolPair(search, LabelFor("DockScope"), searchScope, true);
+            ToolPair(search, LabelFor("StudyWhat"), searchKind, true);
+            ToolPair(search, LabelFor("StudyMode"), studyModel, true);
+            ToolRow(search, includeBand);
+            ToolPair(search, AnalysisButton("DockSettings", ConfigureStudy), findButton);
+            ToolRow(search, searchProgress);
+            ToolRow(search, scopeInfo);
+
+            var results = ToolGroup(page, "DockResults");
+            searchSummary.BorderStyle = BorderStyle.FixedSingle;
+            searchSummary.Padding = new Padding(5);
+            ToolRow(results, searchSummary);
+            searchSummary.TextChanged += (s,e) => searchSummary.Visible = searchSummary.Text.Length != 0;
+            searchSummary.Visible = false;
+            var links = Section();
+            ToolPair(links, AnalysisButton("DockJournal", () => { ShowJournal(false); Tools.SelectedTab = eventPage; }),
+                AnalysisButton("DockStability", ShowStability));
+            ToolRow(results, links);
+            ToolRow(results, AnalysisButton("AnalysisManual", CompareSelection));
+
+            var segments = ToolGroup(page, "DockSegments");
+            var navigation = Section();
+            ToolRow(navigation, regimes);
+            ToolRow(navigation, goRegime);
+            ToolRow(segments, navigation);
+            ToolRow(segments, variability);
+            ToolRow(segments, LabelFor("AnalysisVariabilityHint"));
+
+            // The search owns archiveTools.Visible. Keep this container outside
+            // collapsible bodies so toggling a section cannot hide other actions.
+            archiveTools.Visible = links.Visible = navigation.Visible = false;
+            ToolRow(page, archiveTools);
+            var more = ToolGroup(archiveTools, "DockMore", out _, false);
+            ToolPair(more, AnalysisButton("StudyReview", ShowAudit), AnalysisButton("StudyMethods", ShowResearch));
+            ToolPair(more, AnalysisButton("StudyExternal", ShowExternal), AnalysisButton("StudyReport", ExportStudy));
+            void SyncArchive(object sender, EventArgs e)
+            {
+                if (analysisPage.Visible) links.Visible = navigation.Visible = archiveTools.Visible;
+            }
+            archiveTools.VisibleChanged += SyncArchive;
+            analysisPage.VisibleChanged += SyncArchive;
             goRegime.Enabled = regimes.Enabled = false;
             goRegime.Click += (s,e) =>
             {
@@ -160,8 +238,6 @@ namespace BecquerelMonitor
                 FitRows();
                 searchScope.SelectedIndex = 1;
             };
-            Line(page, variability);
-            Line(page, LabelFor("AnalysisVariabilityHint"));
             findButton.Click += (s,e) => FindChanges();
             variability.CheckedChanged += (s,e) =>
             {
@@ -461,7 +537,10 @@ namespace BecquerelMonitor
 
         void ShowJournal(bool review, bool marks = false)
         {
+            chooseInitialJournal = false;
             CancelPicking();
+            if (marks) expandMarks();
+            else if (!review) { expandJournal(); expandSelected(); }
             marksTable.Visible = marks;
             hitsTable.Visible = !marks && !review;
             card.Visible = review;
@@ -513,9 +592,8 @@ namespace BecquerelMonitor
 
         void AnalyzeSelection()
         {
-            Tools.SelectedTab = analysisPage;
             searchScope.SelectedIndex = 1;
-            findButton.Focus();
+            StartSearch();
         }
 
         void DragReference(long row)

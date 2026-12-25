@@ -668,10 +668,12 @@ namespace BecquerelMonitor
             readonly Canvas overview=new Canvas { Name="DriftOverview", Dock=DockStyle.Bottom, BackColor=Color.White };
             readonly CheckBox regular=new CheckBox { Name="DriftRegular", Checked=true, AutoSize=true, ForeColor=Color.Teal, Text="●  "+Get("DriftRegular") };
             readonly CheckBox extended=new CheckBox { Name="DriftExtendedCheck", Checked=true, AutoSize=true, ForeColor=Color.FromArgb(104,66,183), Text="■  "+Get("DriftExtendedCheck") };
+            readonly CheckBox autoY=new CheckBox { Name="DriftAutoY", Checked=true, AutoSize=true, Text=Get("DriftAutoY"), Margin=new Padding(8,6,4,0) };
             readonly Label info=new Label { Name="DriftPlotInfo", Dock=DockStyle.Bottom, TextAlign=ContentAlignment.MiddleLeft, Padding=new Padding(8,0,8,0), BackColor=Color.FromArgb(242,246,251) };
             readonly Label range=new Label { Name="DriftRangeInfo", AutoSize=true, Margin=new Padding(8,8,3,3) };
             readonly double left, total;
-            double begin, span, low, high, anchor;
+            double begin, span, low, high, globalLow, globalHigh, anchor;
+            bool[] connected, dashed;
             WaterfallDriftPoint[] data;
             public int[] Indices { get; private set; }
             // Positions in this filtered, sorted array are distinct from source grid rows.
@@ -717,6 +719,7 @@ namespace BecquerelMonitor
                 AddButton(bottom,"DriftZoomIn","+",()=>Zoom(0.5));
                 AddButton(bottom,"DriftPrev","‹",()=>Step(-1));
                 AddButton(bottom,"DriftNext","›",()=>Step(1));
+                bottom.Controls.Add(autoY);
                 bottom.Controls.Add(range);
                 Controls.Add(plot);
                 Controls.Add(overview);
@@ -725,7 +728,10 @@ namespace BecquerelMonitor
                 Controls.Add(top);
                 regular.CheckedChanged+=Filter;
                 extended.CheckedChanged+=Filter;
-                plot.Paint+=(s,e)=>Draw(e.Graphics,false);
+                autoY.CheckedChanged+=(s,e)=>Place(begin,span);
+                overview.FontChanged+=(s,e)=>ClearPreview();
+                overview.DpiChangedAfterParent+=(s,e)=>ClearPreview();
+                plot.Paint+=(s,e)=>Draw(e.Graphics);
                 overview.Paint+=DrawOverview;
                 overview.SizeChanged+=(s,e)=>ClearPreview();
                 foreach(var canvas in new[]{plot,overview})
@@ -753,19 +759,60 @@ namespace BecquerelMonitor
             {
                 data=points ?? Array.Empty<WaterfallDriftPoint>();
                 Indices=Enumerable.Range(0,data.Length).Where(i=>data[i].Plotted).OrderBy(i=>data[i].PlotRow).ToArray();
-                low=Indices.Length==0 ? 0 : Indices.Min(i=>data[i].RelativePercent);
-                high=Indices.Length==0 ? 0 : Indices.Max(i=>data[i].RelativePercent);
-                double pad=low==high ? 0.01 : (high-low)*0.08;
-                low-=pad;
-                high+=pad;
+                ScaleY(Indices,0,Indices.Length,out globalLow,out globalHigh);
                 begin=anchor=left;
                 span=total;
                 Filter(null,EventArgs.Empty);
             }
 
+            void ScaleY(int[] indices,int first,int end,out double min,out double max)
+            {
+                min=max=first<end ? data[indices[first]].RelativePercent : 0;
+                for(int k=first+1;k<end;k++)
+                {
+                    double value=data[indices[k]].RelativePercent;
+                    min=Math.Min(min,value);
+                    max=Math.Max(max,value);
+                }
+                double pad=min==max ? 0.01 : (max-min)*0.08;
+                min-=pad;
+                max+=pad;
+            }
+
+            bool Shown(int i) => data[i].ReferenceIndex==i || (data[i].Extended ? extended.Checked : regular.Checked);
+
+            // Follow source links, never infer continuity from the sorted display order.
+            bool CanJoin(int a,int b)
+            {
+                while(b>a)
+                {
+                    var point=data[b];
+                    int prev=point.PlotPrevious;
+                    if(prev<a || prev>=b || !data[prev].Plotted || point.BreakBefore ||
+                        point.ReferenceIndex!=data[prev].ReferenceIndex || point.PlotRow<=data[prev].PlotRow)
+                        return false;
+                    if(prev==a) return true;
+                    if(Shown(prev)) return false;
+                    b=prev;
+                }
+                return false;
+            }
+
             void Filter(object sender,EventArgs e)
             {
-                visible=Indices.Where(i=>data[i].ReferenceIndex==i || (data[i].Extended ? extended.Checked : regular.Checked)).ToArray();
+                visible=Indices.Where(Shown).ToArray();
+                connected=new bool[visible.Length];
+                dashed=new bool[visible.Length];
+                if(regular.Checked || extended.Checked)
+                {
+                    // Neighbours in the filtered plot can share a reference without a continuous measurement.
+                    for(int k=1;k<visible.Length;k++)
+                    {
+                        int a=visible[k-1], b=visible[k];
+                        connected[k]=data[a].ReferenceIndex==data[b].ReferenceIndex && data[a].Segment==data[b].Segment;
+                        dashed[k]=connected[k] && !CanJoin(a,b);
+                    }
+                }
                 selected=-1;
                 ClearPreview();
                 Place(begin,span);
@@ -787,9 +834,11 @@ namespace BecquerelMonitor
             {
                 span=Math.Max(1,Math.Min(total,length));
                 begin=Math.Max(left,Math.Min(left+total-span,from));
-                if(selected<0 || Row(selected)<begin || Row(selected)>begin+span)
+                int a=Bound(begin), b=Bound(begin+span,true);
+                if(autoY.Checked && a<b) ScaleY(visible,a,b,out low,out high);
+                else { low=globalLow; high=globalHigh; }
+                if(selected<a || selected>=b)
                 {
-                    int a=Bound(begin), b=Bound(begin+span,true);
                     selected=-1;
                     if(a<b)
                     {
@@ -894,10 +943,13 @@ namespace BecquerelMonitor
             {
                 int h=Font.Height;
                 var canvas=mini ? overview : plot;
-                return new Rectangle(6*h,mini ? h/2 : 2*h,canvas.Width-10*h,canvas.Height-(mini ? 2 : 6)*h);
+                if(mini) return new Rectangle(6*h,h,canvas.Width-10*h,canvas.Height-3*h);
+                return new Rectangle(6*h,2*h,canvas.Width-10*h,canvas.Height-6*h);
             }
 
-            float Y(Rectangle box,double value) => box.Top+(float)((high-value)/(high-low)*box.Height);
+            float Y(Rectangle box,double value) => ProjectY(box,value,low,high);
+            static float ProjectY(Rectangle box,double value,double min,double max) =>
+                box.Top+(float)((max-value)/(max-min)*box.Height);
             float X(Rectangle box,double row,bool mini) => box.Left+(float)((row-(mini ? left : begin))/(mini ? total : span)*box.Width);
 
             int Hit(Point mouse)
@@ -1015,18 +1067,21 @@ namespace BecquerelMonitor
             {
                 var box=Area(true);
                 if(box.Width<1 || box.Height<1) return;
+                var g=e.Graphics;
+                using(var labels=new Font(Font.FontFamily,Math.Max(9f,Font.SizeInPoints),FontStyle.Regular,GraphicsUnit.Point))
+                    DrawAxes(g,true,box,labels);
+                // Cache just the points. Text is rendered on the control at its current DPI.
                 if(preview==null)
                 {
-                    preview=new Bitmap(overview.Width,overview.Height,System.Drawing.Imaging.PixelFormat.Format24bppRgb);
-                    preview.SetResolution(e.Graphics.DpiX,e.Graphics.DpiY);
+                    preview=new Bitmap(overview.Width,overview.Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
                     using(var background=Graphics.FromImage(preview))
                     {
-                        background.Clear(Color.White);
-                        Draw(background,true);
+                        for(int k=0;k<visible.Length;k++)
+                            background.FillRectangle(Brushes.SlateGray,X(box,Row(k),true)-1,
+                                ProjectY(box,data[visible[k]].RelativePercent,globalLow,globalHigh)-1,2,2);
                     }
                 }
-                var g=e.Graphics;
-                g.DrawImageUnscaled(preview,0,0);
+                g.DrawImage(preview,overview.ClientRectangle,0,0,preview.Width,preview.Height,GraphicsUnit.Pixel);
                 float l=X(box,begin,true),r=X(box,begin+span,true);
                 using(var shade=new SolidBrush(Color.FromArgb(32,20,117,222)))
                     g.FillRectangle(shade,l,box.Top,r-l,box.Height);
@@ -1043,11 +1098,10 @@ namespace BecquerelMonitor
                 }
             }
 
-            void Draw(Graphics g,bool mini)
+            void DrawAxes(Graphics g,bool mini,Rectangle box,Font labels)
             {
-                var box=Area(mini);
-                int h=Font.Height;
-                if(box.Width<1 || box.Height<1) return;
+                int h=mini ? (int)Math.Ceiling(labels.GetHeight(g)) : Font.Height;
+                double min=mini ? globalLow : low, max=mini ? globalHigh : high;
                 const TextFormatFlags center=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine;
                 if(!mini)
                 {
@@ -1061,35 +1115,91 @@ namespace BecquerelMonitor
                     double row=from+length*j/ticks;
                     int x=(int)Math.Round(X(box,row,mini));
                     g.DrawLine(Pens.Gainsboro,x,box.Top,x,box.Bottom);
-                    TextRenderer.DrawText(g,row.ToString(length/ticks<2 ? "0.#" : "0",Inv),Font,
-                        new Rectangle(x-4*h,box.Bottom,8*h,mini ? h+h/2 : 2*h),ForeColor,center);
+                    TextRenderer.DrawText(g,row.ToString(length/ticks<2 ? "0.#" : "0",Inv),labels,
+                        new Rectangle(x-4*h,box.Bottom,8*h,mini ? overview.Height-box.Bottom : 2*h),ForeColor,center);
                 }
                 int steps=Math.Max(1,Math.Min(8,box.Height/(h+h/2)));
-                for(int j=0;j<=steps+1;j++)
+                bool hasZero=min<=0 && max>=0;
+                for(int j=0;j<=steps+(hasZero ? 1 : 0);j++)
                 {
                     bool zero=j>steps;
-                    double value=zero ? 0 : low+(high-low)*j/steps;
-                    int y=(int)Math.Round(Y(box,value));
-                    if(!zero && Math.Abs(y-Y(box,0))<h*1.2) continue;
+                    double value=zero ? 0 : min+(max-min)*j/steps;
+                    int y=(int)Math.Round(ProjectY(box,value,min,max));
+                    if(!zero && hasZero && Math.Abs(y-ProjectY(box,0,min,max))<h*1.2) continue;
                     g.DrawLine(zero ? Pens.SlateGray : Pens.Gainsboro,box.Left,y,box.Right,y);
-                    TextRenderer.DrawText(g,NumberText(value),Font,new Rectangle(0,y-h,box.Left-5,2*h),
+                    TextRenderer.DrawText(g,NumberText(value),labels,new Rectangle(0,y-h,box.Left-5,2*h),
                         ForeColor,TextFormatFlags.Right|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
                 }
-                int first=Bound(from), end=Bound(from+length,true);
-                if(first==end && !mini)
-                    TextRenderer.DrawText(g,Get("DriftEmpty"),Font,box,ForeColor,center);
-                if(mini)
+            }
+
+            // Clip in data coordinates before conversion to single-precision screen pixels.
+            void DrawSegment(Graphics g,Pen regularLine,Pen extendedLine,Rectangle box,int k)
+            {
+                double x=Row(k-1), dx=Row(k)-x;
+                double y=data[visible[k-1]].RelativePercent, dy=data[visible[k]].RelativePercent-y;
+                double a=0, b=1;
+                if(dx==0)
                 {
-                    for(int k=first;k<end;k++)
-                        g.FillRectangle(Brushes.SlateGray,X(box,Row(k),true)-1,Y(box,data[visible[k]].RelativePercent)-1,2,2);
-                    return;
+                    if(x<begin || x>begin+span) return;
                 }
+                else
+                {
+                    a=Math.Max(0,(begin-x)/dx);
+                    b=Math.Min(1,(begin+span-x)/dx);
+                }
+                if(dy!=0)
+                {
+                    double u=(low-y)/dy, v=(high-y)/dy;
+                    a=Math.Max(a,Math.Min(u,v));
+                    b=Math.Min(b,Math.Max(u,v));
+                }
+                else if(y<low || y>high) return;
+                PointF At(double t) => new PointF(X(box,x+t*dx,false),Y(box,y+t*dy));
+                if(a>=b) return;
+                int startIndex=visible[k-1], endIndex=visible[k];
+                var startPoint=data[startIndex];
+                var endPoint=data[endIndex];
+                Pen first=startPoint.Extended ? extendedLine : regularLine;
+                Pen last=endPoint.Extended ? extendedLine : regularLine;
+                if(startPoint.ReferenceIndex==startIndex) first=last;
+                if(endPoint.ReferenceIndex==endIndex) last=first;
+                // The midpoint belongs to the original segment, even when only a fraction is visible.
+                if(first==last || b<=0.5) g.DrawLine(first,At(a),At(b));
+                else if(a>=0.5) g.DrawLine(last,At(a),At(b));
+                else
+                {
+                    var middle=At(0.5);
+                    g.DrawLine(first,At(a),middle);
+                    g.DrawLine(last,middle,At(b));
+                }
+            }
+
+            void Draw(Graphics g)
+            {
+                var box=Area(false);
+                if(box.Width<1 || box.Height<1) return;
+                DrawAxes(g,false,box,Font);
+                int first=Bound(begin), end=Bound(begin+span,true);
+                if(first==end && !(end<visible.Length && connected[end]))
+                    TextRenderer.DrawText(g,Get("DriftEmpty"),Font,box,ForeColor,
+                        TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
                 g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                 PointF Position(int k) => new PointF(X(box,Row(k),false),Y(box,data[visible[k]].RelativePercent));
-                using(var line=new Pen(Color.FromArgb(90,0,125,130)))
+                float lineWidth=1.75f*g.DpiX/96f;
+                using(var regularLine=new Pen(Color.Teal,lineWidth))
+                using(var extendedLine=new Pen(Color.MediumPurple,lineWidth))
+                using(var regularDash=new Pen(Color.Teal,lineWidth))
+                using(var extendedDash=new Pen(Color.MediumPurple,lineWidth))
                 {
-                    for(int k=first+1;k<end;k++)
-                        if(data[visible[k]].PlotPrevious==visible[k-1]) g.DrawLine(line,Position(k-1),Position(k));
+                    // Start each clipped piece with ink, so even a short visible fragment has a stroke.
+                    regularDash.DashPattern=extendedDash.DashPattern=new[]{4f,1.5f};
+                    // Include a segment crossing either boundary, even with both markers outside.
+                    for(int k=Math.Max(1,first);k<=end && k<visible.Length;k++)
+                    {
+                        if(!connected[k]) continue;
+                        if(dashed[k]) DrawSegment(g,regularDash,extendedDash,box,k);
+                        else DrawSegment(g,regularLine,extendedLine,box,k);
+                    }
                 }
                 // Draw references last so coincident estimates cannot cover them.
                 for(int pass=0;pass<2;pass++)

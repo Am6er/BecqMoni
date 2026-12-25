@@ -78,7 +78,8 @@ namespace BecquerelMonitor
             regimes.Items.Clear();
             goRegime.Enabled = regimes.Enabled = false;
             updatingReview = false;
-            ShowJournal(false, true);
+            ShowJournal(false);
+            chooseInitialJournal = true;
             detail.Enabled = false;
             archiveTools.Visible = false;
             searchSummary.Text = "";

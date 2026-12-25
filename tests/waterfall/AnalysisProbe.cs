@@ -122,7 +122,11 @@ static partial class AnalysisProbe
     static void CheckResearch(Form doc, string dir)
     {
         var tools = Field<TableLayoutPanel>(doc, "archiveTools");
-        var open = (Button)tools.GetControlFromPosition(1, 0);
+        var toggle = tools.Controls.Find("DockMore", true).OfType<Button>().Single();
+        var open = tools.Controls.Find("StudyMethods", true).OfType<Button>().Single();
+        Check(toggle.Visible && toggle.Enabled && !open.Visible, "Additional tools initially collapsed");
+        toggle.PerformClick();
+        Application.DoEvents();
         Check(open.Visible && open.Enabled, "Research button");
         void Visit(string test)
         {

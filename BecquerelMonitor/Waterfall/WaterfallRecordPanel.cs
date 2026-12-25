@@ -80,13 +80,17 @@ namespace BecquerelMonitor
                 Height = 4 * Font.Height + 3 * totalCntTextBox.Height + 32,
                 Padding = new Padding(7, 3, 7, 5)
             };
-            var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 6 };
+            var viewport = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+            var table = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top, ColumnCount = 2, RowCount = 12, AutoSize = true
+            };
             table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 6; i++)
             {
                 table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-                table.RowStyles.Add(new RowStyle(SizeType.Percent, 100F / 3));
+                table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             }
             TextBox ValueField(string key, int column, int row)
             {
@@ -96,7 +100,8 @@ namespace BecquerelMonitor
                 };
                 var field = new TextBox
                 {
-                    ReadOnly = true, TabStop = false, Dock = DockStyle.Fill, Text = "—",
+                    ReadOnly = true, TabStop = false, Dock = DockStyle.Top, Text = "—",
+                    Multiline = row == 0, WordWrap = true, Height = totalCntTextBox.Height,
                     AccessibleName = label.Text, TextAlign = row == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right,
                     Margin = new Padding(3, 1, 3, 2)
                 };
@@ -114,8 +119,69 @@ namespace BecquerelMonitor
             selectionRows = ValueField("SelectionRows", 0, 2);
             selectionChannels = ValueField("SelectionChannels", 1, 2);
             toolTip1.SetToolTip(selectionGroup, AppUi.WrapTip(WaterfallText.Get("SummaryTip")));
-            selectionGroup.Controls.Add(table);
+            // Use the whole pane for the breakpoint. A scrollbar appearing
+            // inside the summary must not trigger another column change.
+            bool stacked = false, arranging = false;
+            void ArrangeSelection(object sender, EventArgs e)
+            {
+                if (arranging) return;
+                arranging = true;
+                try
+                {
+                    var pane = selectionGroup.Parent ?? this;
+                    bool narrow = pane.Width <= (249 * pane.DeviceDpi + 48) / 96;
+                    if (narrow != stacked)
+                    {
+                        viewport.AutoScrollPosition = Point.Empty;
+                        table.SuspendLayout();
+                        for (int i = 0; i < table.Controls.Count; i++)
+                        {
+                            var cell = table.Controls[i];
+                            int column = narrow ? 0 : i / 2 % 2;
+                            int row = narrow ? i : i / 4 * 2 + i % 2;
+                            table.SetColumnSpan(cell, narrow ? 2 : 1);
+                            table.SetCellPosition(cell, new TableLayoutPanelCellPosition(column, row));
+                        }
+                        stacked = narrow;
+                        table.ResumeLayout(true);
+                    }
+                    // Reserve space for the scrollbar before deciding whether
+                    // the timestamp needs two lines. Keep its copied text intact.
+                    int width = (viewport.Width - SystemInformation.VerticalScrollBarWidth) / (narrow ? 1 : 2);
+                    int needed = TextRenderer.MeasureText("0000-00-00 00:00:00", selectionStart.Font).Width + 12;
+                    int fieldHeight = totalCntTextBox.Height;
+                    int extra = width < needed ? selectionStart.Font.Height + 2 : 0;
+                    selectionStart.Height = selectionEnd.Height = fieldHeight + extra;
+                    int full = table.GetPreferredSize(new Size(Math.Max(1, table.Width), 0)).Height
+                        + selectionGroup.Height - selectionGroup.DisplayRectangle.Height + 2;
+                    selectionGroup.Height = Math.Min(full, Math.Max(80, pane.ClientSize.Height - 10));
+                }
+                finally { arranging = false; }
+            }
+            viewport.Controls.Add(table);
+            selectionGroup.Controls.Add(viewport);
             Controls.Add(selectionGroup);
+            // Docking can resize the pane while the group is already laying
+            // out its children. Finish the last resize after that layout pass.
+            bool pending = false;
+            void ResizeSelection(object sender, EventArgs e)
+            {
+                if (pending || IsDisposed || Disposing) return;
+                if (!IsHandleCreated) { ArrangeSelection(sender, e); return; }
+                pending = true;
+                BeginInvoke((Action)(() =>
+                {
+                    pending = false;
+                    if (IsDisposed || Disposing || selectionGroup.IsDisposed) return;
+                    ArrangeSelection(null, EventArgs.Empty);
+                    selectionGroup.PerformLayout();
+                    viewport.PerformLayout();
+                }));
+            }
+            SizeChanged += ResizeSelection;
+            selectionGroup.VisibleChanged += ResizeSelection;
+            selectionStart.FontChanged += ResizeSelection;
+            ArrangeSelection(null, EventArgs.Empty);
         }
 
         internal int WaterfallHeight => selectionGroup.Bottom - AutoScrollPosition.Y + 8;
@@ -160,7 +226,7 @@ namespace BecquerelMonitor
                 groupBox1.Height = recordingTab ? startBtn.Bottom + 6 : originalGroupHeight;
                 selectionGroup.Top = archive ? 5 + AutoScrollPosition.Y : groupBox1.Bottom + 3;
                 selectionGroup.Visible = doc != null;
-                AutoScrollMinSize = archive ? new Size(260, selectionGroup.Height + 10) : originalScrollSize;
+                AutoScrollMinSize = archive ? Size.Empty : originalScrollSize;
                 if (doc != null) ShowWaterfallSelection(doc);
                 LayoutBoardSource(doc, recordingTab, archive);
             }
