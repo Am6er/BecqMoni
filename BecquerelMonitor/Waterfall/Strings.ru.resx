@@ -681,7 +681,7 @@
   <data name="MapDifference" xml:space="preserve"><value>Разность скоростей</value></data>
   <data name="MapSum" xml:space="preserve"><value>Сумма по группе каналов</value></data>
   <data name="MapSaturated" xml:space="preserve"><value>Цвет ограничен</value></data>
-  <data name="StudyFilter" xml:space="preserve"><value>Фильтр…</value></data>
+  <data name="StudyFilter" xml:space="preserve"><value>Дополнительные фильтры…</value></data>
   <data name="StudyReset" xml:space="preserve"><value>Сбросить фильтр</value></data>
   <data name="StudyFilterEnergy" xml:space="preserve"><value>Энергия, кэВ (0 — без ограничения)</value></data>
   <data name="StudyMinTime" xml:space="preserve"><value>Мин. экспозиция, с</value></data>
@@ -990,8 +990,8 @@
   <data name="DockRange" xml:space="preserve"><value>Диапазон строк</value></data>
   <data name="DockSize" xml:space="preserve"><value>Выбрано строк: {0} из {1}</value></data>
   <data name="DockCompare" xml:space="preserve"><value>Сравнение и анализ</value></data>
-  <data name="DockGraphs" xml:space="preserve"><value>Отображаемые графики</value></data>
-  <data name="DockBandRange" xml:space="preserve"><value>Полоса каналов</value></data>
+  <data name="DockBandRange" xml:space="preserve"><value>Полоса, каналы</value></data>
+  <data name="DockEnergyRange" xml:space="preserve"><value>Полоса, кэВ</value></data>
   <data name="DockFrom" xml:space="preserve"><value>От (включительно)</value></data>
   <data name="DockTo" xml:space="preserve"><value>До (исключая)</value></data>
   <data name="DockLines" xml:space="preserve"><value>Линии нуклидов</value></data>
@@ -1003,8 +1003,7 @@
   <data name="DockEvent" xml:space="preserve"><value>Выбранное событие</value></data>
   <data name="DockFound" xml:space="preserve"><value>Результаты поиска</value></data>
   <data name="DockMarks" xml:space="preserve"><value>Метки</value></data>
-  <data name="DockFilter" xml:space="preserve"><value>Фильтр</value></data>
-  <data name="DockWindows" xml:space="preserve"><value>Опорные окна</value></data>
+  <data name="DockFilter" xml:space="preserve"><value>Тип события</value></data>
   <data name="DockNew" xml:space="preserve"><value>Новый поиск</value></data>
   <data name="DockSearch" xml:space="preserve"><value>Поиск событий</value></data>
   <data name="DockScope" xml:space="preserve"><value>Диапазон</value></data>
@@ -1013,7 +1012,4 @@
   <data name="DockStability" xml:space="preserve"><value>Стабильность шкалы</value></data>
   <data name="DockSegments" xml:space="preserve"><value>Участки архива</value></data>
   <data name="DockMore" xml:space="preserve"><value>Дополнительные инструменты</value></data>
-  <data name="DockTotal" xml:space="preserve"><value>Скорость счёта</value></data>
-  <data name="DockBand" xml:space="preserve"><value>Выделенная полоса</value></data>
-  <data name="DockSpectrum" xml:space="preserve"><value>Суммарный спектр</value></data>
 </root>

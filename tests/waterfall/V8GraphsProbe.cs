@@ -171,6 +171,19 @@ static class V8GraphsProbe
             Wait();
             var active = Field<System.Collections.Generic.List<string>>(doc, "selectedTracks");
             Check(picker.Visible && active.SequenceEqual(new[] { "Band", "Total" }), "default tracks");
+            Check(picker.Parent is TableLayoutPanel layout && layout.Parent == page &&
+                layout.GetControlFromPosition(0, 0) == picker, "Graph picker must be first, without a second header");
+            void CheckOptions(Control parent)
+            {
+                foreach (Control child in parent.Controls)
+                {
+                    if (child is CheckBox)
+                        Check(child == Field<CheckBox>(doc, "common") || child == Field<CheckBox>(doc, "graphsFromZero"),
+                            "Unexpected graph shortcut outside the menu: " + child.Text);
+                    else if (child is TableLayoutPanel) CheckOptions(child);
+                }
+            }
+            CheckOptions(page);
             var config = GlobalConfigManager.GetInstance().GlobalConfig;
             config.Spectrogram.AdditionalGraphs = new[] { "RowStart", "sensor:test.humidity", "GpsTime", "Pressure" };
             Doc.GetMethod("ApplyPreferences", All).Invoke(doc, null);

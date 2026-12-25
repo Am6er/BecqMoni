@@ -224,7 +224,10 @@ namespace BecquerelMonitor
             return field;
         }
 
-        static TableLayoutPanel ToolGroup(TableLayoutPanel parent, string key, out Action expand, bool open = true)
+        static TableLayoutPanel ToolGroup(TableLayoutPanel parent, string key, out Action expand, bool open = true) =>
+            ToolGroup(parent, key, out expand, out _, open);
+
+        static TableLayoutPanel ToolGroup(TableLayoutPanel parent, string key, out Action expand, out Action<string> setTitle, bool open = true)
         {
             var body = Section();
             var toggle = new Button
@@ -245,6 +248,7 @@ namespace BecquerelMonitor
             ToolRow(parent, body);
             ToolRow(parent, new Panel { Height = 1, BackColor = SystemColors.ControlLight, Margin = new Padding(3, 4, 3, 0) });
             expand = () => { if (!open) { open = true; Display(); } };
+            setTitle = title => { toggle.AccessibleName = title; Display(); };
             return body;
         }
 
@@ -330,36 +334,6 @@ namespace BecquerelMonitor
             }
         }
 
-        void GraphShortcuts(TableLayoutPanel parent)
-        {
-            // The tool strip and graph menu remain the only owners of state.
-            void AddTrack(string key)
-            {
-                var box = Check("Dock" + key);
-                box.Name = "Dock" + key;
-                box.AutoCheck = false;
-                void Sync()
-                {
-                    box.Checked = selectedTracks.Contains(key);
-                    box.Enabled = box.Checked || (selectedTracks.Count < TrackLimit && CanPlot(key));
-                }
-                box.Click += (s, e) => ToggleTrack(key);
-                graphPicker.TextChanged += (s, e) => Sync();
-                Sync();
-                Tip(box, key + "Tip");
-                ToolRow(parent, box);
-            }
-            AddTrack("Total");
-            AddTrack("Band");
-            var sumPlot = Check("DockSpectrum", spectrum.Checked);
-            sumPlot.Name = "DockSpectrum";
-            sumPlot.AutoCheck = false;
-            sumPlot.Click += (s, e) => spectrum.PerformClick();
-            spectrum.CheckedChanged += (s, e) => sumPlot.Checked = spectrum.Checked;
-            Tip(sumPlot, "SpectrumTip");
-            ToolRow(parent, sumPlot);
-        }
-
         void BuildTools()
         {
             ApplyPreferences();
@@ -398,11 +372,9 @@ namespace BecquerelMonitor
                 RememberPreferences();
                 RequestFrame();
             };
-            var plots = ToolGroup(page, "DockGraphs");
-            GraphShortcuts(plots);
-            ToolRow(plots, graphPicker);
+            ToolRow(page, graphPicker);
             graphPicker.Click += (s, e) => ShowGraphMenu();
-            ToolPair(plots, common, graphsFromZero);
+            ToolPair(page, common, graphsFromZero);
             EventHandler scaleChanged = (s, e) =>
             {
                 if (restoring) return;
@@ -411,7 +383,8 @@ namespace BecquerelMonitor
             };
             common.CheckedChanged += scaleChanged;
             graphsFromZero.CheckedChanged += scaleChanged;
-            var band = ToolGroup(page, "DockBandRange");
+            var band = ToolGroup(page, "DockBandRange", out _, out var setBandTitle);
+            kev.CheckedChanged += (s, e) => setBandTitle(Get(kev.Checked && calibration != null ? "DockEnergyRange" : "DockBandRange"));
             ToolPair(band, LabeledValue("DockFrom", bandStart), LabeledValue("DockTo", bandEnd));
             var apply = ButtonFor("Apply");
             var all = ButtonFor("FullBand");

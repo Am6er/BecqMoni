@@ -584,25 +584,38 @@ namespace BecquerelMonitor
                 }
                 if(driftResult?.Length>0) Display(driftResult);
                 energy.TextChanged+=(s,e)=>ResetResults();
-                int tableEntry=-1;
                 void SelectTableRow()
                 {
                     int index=navigator.SelectedIndex;
-                    if(index>=0 && index<grid.RowCount) grid.CurrentCell=grid.Rows[index].Cells[0];
-                    // An empty viewport has no matching row. Ignore the grid's implicit current cell on return.
-                    tableEntry=grid.CurrentCell?.RowIndex ?? -1;
+                    if(index>=0 && index<grid.RowCount)
+                    {
+                        grid.CurrentCell=grid.Rows[index].Cells[0];
+                        grid.Rows[index].Selected=true;
+                    }
+                    // Keep the keyboard cursor, but only a selected row represents a point.
+                    else grid.ClearSelection();
                 }
+                grid.CellMouseDown+=(s,e)=>
+                {
+                    if(e.Button==MouseButtons.Left && e.RowIndex>=0 && grid.CurrentRow?.Index==e.RowIndex)
+                        grid.CurrentRow.Selected=true;
+                };
+                grid.KeyDown+=(s,e)=>
+                {
+                    if(e.KeyCode!=Keys.Space || grid.CurrentRow==null) return;
+                    grid.CurrentRow.Selected=true;
+                    e.SuppressKeyPress=true;
+                };
                 table.Click+=(s,e)=>
                 {
                     bool showTable=navigator.Visible;
                     navigator.Visible=!showTable;
                     grid.Visible=showTable;
                     table.Text=Get(showTable ? "DriftPlotButton" : "DriftTable");
-                    if(showTable) { SelectTableRow(); grid.Focus(); }
+                    if(showTable) { grid.Focus(); SelectTableRow(); }
                     else
                     {
-                        int row=grid.CurrentCell?.RowIndex ?? -1;
-                        if(row!=tableEntry) navigator.SelectRow(row);
+                        if(grid.CurrentRow?.Selected==true) navigator.SelectRow(grid.CurrentRow.Index);
                         navigator.FocusPlot();
                     }
                 };

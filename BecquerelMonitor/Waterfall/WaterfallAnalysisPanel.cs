@@ -92,6 +92,17 @@ namespace BecquerelMonitor
         }
 
         bool chooseInitialJournal = true;
+        Button additionalFilters, supportingWindows, returnSelection;
+
+        void UpdateJournalActions()
+        {
+            // Keep filters available when they hide every matching event.
+            filterHits.Enabled = additionalFilters.Enabled = found != null && found.EventCount > 0;
+            var selected = hitList.SelectedItem as HitItem;
+            detail.Enabled = supportingWindows.Enabled = selected != null;
+            peakDetail.Enabled = selected?.Hit.ShiftSource != null;
+            returnSelection.Enabled = savedReview != null;
+        }
 
         void JournalSwitch(TableLayoutPanel parent, bool marks)
         {
@@ -133,7 +144,8 @@ namespace BecquerelMonitor
             var journal = ToolGroup(hitsTable, "DockJournal", out expandJournal);
             JournalSwitch(journal, false);
             ToolPair(journal, LabelFor("DockFilter"), filterHits, true);
-            ToolRow(journal, AnalysisButton("StudyFilter", FilterJournal));
+            additionalFilters = AnalysisButton("StudyFilter", FilterJournal);
+            ToolRow(journal, additionalFilters);
             ToolRow(journal, resultSummary);
             resultSummary.Text = Get("AnalysisIdle");
             ToolRow(journal, hitList);
@@ -141,10 +153,12 @@ namespace BecquerelMonitor
             hitPreview.BorderStyle = BorderStyle.FixedSingle;
             hitPreview.Padding = new Padding(5);
             ToolRow(selected, hitPreview);
-            ToolPair(selected, detail, AnalysisButton("DockWindows", ShowWindows));
-            ToolPair(selected, peakDetail, AnalysisButton("AnalysisReturn", ReturnToSelection));
+            supportingWindows = AnalysisButton("StudyWindows", ShowWindows);
+            returnSelection = AnalysisButton("AnalysisReturn", ReturnToSelection);
+            ToolPair(selected, detail, supportingWindows);
+            ToolPair(selected, peakDetail, returnSelection);
             ToolRow(selected, newSearch);
-            peakDetail.Enabled = false;
+            UpdateJournalActions();
             peakDetail.Click += (s,e) =>
             {
                 if (!(hitList.SelectedItem is HitItem item) || item.Hit.ShiftSource == null) return;
@@ -158,7 +172,7 @@ namespace BecquerelMonitor
             detail.Click += (s,e) => ShowHit();
             hitList.SelectedIndexChanged += (s,e) =>
             {
-                peakDetail.Enabled = (hitList.SelectedItem as HitItem)?.Hit.ShiftSource != null;
+                UpdateJournalActions();
                 if (!updatingReview && hitList.SelectedItem is HitItem item)
                 {
                     DescribeSelection(item.Hit);
@@ -169,7 +183,7 @@ namespace BecquerelMonitor
             hitList.KeyDown += (s,e) =>
             {
                 if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; ShowHit(); }
-                else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; ReturnToSelection(); }
+                else if (e.KeyCode == Keys.Escape && returnSelection.Enabled) { e.SuppressKeyPress = true; ReturnToSelection(); }
             };
             filterHits.SelectedIndexChanged += (s,e) => { if (!updatingReview) FillHits(); };
             BuildReviewCard();
@@ -187,12 +201,13 @@ namespace BecquerelMonitor
                 if (running) expandSearch();
                 searchToggle.Enabled = !running;
             };
+            ToolRow(search, findButton);
+            ToolRow(search, searchProgress);
             ToolPair(search, LabelFor("DockScope"), searchScope, true);
             ToolPair(search, LabelFor("StudyWhat"), searchKind, true);
             ToolPair(search, LabelFor("StudyMode"), studyModel, true);
             ToolRow(search, includeBand);
-            ToolPair(search, AnalysisButton("DockSettings", ConfigureStudy), findButton);
-            ToolRow(search, searchProgress);
+            ToolRow(search, AnalysisButton("DockSettings", ConfigureStudy));
             ToolRow(search, scopeInfo);
 
             var results = ToolGroup(page, "DockResults");
@@ -247,7 +262,6 @@ namespace BecquerelMonitor
             };
             searchSummary.Text = "";
             resultSummary.Text = Get("AnalysisIdle");
-            detail.Enabled = false;
             void Stale(object s, EventArgs e)
             {
                 ShowScope();
@@ -296,8 +310,8 @@ namespace BecquerelMonitor
             }
             finally { hitList.EndUpdate(); updatingReview = false; }
             hitPreview.Text = "";
-            detail.Enabled = hitList.Items.Count > 0;
-            if (detail.Enabled)
+            UpdateJournalActions();
+            if (hitList.Items.Count > 0)
             {
                 resultSummary.Text = Format("FlowFound",hitList.Items.Count,found.EventCount) + " · " + ModelName(found.Settings.Model);
                 if (found.Settings.Model == 0 && (found.Overview?.Limited == true || found.Overview?.Available == false))
@@ -538,6 +552,7 @@ namespace BecquerelMonitor
         void ShowJournal(bool review, bool marks = false)
         {
             chooseInitialJournal = false;
+            UpdateJournalActions();
             CancelPicking();
             if (marks) expandMarks();
             else if (!review) { expandJournal(); expandSelected(); }

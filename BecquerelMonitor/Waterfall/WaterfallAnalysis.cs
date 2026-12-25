@@ -80,7 +80,6 @@ namespace BecquerelMonitor
             updatingReview = false;
             ShowJournal(false);
             chooseInitialJournal = true;
-            detail.Enabled = false;
             archiveTools.Visible = false;
             searchSummary.Text = "";
             resultSummary.Text = Get("AnalysisIdle");
@@ -113,6 +112,7 @@ namespace BecquerelMonitor
             savedReview = new ReviewState { First = First, Last = Last, Low = bandLow, High = bandHigh,
                 Top = top, Bottom = bottom, Left = left, Right = right, Follow = follow.Checked,
                 All = allTime.Checked, Spectrum = spectrum.Checked };
+            UpdateJournalActions();
         }
 
         void ReturnToSelection()

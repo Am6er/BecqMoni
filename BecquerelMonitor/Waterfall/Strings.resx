@@ -681,7 +681,7 @@
   <data name="MapDifference" xml:space="preserve"><value>Rate difference</value></data>
   <data name="MapSum" xml:space="preserve"><value>Sum over channel group</value></data>
   <data name="MapSaturated" xml:space="preserve"><value>Color clipped</value></data>
-  <data name="StudyFilter" xml:space="preserve"><value>Filter…</value></data>
+  <data name="StudyFilter" xml:space="preserve"><value>Additional filters…</value></data>
   <data name="StudyReset" xml:space="preserve"><value>Clear filter</value></data>
   <data name="StudyFilterEnergy" xml:space="preserve"><value>Energy, keV (0 = open)</value></data>
   <data name="StudyMinTime" xml:space="preserve"><value>Minimum exposure, s</value></data>
@@ -990,8 +990,8 @@
   <data name="DockRange" xml:space="preserve"><value>Row range</value></data>
   <data name="DockSize" xml:space="preserve"><value>Selected rows: {0} of {1}</value></data>
   <data name="DockCompare" xml:space="preserve"><value>Comparison and analysis</value></data>
-  <data name="DockGraphs" xml:space="preserve"><value>Displayed graphs</value></data>
-  <data name="DockBandRange" xml:space="preserve"><value>Channel band</value></data>
+  <data name="DockBandRange" xml:space="preserve"><value>Band, channels</value></data>
+  <data name="DockEnergyRange" xml:space="preserve"><value>Band, keV</value></data>
   <data name="DockFrom" xml:space="preserve"><value>From (inclusive)</value></data>
   <data name="DockTo" xml:space="preserve"><value>To (exclusive)</value></data>
   <data name="DockLines" xml:space="preserve"><value>Nuclide lines</value></data>
@@ -1003,8 +1003,7 @@
   <data name="DockEvent" xml:space="preserve"><value>Selected event</value></data>
   <data name="DockFound" xml:space="preserve"><value>Search results</value></data>
   <data name="DockMarks" xml:space="preserve"><value>Markers</value></data>
-  <data name="DockFilter" xml:space="preserve"><value>Filter</value></data>
-  <data name="DockWindows" xml:space="preserve"><value>Reference windows</value></data>
+  <data name="DockFilter" xml:space="preserve"><value>Event type</value></data>
   <data name="DockNew" xml:space="preserve"><value>New search</value></data>
   <data name="DockSearch" xml:space="preserve"><value>Event search</value></data>
   <data name="DockScope" xml:space="preserve"><value>Range</value></data>
@@ -1013,7 +1012,4 @@
   <data name="DockStability" xml:space="preserve"><value>Scale stability</value></data>
   <data name="DockSegments" xml:space="preserve"><value>Archive segments</value></data>
   <data name="DockMore" xml:space="preserve"><value>Additional tools</value></data>
-  <data name="DockTotal" xml:space="preserve"><value>Count rate</value></data>
-  <data name="DockBand" xml:space="preserve"><value>Selected band</value></data>
-  <data name="DockSpectrum" xml:space="preserve"><value>Summed spectrum</value></data>
 </root>
