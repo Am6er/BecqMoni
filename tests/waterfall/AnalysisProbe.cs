@@ -122,7 +122,11 @@ static partial class AnalysisProbe
     static void CheckResearch(Form doc, string dir)
     {
         var tools = Field<TableLayoutPanel>(doc, "archiveTools");
-        var open = (Button)tools.GetControlFromPosition(1, 0);
+        var toggle = tools.Controls.Find("DockMore", true).OfType<Button>().Single();
+        var open = tools.Controls.Find("StudyMethods", true).OfType<Button>().Single();
+        Check(toggle.Visible && toggle.Enabled && !open.Visible, "Additional tools initially collapsed");
+        toggle.PerformClick();
+        Application.DoEvents();
         Check(open.Visible && open.Enabled, "Research button");
         void Visit(string test)
         {
@@ -306,6 +310,64 @@ static partial class AnalysisProbe
         Console.WriteLine("PASS both gain directions, count conservation, centroid and edge roles");
     }
 
+    static void CheckDriftSelection(Form doc)
+    {
+        bool tested = false;
+        using (var timer = new System.Windows.Forms.Timer { Interval = 50 })
+        {
+            var clock = Stopwatch.StartNew();
+            timer.Tick += (s, e) =>
+            {
+                var dialog = Application.OpenForms["DriftPlotDialog"];
+                if (dialog == null) return;
+                Control Find(string name) => dialog.Controls.Find(name, true).Single();
+                if (!Find("DriftCalculate").Enabled && clock.ElapsedMilliseconds < 30000) return;
+                timer.Stop();
+                try
+                {
+                    var nav = Find("DriftNavigator");
+                    var grid = (DataGridView)Find("DriftGrid");
+                    var toggle = (Button)Find("DriftTableButton");
+                    int Selected() => (int)nav.GetType().GetProperty("SelectedIndex").GetValue(nav);
+                    ((CheckBox)Find("DriftRegular")).Checked = false;
+                    ((CheckBox)Find("DriftExtendedCheck")).Checked = false;
+                    int row = Selected();
+                    Check(row >= 0, "missing initial drift point");
+                    void OpenEmpty()
+                    {
+                        nav.GetType().GetMethod("Place", All).Invoke(nav, new object[] { 18d, 1d });
+                        Check(Selected() < 0, "expected a gap between reference windows");
+                        toggle.PerformClick();
+                        Check(grid.Visible && grid.SelectedRows.Count == 0, "stale drift row in empty range");
+                    }
+                    toggle.PerformClick();
+                    Check(grid.CurrentRow.Index == row && grid.CurrentRow.Selected, "initial drift selection");
+                    toggle.PerformClick();
+                    OpenEmpty();
+                    toggle.PerformClick();
+                    Check(Selected() < 0, "implicit selection moved the plot");
+                    OpenEmpty();
+                    var mouse = new DataGridViewCellMouseEventArgs(0, row, 5, 5,
+                        new MouseEventArgs(MouseButtons.Left, 1, 5, 5, 0));
+                    typeof(DataGridView).GetMethod("OnCellMouseDown", All, null,
+                        new[] { typeof(DataGridViewCellMouseEventArgs) }, null).Invoke(grid, new object[] { mouse });
+                    toggle.PerformClick();
+                    Check(Selected() == row, "clicking the previous drift row");
+                    OpenEmpty();
+                    typeof(Control).GetMethod("OnKeyDown", All).Invoke(grid, new object[] { new KeyEventArgs(Keys.Space) });
+                    toggle.PerformClick();
+                    Check(Selected() == row, "selecting the previous drift row with Space");
+                    tested = true;
+                }
+                finally { dialog.Close(); }
+            };
+            timer.Start();
+            Doc.GetMethod("ShowDriftDialog", All).Invoke(doc, null);
+        }
+        Check(tested, "drift dialog did not open");
+        Console.WriteLine("PASS empty drift range, no choice, mouse and Space");
+    }
+
     static void Run(string[] args)
     {
         string path = Path.GetFullPath(args[0]);
@@ -398,9 +460,31 @@ static partial class AnalysisProbe
                 return;
             }
 #endif
+            var find = F<Button>("findButton");
+            if (synthetic)
+            {
+                tabs.SelectedIndex = 1;
+                var band = (Button)tabs.Controls.Find("DockBandRange", true).Single();
+                var axis = F<ToolStripButton>("kev");
+                bool original = axis.Checked;
+                bool ru = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru";
+                band.PerformClick();
+                foreach (bool energy in new[] { true, false })
+                {
+                    axis.Checked = energy;
+                    string title = energy ? (ru ? "Полоса, кэВ" : "Band, keV") : (ru ? "Полоса, каналы" : "Band, channels");
+                    Check(band.AccessibleName == title && band.Text.EndsWith(title) && !F<TextBox>("bandStart").Visible,
+                        "band units changed the collapsed state or title");
+                }
+                axis.Checked = original;
+                band.PerformClick();
+                Check(F<TextBox>("bandStart").Visible, "band fields did not reopen");
+                Check(!F<Button>("additionalFilters").Enabled && !F<Button>("supportingWindows").Enabled &&
+                    !F<ComboBox>("filterHits").Enabled && !F<Button>("returnSelection").Enabled, "idle journal actions");
+                Check(((TableLayoutPanel)find.Parent).GetControlFromPosition(0, 0) == find, "search must be first");
+            }
             tabs.SelectedIndex = 4;
             Shot("01-analysis");
-            var find = F<Button>("findButton");
             if(args.Length>3 && args[3]=="snapshot")
             {
                 var defaults=GlobalConfigManager.GetInstance().GlobalConfig.Spectrogram.Search;
@@ -479,11 +563,28 @@ static partial class AnalysisProbe
                 Check(Field<long>(found,"Skipped")==1 && Field<long>(found,"Valid")==1, "nominal exposure");
             if (synthetic)
             {
+                var filter = F<ComboBox>("filterHits");
+                Check(F<Button>("supportingWindows").Enabled == (n > 0) && F<Button>("detail").Enabled == (n > 0),
+                    "selected event actions");
+                Check(F<Button>("additionalFilters").Enabled == (n > 0) && filter.Enabled == (n > 0), "journal filters");
+                if (n > 0)
+                {
+                    int original = filter.SelectedIndex;
+                    filter.SelectedIndex = 2;
+                    Check(list.Items.Count == 0 && !F<Button>("supportingWindows").Enabled &&
+                        F<Button>("additionalFilters").Enabled && filter.Enabled, "cannot reset an empty filtered list");
+                    filter.SelectedIndex = original;
+                    Ready();
+                    Check(list.Items.Count == n && F<Button>("supportingWindows").Enabled, "filter reset");
+                }
                 CheckShift(F<object>("calibration"));
                 Check(Field<int>(found,"Segments")==2 && Field<long>(found,"Valid")==96, "continuity");
                 if (args[0] == "--steady")
                 {
                     Check(n == 0, "variable exposure false alarm");
+                    var journal = tabs.SelectedTab;
+                    typeof(Control).GetMethod("OnKeyDown", All).Invoke(list, new object[] { new KeyEventArgs(Keys.Escape) });
+                    Check(tabs.SelectedTab == journal, "Escape left an empty journal without a saved selection");
                     Check(Field<IEnumerable>(found,"Anchors").Cast<object>().All(anchor =>
                         double.IsNaN(Field<double>(anchor,"Center"))), "flat K-40 false anchor");
                     Console.WriteLine("PASS flat spectrum without false K-40 anchor");
@@ -493,6 +594,7 @@ static partial class AnalysisProbe
                     var p = Field<object>(list.Items[0],"Hit");
                     Check(Field<long>(p,"First")==24 && Field<long>(p,"Last")==39, "pulse bounds");
                     Check(Field<int>(p,"Low") <= 588 && Field<int>(p,"High") >= 588, "pulse band");
+                    CheckDriftSelection(doc);
                 }
             }
             Check(!list.HorizontalScrollbar && list.DrawMode == DrawMode.OwnerDrawFixed, "wide journal");

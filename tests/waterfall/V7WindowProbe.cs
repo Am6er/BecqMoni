@@ -215,11 +215,18 @@ static class V7WindowProbe
         Check(Field<string>(doc, "error") == null, Field<string>(doc, "error"));
     }
 
+    static TabPage ToolPage(Control control)
+    {
+        for (Control node = control.Parent; node != null; node = node.Parent)
+            if (node is TabPage page) return page;
+        throw new Exception("No tab page for " + control);
+    }
+
     static void ShowTools(Form panel, Form doc, Button button)
     {
         var tools = Field<TabControl>(doc, "Tools");
         panel.Controls.Add(tools);
-        tools.SelectedTab = (TabPage)button.Parent.Parent;
+        tools.SelectedTab = ToolPage(button);
         Check(button.CanSelect && button.Enabled, "unavailable button " + button.Text);
     }
 
@@ -417,7 +424,7 @@ static class V7WindowProbe
                 form.Show();
             }
             var box = Field<ComboBox>(doc, "displayChannels");
-            tools.SelectedTab = (TabPage)box.Parent.Parent;
+            tools.SelectedTab = ToolPage(box);
             object Frame()
             {
                 Pump(() => Field<object>(doc, "Selection") != null && Field<object>(doc, "frame") != null &&

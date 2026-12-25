@@ -103,7 +103,7 @@ namespace BecquerelMonitor
 
         TableLayoutPanel Page(string name)
         {
-            var page = new TabPage(Get(name)) { ToolTipText = Get(name + "PageTip"), AutoScroll = true, BackColor = SystemColors.Control, Padding = new Padding(4) };
+            var page = new TabPage(Get(name)) { ToolTipText = Get(name + "PageTip"), AutoScroll = true, BackColor = SystemColors.Control, Padding = new Padding(6, 0, 6, 6) };
             var table = new TableLayoutPanel { ColumnCount = 2, Dock = DockStyle.Top, AutoSize = true };
             table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
@@ -121,6 +121,138 @@ namespace BecquerelMonitor
             if (b == null) page.SetColumnSpan(a, 2);
             else { b.Dock = DockStyle.Fill; page.Controls.Add(b, 1, row); }
         }
+
+        readonly Label selectionSize = Caption();
+        Action expandSearch, expandJournal, expandMarks, expandSelected;
+
+        // A top-docked control keeps its own height. Filling an auto-sized row
+        // vertically can feed a previous layout's height back into the next one.
+        static void ToolRow(TableLayoutPanel table, Control control)
+        {
+            int row = table.RowCount++;
+            table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            table.SetColumnSpan(control, 2);
+            PrepareTool(control);
+            table.Controls.Add(control, 0, row);
+        }
+
+        static void PrepareTool(Control control)
+        {
+            control.Dock = DockStyle.Top;
+            if (control is TableLayoutPanel) control.Margin = Padding.Empty;
+            if (control is Label || control is CheckBox)
+            {
+                // An inner auto-sized table can measure wrapped captions with
+                // unlimited width. Publish the real height to its parent row.
+                control.AutoSize = false;
+                void FitCaption(object sender, EventArgs e)
+                {
+                    if (control is CheckBox box)
+                    {
+                        // CheckBox.GetPreferredSize returns a single line even
+                        // when the native renderer has to wrap beside the glyph.
+                        int glyphAndGap = (23 * box.DeviceDpi + 48) / 96;
+                        int width = Math.Max(1, box.ClientSize.Width - box.Padding.Horizontal - glyphAndGap);
+                        var size = TextRenderer.MeasureText(box.Text, box.Font, new Size(width, int.MaxValue),
+                            TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                        box.Height = Math.Max(box.Font.Height, size.Height) + box.Padding.Vertical + 5;
+                    }
+                    else control.Height = control.GetPreferredSize(new Size(Math.Max(1, control.Width), 0)).Height;
+                }
+                control.SizeChanged += FitCaption;
+                control.FontChanged += FitCaption;
+                control.TextChanged += FitCaption;
+                FitCaption(null, EventArgs.Empty);
+            }
+            if (!(control is Button button)) return;
+            button.AutoSize = false;
+            button.AutoEllipsis = false;
+            void Measure(object sender, EventArgs e)
+            {
+                int width = Math.Max(40, button.Width - 12);
+                int textHeight = TextRenderer.MeasureText(button.Text, button.Font, new Size(width, int.MaxValue),
+                    TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
+                button.Height = Math.Max(button.Font.Height, textHeight) + 12;
+            }
+            button.SizeChanged += Measure;
+            button.TextChanged += Measure;
+            button.FontChanged += Measure;
+            Measure(null, EventArgs.Empty);
+        }
+
+        // Break at the dock width, independent of the tab's vertical scrollbar.
+        void ToolPair(TableLayoutPanel parent, Control left, Control right, bool field = false, int stackAt = 360)
+        {
+            var pair = Section();
+            if (field)
+            {
+                pair.ColumnStyles[0].Width = 40;
+                pair.ColumnStyles[1].Width = 60;
+            }
+            pair.RowCount = 2;
+            pair.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            pair.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            PrepareTool(left);
+            PrepareTool(right);
+            pair.Controls.Add(left, 0, 0);
+            pair.Controls.Add(right, 1, 0);
+            bool stacked = false;
+            void Reflow(object sender, EventArgs e)
+            {
+                bool narrow = Tools.ClientSize.Width <= ScalePixels(stackAt);
+                if (narrow == stacked) return;
+                stacked = narrow;
+                pair.SuspendLayout();
+                pair.SetCellPosition(right, new TableLayoutPanelCellPosition(narrow ? 0 : 1, narrow ? 1 : 0));
+                pair.SetColumnSpan(left, narrow ? 2 : 1);
+                pair.SetColumnSpan(right, narrow ? 2 : 1);
+                pair.ResumeLayout(true);
+            }
+            Tools.ClientSizeChanged += Reflow;
+            Reflow(null, EventArgs.Empty);
+            ToolRow(parent, pair);
+        }
+
+        static TableLayoutPanel LabeledValue(string key, Control input)
+        {
+            var field = Section();
+            var label = LabelFor(key);
+            label.Margin = new Padding(3, 2, 3, 0);
+            input.AccessibleName = label.Text;
+            ToolRow(field, label);
+            ToolRow(field, input);
+            return field;
+        }
+
+        static TableLayoutPanel ToolGroup(TableLayoutPanel parent, string key, out Action expand, bool open = true) =>
+            ToolGroup(parent, key, out expand, out _, open);
+
+        static TableLayoutPanel ToolGroup(TableLayoutPanel parent, string key, out Action expand, out Action<string> setTitle, bool open = true)
+        {
+            var body = Section();
+            var toggle = new Button
+            {
+                Name = key, FlatStyle = FlatStyle.Flat, TextAlign = ContentAlignment.MiddleLeft,
+                Font = new Font(parent.Font, FontStyle.Bold), AccessibleName = Get(key),
+                Margin = new Padding(0, 2, 0, 1), UseVisualStyleBackColor = false
+            };
+            toggle.FlatAppearance.BorderSize = 0;
+            void Display()
+            {
+                toggle.Text = (open ? "▼  " : "▶  ") + toggle.AccessibleName;
+                body.Visible = open;
+            }
+            toggle.Click += (s, e) => { open = !open; Display(); };
+            Display();
+            ToolRow(parent, toggle);
+            ToolRow(parent, body);
+            ToolRow(parent, new Panel { Height = 1, BackColor = SystemColors.ControlLight, Margin = new Padding(3, 4, 3, 0) });
+            expand = () => { if (!open) { open = true; Display(); } };
+            setTitle = title => { toggle.AccessibleName = title; Display(); };
+            return body;
+        }
+
+        static TableLayoutPanel ToolGroup(TableLayoutPanel parent, string key) => ToolGroup(parent, key, out _);
 
         static Label LabelFor(string key)
         {
@@ -210,18 +342,20 @@ namespace BecquerelMonitor
             hideLast.Checked = true;
             Tools.ShowToolTips = Tools.Multiline = true;
             var page = Page("Select");
-            Line(page, LabelFor("First"), LabelFor("Last"));
-            Line(page, from, to);
-            Line(page, selectAllRows, create);
-            Line(page, LabelFor("Background"));
+            var range = ToolGroup(page, "DockRange");
+            ToolPair(range, LabeledValue("First", from), LabeledValue("Last", to), stackAt: 249);
+            ToolRow(range, selectionSize);
+            ToolPair(range, selectAllRows, create, stackAt: 249);
+            var background = ToolGroup(page, "Background");
             var clear = ButtonFor("Clear");
             var external = ButtonFor("External");
-            Line(page, pin, clear);
-            Line(page, external, preview);
-            Line(page, bgStatus);
-            Line(page, qualityText);
-            Line(page, AnalysisButton("AnalysisManual", CompareSelection));
-            Line(page, AnalysisButton("AnalysisSelected", AnalyzeSelection));
+            ToolPair(background, pin, clear, stackAt: 249);
+            ToolPair(background, external, preview, stackAt: 249);
+            ToolRow(background, bgStatus);
+            ToolRow(background, qualityText);
+            var compare = ToolGroup(page, "DockCompare");
+            ToolRow(compare, AnalysisButton("AnalysisManual", CompareSelection));
+            ToolRow(compare, AnalysisButton("AnalysisSelected", AnalyzeSelection));
             from.ValueChanged += (s, e) => { if (!syncing) SelectRows((long)from.Value - 1, Math.Max(Last, (long)from.Value - 1)); };
             to.ValueChanged += (s, e) => { if (!syncing) SelectRows(Math.Min(First, (long)to.Value - 1), (long)to.Value - 1); };
             selectAllRows.Click += (s, e) => SelectRows(0, count - 1);
@@ -238,10 +372,9 @@ namespace BecquerelMonitor
                 RememberPreferences();
                 RequestFrame();
             };
-            Line(page, graphPicker);
+            ToolRow(page, graphPicker);
             graphPicker.Click += (s, e) => ShowGraphMenu();
-            Line(page, common);
-            Line(page, graphsFromZero);
+            ToolPair(page, common, graphsFromZero);
             EventHandler scaleChanged = (s, e) =>
             {
                 if (restoring) return;
@@ -250,17 +383,19 @@ namespace BecquerelMonitor
             };
             common.CheckedChanged += scaleChanged;
             graphsFromZero.CheckedChanged += scaleChanged;
-            Line(page, LabelFor("BandRange"));
-            Line(page, bandStart, bandEnd);
+            var band = ToolGroup(page, "DockBandRange", out _, out var setBandTitle);
+            kev.CheckedChanged += (s, e) => setBandTitle(Get(kev.Checked && calibration != null ? "DockEnergyRange" : "DockBandRange"));
+            ToolPair(band, LabeledValue("DockFrom", bandStart), LabeledValue("DockTo", bandEnd));
             var apply = ButtonFor("Apply");
             var all = ButtonFor("FullBand");
-            Line(page, apply, all);
+            ToolPair(band, apply, all);
             apply.Click += (s, e) => ApplyBand();
             all.Click += (s, e) => SetBand(0, channels);
-            Line(page, lineSource);
-            Line(page, setCaption, lineSet);
-            Line(page, nuclideLine);
-            Line(page, LabelFor("LineWidth"), lineWidth);
+            var lines = ToolGroup(page, "DockLines");
+            ToolPair(lines, LabelFor("DockSource"), lineSource, true);
+            ToolPair(lines, setCaption, lineSet, true);
+            ToolPair(lines, LabelFor("DockLine"), nuclideLine, true);
+            ToolPair(lines, LabelFor("LineWidth"), lineWidth, true);
             lineSource.Enabled = lineSet.Enabled = nuclideLine.Enabled = lineWidth.Enabled = false;
             lineWidth.Increment = 1;
             nuclideLine.Format += (s, e) =>
@@ -278,34 +413,37 @@ namespace BecquerelMonitor
             lineWidth.ValueChanged += (s, e) => CenterOnLine();
 
             page = Page("Display");
-            Line(page, LabelFor("MapQuantity"), mapDisplay);
-            Line(page, mapWarning);
+            var map = ToolGroup(page, "DockMap");
+            ToolPair(map, LabelFor("MapQuantity"), mapDisplay, true);
+            ToolRow(map, mapWarning);
             mapWarning.Visible=false;
-            Line(page, LabelFor("Palette"), palette);
+            ToolPair(map, LabelFor("Palette"), palette, true);
             paletteScale.Height = 2 * paletteScale.Font.Height;
             paletteScale.FontChanged += (s, e) => paletteScale.Height = 2 * paletteScale.Font.Height;
             paletteScale.Paint += PaintPaletteScale;
-            Line(page, paletteScale);
+            ToolRow(map, paletteScale);
             UpdatePaletteScale();
-            Line(page, LabelFor("DisplayChannels"), displayChannels);
-            Line(page, LabelFor("Aggregate"), aggregate);
-            Line(page, LabelFor("Gain"), gain);
-            Line(page, gainSlider);
-            Line(page, LabelFor("Gamma"), gamma);
-            Line(page, gammaSlider);
-            Line(page, LabelFor("Clip"), clip);
+            ToolPair(map, LabelFor("DisplayChannels"), displayChannels, true);
+            ToolPair(map, LabelFor("Aggregate"), aggregate, true);
+            var contrast = ToolGroup(page, "DockContrast");
+            ToolPair(contrast, LabelFor("Gain"), gain, true);
+            ToolRow(contrast, gainSlider);
+            ToolPair(contrast, LabelFor("Gamma"), gamma, true);
+            ToolRow(contrast, gammaSlider);
+            ToolPair(contrast, LabelFor("Clip"), clip, true);
             smoothingValue.Text = smoothing.Value.ToString(Inv);
-            Line(page, LabelFor("Smooth"), smoothingValue);
-            Line(page, smoothing);
+            ToolPair(contrast, LabelFor("Smooth"), smoothingValue, true);
+            ToolRow(contrast, smoothing);
             LinkSlider(gainSlider, gain,
                 p => Math.Round((decimal)Math.Pow(10, (p - 100) / 100.0), 1),
                 x => 100 + (int)Math.Round(100 * Math.Log10((double)x)));
             LinkSlider(gammaSlider, gamma, p => p / 10m, x => (int)Math.Round(x * 10));
-            Line(page, hideLast);
-            Line(page, relative);
-            Line(page, showCanvasTips);
-            Line(page, resetDisplay);
-            Line(page, LabelFor("DisplayNote"));
+            ToolRow(contrast, resetDisplay);
+            var display = ToolGroup(page, "Display");
+            ToolRow(display, showCanvasTips);
+            ToolRow(display, relative);
+            ToolRow(display, hideLast);
+            ToolRow(display, LabelFor("DisplayNote"));
 
             // Restore the tab as a single operation, without intermediate map requests.
             EventHandler colorsChanged = (s, e) =>
@@ -366,9 +504,12 @@ namespace BecquerelMonitor
             };
 
             page = Page("Events");
-            Line(page, eventInfo);
-            Line(page, events);
-            Line(page, LabelFor("EventHint"));
+            var marks = ToolGroup(page, "DockJournal", out expandMarks);
+            JournalSwitch(marks, true);
+            ToolRow(marks, eventInfo);
+            ToolRow(marks, events);
+            var selected = ToolGroup(page, "DockEvent");
+            ToolRow(selected, LabelFor("EventHint"));
             events.SelectedIndexChanged += (s, e) =>
             {
                 var item = events.SelectedItem as EventItem;
@@ -376,7 +517,8 @@ namespace BecquerelMonitor
             };
             var zoom = ButtonFor("FitRows");
             zoom.Click += (s, e) => FitRows();
-            Line(page, zoom);
+            ToolRow(selected, zoom);
+            ToolRow(selected, AnalysisButton("DockNew", StartSearch));
             BuildAnalysis(page);
             SetupTips(clear, external, apply, all, zoom);
             foreach (TabPage tab in Tools.TabPages)
@@ -606,6 +748,7 @@ namespace BecquerelMonitor
             syncing = true;
             try
             {
+                selectionSize.Text = Format("DockSize", count == 0 ? 0 : Last - First + 1, count);
                 from.Maximum = to.Maximum = Math.Max(1, count);
                 from.Value = Math.Min(from.Maximum, First + 1);
                 to.Value = Math.Min(to.Maximum, Last + 1);
@@ -755,6 +898,8 @@ namespace BecquerelMonitor
                         Label = rows + "   " + time + Get(code ?? "Start") });
                 }
                 eventInfo.Text = Format("EventInfo", count, events.Items.Count);
+                if (chooseInitialJournal && found == null && events.Items.Count > 0)
+                    ShowJournal(false, true);
             }
             finally { events.EndUpdate(); }
         }

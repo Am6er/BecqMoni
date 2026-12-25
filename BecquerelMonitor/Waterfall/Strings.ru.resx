@@ -681,7 +681,7 @@
   <data name="MapDifference" xml:space="preserve"><value>Разность скоростей</value></data>
   <data name="MapSum" xml:space="preserve"><value>Сумма по группе каналов</value></data>
   <data name="MapSaturated" xml:space="preserve"><value>Цвет ограничен</value></data>
-  <data name="StudyFilter" xml:space="preserve"><value>Фильтр…</value></data>
+  <data name="StudyFilter" xml:space="preserve"><value>Дополнительные фильтры…</value></data>
   <data name="StudyReset" xml:space="preserve"><value>Сбросить фильтр</value></data>
   <data name="StudyFilterEnergy" xml:space="preserve"><value>Энергия, кэВ (0 — без ограничения)</value></data>
   <data name="StudyMinTime" xml:space="preserve"><value>Мин. экспозиция, с</value></data>
@@ -746,6 +746,21 @@
   <data name="StudyReportFit" xml:space="preserve"><value>Фон на выбранной шкале</value></data>
   <data name="StudyReportMask" xml:space="preserve"><value>Строки и исключения</value></data>
   <data name="DriftCalculate" xml:space="preserve"><value>Рассчитать</value></data>
+  <data name="DriftTable" xml:space="preserve"><value>Таблица</value></data>
+  <data name="DriftCalculating" xml:space="preserve"><value>Идёт расчёт сдвига канала…</value></data>
+  <data name="DriftNavigator" xml:space="preserve"><value>Навигатор по записи</value></data>
+  <data name="DriftAutoY" xml:space="preserve"><value>Автомасштаб Y</value></data>
+  <data name="DriftRegular" xml:space="preserve"><value>Обычное окно</value></data>
+  <data name="DriftExtendedCheck" xml:space="preserve"><value>Расширенное окно</value></data>
+  <data name="DriftAnchor" xml:space="preserve"><value>Опора</value></data>
+  <data name="DriftFullRange" xml:space="preserve"><value>Весь диапазон</value></data>
+  <data name="DriftZoomOut" xml:space="preserve"><value>Отдалить</value></data>
+  <data name="DriftZoomIn" xml:space="preserve"><value>Приблизить</value></data>
+  <data name="DriftPrev" xml:space="preserve"><value>Предыдущая точка</value></data>
+  <data name="DriftNext" xml:space="preserve"><value>Следующая точка</value></data>
+  <data name="DriftNotPlotted" xml:space="preserve"><value>Для строк {0} нет отдельной точки на графике.</value></data>
+  <data name="DriftEmpty" xml:space="preserve"><value>Нет видимых точек</value></data>
+  <data name="DriftWindow" xml:space="preserve"><value>Строки {0}–{1}    ·    {2}    ·    ×{3}</value></data>
   <data name="DriftPlotButton" xml:space="preserve"><value>График сдвига</value></data>
   <data name="DriftDeltaChannel" xml:space="preserve"><value>Δ канала</value></data>
   <data name="DriftRelativePercent" xml:space="preserve"><value>Сдвиг канала от опоры (%)</value></data>
@@ -760,7 +775,7 @@
   <data name="DriftTooFew" xml:space="preserve"><value>Для графика нужны хотя бы два разных пригодных окна на одном участке.</value></data>
   <data name="DriftPlotTitle" xml:space="preserve"><value>Сдвиг канала · первая опора в строках {0}</value></data>
   <data name="DriftPlotAxis" xml:space="preserve"><value>Номер строки в середине интервала накопления</value></data>
-  <data name="DriftPlotHint" xml:space="preserve"><value>Оранжевые точки — опоры, фиолетовые — оценки по расширенным окнам. Щелчок по точке выделит строку таблицы. Колесо меняет масштаб, правая кнопка его сбрасывает.</value></data>
+  <data name="DriftPlotHint" xml:space="preserve"><value>Щелчок по точке выделяет строку в таблице. Перетаскивание сдвигает диапазон, колесо меняет масштаб, правая кнопка восстанавливает весь диапазон.</value></data>
   <data name="DriftPlotValue" xml:space="preserve"><value>Строки {0}    |    Сдвиг канала {1} %    |    Опора · строки {2}</value></data>
   <data name="DriftQuick" xml:space="preserve"><value>Быстрый обзор K-40</value></data>
   <data name="DriftRows" xml:space="preserve"><value>Строки</value></data>
@@ -972,4 +987,29 @@
   <data name="DriftExportCurrent" xml:space="preserve"><value>В отчёте текущая таблица</value></data>
   <data name="DriftExportNone" xml:space="preserve"><value>Для отчёта нет данных о сдвиге</value></data>
   <data name="DriftExportPrevious" xml:space="preserve"><value>В отчёте предыдущий расчёт</value></data>
+  <data name="DockRange" xml:space="preserve"><value>Диапазон строк</value></data>
+  <data name="DockSize" xml:space="preserve"><value>Выбрано строк: {0} из {1}</value></data>
+  <data name="DockCompare" xml:space="preserve"><value>Сравнение и анализ</value></data>
+  <data name="DockBandRange" xml:space="preserve"><value>Полоса, каналы</value></data>
+  <data name="DockEnergyRange" xml:space="preserve"><value>Полоса, кэВ</value></data>
+  <data name="DockFrom" xml:space="preserve"><value>От (включительно)</value></data>
+  <data name="DockTo" xml:space="preserve"><value>До (исключая)</value></data>
+  <data name="DockLines" xml:space="preserve"><value>Линии нуклидов</value></data>
+  <data name="DockSource" xml:space="preserve"><value>Источник</value></data>
+  <data name="DockLine" xml:space="preserve"><value>Линия</value></data>
+  <data name="DockMap" xml:space="preserve"><value>Карта</value></data>
+  <data name="DockContrast" xml:space="preserve"><value>Яркость и контраст</value></data>
+  <data name="DockJournal" xml:space="preserve"><value>Журнал событий</value></data>
+  <data name="DockEvent" xml:space="preserve"><value>Выбранное событие</value></data>
+  <data name="DockFound" xml:space="preserve"><value>Результаты поиска</value></data>
+  <data name="DockMarks" xml:space="preserve"><value>Метки</value></data>
+  <data name="DockFilter" xml:space="preserve"><value>Тип события</value></data>
+  <data name="DockNew" xml:space="preserve"><value>Новый поиск</value></data>
+  <data name="DockSearch" xml:space="preserve"><value>Поиск событий</value></data>
+  <data name="DockScope" xml:space="preserve"><value>Диапазон</value></data>
+  <data name="DockSettings" xml:space="preserve"><value>Настройки…</value></data>
+  <data name="DockResults" xml:space="preserve"><value>Результаты</value></data>
+  <data name="DockStability" xml:space="preserve"><value>Стабильность шкалы</value></data>
+  <data name="DockSegments" xml:space="preserve"><value>Участки архива</value></data>
+  <data name="DockMore" xml:space="preserve"><value>Дополнительные инструменты</value></data>
 </root>
