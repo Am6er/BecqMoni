@@ -128,7 +128,7 @@ namespace BecquerelMonitor
                 }
                 group.Controls.Add(body);side.Controls.Add(group);return group;
             }
-            var note=LabelFor(T("Сохранение в новый ASWF без изменения исходного файла.","Save a new ASWF and keep the source file unchanged."));
+            var note=LabelFor(T("Экспериментальная коррекция общего дрейфа. Новый ASWF без истории коэффициентов. Исходник сохраняется.","Experimental common drift correction. New ASWF without gain history. Original retained."));
             var key=LabelFor(T("Серый — нет данных. Бежевый — частичное покрытие.","Gray: missing. Tan: partial."));
             Group(T("Коррекция дрейфа","Drift correction"),range,full,selection,run,repeat,state,summary,progress,abort,message);
             fileGroup=Group(T("Сохранение","Save"),saveLayer,report,layerState,note);

@@ -161,14 +161,14 @@ namespace BecquerelMonitor
         {
             if (row.Session != previous.Session || row.Sequence != unchecked(previous.Sequence + 1) ||
                 row.EndTicks <= previous.EndTicks) return false;
-            // Explicit boundaries are exact. Only inferred starts may have
-            // one-second quantisation of the recorded end timestamps.
+            // Without a declared clock resolution do not bridge apparent gaps,
+            // even if they could have been caused by timestamp rounding.
             if (row.Fields.TryGetValue(5, out var start))
                 return BitConverter.ToInt64(start, 0) == previous.EndTicks;
             decimal elapsed = row.Fields.TryGetValue(7, out var real)
                 ? BitConverter.ToUInt64(real, 0) : row.DurationUs;
             decimal gap = (decimal)row.EndTicks - previous.EndTicks - 10m * elapsed;
-            return Math.Abs(gap) <= TimeSpan.TicksPerSecond;
+            return gap == 0;
         }
 
         internal static long StartTicks(long end,ulong elapsed) {

@@ -191,9 +191,11 @@ namespace BecquerelMonitor
                 pixels[p]=Pixel(flags[p],time[y],weights[y],sum[p],x,y);
             }
             var map=new Bitmap(w,h,PixelFormat.Format32bppArgb);
-            var bits=map.LockBits(new Rectangle(0,0,w,h),ImageLockMode.WriteOnly,map.PixelFormat);
-            try{Marshal.Copy(pixels,0,bits.Scan0,pixels.Length);}finally{map.UnlockBits(bits);}
-            return map;
+            try{
+                var bits=map.LockBits(new Rectangle(0,0,w,h),ImageLockMode.WriteOnly,map.PixelFormat);
+                try{Marshal.Copy(pixels,0,bits.Scan0,pixels.Length);}finally{map.UnlockBits(bits);}
+                return map;
+            }catch{map.Dispose();throw;}
         }
     }
     internal sealed class DriftMap:Control

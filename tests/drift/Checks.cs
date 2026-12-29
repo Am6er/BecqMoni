@@ -74,6 +74,36 @@ class DriftChecks {
   try{Equal(new uint[]{1,2},new uint[]{2,1});}catch(InvalidDataException){rejected=true;}
   Require(rejected,"permutation");
  }
+ static void Stationary(){
+  const int n=30;
+  var d=New("DriftRead+Record");var sample=New("DriftRead+Sample");
+  Set(d,"End",new long[n]);Set(d,"Valid",Enumerable.Repeat(true,n).ToArray());Set(d,"Cut",new bool[n]);
+  Set(d,"P",new[]{0d,.405});Set(d,"E",Enumerable.Range(0,8192).Select(x=>.405*x).ToArray());
+  Set(sample,"D",d);Set(sample,"R",n);
+  var type=TypeOf("DriftRead").GetMethod("Continuous",Flags);
+  var rowType=type.GetParameters()[0].ParameterType;
+  var before=Activator.CreateInstance(rowType);var after=Activator.CreateInstance(rowType);
+  rowType.GetProperty("Sequence").SetValue(after,1u,null);
+  rowType.GetProperty("EndTicks").SetValue(before,50000000L,null);
+  rowType.GetProperty("DurationUs").SetValue(after,5000000UL,null);
+  foreach(long offset in new long[]{0,1,-1,1000000,9999999,10000000,10000001}){
+   rowType.GetProperty("EndTicks").SetValue(after,100000000L+offset,null);
+   Require((bool)type.Invoke(null,new[]{before,after})==(offset==0),"inferred gap");
+  }
+  int failures=0;
+  foreach(int width in new[]{0,2,12})foreach(int height in new[]{1000,1000000})for(int phase=0;phase<8;phase++){
+   var counts=Enumerable.Repeat(1u,8192).ToArray();
+   foreach(int c in new[]{1480+phase,3600+phase})for(int k=-4*width;k<=4*width;k++)
+    counts[c+k]+=(uint)Math.Round(width==0?height:height*Math.Exp(-.5*k*k/(width*width)));
+   var row=(uint[])TypeOf("DriftRead+Record").GetMethod("Pack",Flags).Invoke(null,new object[]{counts,new List<uint>(),0L});
+   Set(d,"Rows",Enumerable.Repeat(row,n).ToArray());
+   var s=New("DriftSurvey",sample);
+   s.GetType().GetMethod("Run",Flags).Invoke(s,new object[]{10,11,CancellationToken.None,null});
+   if((int)Get(s,"Modified")!=0)failures++;
+  }
+  Console.WriteLine("Stationary false changes: "+failures+"/48");
+  Require(failures==0,"stationary");
+ }
  static void Estimate(){
   foreach(int line in new[]{0,1,2})EstimateLine(line);
  }
@@ -281,7 +311,7 @@ class DriftChecks {
  }
  static void Main(string[] args){
   app=Assembly.LoadFrom(Path.GetFullPath(args[0]));
-  Limits();Estimate();Controls();Console.WriteLine("limits and gain OK");
+  Limits();Stationary();Estimate();Controls();Console.WriteLine("limits and gain OK");
   Cancellation();Console.WriteLine("cancellation OK");
   if(args.Length==4)Verify(args[1],args[2],args[3]);
  }

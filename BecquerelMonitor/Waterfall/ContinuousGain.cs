@@ -65,6 +65,20 @@ namespace BecquerelMonitor {
      v[j]=Math.Log(p);
     }
    }
+   // The smoothed template can favour a neighbouring gain for an unchanged
+   // sharp line near a group boundary. Remove only that positive null bias.
+   // The resulting scores are penalized log likelihoods, not log probabilities.
+   var excess=new double[N];double total=0;
+   for(int i=l;i<r;i++){
+    double mass=0;for(int c=8*i;c<8*i+8;c++)mass+=counts[c];
+    total+=mass;
+    for(int j=0;j<N;j++)excess[j]+=mass*(map[i][j]-map[i][30]);
+   }
+   if(total==0)throw new DriftArchiveException("Template",band);
+   for(int j=0;j<N;j++)if(excess[j]>0){
+    double penalty=excess[j]/total;
+    for(int i=l;i<r;i++)map[i][j]-=penalty;
+   }
   }
   static double[] Obs(DriftRead.Record d,int i,double[][] map){
    var row=d.Rows[i];var x=new double[N];
