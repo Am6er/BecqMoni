@@ -63,6 +63,9 @@ namespace BecquerelMonitor {
       w.Complete();
      }
     }
+    using(var source=Acquire(input))
+    using(var reference=Open(source,new Progress(null,token)))
+    using(var expected=StrictRows(reference).GetEnumerator())
     using(var check=Acquire(tmp))
     using(var f=Open(check,new Progress(null,token))){
      if(!f.IsComplete||!f.Metadata.ContainsKey("bm_drift")||f.RowCount!=(ulong)d.Count)throw new InvalidDataException();
@@ -71,7 +74,13 @@ namespace BecquerelMonitor {
      foreach(var row in StrictRows(f)){
       token.ThrowIfCancellationRequested();
       if(i%500==0)notify?.Invoke("ASWF",70+i*29/d.Count);
-      if(i>=d.Count)throw new InvalidDataException();
+      if(i>=d.Count||!expected.MoveNext())throw new InvalidDataException();
+      var original=expected.Current;
+      if(original.Session!=row.Session||original.Sequence!=row.Sequence||original.Grid!=row.Grid||
+         original.EndTicks!=row.EndTicks||original.DurationUs!=row.DurationUs||
+         original.Fields.Count!=row.Fields.Count||original.Fields.Any(entry=>
+          !row.Fields.TryGetValue(entry.Key,out var value)||!entry.Value.SequenceEqual(value)))
+          throw new InvalidDataException();
       Array.Clear(raw,0,raw.Length);
       d.Expand(i,raw);
       if(!row.Counts.SequenceEqual(ShiftCounts(raw,scale[i],i)))throw new InvalidDataException();
@@ -79,7 +88,7 @@ namespace BecquerelMonitor {
       if(count!=d.Total[i]||row.EndTicks!=d.End[i]||row.DurationUs!=(ulong)d.Us[i])throw new InvalidDataException();
       i++;
      }
-     if(i!=d.Count)throw new InvalidDataException();
+     if(i!=d.Count||expected.MoveNext())throw new InvalidDataException();
     }
     notify?.Invoke("ASWF",99);
     token.ThrowIfCancellationRequested();File.Move(tmp,output);

@@ -134,7 +134,7 @@ namespace BecquerelMonitor {
       token.ThrowIfCancellationRequested();
       while(enter<to&&enter<=i+60){fit.Add(d.Rows[enter],p.G[enter],1);enter++;}
       while(leave<i-60){fit.Add(d.Rows[leave],p.G[leave],-1);leave++;}
-      supported[i-from]=fit.Supported();
+      supported[i-from]=fit.Supported(p.G[i]);
      }
      int next=from,anchor=from-121;
      for(int i=from;i<to;i++){

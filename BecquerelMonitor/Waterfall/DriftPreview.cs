@@ -259,6 +259,9 @@ namespace BecquerelMonitor
                 case "Coverage":return T("Не хватает диапазона калибровки или эталона.","Insufficient calibration or reference coverage.");
                 case "AlreadyCorrected":return T("Архив уже обрабатывался. Откройте исходную запись.","Already processed. Open the original archive.");
                 case "Changed":return T("Исходная запись изменилась.","Source changed.");
+                case "LocalOnly":return T("Выберите файл на локальном диске.","Choose a file on a local drive.");
+                case "RowLimit":return T("Допустимо от 1 до 200 000 строк.","Expected 1 to 200,000 rows.");
+                case "ChannelLimit":return T("Поддерживается до 32 768 каналов.","Up to 32,768 channels are supported.");
                 case "Unsupported":return T("Расчёт доступен для 8192 каналов с энергетической калибровкой. Можно просматривать исходную запись.","Requires 8192 calibrated channels.");
                 default:return id.StartsWith("Проверяем ")||id.StartsWith("Checking ")||id.StartsWith("Сверяем ")?id:
                     T("Ошибка проверки файла. Код ","File verification error ")+id;
@@ -347,12 +350,17 @@ namespace BecquerelMonitor
                 job.ContinueWith(t=>BeginInvoke((Action)(()=>Finish(t))),TaskScheduler.Default);
             }catch(Exception ex){Finish(Task.FromException<object>(ex));}
         }
-        static string Bands(bool broad)=>broad?"265–410, 505–710, 1260–1610, 1670–2010, 2320–3180":"505–710, 1260–1610";
+        static string Bands(DriftRead.Record data,bool broad){
+            string Range(int l,int h)=>data.Energy((data.Index(l)/8+1)*8-.5).ToString("F2")+"–"+
+                data.Energy(data.Index(h)/8*8-.5).ToString("F2");
+            string core=Range(505,710)+", "+Range(1260,1610);
+            return broad?Range(265,410)+", "+core+", "+Range(1670,2010)+", "+Range(2320,3180):core;
+        }
         internal static string ResultLine(DriftSurvey.Window w){
             string result=w.Modified>0?T("Применена поправка","Adjusted"):Explain(w.Reason??"Flat");
             return result+T(" Оценено: "," Estimated: ")+w.Estimated+"/"+(w.R-w.L)+T(", у границы поиска: ",", at search limit: ")+w.Limited+
                 T(", изменено: ",", adjusted: ")+w.Modified+
-                (w.Modified>0?T(", макс. поправка: ",", peak adjustment: ")+w.Shift.ToString("F2")+" %":"");
+                (w.Modified>0?T(", дрейф усиления относительно опоры (экстремум): ",", peak gain drift relative to reference: ")+w.Shift.ToString("F2")+" %":"");
         }
         void Render(){
             var a=survey;bool ready=a.Modified>0;
@@ -375,7 +383,7 @@ namespace BecquerelMonitor
             var text=new StringBuilder();
             text.AppendLine(Text).AppendLine("SHA-256 "+BitConverter.ToString(d.Digest).Replace("-","")).AppendLine(scope).AppendLine(summary.Text);
             text.AppendLine(T("Проверено строк: ","Rows evaluated: ")+a.Tested+" / "+(a.R-a.L));
-            text.AppendLine(T("Полосы, кэВ: ","Bands, keV: ")+Bands(a.Broad));
+            if(ready)text.AppendLine(T("Границы групп, кэВ: ","Bin edges, keV: ")+Bands(d,a.Broad));
             text.AppendLine(T("Общее усиление относительно начала записи. Требуется поддержка сдвига в двух полосах и проверка неопределённости. Независимая проверка линий и разрешения не выполняется.",
                 "Common gain relative to the start. Two supporting bands and an uncertainty check are required. No independent line or resolution test."));
             text.AppendLine(T("При расширении поправка убывает к краю шкалы выше ","For expansion, correction tapers to zero above ")+

@@ -54,7 +54,7 @@ namespace BecquerelMonitor
             string full = Path.GetFullPath(path);
             if (full.StartsWith(@"\\", StringComparison.Ordinal) || full.IndexOf(':', 2) >= 0 ||
                 new DriveInfo(Path.GetPathRoot(full)).DriveType == DriveType.Network)
-                throw new DriftArchiveException("Unsupported", "Local files only.");
+                throw new DriftArchiveException("LocalOnly");
             return full;
         }
 
@@ -109,7 +109,7 @@ namespace BecquerelMonitor
             // Bound identity tracking, time vectors and the export plan. The
             // indexed SDK writer has the same hard limit (Aswf.cs, Append).
             if (file.RowCount == 0 || file.RowCount > 200000)
-                throw new DriftArchiveException("Unsupported", "Expected 1..200000 spectra.");
+                throw new DriftArchiveException("RowLimit");
             var cal = file.PrimaryCalibration;
             if (cal==null || cal.Length < 2 || file.Channels < 4) throw new DriftArchiveException("Calibration");
             var axis = new double[file.Channels];
@@ -251,7 +251,7 @@ namespace BecquerelMonitor
             using(var f=Open(input,progress))
             {
                 if(f.Metadata.ContainsKey("bm_drift"))throw new DriftArchiveException("AlreadyCorrected");
-                if(f.Channels>32768)throw new DriftArchiveException("Unsupported");
+                if(f.Channels>32768)throw new DriftArchiveException("ChannelLimit");
                 try { d.E=Axis(f); d.P=f.PrimaryCalibration.Select(v=>(double)v).ToArray(); }
                 catch(DriftArchiveException ex) when(ex.Code=="Calibration") {
                     d.E=Enumerable.Range(0,(int)f.Channels).Select(ch=>(double)ch).ToArray();

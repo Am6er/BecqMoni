@@ -117,7 +117,7 @@ class DriftChecks {
  }
  static void Controls(){
   const int n=30;
-  foreach(int scenario in new[]{0,1,2,3,4,5,6,7,8,9,10}){
+  foreach(int scenario in new[]{0,1,2,3,4,5,6,7,8,9,10,11,12}){
    var d=New("DriftRead+Record");var sample=New("DriftRead+Sample");
    double step=scenario==4?.405:.5;
    var rows=new uint[n][];
@@ -125,12 +125,17 @@ class DriftChecks {
     var entries=new List<uint>();
     for(int c=0;c<8192;c++){
      double factor=i>=10&&scenario==4?.98:1;
-     if(i>=10&&scenario>=7)factor=new[]{.97,1.12,.96,1.13}[scenario-7];
+     if(i>=10&&scenario>=7&&scenario<=10)factor=new[]{.97,1.12,.96,1.13}[scenario-7];
      int count=4;
      foreach(double energy in new[]{330d,600,1460,1800,2600})
       count+=(int)Math.Round(5000*Math.Exp(-.5*Math.Pow((c/factor-energy/step)/28,2)));
      if(scenario==1)count=c%41==0?11:10;
      if(i>=10){
+      if(scenario==11||scenario==12){
+       // Two non-coincident shifts and a stationary line outside the model.
+       double center=i<20?1224:2920*(scenario==11?.98:1.06);
+       count=c==7300?900:4+(int)Math.Round(50000*Math.Exp(-.5*Math.Pow((c-center)/28,2)));
+      }
       if(scenario==6){
        // Only one line moves, a second line outside the bands stays fixed.
        count=c==7300?900:4+(int)Math.Round(50000*Math.Exp(-.5*Math.Pow((c-1224)/28d,2)));
@@ -149,7 +154,7 @@ class DriftChecks {
    var survey=New("DriftSurvey",sample);
    survey.GetType().GetMethod("Run",Flags).Invoke(survey,new object[]{10,n,CancellationToken.None,null});
    Require((bool)Get(survey,"Broad")==(scenario!=4),"band selection");
-   if(scenario>=7)Require((int)Get(survey,"Limited")>0,"grid boundary "+scenario);
+   if(scenario>=7&&scenario<=10)Require((int)Get(survey,"Limited")>0,"grid boundary "+scenario);
    if(scenario!=4)Require((int)Get(survey,"Modified")==0,"false change "+scenario);
    else Require(((double[])Get(Get(survey,"Path"),"G")).Skip(10).All(x=>Math.Abs(x-.98)<=.001),"negative shift two bands");
   }

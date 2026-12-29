@@ -59,8 +59,8 @@ namespace BecquerelMonitor
         }
         // Inverse of the original scale, before multiplication by the per-row gain.
         internal static double Channel(DriftRead.Record d,double energy){
-            if(energy<=Low(d.E))return -.5;
-            if(energy>=High(d.E))return d.Channels-.5;
+
+
             if(energy<=d.E[0])return (energy-d.E[0])/(d.E[1]-d.E[0]);
             if(energy>=d.E.Last())return d.Channels-1+(energy-d.E.Last())/(d.E.Last()-d.E[d.Channels-2]);
             if(d.P==null)return energy;
@@ -145,7 +145,7 @@ namespace BecquerelMonitor
                 }
             }
             for(int y=0;y<h;y++)for(int x=0;x<w;x++){
-                int p=y*w+x;if(full[y])flags[p]|=1;
+                int p=y*w+x;if(full[y])flags[p]|=Coverage(left[x],right[x],d.Channels);
                 pixels[p]=flags[p]==3?Color.Tan.ToArgb():flags[p]==1&&weights[y]>0?ColorAt(sum[p]/weights[y]):Color.LightGray.ToArgb();
             }
             var map=new Bitmap(w,h,PixelFormat.Format32bppArgb);
