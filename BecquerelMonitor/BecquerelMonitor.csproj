@@ -562,6 +562,15 @@
     <Compile Include="Waterfall\WaterfallAnalysisMap.cs" />
     <Compile Include="Waterfall\WaterfallAnalysis.cs" />
     <Compile Include="Waterfall\WaterfallAnalysisPanel.cs" />
+    <Compile Include="Waterfall\DriftPreview.cs" />
+    <Compile Include="Waterfall\DriftRead.cs" />
+    <Compile Include="Waterfall\DriftPath.cs" />
+    <Compile Include="Waterfall\DriftFit.cs" />
+    <Compile Include="Waterfall\DriftPlot.cs" />
+    <Compile Include="Waterfall\DriftSurvey.cs" />
+    <Compile Include="Waterfall\ContinuousGain.cs" />
+    <Compile Include="Waterfall\Corrected.cs" />
+    <Compile Include="Waterfall\DriftMap.cs" />
     <Compile Include="Waterfall\WaterfallEventReview.cs" />
     <Compile Include="Waterfall\WaterfallEventOutcome.cs" />
     <Compile Include="Waterfall\WaterfallEventTrend.cs" />

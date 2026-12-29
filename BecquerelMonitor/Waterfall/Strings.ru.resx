@@ -1012,4 +1012,7 @@
   <data name="DockStability" xml:space="preserve"><value>Стабильность шкалы</value></data>
   <data name="DockSegments" xml:space="preserve"><value>Участки архива</value></data>
   <data name="DockMore" xml:space="preserve"><value>Дополнительные инструменты</value></data>
+  <data name="DriftHint" xml:space="preserve"><value>Проверить всю запись на дрейф и сравнить карты. Исходный файл не изменится.</value></data>
+  <data name="DriftCorrection" xml:space="preserve"><value>Коррекция дрейфа · Просмотр</value></data>
+  <data name="GainInput" xml:space="preserve"><value>Откройте завершённый локальный архив до 200 000 строк. Дождитесь окончания загрузки.</value></data>
 </root>

@@ -1,0 +1,226 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Reflection;
+using System.Collections.Generic;
+using Aswf;
+
+// Compile together with aswf/sdk/csharp/{Aswf,Live}.cs. Run in an empty directory.
+class DriftChecks {
+ const BindingFlags Flags=BindingFlags.Static|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
+ static Assembly app;
+ static Type TypeOf(string name)=>app.GetType("BecquerelMonitor."+name,true);
+ static object New(string name,params object[] args)=>Activator.CreateInstance(TypeOf(name),Flags,null,args,null);
+ static object Get(object obj,string name)=>obj.GetType().GetField(name,Flags).GetValue(obj);
+ static void Set(object obj,string name,object value)=>obj.GetType().GetField(name,Flags).SetValue(obj,value);
+ static void Require(bool ok,string msg){if(!ok)throw new Exception(msg);}
+ static uint[] Shift(uint[] input,double g,int row)=>(uint[])TypeOf("DriftRead").GetMethod("ShiftCounts",Flags).Invoke(null,new object[]{input,g,row});
+ static void Equal(uint[] a,uint[] b){
+  if(a.Length!=b.Length)throw new InvalidDataException();
+  for(int i=0;i<a.Length;i++)if(a[i]!=b[i])throw new InvalidDataException("channel "+i);
+ }
+ // Independent destination sum. Each pulse is assigned by a uniform
+ // sub-channel lattice. For large bins count lattice points analytically.
+ static uint[] Reference(uint[] input,double gain,int row){
+  if(gain==1)return (uint[])input.Clone();
+  var result=new uint[8192];
+  uint state=unchecked((uint)(row+1)*0x9e3779b1u);
+  Func<int,double> edge=k=>k==0?0:k<=7168||gain>=1?(k-.5)/gain+.5:
+    k+(8192-k)*(7167.5/gain-7167.5)/1024;
+  for(int i=0;i<input.Length;i++){
+   uint n=input[i];if(n==0)continue;
+   state^=state<<13;state^=state>>17;state^=state<<5;
+   double u=state/4294967296d,a=edge(i),b=edge(i+1);
+   if(n<=128){
+    for(int q=1;q<=n;q++){
+     int j=(int)Math.Ceiling(a+(b-a)*((q-u)/n))-1;
+     checked{result[j]++;}
+    }
+   }else{
+    Func<int,long> cum=x=>x<=a?0:x>=b?n:(long)Math.Floor(n*((x-a)/(b-a))+u);
+    for(int j=(int)a;j<b;j++)checked{result[j]+=(uint)(cum(j+1)-cum(j));}
+   }
+  }
+  return result;
+ }
+ static void Limits(){
+  foreach(double g in new[]{.97,1,1.12}){
+   foreach(int c in new[]{0,1,7167,7168,8150,8190,8191}){
+    var input=new uint[8192];input[c]=100000;
+    var actual=Shift(input,g,0);
+    // Independent overlap oracle in channel-centre coordinates.
+    Func<double,double> edge=x=>x==-.5?-.5:g>=1||x<=7167.5?x/g:
+        x+7167.5*(1/g-1)*(8191.5-x)/1024;
+    double l=edge(c-.5),r=edge(c+.5);
+    Require(l>=-.5&&r<=8191.5&&actual.Sum(v=>(long)v)==100000,"range");
+    for(int k=0;k<8192;k++){
+     double mass=Math.Max(0,Math.Min(r,k+.5)-Math.Max(l,k-.5))*100000/(r-l);
+     Require(Math.Abs(actual[k]-mass)<1.000001&&(mass>0||actual[k]==0),"overlap "+c);
+    }
+   }
+  }
+  foreach(int row in new[]{0,1,72,84598}){
+   var many=new uint[8192];
+   foreach(int i in new[]{0,1,2,976,977,978,7167,7168,7169,8190,8191})many[i]=(uint)(1+i%13);
+   foreach(double g in new[]{.97,.999,1d,1.02,1.12})Equal(Reference(many,g,row),Shift(many,g,row));
+  }
+  bool overflow=false;
+  var high=new uint[8192];high[0]=high[1]=uint.MaxValue;
+  try{Shift(high,1.12,0);}catch(TargetInvocationException ex){overflow=ex.InnerException is OverflowException;}
+  Require(overflow,"count overflow");
+  bool rejected=false;
+  try{Equal(new uint[]{1,2},new uint[]{2,1});}catch(InvalidDataException){rejected=true;}
+  Require(rejected,"permutation");
+ }
+ static void Estimate(){
+  const int n=30;
+  var d=New("DriftRead+Record");var sample=New("DriftRead+Sample");
+  var rows=new uint[n][];var cut=new bool[n];var valid=Enumerable.Repeat(true,n).ToArray();
+  valid[2]=false;cut[10]=cut[19]=cut[28]=true;
+  for(int i=0;i<n;i++){
+   var entries=new List<uint>();
+   double g=i<10?1:i<19?1.02:.98;
+   for(int c=0;c<8192;c++){
+    int count=4;
+    foreach(int center in new[]{660,1200,2920,3600,5200})
+     count+=(int)Math.Round(5000*Math.Exp(-.5*Math.Pow((c/g-center)/28,2)));
+    if(i>=28)count=c==20?500:0;
+    if(count>0)entries.Add((uint)((c<<16)|count));
+   }
+   rows[i]=entries.ToArray();
+  }
+  Set(d,"Rows",rows);Set(d,"End",new long[n]);Set(d,"Valid",valid);Set(d,"Cut",cut);
+  Set(d,"P",new[]{0d,.5});Set(d,"E",Enumerable.Range(0,8192).Select(x=>.5*x).ToArray());
+  Set(sample,"D",d);Set(sample,"R",n);
+  foreach(int start in new[]{0,28}){
+   var s=New("DriftSurvey",sample);
+   s.GetType().GetMethod("Run",Flags).Invoke(s,new object[]{start,n,CancellationToken.None,null});
+   var gain=(double[])Get(Get(s,"Path"),"G");
+   Require((int)Get(s,"ReferenceStop")==10&&(int)Get(s,"ReferenceCount")==9,"reference");
+   if(start==28){
+    Require((int)Get(s,"Modified")==0&&gain==null,"empty section");
+    var win=((System.Collections.IList)Get(s,"Windows"))[0];
+    Require((int)Get(win,"Estimated")==0&&(string)Get(win,"Reason")=="NoData","window");
+    var prior=System.Globalization.CultureInfo.CurrentUICulture;
+    foreach(string lang in new[]{"ru-RU","en-US"}){
+     System.Globalization.CultureInfo.CurrentUICulture=new System.Globalization.CultureInfo(lang);
+     var text=(string)TypeOf("DriftPreview").GetMethod("ResultLine",Flags).Invoke(null,new[]{win});
+     Require(text.Contains(lang=="ru-RU"?"Недостаточно данных":"Insufficient data")&&text.Contains("0/2"),lang);
+    }
+    System.Globalization.CultureInfo.CurrentUICulture=prior;
+    continue;
+   }
+   Require(gain[2]==1&&gain[28]==1&&gain[29]==1,"excluded rows");
+   for(int i=10;i<28;i++)Require(Math.Abs(gain[i]-(i<19?1.02:.98))<=.001,"synthetic gain "+i+" "+gain[i]);
+  }
+ }
+ static void Controls(){
+  const int n=30;
+  foreach(int scenario in new[]{0,1,2,3,4,5,6,7,8,9,10}){
+   var d=New("DriftRead+Record");var sample=New("DriftRead+Sample");
+   double step=scenario==4?.405:.5;
+   var rows=new uint[n][];
+   for(int i=0;i<n;i++){
+    var entries=new List<uint>();
+    for(int c=0;c<8192;c++){
+     double factor=i>=10&&scenario==4?.98:1;
+     if(i>=10&&scenario>=7)factor=new[]{.97,1.12,.96,1.13}[scenario-7];
+     int count=4;
+     foreach(double energy in new[]{330d,600,1460,1800,2600})
+      count+=(int)Math.Round(5000*Math.Exp(-.5*Math.Pow((c/factor-energy/step)/28,2)));
+     if(scenario==1)count=c%41==0?11:10;
+     if(i>=10){
+      if(scenario==6){
+       // Only one line moves, a second line outside the bands stays fixed.
+       count=c==7300?900:4+(int)Math.Round(50000*Math.Exp(-.5*Math.Pow((c-1224)/28d,2)));
+      }
+      if(scenario==0)count=i==10&&c==1200?1:0;
+      if(scenario==2)count*=c<2000?2:1;
+      if(scenario==3)count=i%5==0&&c==2920?1:0;
+     }
+     if(count>0)entries.Add((uint)((c<<16)|count));
+    }
+    rows[i]=entries.ToArray();
+   }
+   Set(d,"Rows",rows);Set(d,"End",new long[n]);Set(d,"Valid",Enumerable.Repeat(true,n).ToArray());Set(d,"Cut",new bool[n]);
+   Set(d,"P",new[]{0d,step});Set(d,"E",Enumerable.Range(0,8192).Select(x=>step*x).ToArray());
+   Set(sample,"D",d);Set(sample,"R",n);
+   var survey=New("DriftSurvey",sample);
+   survey.GetType().GetMethod("Run",Flags).Invoke(survey,new object[]{10,n,CancellationToken.None,null});
+   Require((bool)Get(survey,"Broad")==(scenario!=4),"band selection");
+   if(scenario>=7)Require((int)Get(survey,"Limited")>0,"grid boundary "+scenario);
+   if(scenario!=4)Require((int)Get(survey,"Modified")==0,"false change "+scenario);
+   else Require(((double[])Get(Get(survey,"Path"),"G")).Skip(10).All(x=>Math.Abs(x-.98)<=.001),"negative shift two bands");
+  }
+  var view=TypeOf("DriftView");
+  var end=(double)view.GetMethod("EndEdge",Flags).Invoke(null,new object[]{1.1});
+  Func<double,double,byte> status=(a,b)=>(byte)view.GetMethod("Coverage",Flags).Invoke(null,new object[]{a,b,end});
+  Require(status(end-1,end)==1&&status(end-.5,end+.5)==3&&status(end,end+1)==2,"coverage");
+ }
+ static void Cancellation(){
+  // Short independent fixture, no device or original file required.
+  var source=Path.GetFullPath("control.aswf");
+  using(var writer=AswfWriter.Create(source,8192)){
+   for(int i=0;i<501;i++){
+    var counts=new uint[8192];counts[8150]=50;
+    writer.Write(counts,5000000,(i+1)*50000000L);
+   }
+   writer.Complete();
+  }
+  var original=File.ReadAllBytes(source);
+  var d=New("DriftRead+Record");
+  Set(d,"End",Enumerable.Range(1,501).Select(i=>i*50000000L).ToArray());
+  Set(d,"Us",Enumerable.Repeat(5000000L,501).ToArray());
+  Set(d,"Total",Enumerable.Repeat(50L,501).ToArray());
+  Set(d,"E",new double[8192]);Set(d,"Rows",Enumerable.Range(0,501).Select(i=>new[]{(8150u<<16)|50u}).ToArray());
+  foreach(int stage in new[]{0,70,99}){
+   var output=Path.GetFullPath("cancel-"+stage+".aswf");bool caught=false;
+   using(var cts=new CancellationTokenSource()){
+    Action<string,int> progress=(s,p)=>{if(p==stage)cts.Cancel();};
+    try{
+     TypeOf("DriftRead").GetMethod("Export",Flags).Invoke(null,new object[]{source,output,d,Enumerable.Repeat(.97,501).ToArray(),cts.Token,progress});
+    }catch(TargetInvocationException ex){
+     var e=ex.InnerException;
+     if(e.GetType()!=TypeOf("DriftArchiveException")||(string)Get(e,"Code")!="Partial")throw;
+     string path=(string)Get(e,"TemporaryPath");
+     Require(path.StartsWith(output+".")&&path.EndsWith(".partial")&&File.Exists(path),"temporary path");
+     caught=true;
+    }
+   }
+   Require(caught&&!File.Exists(output)&&original.SequenceEqual(File.ReadAllBytes(source)),"cancel "+stage);
+  }
+ }
+ static void Verify(string source,string dest,string gainFile){
+  var gains=File.ReadAllLines(gainFile).Select(s=>double.Parse(s,System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+  using(var a=AswfReader.Open(source))
+  using(var b=AswfReader.Open(dest))
+  using(var x=a.ReadAll().GetEnumerator())
+  using(var y=b.ReadAll().GetEnumerator()){
+   int i=0;
+   while(x.MoveNext()){
+    Require(y.MoveNext(),"short export");
+    var m=x.Current;var n=y.Current;
+    Require(m.EndTicks==n.EndTicks&&m.DurationUs==n.DurationUs&&m.Sequence==n.Sequence&&m.Session==n.Session&&m.Grid==n.Grid,"row "+i);
+    var expected=Reference(m.Counts,gains[i],i);
+    Equal(expected,n.Counts);
+    if(i==0){
+     int c=Array.FindIndex(n.Counts,v=>v>0);
+     var swapped=(uint[])n.Counts.Clone();
+     swapped[c]--;swapped[(c+1)%8192]++;
+     bool caught=false;try{Equal(expected,swapped);}catch(InvalidDataException){caught=true;}
+     Require(caught,"undetected adjacent-channel mutation");
+    }
+    i++;
+   }
+   Require(i==gains.Length&&!y.MoveNext()&&b.IsComplete,"length");
+   Console.WriteLine(i+" rows checked channel by channel");
+  }
+ }
+ static void Main(string[] args){
+  app=Assembly.LoadFrom(Path.GetFullPath(args[0]));
+  Limits();Estimate();Controls();Console.WriteLine("limits and gain OK");
+  Cancellation();Console.WriteLine("cancellation OK");
+  if(args.Length==4)Verify(args[1],args[2],args[3]);
+ }
+}

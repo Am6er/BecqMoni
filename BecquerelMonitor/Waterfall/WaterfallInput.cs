@@ -146,6 +146,7 @@ namespace BecquerelMonitor
                 focusTime = point.Y >= map.Top && point.Y < map.Bottom ? Fraction(point.Y, map.Top, map.Height) : 0.5;
             };
             Command("AnalysisSelected", "AnalysisPageTip", AnalyzeSelection, () => count > 0);
+            Command("DriftCorrection", "DriftHint", OpenDriftCorrection, () => count > 0 && !RecordingNow);
             Command("AnalysisManual", "AnalysisPageTip", CompareSelection, () => count > 0);
             Command("Create", "CreateTip", ExportSelection, () => create.Enabled);
             Command("MenuPin", "PinTip", PinBackground, () => pin.Enabled);
