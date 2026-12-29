@@ -83,6 +83,26 @@ namespace BecquerelMonitor
         internal static double EndEdge(double gain)=>gain>1?8190.5/gain+.5:8192;
         internal static byte Coverage(double a,double b,double channels)=>
             a>=channels||b<=0?(byte)2:a< -1e-9||b>channels+1e-9?(byte)3:(byte)1;
+        internal static byte CorrectedCoverage(double a,double b,double limit){
+            if(limit<8191&&b>8191&&a<8192)return (byte)(a>=8191&&b<=8192?1:3);
+            return Coverage(a,b,limit);
+        }
+        // Measure the union of real-time intervals, independently of live exposure.
+        internal static double[] TimeCoverage(long[] starts,long[] ends,long[] live,int first,int stop,long top,long bottom,int height){
+            var covered=new double[height];
+            long until=top;
+            double scale=height/Math.Max(1d,bottom-top);
+            foreach(int i in Enumerable.Range(first,stop-first).OrderBy(k=>starts[k])){
+                if(live[i]<=0||starts[i]==long.MinValue)continue;
+                long l=Math.Max(until,starts[i]),r=Math.Min(bottom,ends[i]);
+                if(r<=l)continue;
+                double a=(l-top)*scale,b=(r-top)*scale;
+                for(int y=(int)a;y<height&&y<b;y++)
+                    covered[y]+=Math.Min(y+1,b)-Math.Max(y,a);
+                until=r;
+            }
+            return covered;
+        }
         internal Bitmap Raster(bool after,int w,int h,CancellationToken token){
             var s=S;var d=s.D;
             var pixels=new int[w*h];var sum=new double[pixels.Length];var weights=new double[h];
@@ -90,6 +110,7 @@ namespace BecquerelMonitor
             for(int x=0;x<=w;x++)axis[x]=Channel(d,Energy(X0+(X1-X0)*x/w));
             long top=Ticks(Y0),bottom=Ticks(Y1);
             double span=Math.Max(1,bottom-top);
+            var time=TimeCoverage(d.Begin,d.End,d.Us,s.L,s.R,top,bottom,h);
             // Pre-compute pixel weights for the common native grid once per view.
             var start=new int[d.Channels];var end=new int[d.Channels];
             var left=new double[w];var right=new double[w];var factor=new double[w];
@@ -132,9 +153,7 @@ namespace BecquerelMonitor
                 double limit=EndEdge(gain);
                 for(int x=0;x<w;x++){
                     double a=left[x],b=right[x];
-                    state[x]=Coverage(a,b,limit);
-                    if(gain>1&&b>8191&&a<8192)
-                        state[x]=(byte)(a>=8191&&b<=8192?1:3);
+                    state[x]=CorrectedCoverage(a,b,limit);
                     double v=0;
                     for(int c=Math.Max(0,(int)a);c<b&&c<counts.Length;c++)
                         v+=counts[c]*(Math.Min(b,c+1)-Math.Max(a,c));
@@ -148,6 +167,7 @@ namespace BecquerelMonitor
             }
             for(int y=0;y<h;y++)for(int x=0;x<w;x++){
                 int p=y*w+x;if(full[y])flags[p]|=Coverage(left[x],right[x],d.Channels);
+                if(time[y]<1-1e-9)flags[p]|=2;
                 pixels[p]=flags[p]==3?Color.Tan.ToArgb():flags[p]==1&&weights[y]>0?ColorAt(sum[p]/weights[y]):Color.LightGray.ToArgb();
             }
             var map=new Bitmap(w,h,PixelFormat.Format32bppArgb);

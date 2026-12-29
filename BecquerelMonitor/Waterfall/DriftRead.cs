@@ -263,6 +263,8 @@ namespace BecquerelMonitor
                 ArchiveRow prev=null;int i=0;
                 foreach(var row in StrictRows(f)) {
                     progress.Update("Read",i,n);
+                    if(row.Counts.Length!=d.E.Length||d.P!=null&&!row.Calibration.SequenceEqual(d.P))
+                        throw new DriftArchiveException("MixedGrid");
                     d.End[i]=row.EndTicks;
                     d.Begin[i]=row.Fields.TryGetValue(5,out var explicitStart)
                         ? BitConverter.ToInt64(explicitStart,0)

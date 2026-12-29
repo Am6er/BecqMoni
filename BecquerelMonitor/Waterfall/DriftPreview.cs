@@ -170,7 +170,9 @@ namespace BecquerelMonitor
             if(disposing){watcher.Dispose();held?.Dispose();}
             base.Dispose(disposing);
         }
-        bool HasSelection=>first>=0&&last>first&&last<count&&(first>0||last<count-1);
+        internal static bool IsSelection(long first,long last,long count)=>
+            first>=0&&last>=first&&last<count&&(first>0||last<count-1);
+        bool HasSelection=>IsSelection(first,last,count);
         string Span(int a,int b)=>d.Time(a,true)+" — "+d.Time(b-1);
         void UpdateScope(){
             if(d==null)return;
@@ -262,6 +264,7 @@ namespace BecquerelMonitor
                 case "LocalOnly":return T("Выберите файл на локальном диске.","Choose a file on a local drive.");
                 case "RowLimit":return T("Допустимо от 1 до 200 000 строк.","Expected 1 to 200,000 rows.");
                 case "ChannelLimit":return T("Поддерживается до 32 768 каналов.","Up to 32,768 channels are supported.");
+                case "MixedGrid":return T("Для коррекции нужна единая сетка каналов и калибровка.","Correction requires one channel grid and calibration.");
                 case "Unsupported":return T("Расчёт доступен для 8192 каналов с энергетической калибровкой. Можно просматривать исходную запись.","Requires 8192 calibrated channels.");
                 default:return id.StartsWith("Проверяем ")||id.StartsWith("Checking ")||id.StartsWith("Сверяем ")?id:
                     T("Ошибка проверки файла. Код ","File verification error ")+id;
@@ -356,6 +359,16 @@ namespace BecquerelMonitor
             string core=Range(505,710)+", "+Range(1260,1610);
             return broad?Range(265,410)+", "+core+", "+Range(1670,2010)+", "+Range(2320,3180):core;
         }
+        internal static string ModelReport(DriftSurvey a){
+            var d=a.D;
+            var text=new StringBuilder();
+            text.AppendLine(a.Broad?T("Модель по пяти полосам","Five-band model"):T("Модель по двум полосам","Two-band model"));
+            if(!a.Broad)text.AppendLine(T("Дополнительные полосы недоступны. ","Additional bands unavailable. ")+a.Fallback);
+            text.AppendLine(T("Контрольных пиков вне полос: ","Out-of-band control peaks: ")+a.ControlCount+
+                T(", строк с противоречием: ",", conflicting rows: ")+a.Conflicts);
+            text.AppendLine(T("Границы групп, кэВ: ","Bin edges, keV: ")+Bands(d,a.Broad));
+            return text.ToString().TrimEnd();
+        }
         internal static string ResultLine(DriftSurvey.Window w){
             string result=w.Modified>0?T("Применена поправка","Adjusted"):Explain(w.Reason??"Flat");
             return result+T(" Оценено: "," Estimated: ")+w.Estimated+"/"+(w.R-w.L)+T(", у границы поиска: ",", at search limit: ")+w.Limited+
@@ -383,9 +396,9 @@ namespace BecquerelMonitor
             var text=new StringBuilder();
             text.AppendLine(Text).AppendLine("SHA-256 "+BitConverter.ToString(d.Digest).Replace("-","")).AppendLine(scope).AppendLine(summary.Text);
             text.AppendLine(T("Проверено строк: ","Rows evaluated: ")+a.Tested+" / "+(a.R-a.L));
-            if(ready)text.AppendLine(T("Границы групп, кэВ: ","Bin edges, keV: ")+Bands(d,a.Broad));
-            text.AppendLine(T("Общее усиление относительно начала записи. Требуется поддержка сдвига в двух полосах и проверка неопределённости. Независимая проверка линий и разрешения не выполняется.",
-                "Common gain relative to the start. Two supporting bands and an uncertainty check are required. No independent line or resolution test."));
+            text.AppendLine(ModelReport(a));
+            text.AppendLine(T("Общее усиление относительно начала записи. Требуется поддержка сдвига в двух полосах и проверка неопределённости. Слабые или неразрешённые контрольные пики могут не выявить противоречие. Разрешение отдельно не проверяется.",
+                "Common gain relative to the start. Two supporting bands and an uncertainty check are required. Weak or unresolved control peaks may miss conflicts. Resolution is not tested."));
             text.AppendLine(T("Последний канал оставлен без изменения. Возможны импульсы переполнения.","Last channel retained unchanged. It may contain overflow counts."));
             text.AppendLine(T("При расширении поправка убывает к краю шкалы выше ","For expansion, correction tapers to zero above ")+
                 d.Energy(7167.5).ToString("F1")+T(" кэВ."," keV."));
@@ -393,7 +406,7 @@ namespace BecquerelMonitor
                 "[0, "+a.ReferenceStop+")"+T(", использовано строк: ",", rows used: ")+a.ReferenceCount);
             text.AppendLine(T("Исключённые индексы: ","Excluded indices: ")+
                 string.Join(", ",Enumerable.Range(0,a.ReferenceStop).Where(i=>!d.Valid[i])));
-            text.AppendLine(T("Интервалы по убыванию модуля поправки: ","Intervals by absolute adjustment: ")+a.Windows.Count);
+            text.AppendLine(T("Интервалы по убыванию модуля дрейфа: ","Intervals by absolute gain drift: ")+a.Windows.Count);
             foreach(var w in a.Windows)text.AppendLine(Span(w.L,w.R)+"  "+ResultLine(w));
             reportText=text.ToString();
             tabs.SelectedIndex=0;

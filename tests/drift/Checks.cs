@@ -75,6 +75,9 @@ class DriftChecks {
   Require(rejected,"permutation");
  }
  static void Estimate(){
+  foreach(int line in new[]{0,1,2})EstimateLine(line);
+ }
+ static void EstimateLine(int line){
   const int n=30;
   var d=New("DriftRead+Record");var sample=New("DriftRead+Sample");
   var rows=new uint[n][];var cut=new bool[n];var valid=Enumerable.Repeat(true,n).ToArray();
@@ -86,6 +89,7 @@ class DriftChecks {
     int count=4;
     foreach(int center in new[]{660,1200,2920,3600,5200})
      count+=(int)Math.Round(5000*Math.Exp(-.5*Math.Pow((c/g-center)/28,2)));
+    if(line!=0&&c==(int)Math.Round(7300*(line==1?1:g)))count+=20000;
     if(i>=28)count=c==20?500:0;
     if(count>0)entries.Add((uint)((c<<16)|count));
    }
@@ -112,15 +116,20 @@ class DriftChecks {
     System.Globalization.CultureInfo.CurrentUICulture=prior;
     continue;
    }
+   if(line==1){
+    Require((int)Get(s,"Conflicts")>=18,"stationary peak not detected");
+    Require(gain==null||gain.Skip(10).Take(18).All(v=>v==1),"stationary control moved");
+    continue;
+   }
    Require(gain[2]==1&&gain[28]==1&&gain[29]==1,"excluded rows");
    for(int i=10;i<28;i++)Require(Math.Abs(gain[i]-(i<19?1.02:.98))<=.001,"synthetic gain "+i+" "+gain[i]);
   }
  }
  static void Controls(){
   const int n=30;
-  foreach(int scenario in new[]{0,1,2,3,4,5,6,7,8,9,10,11,12,13}){
+  foreach(int scenario in new[]{0,1,2,3,4,5,6,7,8,9,10,11,12,13,14}){
    var d=New("DriftRead+Record");var sample=New("DriftRead+Sample");
-   double step=scenario==4?.405:.5;
+   double step=scenario==4||scenario==14?.405:.5;
    var rows=new uint[n][];
    for(int i=0;i<n;i++){
     var entries=new List<uint>();
@@ -132,7 +141,7 @@ class DriftChecks {
       count+=(int)Math.Round(5000*Math.Exp(-.5*Math.Pow((c/factor-energy/step)/28,2)));
      if(scenario==1)count=c%41==0?11:10;
      if(i>=10){
-      if(scenario>=11){
+      if(scenario>=11&&scenario<=13){
        // Two non-coincident shifts and a stationary line outside the model.
        double center=i<20?1224:2920*(scenario==11?.98:scenario==12?1.06:1.02);
        count=c==7300?900:4+(int)Math.Round(50000*Math.Exp(-.5*Math.Pow((c-center)/28,2)));
@@ -154,12 +163,30 @@ class DriftChecks {
    Set(sample,"D",d);Set(sample,"R",n);
    var survey=New("DriftSurvey",sample);
    survey.GetType().GetMethod("Run",Flags).Invoke(survey,new object[]{10,n,CancellationToken.None,null});
-   Require((bool)Get(survey,"Broad")==(scenario!=4),"band selection");
+   Require((bool)Get(survey,"Broad")==(scenario!=4&&scenario!=14),"band selection");
+   if(scenario==5||scenario==14){
+    var model=(string)TypeOf("DriftPreview").GetMethod("ModelReport",Flags).Invoke(null,new object[]{survey});
+    Require(model.Contains(scenario==14?"Coverage":"")&&model.Contains("–")&&
+        model.Split('–').Length==(scenario==14?3:6)+(scenario==14?1:0),"model report "+model);
+   }
    if(scenario>=7&&scenario<=10)Require((int)Get(survey,"Limited")>0,"grid boundary "+scenario);
    if(scenario!=4)Require((int)Get(survey,"Modified")==0,"false change "+scenario);
    else Require(((double[])Get(Get(survey,"Path"),"G")).Skip(10).All(x=>Math.Abs(x-.98)<=.001),"negative shift two bands");
   }
   var view=TypeOf("DriftView");
+  foreach(int k in new[]{0,10,29})
+   Require((bool)TypeOf("DriftPreview").GetMethod("IsSelection",Flags).Invoke(null,new object[]{(long)k,(long)k,30L}),"one row");
+  foreach(double gain in new[]{1d,1.02,1.1}){
+   var edge=view.GetMethod("EndEdge",Flags).Invoke(null,new object[]{gain});
+   var code=view.GetMethod("CorrectedCoverage",Flags).Invoke(null,new object[]{8191d,8192d,edge});
+   var data=new uint[8192];data[8191]=947;
+   Require((byte)code==1&&Shift(data,gain,1)[8191]==947,"terminal bin");
+  }
+  foreach(long gap in new[]{0L,2L,-2L}){
+   var fractions=(double[])view.GetMethod("TimeCoverage",Flags).Invoke(null,new object[]{
+    new long[]{0,5+gap},new long[]{5,10},new long[]{2,2},0,2,0L,10L,1});
+   Require(Math.Abs(fractions[0]-(gap>0?.8:1))<1e-10,"time coverage");
+  }
   var end=(double)view.GetMethod("EndEdge",Flags).Invoke(null,new object[]{1.1});
   Func<double,double,byte> status=(a,b)=>(byte)view.GetMethod("Coverage",Flags).Invoke(null,new object[]{a,b,end});
   Require(status(end-1,end)==1&&status(end-.5,end+.5)==3&&status(end,end+1)==2,"coverage");

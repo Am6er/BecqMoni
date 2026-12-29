@@ -79,6 +79,7 @@ namespace BecquerelMonitor {
       if(i>=d.Count||!expected.MoveNext())throw new InvalidDataException();
       var original=expected.Current;
       if(original.Session!=row.Session||original.Sequence!=row.Sequence||original.Grid!=row.Grid||
+         !original.Calibration.SequenceEqual(row.Calibration)||
          original.EndTicks!=row.EndTicks||original.DurationUs!=row.DurationUs||
          original.Fields.Count!=row.Fields.Count||original.Fields.Any(entry=>
           !row.Fields.TryGetValue(entry.Key,out var value)||!entry.Value.SequenceEqual(value)))

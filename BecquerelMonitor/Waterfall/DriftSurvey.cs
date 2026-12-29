@@ -19,6 +19,8 @@ namespace BecquerelMonitor
         internal DriftPath Path;
         internal int L,R,Modified,Tested,Limited;
         internal bool Broad;
+        internal string Fallback;
+        internal int ControlCount,Conflicts;
         internal int ReferenceStop,ReferenceCount;
         internal Record D=>All.D;
         internal DriftSurvey(Sample all){All=all;}

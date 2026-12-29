@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace BecquerelMonitor
 {
@@ -11,7 +12,49 @@ namespace BecquerelMonitor
         readonly int[] band=new int[1024];
         readonly double[][] logP;
         readonly double[] evidence=new double[151*5],shape=new double[151*5],logSize=new double[5];
-        internal DriftFit(double[][] map){
+        // A resolved stationary peak outside the fitted bands can contradict
+        // the common-gain assumption. Compare equal, disjoint channel windows.
+        internal sealed class ControlPeak {
+            internal int Center,Radius;
+            internal readonly long[] Fixed=new long[151],Moving=new long[151];
+        }
+        internal static List<ControlPeak> Controls(long[] reference,double[][] map){
+            var peaks=new List<ControlPeak>();
+            for(int c=1;c<8190;c++){
+                if(map[c/8]!=null||reference[c]<=reference[c-1]||reference[c]<reference[c+1])continue;
+                foreach(int radius in new[]{0,3,12,32,64}){
+                    int width=2*radius+1;
+                    int left=c-radius-width,right=c+radius+width;
+                    if(left<0||right>=8191||map[left/8]!=null||map[right/8]!=null)continue;
+                    long center=0,lower=0,upper=0;
+                    for(int k=c-radius;k<=c+radius;k++){
+                        center+=reference[k];lower+=reference[k-width];upper+=reference[k+width];
+                    }
+                    if(!Excess(center,Math.Max(lower,upper)))continue;
+                    peaks.Add(new ControlPeak{Center=c,Radius=radius});
+                    c=right;break;
+                }
+            }
+            return peaks;
+        }
+        static bool Excess(long a,long b)=>a-b>6*Math.Sqrt(a+b);
+        readonly List<ControlPeak> controls;
+        readonly long[] prefix;
+        internal bool Conflict(double gain){
+            int center=30+(int)Math.Round((gain-1)*1000);
+            foreach(var peak in controls){
+                long fixedSum=0,movingSum=0;
+                for(int j=Math.Max(0,center-6);j<=Math.Min(150,center+6);j++){
+                    if((center-30)*(j-30)<=0)continue;
+                    fixedSum+=peak.Fixed[j];movingSum+=peak.Moving[j];
+                }
+                if(Excess(fixedSum,movingSum))return true;
+            }
+            return false;
+        }
+        internal DriftFit(double[][] map,List<ControlPeak> peaks){
+            controls=peaks;
+            if(peaks.Count>0)prefix=new long[8193];
             logP=map;
             int id=-1;
             for(int k=0;k<map.Length;k++){
@@ -24,16 +67,28 @@ namespace BecquerelMonitor
         internal void Add(uint[] row,double gain,int sign){
             int j=Math.Max(0,Math.Min(150,30+(int)Math.Round((gain-1)*1000)));
             if(j==30)return;
+            if(prefix!=null)Array.Clear(prefix,0,prefix.Length);
             Array.Clear(local,0,5);Array.Clear(contrast,0,5);
             for(int i=0;i<row.Length;i++){
-                int k=(int)(row[i]>>19);
+                int channel=(int)(row[i]>>16),k=channel/8;
                 uint n=row[i]&65535;
                 if(n==65535)n=row[++i];
+                if(prefix!=null)prefix[channel+1]=n;
                 var values=logP[k];
                 if(values==null)continue;
                 int b=band[k];
                 local[b]+=n*(values[j]-values[30]);
                 contrast[b]+=n*(values[j]+logSize[b]);
+            }
+            if(prefix!=null){
+                for(int k=1;k<prefix.Length;k++)prefix[k]+=prefix[k-1];
+                foreach(var peak in controls){
+                    int c=peak.Center,r=peak.Radius,m=(int)Math.Round(c*gain);
+                    if(m-r<0||m+r>=8191||Math.Abs(m-c)<=2*r)continue;
+                    if(logP[(m-r)/8]!=null||logP[(m+r)/8]!=null)continue;
+                    peak.Fixed[j]+=sign*(prefix[c+r+1]-prefix[c-r]);
+                    peak.Moving[j]+=sign*(prefix[m+r+1]-prefix[m-r]);
+                }
             }
             for(int b=0;b<5;b++){
                 evidence[5*j+b]+=sign*local[b];

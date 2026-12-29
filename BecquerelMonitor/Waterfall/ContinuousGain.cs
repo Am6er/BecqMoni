@@ -83,15 +83,16 @@ namespace BecquerelMonitor {
     Band(d,counts,extra,1670,2010,17);
     Band(d,counts,extra,2320,3180,20);
     Band(d,counts,extra,265,410,7);
-   }catch(DriftArchiveException ex) when(ex.Code=="Template"||ex.Code=="Coverage"){broad=false;}
+   }catch(DriftArchiveException ex) when(ex.Code=="Template"||ex.Code=="Coverage"){broad=false;s.Fallback=ex.Code+" "+ex.Message;}
    if(broad)for(int i=0;i<map.Length;i++)if(extra[i]!=null)map[i]=extra[i];
    s.Broad=broad;
+   var controls=DriftFit.Controls(counts,map);s.ControlCount=controls.Count;
    var forward=Matrix(false,broad);var back=Matrix(true,broad);
    var prior=Enumerable.Range(0,N).Select(j=>.01+Math.Exp(-.5*Sq((j-30)/12.0))).ToArray();Norm(prior);
    foreach(var section in d.Sections()){
-    int a=section[0];
-    while(a<section[1]){
-     int b=a<stop?Math.Min(stop,section[1]):section[1];
+    int a=Math.Max(section[0],s.L);
+    while(a<Math.Min(s.R,section[1])){
+     int b=Math.Min(s.R,a<stop?Math.Min(stop,section[1]):section[1]);
      if(b<=s.L||a>=s.R){a=b;continue;}
      // Only interpolate between informative rows of this same section.
      // Outside their convex hull the prior cannot establish a scale.
@@ -127,7 +128,7 @@ namespace BecquerelMonitor {
      // A local 3-SD observation supports adjacent estimates for up to 120 rows.
      // Do not extrapolate through gaps, uninformative ends or diffuse posteriors.
      int from=Math.Max(a,s.L),to=Math.Min(b,s.R);
-     var fit=new DriftFit(map);
+     var fit=new DriftFit(map,controls);
      int enter=from,leave=from;
      var supported=new bool[to-from];
      for(int i=from;i<to;i++){
@@ -135,7 +136,10 @@ namespace BecquerelMonitor {
       while(enter<to&&enter<=i+60){fit.Add(d.Rows[enter],p.G[enter],1);enter++;}
       while(leave<i-60){fit.Add(d.Rows[leave],p.G[leave],-1);leave++;}
       supported[i-from]=fit.Supported(p.G[i]);
+      if(supported[i-from]&&fit.Conflict(p.G[i])){supported[i-from]=false;s.Conflicts++;}
      }
+     // Drain the rolling window before reusing the controls in another section.
+     while(leave<enter){fit.Add(d.Rows[leave],p.G[leave],-1);leave++;}
      int next=from,anchor=from-121;
      for(int i=from;i<to;i++){
       while(next<to&&next<=i+120){
