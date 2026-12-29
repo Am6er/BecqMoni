@@ -30,8 +30,8 @@ class Probe {
    var watch=Stopwatch.StartNew();var tabs=(TabControl)Get(f,"tabs");
    do{
      f.Refresh();Application.DoEvents();Thread.Sleep(40);
-     var maps=FindAll(tabs.SelectedTab).Where(a=>a.GetType().Name=="DriftMap").ToArray();
-     if(maps.Length>0&&maps.All(x=>Get(x,"cache")!=null))break;
+     var maps=FindAll(tabs.SelectedTab).Where(a=>a.GetType().Name=="DriftMap"&&a.Visible).ToArray();
+     if(maps.Length==2&&maps.All(x=>Get(x,"cache")!=null))break;
      Assert(watch.Elapsed.TotalSeconds<35,"no map "+name);
    }while(true);
    Snap(f,name+".png");

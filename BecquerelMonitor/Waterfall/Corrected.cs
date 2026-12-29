@@ -22,18 +22,20 @@ namespace BecquerelMonitor {
    const int join=7168;
    if(gain>=1 || edge<=join)return (edge-.5)/gain+.5;
    double atJoin=(join-.5)/gain+.5;
-   return 8192-(8192-edge)*((8192-atJoin)/(8192-join));
+   return 8191-(8191-edge)*((8191-atJoin)/(8191-join));
   }
   internal static uint[] ShiftCounts(uint[] row,double gain,int index){
    if(gain==1)return row;
    if(!(gain>=.969&&gain<=1.121)||row.Length!=8192)throw new DriftArchiveException("Numeric");
    var result=new uint[row.Length];
    uint seed=unchecked((uint)(index+1)*2654435761u);
-   for(int c=0;c<row.Length;c++){
+   // The terminal bin may hold overflow. Never redistribute it.
+   result[8191]=row[8191];
+   for(int c=0;c<8191;c++){
     uint n=row[c];if(n==0)continue;
     double start=Edge(c,gain),stop=Edge(c+1,gain);
     int left=(int)Math.Floor(start),right=(int)Math.Ceiling(stop)-1;
-    if(left<0||right>=row.Length||!(stop>start))throw new DriftArchiveException("Numeric");
+    if(left<0||right>=8191||!(stop>start))throw new DriftArchiveException("Numeric");
     seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;
     double offset=seed/4294967296.0;uint used=0;
     for(int j=left;j<=right;j++){

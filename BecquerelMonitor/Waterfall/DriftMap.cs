@@ -80,7 +80,7 @@ namespace BecquerelMonitor
             return Color.FromArgb((int)(a.R+(b.R-a.R)*t),(int)(a.G+(b.G-a.G)*t),(int)(a.B+(b.B-a.B)*t)).ToArgb();
         }
         // Union of statuses across rows contributing to a pixel: 1 valid, 2 absent, 3 partial.
-        internal static double EndEdge(double gain)=>gain>1?8191.5/gain+.5:8192;
+        internal static double EndEdge(double gain)=>gain>1?8190.5/gain+.5:8192;
         internal static byte Coverage(double a,double b,double channels)=>
             a>=channels||b<=0?(byte)2:a< -1e-9||b>channels+1e-9?(byte)3:(byte)1;
         internal Bitmap Raster(bool after,int w,int h,CancellationToken token){
@@ -133,6 +133,8 @@ namespace BecquerelMonitor
                 for(int x=0;x<w;x++){
                     double a=left[x],b=right[x];
                     state[x]=Coverage(a,b,limit);
+                    if(gain>1&&b>8191&&a<8192)
+                        state[x]=(byte)(a>=8191&&b<=8192?1:3);
                     double v=0;
                     for(int c=Math.Max(0,(int)a);c<b&&c<counts.Length;c++)
                         v+=counts[c]*(Math.Min(b,c+1)-Math.Max(a,c));

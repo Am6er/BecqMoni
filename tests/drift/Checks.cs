@@ -27,8 +27,9 @@ class DriftChecks {
   var result=new uint[8192];
   uint state=unchecked((uint)(row+1)*0x9e3779b1u);
   Func<int,double> edge=k=>k==0?0:k<=7168||gain>=1?(k-.5)/gain+.5:
-    k+(8192-k)*(7167.5/gain-7167.5)/1024;
-  for(int i=0;i<input.Length;i++){
+    k+(8191-k)*(7167.5/gain-7167.5)/1023;
+  result[8191]=input[8191];
+  for(int i=0;i<8191;i++){
    uint n=input[i];if(n==0)continue;
    state^=state<<13;state^=state>>17;state^=state<<5;
    double u=state/4294967296d,a=edge(i),b=edge(i+1);
@@ -50,8 +51,8 @@ class DriftChecks {
     var input=new uint[8192];input[c]=100000;
     var actual=Shift(input,g,0);
     // Independent overlap oracle in channel-centre coordinates.
-    Func<double,double> edge=x=>x==-.5?-.5:g>=1||x<=7167.5?x/g:
-        x+7167.5*(1/g-1)*(8191.5-x)/1024;
+    Func<double,double> edge=x=>c==8191?x:x==-.5?-.5:g>=1||x<=7167.5?x/g:
+        x+7167.5*(1/g-1)*(8190.5-x)/1023;
     double l=edge(c-.5),r=edge(c+.5);
     Require(l>=-.5&&r<=8191.5&&actual.Sum(v=>(long)v)==100000,"range");
     for(int k=0;k<8192;k++){
@@ -117,7 +118,7 @@ class DriftChecks {
  }
  static void Controls(){
   const int n=30;
-  foreach(int scenario in new[]{0,1,2,3,4,5,6,7,8,9,10,11,12}){
+  foreach(int scenario in new[]{0,1,2,3,4,5,6,7,8,9,10,11,12,13}){
    var d=New("DriftRead+Record");var sample=New("DriftRead+Sample");
    double step=scenario==4?.405:.5;
    var rows=new uint[n][];
@@ -131,9 +132,9 @@ class DriftChecks {
       count+=(int)Math.Round(5000*Math.Exp(-.5*Math.Pow((c/factor-energy/step)/28,2)));
      if(scenario==1)count=c%41==0?11:10;
      if(i>=10){
-      if(scenario==11||scenario==12){
+      if(scenario>=11){
        // Two non-coincident shifts and a stationary line outside the model.
-       double center=i<20?1224:2920*(scenario==11?.98:1.06);
+       double center=i<20?1224:2920*(scenario==11?.98:scenario==12?1.06:1.02);
        count=c==7300?900:4+(int)Math.Round(50000*Math.Exp(-.5*Math.Pow((c-center)/28,2)));
       }
       if(scenario==6){
@@ -202,14 +203,15 @@ class DriftChecks {
   using(var b=AswfReader.Open(dest))
   using(var x=a.ReadAll().GetEnumerator())
   using(var y=b.ReadAll().GetEnumerator()){
-   int i=0;
+   int i=0;bool tested=false;
    while(x.MoveNext()){
     Require(y.MoveNext(),"short export");
     var m=x.Current;var n=y.Current;
     Require(m.EndTicks==n.EndTicks&&m.DurationUs==n.DurationUs&&m.Sequence==n.Sequence&&m.Session==n.Session&&m.Grid==n.Grid,"row "+i);
     var expected=Reference(m.Counts,gains[i],i);
     Equal(expected,n.Counts);
-    if(i==0){
+    if(!tested&&n.Counts.Any(v=>v>0)){
+     tested=true;
      int c=Array.FindIndex(n.Counts,v=>v>0);
      var swapped=(uint[])n.Counts.Clone();
      swapped[c]--;swapped[(c+1)%8192]++;
@@ -219,6 +221,7 @@ class DriftChecks {
     i++;
    }
    Require(i==gains.Length&&!y.MoveNext()&&b.IsComplete,"length");
+   if(!tested)Console.WriteLine("Empty archive: mutation not applicable");
    Console.WriteLine(i+" rows checked channel by channel");
   }
  }

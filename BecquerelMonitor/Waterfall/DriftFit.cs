@@ -6,6 +6,8 @@ namespace BecquerelMonitor
     // This is a consistency screen, not a test on held-out events.
     internal sealed class DriftFit
     {
+        readonly double[] local=new double[5],contrast=new double[5];
+        readonly int[] together=new int[151*25];
         readonly int[] band=new int[1024];
         readonly double[][] logP;
         readonly double[] evidence=new double[151*5],shape=new double[151*5],logSize=new double[5];
@@ -22,6 +24,7 @@ namespace BecquerelMonitor
         internal void Add(uint[] row,double gain,int sign){
             int j=Math.Max(0,Math.Min(150,30+(int)Math.Round((gain-1)*1000)));
             if(j==30)return;
+            Array.Clear(local,0,5);Array.Clear(contrast,0,5);
             for(int i=0;i<row.Length;i++){
                 int k=(int)(row[i]>>19);
                 uint n=row[i]&65535;
@@ -29,8 +32,15 @@ namespace BecquerelMonitor
                 var values=logP[k];
                 if(values==null)continue;
                 int b=band[k];
-                evidence[5*j+b]+=sign*(double)n*(values[j]-values[30]);
-                shape[5*j+b]+=sign*(double)n*(values[j]+logSize[b]);
+                local[b]+=n*(values[j]-values[30]);
+                contrast[b]+=n*(values[j]+logSize[b]);
+            }
+            for(int b=0;b<5;b++){
+                evidence[5*j+b]+=sign*local[b];
+                shape[5*j+b]+=sign*contrast[b];
+                if(local[b]<=0||contrast[b]<=0)continue;
+                for(int c=0;c<b;c++)
+                    if(local[c]>0&&contrast[c]>0)together[25*j+5*b+c]+=sign;
             }
         }
         internal bool Supported(double gain){
@@ -45,9 +55,13 @@ namespace BecquerelMonitor
                 for(int j=low;j<=high;j++){
                     score+=evidence[5*j+b];fit+=shape[5*j+b];
                 }
-                if(Math.Min(score,fit)>=Math.Log(20))votes++;
+                if(Math.Min(score,fit)<Math.Log(20))continue;
+                // Both voting bands must also support the shift in a common row.
+                for(int c=0;c<b;c++)if((votes&(1<<c))!=0)
+                    for(int j=low;j<=high;j++)if(together[25*j+5*b+c]>0)return true;
+                votes|=1<<b;
             }
-            return votes>=2;
+            return false;
         }
     }
 }

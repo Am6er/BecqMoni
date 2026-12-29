@@ -386,6 +386,7 @@ namespace BecquerelMonitor
             if(ready)text.AppendLine(T("Границы групп, кэВ: ","Bin edges, keV: ")+Bands(d,a.Broad));
             text.AppendLine(T("Общее усиление относительно начала записи. Требуется поддержка сдвига в двух полосах и проверка неопределённости. Независимая проверка линий и разрешения не выполняется.",
                 "Common gain relative to the start. Two supporting bands and an uncertainty check are required. No independent line or resolution test."));
+            text.AppendLine(T("Последний канал оставлен без изменения. Возможны импульсы переполнения.","Last channel retained unchanged. It may contain overflow counts."));
             text.AppendLine(T("При расширении поправка убывает к краю шкалы выше ","For expansion, correction tapers to zero above ")+
                 d.Energy(7167.5).ToString("F1")+T(" кэВ."," keV."));
             text.AppendLine(T("Опора, нумерация с нуля, правая граница исключена: ","Reference, zero-based, end excluded: ")+
@@ -431,7 +432,7 @@ namespace BecquerelMonitor
                     if(key!=generation||!current()||!File.ReadAllBytes(temp).SequenceEqual(bytes))throw new IOException(Explain("Changed"));
                     File.Move(temp,file);temp=null;message.Text=T("Отчёт сохранён. ","Report saved. ")+file;
                 }catch(OperationCanceledException){message.Text=T("Отменено.","Cancelled.");}
-                catch(Exception ex){MessageBox.Show(this,ex.Message+(temp==null?"":"\r\n"+temp),Text);}
+                catch(Exception ex){message.Text=T("Отчёт не сохранён. ","Report not saved. ")+ex.Message;MessageBox.Show(this,message.Text+(temp==null?"":"\r\n"+temp),Text);}
                 finally{cancel=null;cts.Dispose();EnableButtons();if(closing)Close();}
             }
         }
