@@ -6,6 +6,9 @@ using System.Collections.Generic;
 namespace BecquerelMonitor {
  internal static class ContinuousGain {
   const int N=151;
+  internal static bool Compatible(double estimate,double anchor){
+   return (estimate-1)*(anchor-1)>0&&Math.Abs(estimate-anchor)<=.006+1e-12;
+  }
   static double Sq(double a)=>a*a;
   static double[] Kernel(int sd){
    var a=new double[N*N];
@@ -140,19 +143,23 @@ namespace BecquerelMonitor {
       while(enter<to&&enter<=i+60){fit.Add(d.Rows[enter],p.G[enter],1);enter++;}
       while(leave<i-60){fit.Add(d.Rows[leave],p.G[leave],-1);leave++;}
       supported[i-from]=fit.Supported(p.G[i]);
-      if(supported[i-from]&&fit.Conflict(p.G[i])){supported[i-from]=false;s.Conflicts++;}
+      if(supported[i-from]&&fit.Conflict(p.G[i],s)){supported[i-from]=false;s.Conflicts++;}
      }
      // Drain the rolling window before reusing the controls in another section.
      while(leave<enter){fit.Add(d.Rows[leave],p.G[leave],-1);leave++;}
-     int next=from,anchor=from-121;
+     var accepted=new bool[to-from];
      for(int i=from;i<to;i++){
-      while(next<to&&next<=i+120){
-       double uncertainty=p.SD[next];
-       if(supported[next-from]&&uncertainty<=.006&&Math.Abs(p.G[next]-1)>3*uncertainty)anchor=next;
-       next++;
+      if(!supported[i-from]||!(p.SD[i]<.02))continue;
+      for(int k=Math.Max(from,i-120);k<Math.Min(to,i+121);k++){
+       double sd=p.SD[k];
+       if(supported[k-from]&&sd<=.006&&Math.Abs(p.G[k]-1)>3*sd&&Compatible(p.G[i],p.G[k])){
+        accepted[i-from]=true;break;
+       }
       }
-      if(!supported[i-from]||anchor<i-120||!(p.SD[i]<.02))p.G[i]=1;
-      if(p.G[i]!=1)s.Modified++;
+     }
+     for(int i=from;i<to;i++){
+      if(!accepted[i-from])p.G[i]=1;
+      else s.Modified++;
      }
      for(int l=Math.Max(a,s.L);l<Math.Min(b,s.R);l+=120){
       int r=Math.Min(l+120,Math.Min(b,s.R));double peak=0;int m=0,estimated=0,clipped=0;

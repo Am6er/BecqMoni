@@ -135,6 +135,15 @@ namespace BecquerelMonitor
 
         void OpenDriftCorrection()
         {
+            using (var dialog = CreateDriftPreview())
+            {
+                if (dialog == null) MessageBox.Show(this, Get("GainInput"), Get("DriftCorrection"));
+                else dialog.ShowDialog(this);
+            }
+        }
+
+        DriftPreview CreateDriftPreview()
+        {
             var source = stamp;
             bool Current()
             {
@@ -148,24 +157,18 @@ namespace BecquerelMonitor
                     data?.ResultDataStatus.NeedsDeviceStop != true;
             }
 
-            if (!Current())
+            if (!Current()) return null;
+            var dialog = new DriftPreview(source.Source, Current, First, Last, source.Rows);
+            // Called off the UI thread with the archive locked for reading.
+            dialog.ValidateSnapshot = token =>
             {
-                MessageBox.Show(this, Get("GainInput"), Get("DriftCorrection"));
-                return;
-            }
-            using (var dialog = new DriftPreview(source.Source, Current, First, Last, source.Rows))
-            {
-                // Called off the UI thread with the archive locked for reading.
-                dialog.ValidateSnapshot = token =>
-                {
-                    if (!source.Same(SourceStamp.Read(source.Source)) || !source.Unchanged)
+                if (!source.Same(SourceStamp.Read(source.Source)) || !source.Unchanged)
+                    throw new DriftArchiveException("Changed");
+                using (var reader = source.OpenForExport(token))
+                    if (reader.Count != source.Rows)
                         throw new DriftArchiveException("Changed");
-                    using (var reader = source.OpenForExport(token))
-                        if (reader.Count != source.Rows)
-                            throw new DriftArchiveException("Changed");
-                };
-                dialog.ShowDialog(this);
-            }
+            };
+            return dialog;
         }
 
         void BuildAnalysis(TableLayoutPanel marks)

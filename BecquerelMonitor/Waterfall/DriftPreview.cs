@@ -379,6 +379,9 @@ namespace BecquerelMonitor
             if(!a.Broad)text.AppendLine(T("Дополнительные полосы недоступны. ","Additional bands unavailable. ")+a.Fallback);
             text.AppendLine(T("Контрольных пиков вне полос: ","Out-of-band control peaks: ")+a.ControlCount+
                 T(", строк с противоречием: ",", conflicting rows: ")+a.Conflicts);
+            text.AppendLine(T("Пиков с отсчётами для сравнения: ","Peaks compared: ")+a.UsedControls+
+                T(", сравнений в окнах: ",", window comparisons: ")+a.Comparisons);
+            text.AppendLine(T("Строк с поддержкой полос, но без внеполосной проверки: ","Band-supported rows without external peak comparison: ")+a.UncheckedRows);
             text.AppendLine(T("Границы групп, кэВ: ","Bin edges, keV: ")+string.Join(", ",a.Edges.Select(e=>e[0].ToString("F2")+"–"+e[1].ToString("F2"))));
             return text.ToString().TrimEnd();
         }
@@ -413,7 +416,7 @@ namespace BecquerelMonitor
             text.AppendLine(T("Общее усиление относительно начала записи. Бежевая метка слева означает неполное время наблюдения. Требуется поддержка сдвига в двух полосах и проверка неопределённости. Слабые или неразрешённые контрольные пики могут не выявить противоречие. Разрешение отдельно не проверяется.",
                 "Common gain relative to the start. A tan left margin marks time gaps. Two supporting bands and an uncertainty check are required. Weak or unresolved control peaks may miss conflicts. Resolution is not tested."));
             text.AppendLine(T("Последний канал оставлен без изменения. Возможны импульсы переполнения.","Last channel retained unchanged. It may contain overflow counts."));
-            text.AppendLine(T("При расширении поправка убывает к краю шкалы выше ","For expansion, correction tapers to zero above ")+
+            text.AppendLine(T("При расширении полная коррекция действует до входной энергии ","For expansion, full correction applies up to input energy ")+
                 d.Energy(7167.5).ToString("F1")+T(" кэВ."," keV."));
             text.AppendLine(T("Опора, нумерация с нуля, правая граница исключена: ","Reference, zero-based, end excluded: ")+
                 "[0, "+a.ReferenceStop+")"+T(", использовано строк: ",", rows used: ")+a.ReferenceCount);

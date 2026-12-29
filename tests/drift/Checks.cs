@@ -173,6 +173,8 @@ class DriftChecks {
    if(scenario!=4)Require((int)Get(survey,"Modified")==0,"false change "+scenario);
    else Require(((double[])Get(Get(survey,"Path"),"G")).Skip(10).All(x=>Math.Abs(x-.98)<=.001),"negative shift two bands");
   }
+  Func<double,double,bool> near=(a,b)=>(bool)TypeOf("ContinuousGain").GetMethod("Compatible",Flags).Invoke(null,new object[]{a,b});
+  Require(!near(.999,1.001)&&!near(1.02,1.04)&&near(.98,.985)&&near(1.02,1.026),"anchor");
   var view=TypeOf("DriftView");
   foreach(int k in new[]{0,10,29})
    Require((bool)TypeOf("DriftPreview").GetMethod("IsSelection",Flags).Invoke(null,new object[]{(long)k,(long)k,30L}),"one row");

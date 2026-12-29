@@ -42,8 +42,20 @@ class Probe {
    CultureInfo.CurrentCulture=CultureInfo.InvariantCulture;CultureInfo.CurrentUICulture=new CultureInfo(args.Length>2?args[2]:"ru-RU");
    Control.CheckForIllegalCrossThreadCalls=true;Application.EnableVisualStyles();asm=Assembly.LoadFrom(args[0]);
    Assert(!Directory.EnumerateFileSystemEntries(Directory.GetCurrentDirectory()).Any(f=>f.EndsWith(".aswf",StringComparison.OrdinalIgnoreCase)),"Use a fresh output directory without ASWF files.");
+   Directory.CreateDirectory("config");
+   File.Copy(Path.Combine(Path.GetDirectoryName(args[0]),"config","BecquerelMonitor.xml"),"config/BecquerelMonitor.xml");
+   File.Copy(Path.Combine(Path.GetDirectoryName(args[0]),"config","NuclideDefinition.xml"),"config/NuclideDefinition.xml");
    var path=args[1];string dest=Path.GetFullPath("board-corrected.aswf");
-   using(var f=(Form)New("DriftPreview",path,(Func<bool>)(()=>true),0L,84598L,84599L)){
+   using(var document=(Form)New("DocWaterfall",path)){
+    document.ShowInTaskbar=false;document.Opacity=0;document.Show();
+    var loading=Stopwatch.StartNew();
+    do{
+     Application.DoEvents();Thread.Sleep(40);
+     Assert(loading.Elapsed.TotalSeconds<120,"document did not load");
+    }while(Get(document,"stamp")==null||(bool)Get(document,"reading")||Get(document,"indexing")!=null||Get(document,"verifying")!=null);
+    Set(document,"First",63000L);Set(document,"Last",71999L);
+    using(var f=(Form)Call(document,"CreateDriftPreview")){
+    Assert(f!=null&&Get(f,"ValidateSnapshot")!=null,"document validator");
     f.ShowInTaskbar=false;f.Opacity=0;f.Show();Wait(f);
     var tabs=(TabControl)Get(f,"tabs");var d=Get(f,"d");
     Assert(d!=null,"input");
@@ -99,7 +111,20 @@ class Probe {
       for(int j=0;j<count;j++)Assert(x[j]==y[j],"range affected export");
      }
     }
+    var select=(CheckBox)Get(f,"selection");
+    Assert(select.Visible,"selection");select.Checked=true;
+    Assert(!((Button)Get(f,"saveLayer")).Enabled,"stale export");
+    ((Button)Get(f,"run")).PerformClick();Wait(f);
+    var part=(double[])Get(Get(f,"result"),"G");
+    Assert(part.Length==84599&&part.Take(63000).All(x=>x==1)&&part.Skip(72000).All(x=>x==1)&&
+        part.Skip(63000).Take(9000).Any(x=>x!=1),"selection limits");
+    File.WriteAllLines("selected.txt",part.Select(x=>x.ToString("R")));
+    string selected=Path.GetFullPath("selected.aswf");
+    Call(f,"Work",4,selected);Wait(f);Assert(File.Exists(selected),"selection export");
+    using(var opened=(IDisposable)New("AswfV7Reader",selected))
+     Assert((long)opened.GetType().GetProperty("Count",F).GetValue(opened,null)==84599,"selected reopen");
     Console.WriteLine("PASS");
+    }
    }
    return 0;
   }catch(Exception e){Console.WriteLine(e);return 1;}

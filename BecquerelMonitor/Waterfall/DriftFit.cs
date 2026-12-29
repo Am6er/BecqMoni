@@ -16,6 +16,7 @@ namespace BecquerelMonitor
         // the common-gain assumption. Compare equal, disjoint channel windows.
         internal sealed class ControlPeak {
             internal int Center,Radius;
+            internal bool Used;
             internal readonly long[] Fixed=new long[151],Moving=new long[151];
         }
         internal static List<ControlPeak> Controls(long[] reference,double[][] map){
@@ -40,7 +41,8 @@ namespace BecquerelMonitor
         static bool Excess(long a,long b)=>a-b>6*Math.Sqrt(a+b);
         readonly List<ControlPeak> controls;
         readonly long[] prefix;
-        internal bool Conflict(double gain){
+        internal bool Conflict(double gain,DriftSurvey survey){
+            bool compared=false,conflict=false;
             int center=30+(int)Math.Round((gain-1)*1000);
             foreach(var peak in controls){
                 long fixedSum=0,movingSum=0;
@@ -48,9 +50,13 @@ namespace BecquerelMonitor
                     if((center-30)*(j-30)<=0)continue;
                     fixedSum+=peak.Fixed[j];movingSum+=peak.Moving[j];
                 }
-                if(Excess(fixedSum,movingSum))return true;
+                if(fixedSum+movingSum==0)continue;
+                if(!peak.Used){peak.Used=true;survey.UsedControls++;}
+                survey.Comparisons++;compared=true;
+                if(Excess(fixedSum,movingSum))conflict=true;
             }
-            return false;
+            if(!compared)survey.UncheckedRows++;
+            return conflict;
         }
         internal DriftFit(double[][] map,List<ControlPeak> peaks){
             controls=peaks;
