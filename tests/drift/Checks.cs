@@ -11,7 +11,7 @@ class DriftChecks {
  const BindingFlags Flags=BindingFlags.Static|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
  static Assembly app;
  static Type TypeOf(string name)=>app.GetType("BecquerelMonitor."+name,true);
- static object New(string name,params object[] args)=>Activator.CreateInstance(TypeOf(name),Flags,null,args,null);
+ static object New(string name,params object[] args)=>Activator.CreateInstance(TypeOf(name),Flags & ~BindingFlags.Static,null,args,null);
  static object Get(object obj,string name)=>obj.GetType().GetField(name,Flags).GetValue(obj);
  static void Set(object obj,string name,object value)=>obj.GetType().GetField(name,Flags).SetValue(obj,value);
  static void Require(bool ok,string msg){if(!ok)throw new Exception(msg);}
@@ -187,6 +187,20 @@ class DriftChecks {
     new long[]{0,5+gap},new long[]{5,10},new long[]{2,2},0,2,0L,10L,1});
    Require(Math.Abs(fractions[0]-(gap>0?.8:1))<1e-10,"time coverage");
   }
+  var shortRecord=New("DriftRead+Record");
+  Set(shortRecord,"P",new[]{0d,.3});
+  Set(shortRecord,"E",Enumerable.Range(0,8192).Select(i=>.3*i).ToArray());
+  var shortSample=New("DriftRead+Sample");Set(shortSample,"D",shortRecord);
+  var chart=New("DriftView");Set(chart,"S",shortSample);
+  Require((double)view.GetMethod("Energy",Flags).Invoke(chart,new object[]{1d})==2800,"short axis");
+  using(var plot=(IDisposable)New("DriftPlot")){
+   Set(plot,"Data",shortSample);
+   plot.GetType().GetMethod("Zoom",Flags).Invoke(plot,new object[]{0d,double.MaxValue});
+   Require((double)Get(plot,"hi")==2800,"short plot axis");
+  }
+  Func<double,double,int,int> pixel=(time,n,x)=>(int)view.GetMethod("Pixel",Flags).Invoke(null,new object[]{(byte)1,time,100d,n,x,0});
+  Require(pixel(1,1,5)==pixel(.99,1,5)&&pixel(.99,1,5)!=pixel(.99,50,5)&&
+    pixel(.99,1,0)!=pixel(1,1,0)&&pixel(0,1,5)!=pixel(.99,1,5),"partial time intensity");
   var end=(double)view.GetMethod("EndEdge",Flags).Invoke(null,new object[]{1.1});
   Func<double,double,byte> status=(a,b)=>(byte)view.GetMethod("Coverage",Flags).Invoke(null,new object[]{a,b,end});
   Require(status(end-1,end)==1&&status(end-.5,end+.5)==3&&status(end,end+1)==2,"coverage");
@@ -196,7 +210,7 @@ class DriftChecks {
   var source=Path.GetFullPath("control.aswf");
   using(var writer=AswfWriter.Create(source,8192)){
    for(int i=0;i<501;i++){
-    var counts=new uint[8192];counts[8150]=50;
+    var counts=new uint[8192];counts[8150]=50;counts[970]=500;
     writer.Write(counts,5000000,(i+1)*50000000L);
    }
    writer.Complete();
@@ -205,8 +219,8 @@ class DriftChecks {
   var d=New("DriftRead+Record");
   Set(d,"End",Enumerable.Range(1,501).Select(i=>i*50000000L).ToArray());
   Set(d,"Us",Enumerable.Repeat(5000000L,501).ToArray());
-  Set(d,"Total",Enumerable.Repeat(50L,501).ToArray());
-  Set(d,"E",new double[8192]);Set(d,"Rows",Enumerable.Range(0,501).Select(i=>new[]{(8150u<<16)|50u}).ToArray());
+  Set(d,"Total",Enumerable.Repeat(550L,501).ToArray());
+  Set(d,"E",new double[8192]);Set(d,"Rows",Enumerable.Range(0,501).Select(i=>new[]{(970u<<16)|500u,(8150u<<16)|50u}).ToArray());
   foreach(int stage in new[]{0,70,99}){
    var output=Path.GetFullPath("cancel-"+stage+".aswf");bool caught=false;
    using(var cts=new CancellationTokenSource()){
@@ -222,6 +236,17 @@ class DriftChecks {
     }
    }
    Require(caught&&!File.Exists(output)&&original.SequenceEqual(File.ReadAllBytes(source)),"cancel "+stage);
+  }
+  var corrected=Path.GetFullPath("uniform.aswf");
+  TypeOf("DriftRead").GetMethod("Export",Flags).Invoke(null,new object[]{source,corrected,d,Enumerable.Repeat(.97,501).ToArray(),CancellationToken.None,null});
+  using(var file=AswfReader.Open(corrected)){
+   Require(file.Metadata["bm_drift"].ToString().Contains("7167"),"taper metadata");
+   int read=0;
+   foreach(var row in file.ReadAll()){
+    Require(row.Counts[1000]>=480&&row.Counts.Sum(v=>(long)v)==550,"central line");
+    Equal(Reference(new uint[8192].Select((v,i)=>i==970?500u:i==8150?50u:0u).ToArray(),.97,read++),row.Counts);
+   }
+   Require(read==501,"uniform reopen");
   }
  }
  static void Verify(string source,string dest,string gainFile){

@@ -18,6 +18,7 @@ namespace BecquerelMonitor
         internal readonly List<Window> Windows=new List<Window>();
         internal DriftPath Path;
         internal int L,R,Modified,Tested,Limited;
+        internal readonly List<double[]> Edges=new List<double[]>();
         internal bool Broad;
         internal string Fallback;
         internal int ControlCount,Conflicts;

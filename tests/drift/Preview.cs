@@ -68,6 +68,12 @@ class Probe {
     tabs.SelectedIndex=0;f.Size=new Size(960,600);Map(f,"compact");
     Assert(!FindAll(f).Any(c=>c.Name.StartsWith("event")||c.Text=="Наибольшие сдвиги"||c.Text=="Largest shifts"),"events");
     if(args.Length>2){Console.WriteLine("EN PASS");return 0;}
+    var stopped=Path.GetFullPath("stopped.aswf");
+    Call(f,"Work",4,stopped);
+    var abort=(Button)Get(f,"abort");Assert(abort.Visible&&abort.Enabled,"export stop button");
+    abort.PerformClick();Assert(!((CancellationTokenSource)Get(f,"cancel")).IsCancellationRequested,"confirm stop");
+    abort.PerformClick();Wait(f);Assert(!File.Exists(stopped),"cancelled final file");
+    Console.WriteLine("Stop and retry");
     Call(f,"Work",4,dest);
     Assert((bool)Get(f,"exporting"),"export busy");f.Close();
     Assert(!f.IsDisposed&&!((CancellationTokenSource)Get(f,"cancel")).IsCancellationRequested,"close during save");

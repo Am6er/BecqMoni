@@ -25,7 +25,7 @@ namespace BecquerelMonitor
         CancellationTokenSource cancel;
         int generation;
         DriftSurvey survey;
-        bool closing,scopePending,exporting;
+        bool closing,scopePending,exporting,committing,confirmStop;
         string lastMessage;
         GroupBox fileGroup;
         readonly DriftView view=new DriftView();
@@ -150,7 +150,16 @@ namespace BecquerelMonitor
             };
             log.CheckedChanged+=(s,e)=>Display();delta.CheckedChanged+=(s,e)=>Display();
             run.Click+=(s,e)=>Work(2);
-            abort.Click+=(s,e)=>cancel?.Cancel();
+            abort.Click+=(s,e)=>{
+                if(cancel==null||committing)return;
+                if(exporting&&!confirmStop){
+                    confirmStop=true;
+                    abort.Text=T("Подтвердить остановку","Confirm stop");
+                    layerState.Text=T("Нажмите ещё раз для остановки. Может остаться файл .partial.","Click again to stop. A .partial file may remain.");
+                    return;
+                }
+                cancel.Cancel();abort.Enabled=false;
+            };
             report.Click+=(s,e)=>Save();
             Shown+=(s,e)=>Work(0);
             watcher.Interval=900;
@@ -194,7 +203,8 @@ namespace BecquerelMonitor
             selection.Visible=d!=null&&HasSelection;selection.Enabled=idle;
             layerState.Visible=!string.IsNullOrEmpty(layerState.Text);
             abort.Visible=progress.Visible=!idle;
-            abort.Enabled=!idle&&!exporting;abort.Visible=!idle&&!exporting;
+            abort.Enabled=!idle&&!committing&&!cancel.IsCancellationRequested;
+            abort.Text=exporting?(confirmStop?T("Подтвердить остановку","Confirm stop"):T("Остановить запись","Stop saving")):T("Отменить","Cancel");
             run.Visible=idle&&supported&&(survey==null||selection.Checked!=(survey.L>0||survey.R<count)||selection.Checked&&(survey.L!=first||survey.R!=last+1));
             repeat.Visible=idle&&d==null;
             saveLayer.Visible=ready&&!scopePending;saveLayer.Enabled=idle&&ready&&!scopePending;
@@ -287,12 +297,21 @@ namespace BecquerelMonitor
             int key=++generation;var cts=cancel=new CancellationTokenSource();var token=cts.Token;
             int l=selection.Checked?(int)first:0,r=selection.Checked?(int)last+1:(int)count;
             var record=d;var all=sample;var previous=survey;
-            exporting=mode==4;
+            committing=confirmStop=false;exporting=mode==4;
             if(exporting)layerState.Text=T("Сохраняем ASWF. Не закрывайте БМ до завершения.","Saving ASWF. Keep BM open until complete.");
             EnableButtons();progress.Value=0;
             message.Text=mode==0?T("Читаем спектрограмму…","Loading…"):
                 mode==4?T("Проверяем исходный файл…","Verifying source…"):T("Строим опорный спектр…","Building reference spectrum…");
             Action<string,int> notify=(stage,percent)=>{
+                if(stage=="Commit"){
+                    Invoke((Action)(()=>{
+                        if(cancel==cts&&!token.IsCancellationRequested){
+                            committing=true;abort.Enabled=false;
+                            layerState.Text=T("Завершаем сохранение…","Finishing save…");
+                        }
+                    }));
+                    return;
+                }
                 if(!token.IsCancellationRequested)BeginInvoke((Action)(()=>{
                     if(!IsDisposed&&key==generation&&cancel==cts){
                         message.Text=(mode==4&&percent>=70?T("Проверяем новый ASWF","Checking new ASWF"):Explain(stage))+"   "+percent+"%";progress.Value=Math.Max(0,Math.Min(100,percent));
@@ -315,6 +334,7 @@ namespace BecquerelMonitor
                         Render();
                     }
                 }catch(OperationCanceledException){
+                    if(mode==4)layerState.Text=T("Запись остановлена.","Save cancelled.");
                     message.Text=survey==null?T("Остановлено. Данные не изменены.","Cancelled. Data unchanged."):
                         T("Отменено. На экране предыдущий результат.","Cancelled. Previous result retained.");
                 }catch(Exception ex){
@@ -331,7 +351,7 @@ namespace BecquerelMonitor
                     }
                 }finally{
                     if(mode==0&&!watcher.Enabled){held?.Dispose();held=null;d=null;sample=null;}
-                    exporting=false;cancel=null;cts.Dispose();EnableButtons();if(closing)Close();
+                    committing=confirmStop=exporting=false;cancel=null;cts.Dispose();EnableButtons();if(closing)Close();
                 }
             }
             try{
@@ -353,20 +373,13 @@ namespace BecquerelMonitor
                 job.ContinueWith(t=>BeginInvoke((Action)(()=>Finish(t))),TaskScheduler.Default);
             }catch(Exception ex){Finish(Task.FromException<object>(ex));}
         }
-        static string Bands(DriftRead.Record data,bool broad){
-            string Range(int l,int h)=>data.Energy((data.Index(l)/8+1)*8-.5).ToString("F2")+"–"+
-                data.Energy(data.Index(h)/8*8-.5).ToString("F2");
-            string core=Range(505,710)+", "+Range(1260,1610);
-            return broad?Range(265,410)+", "+core+", "+Range(1670,2010)+", "+Range(2320,3180):core;
-        }
         internal static string ModelReport(DriftSurvey a){
-            var d=a.D;
             var text=new StringBuilder();
             text.AppendLine(a.Broad?T("Модель по пяти полосам","Five-band model"):T("Модель по двум полосам","Two-band model"));
             if(!a.Broad)text.AppendLine(T("Дополнительные полосы недоступны. ","Additional bands unavailable. ")+a.Fallback);
             text.AppendLine(T("Контрольных пиков вне полос: ","Out-of-band control peaks: ")+a.ControlCount+
                 T(", строк с противоречием: ",", conflicting rows: ")+a.Conflicts);
-            text.AppendLine(T("Границы групп, кэВ: ","Bin edges, keV: ")+Bands(d,a.Broad));
+            text.AppendLine(T("Границы групп, кэВ: ","Bin edges, keV: ")+string.Join(", ",a.Edges.Select(e=>e[0].ToString("F2")+"–"+e[1].ToString("F2"))));
             return text.ToString().TrimEnd();
         }
         internal static string ResultLine(DriftSurvey.Window w){
@@ -397,8 +410,8 @@ namespace BecquerelMonitor
             text.AppendLine(Text).AppendLine("SHA-256 "+BitConverter.ToString(d.Digest).Replace("-","")).AppendLine(scope).AppendLine(summary.Text);
             text.AppendLine(T("Проверено строк: ","Rows evaluated: ")+a.Tested+" / "+(a.R-a.L));
             text.AppendLine(ModelReport(a));
-            text.AppendLine(T("Общее усиление относительно начала записи. Требуется поддержка сдвига в двух полосах и проверка неопределённости. Слабые или неразрешённые контрольные пики могут не выявить противоречие. Разрешение отдельно не проверяется.",
-                "Common gain relative to the start. Two supporting bands and an uncertainty check are required. Weak or unresolved control peaks may miss conflicts. Resolution is not tested."));
+            text.AppendLine(T("Общее усиление относительно начала записи. Бежевая метка слева означает неполное время наблюдения. Требуется поддержка сдвига в двух полосах и проверка неопределённости. Слабые или неразрешённые контрольные пики могут не выявить противоречие. Разрешение отдельно не проверяется.",
+                "Common gain relative to the start. A tan left margin marks time gaps. Two supporting bands and an uncertainty check are required. Weak or unresolved control peaks may miss conflicts. Resolution is not tested."));
             text.AppendLine(T("Последний канал оставлен без изменения. Возможны импульсы переполнения.","Last channel retained unchanged. It may contain overflow counts."));
             text.AppendLine(T("При расширении поправка убывает к краю шкалы выше ","For expansion, correction tapers to zero above ")+
                 d.Energy(7167.5).ToString("F1")+T(" кэВ."," keV."));

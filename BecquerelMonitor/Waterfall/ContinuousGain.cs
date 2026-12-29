@@ -33,10 +33,12 @@ namespace BecquerelMonitor {
    if(!(s>0)||double.IsInfinity(s))throw new DriftArchiveException("Numeric");
    for(int i=0;i<N;i++)x[i]/=s;
   }
-  static void Band(DriftRead.Record d,long[] counts,double[][] map,int low,int high,int sigma){
+  static void Band(DriftSurvey survey,long[] counts,double[][] map,int low,int high,int sigma){
+   var d=survey.D;
    string band=low+"–"+high;
    int l=d.Index(low)/8+1,r=d.Index(high)/8;
    if(l>=r||d.E.Last()<high||(r*8-.5)/.97+.5>7168)throw new DriftArchiveException("Coverage",band);
+   survey.Edges.Add(new[]{d.Energy(l*8-.5),d.Energy(r*8-.5)});
    var cdf=new double[8193];int radius=4*sigma;
    double[] w=Enumerable.Range(-radius,2*radius+1).Select(k=>Math.Exp(-.5*Sq((double)k/sigma))).ToArray();
    for(int i=0;i<8192;i++){
@@ -75,16 +77,18 @@ namespace BecquerelMonitor {
    var counts=new long[8192];
    s.ReferenceStop=stop;
    for(int i=0;i<stop;i++)if(d.Valid[i]){d.Expand(i,null,counts);s.ReferenceCount++;}
-   var map=new double[1024][];Band(d,counts,map,505,710,10);Band(d,counts,map,1260,1610,15);
+   var map=new double[1024][];Band(s,counts,map,505,710,10);Band(s,counts,map,1260,1610,15);
    // Keep the original two-band model if auxiliary bands have no usable template.
    var extra=new double[1024][];
    bool broad=true;
    try {
-    Band(d,counts,extra,1670,2010,17);
-    Band(d,counts,extra,2320,3180,20);
-    Band(d,counts,extra,265,410,7);
+    Band(s,counts,extra,1670,2010,17);
+    Band(s,counts,extra,2320,3180,20);
+    Band(s,counts,extra,265,410,7);
    }catch(DriftArchiveException ex) when(ex.Code=="Template"||ex.Code=="Coverage"){broad=false;s.Fallback=ex.Code+" "+ex.Message;}
    if(broad)for(int i=0;i<map.Length;i++)if(extra[i]!=null)map[i]=extra[i];
+   if(!broad)s.Edges.RemoveRange(2,s.Edges.Count-2);
+   s.Edges.Sort((x,y)=>x[0].CompareTo(y[0]));
    s.Broad=broad;
    var controls=DriftFit.Controls(counts,map);s.ControlCount=controls.Count;
    var forward=Matrix(false,broad);var back=Matrix(true,broad);
@@ -158,6 +162,7 @@ namespace BecquerelMonitor {
      a=b;
     }
    }
+   p.Taper=p.G.Any(g=>g<1);
    p.CoverageMin=DriftView.EndEdge(p.G.Max());
    p.CoverageMax=DriftView.EndEdge(p.G.Min());
    s.Windows.Sort((x,y)=>Math.Abs(y.Shift).CompareTo(Math.Abs(x.Shift)));

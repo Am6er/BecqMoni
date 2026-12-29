@@ -44,8 +44,8 @@ namespace BecquerelMonitor
         internal static double High(double[] e)=>e.Last()+.5*(e.Last()-e[e.Length-2]);
         internal double Energy(double f){
             double lo=Low(S.D.E),hi=High(S.D.E);
-            if(!Full && S.D.P!=null && lo<2800 && hi>0){
-                lo=0;hi=Math.Min(hi,2800);
+            if(!Full && S.D.P!=null){
+                lo=0;hi=2800;
             }
             return f==1?hi:lo+f*(hi-lo);
         }
@@ -102,6 +102,27 @@ namespace BecquerelMonitor
                 until=r;
             }
             return covered;
+        }
+        internal static int Pixel(byte energy,double time,double exposure,double counts,int x,int y){
+            if((energy&1)==0||exposure<=0||time<=0)return Color.LightGray.ToArgb();
+            if(energy==3)return Color.Tan.ToArgb();
+            // A broken margin marks time gaps without masking the spectrum.
+            if(time<1-1e-9&&x<3)return Color.Tan.ToArgb();
+            return ColorAt(counts/exposure);
+        }
+        internal static void MarkTail(Graphics g,Rectangle box,double left,double right,double start,Font font){
+            if(right<=start||right<=left)return;
+            int x=box.Left+(int)Math.Max(0,box.Width*(start-left)/(right-left));
+            int width=box.Right-x;
+            if(width<=0)return;
+            using(var brush=new SolidBrush(Color.FromArgb(25,Color.DarkOrange)))
+                g.FillRectangle(brush,x,box.Top,width,box.Height);
+            g.FillRectangle(Brushes.DarkOrange,x,box.Top,width,3);
+            string warning=T("Ограниченная коррекция","Limited correction");
+            var size=g.MeasureString(warning,font);
+            float at=Math.Max(box.Left,box.Right-size.Width-3);
+            g.FillRectangle(Brushes.LemonChiffon,at,box.Top+3,size.Width,size.Height);
+            g.DrawString(warning,font,Brushes.Black,at,box.Top+3);
         }
         internal Bitmap Raster(bool after,int w,int h,CancellationToken token){
             var s=S;var d=s.D;
@@ -167,8 +188,7 @@ namespace BecquerelMonitor
             }
             for(int y=0;y<h;y++)for(int x=0;x<w;x++){
                 int p=y*w+x;if(full[y])flags[p]|=Coverage(left[x],right[x],d.Channels);
-                if(time[y]<1-1e-9)flags[p]|=2;
-                pixels[p]=flags[p]==3?Color.Tan.ToArgb():flags[p]==1&&weights[y]>0?ColorAt(sum[p]/weights[y]):Color.LightGray.ToArgb();
+                pixels[p]=Pixel(flags[p],time[y],weights[y],sum[p],x,y);
             }
             var map=new Bitmap(w,h,PixelFormat.Format32bppArgb);
             var bits=map.LockBits(new Rectangle(0,0,w,h),ImageLockMode.WriteOnly,map.PixelFormat);
@@ -254,6 +274,8 @@ namespace BecquerelMonitor
             g.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
             g.PixelOffsetMode=System.Drawing.Drawing2D.PixelOffsetMode.Half;
             g.DrawImage(cache,box);
+            if(after&&v.P.Taper)
+                DriftView.MarkTail(g,box,v.Energy(v.X0),v.Energy(v.X1),v.S.D.Energy(7167.5),Font);
             g.DrawString(AccessibleName+"   ·   "+DateLabel(v.Ticks(v.Y0)),Font,Brushes.MidnightBlue,box.Left,2);
             for(int k=0;k<=4;k++){
                 int y=box.Top+box.Height*k/4;

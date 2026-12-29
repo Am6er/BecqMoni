@@ -23,8 +23,8 @@ namespace BecquerelMonitor
             if(Data==null)return;
             var e=Data.D.E;
             double left=DriftView.Low(e),right=DriftView.High(e);
-            if(!Full && Data.D.P!=null && left<2800 && right>0){
-                left=0;right=Math.Min(right,2800);
+            if(!Full && Data.D.P!=null){
+                left=0;right=2800;
             }
             lo=Math.Max(left,center-width);hi=Math.Min(right,center+width);
             if(hi<=lo){lo=left;hi=right;}
@@ -113,6 +113,7 @@ namespace BecquerelMonitor
             }
             if(!diff)Draw(before,blue);
             if(corrected)Draw(after,orange);
+            if(corrected&&Path.Taper)DriftView.MarkTail(g,box,lo,hi,d.Energy(7167.5),Font);
             using(var ink=new SolidBrush(blue))g.DrawString(diff?T("Разность","Difference"):T("Исходная","Original"),Font,ink,box.Left,2);
             if(corrected&&!diff)using(var ink=new SolidBrush(orange))g.DrawString(T("После · просмотр","After · preview"),Font,ink,box.Left+115,2);
             string unit=d.P==null?T("Канал · имп.","Channel · counts"):T("Энергия, кэВ · имп./кэВ","Energy, keV · counts/keV");

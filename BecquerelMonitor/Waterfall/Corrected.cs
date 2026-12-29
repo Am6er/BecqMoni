@@ -6,7 +6,7 @@ namespace Aswf {
  public sealed partial class AswfWriter {
   internal static AswfWriter Corrected(string file,AswfReader src){
    var fields=Json.RawMembers(src.MetadataJson);
-   fields.Add("bm_drift","\"bm_drift\":\"continuous gain v2\"");
+   fields.Add("bm_drift","\"bm_drift\":\"continuous gain v3; gain below 1: tapered expansion above input channel 7167; bin 8191 unchanged\"");
    string json="{"+string.Join(",",fields.Values)+"}";
    return new AswfWriter(file,src.Channels,json,src.Baseline,src.Mask!=0,src.BaselineF64,
     src.Mask>=3?Math.Max(4,src.Minor):src.Minor,src.Mask>=3,appendOnly:src.Mask==31,major:src.Major);
@@ -94,6 +94,7 @@ namespace BecquerelMonitor {
      if(i!=d.Count||expected.MoveNext())throw new InvalidDataException();
     }
     notify?.Invoke("ASWF",99);
+    token.ThrowIfCancellationRequested();notify?.Invoke("Commit",99);
     token.ThrowIfCancellationRequested();File.Move(tmp,output);
    }catch(OperationCanceledException ex){
     if(!File.Exists(tmp))throw;
