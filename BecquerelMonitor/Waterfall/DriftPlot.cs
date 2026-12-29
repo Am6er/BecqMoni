@@ -75,7 +75,7 @@ namespace BecquerelMonitor
                         coverage=(byte)(DriftView.CorrectedCoverage(a,b,Path.CoverageMin)|DriftView.CorrectedCoverage(a,b,Path.CoverageMax));
                         flags[j]|=coverage;
                     }
-                    if(coverage!=1&&!(coverage==3&&dest==after&&b>8191&&a<8192)){dest[j]=double.NaN;continue;}
+                    if(coverage!=1&&!(coverage==3&&!Delta&&dest==after&&b>8191&&a<8192)){dest[j]=double.NaN;continue;}
                     double mass=0;
                     for(int c=Math.Max(0,(int)a);c<b&&c<counts.Length;c++)
                         mass+=counts[c]*(Math.Min(c+1,b)-Math.Max(c,a));
@@ -120,7 +120,7 @@ namespace BecquerelMonitor
             if(cursor>=box.Left&&cursor<=box.Right){
                 int i=cursor-box.Left;
                 unit+="     "+At(cursor).ToString("F2")+"    ";
-                if(corrected&&axis[i+1]+.5>8191&&axis[i]+.5<8192)
+                if(corrected&&!diff&&axis[i+1]+.5>8191&&axis[i]+.5<8192)
                     unit+=T("Последний канал (возможное переполнение), имп. ","Last bin (possible overflow), counts ")+Path.Integrated[8191];
                 else if(corrected&&flags[i]>1)unit+=flags[i]==2?T("Нет данных","No coverage"):T("Частичное покрытие","Partial coverage");
                 else unit+=diff?"Δ = "+after[i].ToString("G5"):before[i].ToString("G5")+(corrected?"   →   "+after[i].ToString("G5"):"");

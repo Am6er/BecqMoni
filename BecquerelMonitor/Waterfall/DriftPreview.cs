@@ -275,7 +275,7 @@ namespace BecquerelMonitor
                 case "RowLimit":return T("Допустимо от 1 до 200 000 строк.","Expected 1 to 200,000 rows.");
                 case "ChannelLimit":return T("Поддерживается до 32 768 каналов.","Up to 32,768 channels are supported.");
                 case "MixedGrid":return T("Для коррекции нужна единая сетка каналов и калибровка.","Correction requires one channel grid and calibration.");
-                case "Unsupported":return T("Расчёт доступен для 8192 каналов с энергетической калибровкой. Можно просматривать исходную запись.","Requires 8192 calibrated channels.");
+                case "Unsupported":return T("Расчёт доступен для 8192 каналов с энергетической калибровкой. Можно просматривать исходную запись.","Requires 8192 calibrated channels. The original recording can still be viewed.");
                 default:return id.StartsWith("Проверяем ")||id.StartsWith("Checking ")||id.StartsWith("Сверяем ")?id:
                     T("Ошибка проверки файла. Код ","File verification error ")+id;
             }
@@ -344,6 +344,8 @@ namespace BecquerelMonitor
                 }catch(Exception ex){
                     if(mode==4)layerState.Text=T("Не удалось сохранить ASWF","ASWF not saved");
                     var err=ex as DriftArchiveException;
+                    if(mode==4&&err?.Code=="Partial"&&token.IsCancellationRequested)
+                        layerState.Text=T("Запись остановлена. Временная копия не проверена.","Save cancelled. Temporary copy not verified.");
                     string why=err==null?ex.Message:Explain(err.Code);
                     if(err?.Code=="Template"||err?.Code=="Coverage"&&err.Message!=err.Code)
                         why+=" "+err.Message+T(" кэВ"," keV");

@@ -90,10 +90,18 @@ namespace BecquerelMonitor
                 for(int k=1;k<prefix.Length;k++)prefix[k]+=prefix[k-1];
                 foreach(var peak in controls){
                     int c=peak.Center,r=peak.Radius,m=(int)Math.Round(c*gain);
-                    if(m-r<0||m+r>=8191||Math.Abs(m-c)<=2*r)continue;
-                    if(logP[(m-r)/8]!=null||logP[(m+r)/8]!=null)continue;
+                    if(Math.Abs(m-c)<=2*r)continue;
+                    long alternative;
+                    if(m-r<0||m+r>=8191||logP[(m-r)/8]!=null||logP[(m+r)/8]!=null){
+                        // If the predicted peak is not observable, test whether
+                        // a resolved peak persists between its original sidebands.
+                        int width=2*r+1;
+                        long left=prefix[c-r]-prefix[c-r-width];
+                        long right=prefix[c+r+1+width]-prefix[c+r+1];
+                        alternative=Math.Max(left,right);
+                    }else alternative=prefix[m+r+1]-prefix[m-r];
                     peak.Fixed[j]+=sign*(prefix[c+r+1]-prefix[c-r]);
-                    peak.Moving[j]+=sign*(prefix[m+r+1]-prefix[m-r]);
+                    peak.Moving[j]+=sign*alternative;
                 }
             }
             for(int b=0;b<5;b++){

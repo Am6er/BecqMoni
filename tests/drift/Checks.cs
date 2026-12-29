@@ -128,7 +128,7 @@ class DriftChecks {
   Require(failures==0,"stationary");
  }
  static void Estimate(){
-  foreach(int line in new[]{0,1,2})EstimateLine(line);
+  foreach(int line in new[]{0,1,2,3})EstimateLine(line);
  }
  static void EstimateLine(int line){
   const int n=30;
@@ -142,7 +142,7 @@ class DriftChecks {
     int count=4;
     foreach(int center in new[]{660,1200,2920,3600,5200})
      count+=(int)Math.Round(5000*Math.Exp(-.5*Math.Pow((c/g-center)/28,2)));
-    if(line!=0&&c==(int)Math.Round(7300*(line==1?1:g)))count+=20000;
+    if(line!=0&&c==(line==3?8100:(int)Math.Round(7300*(line==1?1:g))))count+=20000;
     if(i>=28)count=c==20?500:0;
     if(count>0)entries.Add((uint)((c<<16)|count));
    }
@@ -169,7 +169,7 @@ class DriftChecks {
     System.Globalization.CultureInfo.CurrentUICulture=prior;
     continue;
    }
-   if(line==1){
+   if(line==1||line==3){
     Require((int)Get(s,"Conflicts")>=18,"stationary peak not detected");
     Require(gain==null||gain.Skip(10).Take(18).All(v=>v==1),"stationary control moved");
     continue;
