@@ -26,6 +26,8 @@ namespace BecquerelMonitor
             if(!Full && Data.D.P!=null){
                 left=0;right=2800;
             }
+            width=Math.Max(2,width);
+            center=Math.Max(left,Math.Min(right,center));
             lo=Math.Max(left,center-width);hi=Math.Min(right,center+width);
             if(hi<=lo){lo=left;hi=right;}
             Invalidate();
@@ -70,6 +72,9 @@ namespace BecquerelMonitor
             void Sample(long[] counts,double scale,double[] dest){
                 for(int j=0;j<=w;j++){
                     double a=axis[j]*scale+.5,b=axis[j+1]*scale+.5;
+                    if(!(b>a)||!(bounds[j+1]>bounds[j])){
+                        dest[j]=double.NaN;flags[j]=2;continue;
+                    }
                     byte coverage=DriftView.Coverage(a,b,counts.Length);
                     if(dest==after){
                         coverage=(byte)(DriftView.CorrectedCoverage(a,b,Path.CoverageMin)|DriftView.CorrectedCoverage(a,b,Path.CoverageMax));

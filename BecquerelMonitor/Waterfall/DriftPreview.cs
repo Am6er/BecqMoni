@@ -310,15 +310,15 @@ namespace BecquerelMonitor
                 if(stage=="Commit"){
                     Invoke((Action)(()=>{
                         if(cancel==cts&&!token.IsCancellationRequested){
-                            committing=true;abort.Enabled=false;
+                            committing=true;abort.Enabled=false;message.Text="";
                             layerState.Text=T("Завершаем сохранение…","Finishing save…");
                         }
                     }));
                     return;
                 }
                 if(!token.IsCancellationRequested)BeginInvoke((Action)(()=>{
-                    if(!IsDisposed&&key==generation&&cancel==cts){
-                        message.Text=(mode==4&&percent>=70?T("Проверяем новый ASWF","Checking new ASWF"):Explain(stage))+"   "+percent+"%";progress.Value=Math.Max(0,Math.Min(100,percent));
+                    if(!IsDisposed&&key==generation&&cancel==cts&&!committing){
+                        message.Text=(mode==4&&stage=="VerifyCopy"?T("Проверяем новый ASWF","Checking new ASWF"):Explain(stage))+"   "+percent+"%";progress.Value=Math.Max(0,Math.Min(100,percent));
                     }
                 }));
             };

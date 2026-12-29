@@ -256,6 +256,11 @@ class DriftChecks {
    Set(plot,"Data",shortSample);
    plot.GetType().GetMethod("Zoom",Flags).Invoke(plot,new object[]{0d,double.MaxValue});
    Require((double)Get(plot,"hi")==2800,"short plot axis");
+   for(int i=0;i<40;i++){
+    double span=(double)Get(plot,"hi")-(double)Get(plot,"lo");
+    plot.GetType().GetMethod("Zoom",Flags).Invoke(plot,new object[]{1460d,span/100});
+    Require((double)Get(plot,"hi")-(double)Get(plot,"lo")>=4,"zoom floor");
+   }
   }
   Func<double,double,int,int> pixel=(time,n,x)=>(int)view.GetMethod("Pixel",Flags).Invoke(null,new object[]{(byte)1,time,100d,n,x,0});
   Require(pixel(1,1,5)==pixel(.99,1,5)&&pixel(.99,1,5)!=pixel(.99,50,5)&&
@@ -265,6 +270,9 @@ class DriftChecks {
   Require(margin(.99,0)==pixel(.99,1,0)&&margin(.99,0)!=margin(1,0)&&
           margin(.99,4)==margin(1,4)&&margin(0,0)==margin(1,0),"time gap outside energy range");
   var end=(double)view.GetMethod("EndEdge",Flags).Invoke(null,new object[]{1.1});
+  Func<double,double,byte> part=(a,b)=>(byte)view.GetMethod("CorrectedCoverage",Flags).Invoke(null,new object[]{a,b,end});
+  Require(part(7445,7446)==1&&part(7446,7446.1)==3&&part(7446.3,7446.7)==3&&
+    part(7446.8,7447)==3&&part(7447,7448)==2&&part(8191,8192)==1,"fractional end bin");
   Func<double,double,byte> status=(a,b)=>(byte)view.GetMethod("Coverage",Flags).Invoke(null,new object[]{a,b,end});
   Require(status(end-1,end)==1&&status(end-.5,end+.5)==3&&status(end,end+1)==2,"coverage");
  }

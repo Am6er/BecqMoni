@@ -85,6 +85,8 @@ namespace BecquerelMonitor
             a>=channels||b<=0?(byte)2:a< -1e-9||b>channels+1e-9?(byte)3:(byte)1;
         internal static byte CorrectedCoverage(double a,double b,double limit){
             if(limit<8191&&b>8191&&a<8192)return (byte)(a>=8191&&b<=8192?1:3);
+            // The stored integer bin cannot resolve sub-bin exposure.
+            if(b>Math.Floor(limit)&&a<Math.Ceiling(limit))return 3;
             return Coverage(a,b,limit);
         }
         // Measure the union of real-time intervals, independently of live exposure.

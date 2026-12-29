@@ -75,7 +75,7 @@ namespace BecquerelMonitor {
      var raw=new uint[d.Channels];
      foreach(var row in StrictRows(f)){
       token.ThrowIfCancellationRequested();
-      if(i%500==0)notify?.Invoke("ASWF",70+i*29/d.Count);
+      if(i%500==0)notify?.Invoke("VerifyCopy",70+i*29/d.Count);
       if(i>=d.Count||!expected.MoveNext())throw new InvalidDataException();
       var original=expected.Current;
       if(original.Session!=row.Session||original.Sequence!=row.Sequence||original.Grid!=row.Grid||
@@ -93,7 +93,7 @@ namespace BecquerelMonitor {
      }
      if(i!=d.Count||expected.MoveNext())throw new InvalidDataException();
     }
-    notify?.Invoke("ASWF",99);
+    notify?.Invoke("VerifyCopy",99);
     token.ThrowIfCancellationRequested();notify?.Invoke("Commit",99);
     token.ThrowIfCancellationRequested();File.Move(tmp,output);
    }catch(OperationCanceledException ex){
