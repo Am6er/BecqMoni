@@ -74,6 +74,29 @@ class DriftChecks {
   try{Equal(new uint[]{1,2},new uint[]{2,1});}catch(InvalidDataException){rejected=true;}
   Require(rejected,"permutation");
  }
+ static void Simultaneous(){
+  foreach(double second in new[]{1.02,1.04,.98,1d}){
+   var d=New("DriftRead+Record");var sample=New("DriftRead+Sample");
+   var rows=new uint[30][];
+   for(int i=0;i<30;i++){
+    var counts=new uint[8192];
+    for(int c=0;c<8192;c++){
+     double x=(c/(i<10?1:1.02)-1200)/28;
+     double y=(c/(i<10?1:second)-2920)/28;
+     counts[c]=(uint)(4+Math.Round(5000*(Math.Exp(-.5*x*x)+Math.Exp(-.5*y*y))));
+    }
+    rows[i]=(uint[])TypeOf("DriftRead+Record").GetMethod("Pack",Flags).Invoke(null,new object[]{counts,new List<uint>(),0L});
+   }
+   Set(d,"Rows",rows);Set(d,"End",new long[30]);Set(d,"Valid",Enumerable.Repeat(true,30).ToArray());Set(d,"Cut",new bool[30]);
+   Set(d,"P",new[]{0d,.5});Set(d,"E",Enumerable.Range(0,8192).Select(x=>.5*x).ToArray());
+   Set(sample,"D",d);Set(sample,"R",30);
+   var survey=New("DriftSurvey",sample);
+   survey.GetType().GetMethod("Run",Flags).Invoke(survey,new object[]{10,30,CancellationToken.None,null});
+   int changed=(int)Get(survey,"Modified");
+   Console.WriteLine("1.02 / "+second+" changed "+changed);
+   Require(changed==(second==1.02?20:0),"simultaneous peaks");
+  }
+ }
  static void Stationary(){
   const int n=30;
   var d=New("DriftRead+Record");var sample=New("DriftRead+Sample");
@@ -311,7 +334,7 @@ class DriftChecks {
  }
  static void Main(string[] args){
   app=Assembly.LoadFrom(Path.GetFullPath(args[0]));
-  Limits();Stationary();Estimate();Controls();Console.WriteLine("limits and gain OK");
+  Limits();Simultaneous();Stationary();Estimate();Controls();Console.WriteLine("limits and gain OK");
   Cancellation();Console.WriteLine("cancellation OK");
   if(args.Length==4)Verify(args[1],args[2],args[3]);
  }

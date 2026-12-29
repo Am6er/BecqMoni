@@ -21,6 +21,7 @@ namespace BecquerelMonitor
         internal readonly List<double[]> Edges=new List<double[]>();
         internal bool Broad;
         internal string Fallback;
+        internal int Disagreements;
         internal int ControlCount,UsedControls,Conflicts,UncheckedRows;
         internal long Comparisons;
         internal int ReferenceStop,ReferenceCount;

@@ -287,7 +287,11 @@ namespace BecquerelMonitor
                 name=stem+"-"+i+".aswf";
             using(var dialog=new SaveFileDialog{Filter="ASWF (*.aswf)|*.aswf",DefaultExt="aswf",AddExtension=true,
                 InitialDirectory=Path.GetDirectoryName(path),FileName=name,OverwritePrompt=false}){
-                if(dialog.ShowDialog(this)==DialogResult.OK)Work(4,dialog.FileName);
+                if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+                string warning=T("Только для записей с общим дрейфом усиления. При смене источника или расхождении линий результат может быть неверным. В ASWF не сохраняются коэффициенты и покрытие каждой строки. Сохраните отчёт отдельно. Продолжить?",
+                    "Only for recordings with common gain drift. Source changes or inconsistent shifts can invalidate correction. Per-row gains and coverage are not stored in ASWF. Save the report separately. Continue?");
+                if(MessageBox.Show(this,warning,Text,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2)==DialogResult.Yes)Work(4,dialog.FileName);
             }
         }
         void Work(int mode,string file=null){
@@ -377,6 +381,7 @@ namespace BecquerelMonitor
             var text=new StringBuilder();
             text.AppendLine(a.Broad?T("Модель по пяти полосам","Five-band model"):T("Модель по двум полосам","Two-band model"));
             if(!a.Broad)text.AppendLine(T("Дополнительные полосы недоступны. ","Additional bands unavailable. ")+a.Fallback);
+            text.AppendLine(T("Строк с противоречием внутри рабочих полос: ","Rows with conflicting band estimates: ")+a.Disagreements);
             text.AppendLine(T("Контрольных пиков вне полос: ","Out-of-band control peaks: ")+a.ControlCount+
                 T(", строк с противоречием: ",", conflicting rows: ")+a.Conflicts);
             text.AppendLine(T("Пиков с отсчётами для сравнения: ","Peaks compared: ")+a.UsedControls+
@@ -423,7 +428,17 @@ namespace BecquerelMonitor
             text.AppendLine(T("Исключённые индексы: ","Excluded indices: ")+
                 string.Join(", ",Enumerable.Range(0,a.ReferenceStop).Where(i=>!d.Valid[i])));
             text.AppendLine(T("Интервалы по убыванию модуля дрейфа: ","Intervals by absolute gain drift: ")+a.Windows.Count);
-            foreach(var w in a.Windows)text.AppendLine(Span(w.L,w.R)+"  "+ResultLine(w));
+            foreach(var w in a.Windows)text.AppendLine("["+w.L+", "+w.R+")  "+Span(w.L,w.R)+"  "+ResultLine(w));
+            if(ready){
+                text.AppendLine(T("Строка с нуля, усиление, правая граница покрытия в координатах границ каналов. Канал 8191 сохранён отдельно.",
+                    "Zero-based row, gain, exclusive coverage end in channel-edge coordinates. Bin 8191 retained separately."));
+                text.AppendLine("row\tgain\tend");
+                for(int i=0;i<result.G.Length;i++){
+                    double gain=result.G[i];
+                    text.Append(i).Append('\t').Append(gain.ToString("R",CultureInfo.InvariantCulture)).Append('\t')
+                        .AppendLine(Math.Min(8191,DriftView.EndEdge(gain)).ToString("R",CultureInfo.InvariantCulture));
+                }
+            }
             reportText=text.ToString();
             tabs.SelectedIndex=0;
             compare.Controls[1].Visible=ready;

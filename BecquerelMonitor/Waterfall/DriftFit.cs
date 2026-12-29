@@ -104,6 +104,26 @@ namespace BecquerelMonitor
                     if(local[c]>0&&contrast[c]>0)together[25*j+5*b+c]+=sign;
             }
         }
+        // A strong contradiction in any individual band vetoes a common gain.
+        // This is a conservative diagnostic, not a calibrated significance test.
+        readonly double[] profile=new double[5*151];
+        internal bool Disagrees(uint[] row,double gain){
+            int center=30+(int)Math.Round((gain-1)*1000);
+            Array.Clear(profile,0,profile.Length);
+            for(int i=0;i<row.Length;i++){
+                int k=(int)(row[i]>>19);uint n=row[i]&65535;
+                if(n==65535)n=row[++i];
+                var values=logP[k];if(values==null)continue;
+                int offset=151*band[k];
+                for(int j=0;j<151;j++)profile[offset+j]+=n*values[j];
+            }
+            for(int offset=0;offset<profile.Length;offset+=151){
+                int best=0;
+                for(int j=1;j<151;j++)if(profile[offset+j]>profile[offset+best])best=j;
+                if(Math.Abs(best-center)>6&&profile[offset+best]-profile[offset+center]>18)return true;
+            }
+            return false;
+        }
         internal bool Supported(double gain){
             int center=30+(int)Math.Round((gain-1)*1000);
             if(center==30)return false;

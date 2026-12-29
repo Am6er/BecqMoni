@@ -157,6 +157,9 @@ namespace BecquerelMonitor {
       while(enter<to&&enter<=i+60){fit.Add(d.Rows[enter],p.G[enter],1);enter++;}
       while(leave<i-60){fit.Add(d.Rows[leave],p.G[leave],-1);leave++;}
       supported[i-from]=fit.Supported(p.G[i]);
+      if(supported[i-from]&&fit.Disagrees(d.Rows[i],p.G[i])){
+       supported[i-from]=false;s.Disagreements++;
+      }
       if(supported[i-from]&&fit.Conflict(p.G[i],s)){supported[i-from]=false;s.Conflicts++;}
      }
      // Drain the rolling window before reusing the controls in another section.
