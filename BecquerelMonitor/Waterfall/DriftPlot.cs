@@ -120,7 +120,8 @@ namespace BecquerelMonitor
             if(cursor>=box.Left&&cursor<=box.Right){
                 int i=cursor-box.Left;
                 unit+="     "+At(cursor).ToString("F2")+"    ";
-                if(corrected&&!diff&&axis[i+1]+.5>8191&&axis[i]+.5<8192)
+                if(double.IsNaN(before[i]))unit+=T("Нет данных","No coverage");
+                else if(corrected&&!diff&&axis[i+1]+.5>8191&&axis[i]+.5<8192)
                     unit+=T("Последний канал (возможное переполнение), имп. ","Last bin (possible overflow), counts ")+Path.Integrated[8191];
                 else if(corrected&&flags[i]>1)unit+=flags[i]==2?T("Нет данных","No coverage"):T("Частичное покрытие","Partial coverage");
                 else unit+=diff?"Δ = "+after[i].ToString("G5"):before[i].ToString("G5")+(corrected?"   →   "+after[i].ToString("G5"):"");

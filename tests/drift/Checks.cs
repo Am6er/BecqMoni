@@ -169,6 +169,10 @@ class DriftChecks {
     System.Globalization.CultureInfo.CurrentUICulture=prior;
     continue;
    }
+   if(line!=0){
+    Require((int)Get(s,"ControlCount")>0&&(int)Get(s,"UsedControls")>0&&
+        (long)Get(s,"Comparisons")>0,"reference peak not used "+line);
+   }else Require((int)Get(s,"ControlCount")==0,"unexpected reference peak");
    if(line==1||line==3){
     Require((int)Get(s,"Conflicts")>=18,"stationary peak not detected");
     Require(gain==null||gain.Skip(10).Take(18).All(v=>v==1),"stationary control moved");
@@ -256,6 +260,10 @@ class DriftChecks {
   Func<double,double,int,int> pixel=(time,n,x)=>(int)view.GetMethod("Pixel",Flags).Invoke(null,new object[]{(byte)1,time,100d,n,x,0});
   Require(pixel(1,1,5)==pixel(.99,1,5)&&pixel(.99,1,5)!=pixel(.99,50,5)&&
     pixel(.99,1,0)!=pixel(1,1,0)&&pixel(0,1,5)!=pixel(.99,1,5),"partial time intensity");
+  // At 50 keV offset the first pixels of the default scale have no energy coverage.
+  Func<double,int,int> margin=(time,x)=>(int)view.GetMethod("Pixel",Flags).Invoke(null,new object[]{(byte)2,time,1d,0d,x,0});
+  Require(margin(.99,0)==pixel(.99,1,0)&&margin(.99,0)!=margin(1,0)&&
+          margin(.99,4)==margin(1,4)&&margin(0,0)==margin(1,0),"time gap outside energy range");
   var end=(double)view.GetMethod("EndEdge",Flags).Invoke(null,new object[]{1.1});
   Func<double,double,byte> status=(a,b)=>(byte)view.GetMethod("Coverage",Flags).Invoke(null,new object[]{a,b,end});
   Require(status(end-1,end)==1&&status(end-.5,end+.5)==3&&status(end,end+1)==2,"coverage");

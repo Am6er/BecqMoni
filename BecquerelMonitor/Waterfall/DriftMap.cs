@@ -104,10 +104,11 @@ namespace BecquerelMonitor
             return covered;
         }
         internal static int Pixel(byte energy,double time,double exposure,double counts,int x,int y){
-            if((energy&1)==0||exposure<=0||time<=0)return Color.LightGray.ToArgb();
-            if(energy==3)return Color.Tan.ToArgb();
-            // A broken margin marks time gaps without masking the spectrum.
+            if(exposure<=0||time<=0)return Color.LightGray.ToArgb();
+            // The time-status margin is independent of energy calibration.
             if(time<1-1e-9&&x<3)return Color.Tan.ToArgb();
+            if((energy&1)==0)return Color.LightGray.ToArgb();
+            if(energy==3)return Color.Tan.ToArgb();
             return ColorAt(counts/exposure);
         }
         internal static void MarkTail(Graphics g,Rectangle box,double left,double right,double start,Font font){
