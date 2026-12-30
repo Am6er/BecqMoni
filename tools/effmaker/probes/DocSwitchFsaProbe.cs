@@ -375,6 +375,7 @@ namespace BecquerelMonitor.Probes
             rd.DetectedPeaks = new PeakDetector().DetectPeak(rd, BackgroundMode.Invisible, SmoothingMethod.None,
                                                              nuclides.ActiveSet, nuclides.NuclideDefinitions);
             var doc = new DocEnergySpectrum(path);
+            doc.EnergySpectrumView.PeakMode = PeakMode.Visible;
             doc.ResultDataFile = file;
             doc.ActiveResultDataIndex = 0;
             doc.UpdateEnergySpectrum();

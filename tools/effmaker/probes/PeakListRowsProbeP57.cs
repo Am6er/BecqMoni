@@ -773,6 +773,7 @@ namespace PeakListRowsProbeP57
             }
 
             var doc = new DocEnergySpectrum(path);
+            doc.EnergySpectrumView.PeakMode = PeakMode.Visible;
             doc.ResultDataFile = file;
             doc.ActiveResultDataIndex = 0;
             doc.UpdateEnergySpectrum();

@@ -742,6 +742,25 @@ namespace BecquerelMonitor
             this.view.RecalcScrollBar();
             this.view.Invalidate();
 
+            this.NotifyViewRefreshed();
+        }
+
+        internal void RefreshPeakOverlay()
+        {
+            // Континуум и модель зависят от найденных пиков. Для обычного спектра
+            // обновляются только метки и расчёт выделения, отсчёты уже подготовлены.
+            if (this.view.BackgroundMode == BackgroundMode.ShowContinuum || this.view.BackgroundMode == BackgroundMode.ShowFSA)
+            {
+                this.RefreshView();
+                return;
+            }
+            this.view.RefreshSelectionOverlay();
+            this.view.Invalidate();
+            this.NotifyViewRefreshed();
+        }
+
+        void NotifyViewRefreshed()
+        {
             EventHandler handler = this.ViewRefreshed;
             if (handler != null)
             {
@@ -1836,6 +1855,12 @@ namespace BecquerelMonitor
         {
             bool visible = mode == PeakMode.Visible;
             this.view.PeakMode = mode;
+            if (!visible)
+            {
+                // Сохраняем последний готовый результат для отчёта и повторного входа в FSA.
+                // Даже после быстрого ВЫКЛ → ВКЛ старый поиск не должен вернуть свои строки.
+                this.PeakSearchGeneration++;
+            }
             this.toolStripSplitButton9.Image = visible ? Properties.Resources.peak : Properties.Resources.nopeak;
             if (this.resultDataFile != null && this.resultDataFile.ResultDataList != null)
             {
@@ -1956,7 +1981,7 @@ namespace BecquerelMonitor
         /// отображать причины как сейчас они отображаются»): спектр без кривой или
         /// FWHM входит в FSA, а чего не хватает, называет отказ самого разбора.
         /// </summary>
-        FsaLinkStep ApplyFsaLink()
+        FsaLinkStep ApplyFsaLink(bool peakModeChanged = false)
         {
             bool shown = IsFsaShownBy(GlobalFsaModeEnabled, this.view.PeakMode);
             FsaLinkStep step = FsaLinkStep.None;
@@ -1985,6 +2010,12 @@ namespace BecquerelMonitor
             }
 
             this.UpdateFsaButton();
+            // При включении пиков начать поиск уже с новым режимом фона,
+            // прежде чем отчёт FSA запросит обновление сеанса.
+            if (peakModeChanged)
+            {
+                this.PeakModeChanged?.Invoke(this, EventArgs.Empty);
+            }
             this.ApplyFsaGate();
             return step;
         }
@@ -2063,10 +2094,13 @@ namespace BecquerelMonitor
             }
         }
 
+        internal int PeakSearchGeneration { get; private set; }
+        internal event EventHandler PeakModeChanged;
+
         /// <summary>Перерисовать вкладку после смены пиков, приведя её к правилу показа FSA.</summary>
         void RefreshViewWithFsaLink()
         {
-            FsaLinkStep step = this.ApplyFsaLink();
+            FsaLinkStep step = this.ApplyFsaLink(peakModeChanged: true);
             this.RefreshView();
             if (step == FsaLinkStep.Entered)
             {

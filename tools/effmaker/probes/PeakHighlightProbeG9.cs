@@ -160,6 +160,24 @@ namespace PeakHighlightProbeG9
             Console.WriteLine("SETUP\tцвета конфигурации: поле {0}, спектр {1}, линия пика {2}",
                               Hex(colors.BackgroundColor.Color), Hex(colors.ActiveSpectrumColor.Color), Hex(colors.PeakLineColor.Color));
 
+            // Выключенные пики не должны запускать поиск даже при прямом обновлении панели.
+            // Проверяем и сам запуск до обработки сообщений, и результат после неё.
+            view.PeakMode = PeakMode.Invisible;
+            var previous = doc.ActiveResultData.DetectedPeaks;
+            panel.ShowPeakDetectionResult();
+            panel.UpdatePeakDetectionResult();
+            Same("пики выключены: нет фонового поиска", false,
+                 BecquerelMonitor.FullSpectrumAnalysis.FsaAnalysisSession.IsPeakSearchPending(doc.ActiveResultData));
+            Pump(panel);
+            Same("пики выключены: результат не подменён", true, ReferenceEquals(previous, doc.ActiveResultData.DetectedPeaks));
+            Same("пики выключены: таблица пуста", 0, model.Rows.Count);
+            view.PeakMode = PeakMode.Visible;
+            panel.ShowPeakDetectionResult();
+            Pump(panel);
+            Same("пики включены: новый поиск", false, ReferenceEquals(previous, doc.ActiveResultData.DetectedPeaks));
+            Same("пики включены: таблица восстановлена", peaks.Count, model.Rows.Count);
+            peaks = new List<Peak>(doc.ActiveResultData.DetectedPeaks);
+
             WiringSection(panel, mainForm, doc, other, model, row, row2);
             foreach (bool dark in new[] { false, true })
             {

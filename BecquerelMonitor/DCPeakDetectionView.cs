@@ -57,7 +57,6 @@ namespace BecquerelMonitor
                 this.FormLoading = false;
             }
             this.UpdatePeakDetectionResult();
-            this.RefreshTable();
         }
 
         private bool LoadPeakDetectionControls()
@@ -76,10 +75,16 @@ namespace BecquerelMonitor
             // виден всегда, и чужой выбор в нём читался бы как свой (R9).
             this.ShowNuclideSetOf(activeDocument);
             this.WatchFsaOf(activeDocument);
-            this.UpdateSetHint();
-            if (activeDocument == null || activeDocument.ActiveResultData == null)
+            // Пока идёт новый поиск, не оставлять строки от другого спектра.
+            if (activeDocument?.EnergySpectrumView.PeakMode != PeakMode.Visible
+                || this.tableSource != activeDocument.ActiveResultData)
             {
                 this.ClearRows();
+                this.ShowDetectionFailure(null);
+            }
+            this.UpdateSetHint();
+            if (activeDocument?.ActiveResultData == null)
+            {
                 return false;
             }
             ResultData activeResultData = activeDocument.ActiveResultData;
@@ -161,6 +166,14 @@ namespace BecquerelMonitor
 
         public async void UpdatePeakDetectionResult()
         {
+            // Общая проверка для таймера, смены документа, правки SNR и повтора из очереди.
+            DocEnergySpectrum activeDocument = this.mainForm.ActiveDocument;
+            if (activeDocument == null || activeDocument.EnergySpectrumView.PeakMode != PeakMode.Visible)
+            {
+                return;
+            }
+            activeDocument.UpdateDetectedPeaks = false;
+            int generation = activeDocument.PeakSearchGeneration;
             if (isProcessing)
             {
                 // Don't silently drop the request ("drop, not queue"): re-run once the
@@ -168,7 +181,7 @@ namespace BecquerelMonitor
                 refreshPending = true;
                 // (П261) Пики спектра, вставшего в очередь, ТОЖЕ ищутся: первый проход
                 // разбора без них подождёт (`FsaAnalysisSession.PeakSearchStarted`).
-                ResultData queued = this.mainForm.ActiveDocument != null ? this.mainForm.ActiveDocument.ActiveResultData : null;
+                ResultData queued = activeDocument.ActiveResultData;
                 if (queued != null && !this.queuedSearches.Contains(queued))
                 {
                     this.queuedSearches.Add(queued);
@@ -181,7 +194,6 @@ namespace BecquerelMonitor
             // Документ и его данные объявлены ДО try, и это не косметика (`A4`):
             // при отказе чистить пики надо у ТОГО САМОГО спектра, на котором
             // поиск сорвался, а не у того, что окажется активным потом.
-            DocEnergySpectrum activeDocument = null;
             ResultData activeResultData = null;
             NuclideSet selectedSet = null;
             NuclideSet setForRun = null;
@@ -190,12 +202,6 @@ namespace BecquerelMonitor
             bool searched = true;
             try
             {
-                activeDocument = this.mainForm.ActiveDocument;
-                if (activeDocument == null)
-                {
-                    this.ShowDetectionFailure(null);
-                    return;
-                }
                 selectedSet = activeDocument.SelectedNuclideSet;
                 activeResultData = activeDocument.ActiveResultData;
                 // ⛔ (П261) Поиск начат — разбор FSA, заказанный по этому спектру до прихода
@@ -206,6 +212,7 @@ namespace BecquerelMonitor
                 if (activeResultData.FwhmCalibration == null)
                 {
                     this.ShowDetectionFailure(null);
+                    this.ClearRows();
                     // No calibration - nothing to detect. This used to throw
                     // NotImplementedException, silently swallowed by the catch below.
                     return;
@@ -250,7 +257,8 @@ namespace BecquerelMonitor
                     smoothMethod,
                     setForRun,
                     nuclideDefinitions));
-                if (this.RetryIfPeakSearchInputsChanged(activeDocument, selectedSet, setForRun, sourceDefinitions, nuclideDefinitions))
+                if (activeDocument.IsDisposed || generation != activeDocument.PeakSearchGeneration
+                    || this.RetryIfPeakSearchInputsChanged(activeDocument, selectedSet, setForRun, sourceDefinitions, nuclideDefinitions))
                 {
                     searched = false;
                     return;
@@ -272,16 +280,18 @@ namespace BecquerelMonitor
                 // Refresh only if the user is still on the same document: RefreshTable()
                 // reads the CURRENT ActiveResultData and used to show peaks of a foreign
                 // spectrum after switching documents mid-detection.
-                if (this.mainForm.ActiveDocument == activeDocument)
+                if (this.mainForm.ActiveDocument == activeDocument && activeDocument.ActiveResultData == activeResultData)
                 {
                     this.ShowDetectionFailure(null);
                     RefreshTable();
+                    activeDocument.RefreshPeakOverlay();
                 }
             }
             catch (Exception ex)
             {
-                if (nuclideDefinitions != null
-                    && this.RetryIfPeakSearchInputsChanged(activeDocument, selectedSet, setForRun, sourceDefinitions, nuclideDefinitions))
+                if (activeDocument.IsDisposed || generation != activeDocument.PeakSearchGeneration
+                    || (nuclideDefinitions != null
+                        && this.RetryIfPeakSearchInputsChanged(activeDocument, selectedSet, setForRun, sourceDefinitions, nuclideDefinitions)))
                 {
                     searched = false;
                     return;
@@ -316,13 +326,14 @@ namespace BecquerelMonitor
                 // мог уйти на другой документ. Чужую таблицу чистить нечего, и
                 // сообщение о чужой беде ему тоже не нужно — пики сорвавшегося
                 // спектра сняты выше, и вернувшись, он увидит пустую таблицу.
-                if (this.mainForm.ActiveDocument == activeDocument)
+                if (this.mainForm.ActiveDocument == activeDocument && activeDocument.ActiveResultData == activeResultData)
                 {
                     // Строки снимаются напрямую, а не через RefreshTable():
                     // исключение, брошенное ИЗ catch в методе `async void`,
                     // некому поймать — оно валит процесс. Чистка списка строк
                     // ничего не читает и бросить не может.
                     this.ClearRows();
+                    activeDocument.EnergySpectrumView.Invalidate();
                     this.ShowDetectionFailure(ex);
                     // (`AMBER313`) Пиков нет, совет молчит. Прямым вызовом: здесь нельзя ничего,
                     // что может бросить (см. выше про `async void`).
@@ -351,7 +362,8 @@ namespace BecquerelMonitor
                     // сеанс выбрасывал отложенный счёт молча (`PeakSearchEnded`), `Completed`
                     // не приходил, и окно результата стояло на «FSA: computing…» (П270).
                     // Повтор берёт активный спектр синхронно, до первого await, — тот же, что здесь.
-                    ResultData repeated = this.mainForm.ActiveDocument != null ? this.mainForm.ActiveDocument.ActiveResultData : null;
+                    DocEnergySpectrum current = this.mainForm.ActiveDocument;
+                    ResultData repeated = current?.EnergySpectrumView.PeakMode == PeakMode.Visible ? current.ActiveResultData : null;
                     UpdatePeakDetectionResult();
                     foreach (ResultData spectrum in queued)
                     {
@@ -461,6 +473,7 @@ namespace BecquerelMonitor
                 }
 
                 this.ClearRows();
+                this.tableSource = activeResultData;
                 foreach (Peak peak in peaks)
                 {
                     Row row = new Row();
@@ -517,8 +530,6 @@ namespace BecquerelMonitor
                     }
                     this.tableModel1.Rows.Add(row);
                 }
-                activeDocument.RefreshView();
-                //this.table1.AutoResizeColumnWidths();
             }
 
         }
@@ -675,7 +686,6 @@ namespace BecquerelMonitor
                 FWHMPeakDetectionMethodConfig fwhmPeakDetectionMethodConfig = (FWHMPeakDetectionMethodConfig)activeResultData.PeakDetectionMethodConfig;
                 fwhmPeakDetectionMethodConfig.Min_SNR = (double)((int)this.numericUpDown1.Value);
                 this.UpdatePeakDetectionResult();
-                activeDocument.EnergySpectrumView.Invalidate();
             }
         }
 
@@ -689,7 +699,6 @@ namespace BecquerelMonitor
                 FWHMPeakDetectionMethodConfig fwhmPeakDetectionMethodConfig = (FWHMPeakDetectionMethodConfig)activeResultData.PeakDetectionMethodConfig;
                 fwhmPeakDetectionMethodConfig.Tolerance = (double)this.numericUpDown3.Value;
                 this.UpdatePeakDetectionResult();
-                activeDocument.EnergySpectrumView.Invalidate();
             }
         }
 
@@ -833,7 +842,8 @@ namespace BecquerelMonitor
             DocEnergySpectrum document = this.mainForm.ActiveDocument;
             ResultData data = document != null ? document.ActiveResultData : null;
             object closed;
-            if (data != null && data.DetectedPeaks != null && data.EnergySpectrum != null)
+            if (document?.EnergySpectrumView.PeakMode == PeakMode.Visible
+                && data != null && data.DetectedPeaks != null && data.EnergySpectrum != null)
             {
                 NuclideSetHintTracker tracker = this.setHintTrackers.GetOrCreateValue(document);
                 if (this.selectedNuclideSet == null && !this.setHintClosedFor.TryGetValue(document, out closed))
@@ -867,6 +877,8 @@ namespace BecquerelMonitor
             else
             {
                 this.WatchFsaOf(null);
+                this.ClearRows();
+                this.ShowDetectionFailure(null);
                 this.ShowSetHint(null);
             }
         }
@@ -1086,6 +1098,7 @@ namespace BecquerelMonitor
         /// </summary>
         void ClearRows()
         {
+            this.tableSource = null;
             this.suspendSelection = true;
             try
             {
@@ -1166,6 +1179,7 @@ namespace BecquerelMonitor
         /// </summary>
         private bool updatingNuclideSets;
 
+        private ResultData tableSource;
         private bool isProcessing = false;
 
         private bool refreshPending = false;

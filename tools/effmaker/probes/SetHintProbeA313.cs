@@ -919,6 +919,7 @@ static class SetHintProbeA313
         }
         if (rd.MeasurementController == null) rd.MeasurementController = new MeasurementController(null, rd);
         var doc = new DocEnergySpectrum(path);
+        doc.EnergySpectrumView.PeakMode = PeakMode.Visible;
         doc.ResultDataFile = file;
         doc.ActiveResultDataIndex = 0;
         doc.UpdateEnergySpectrum();

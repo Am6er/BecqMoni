@@ -694,14 +694,14 @@ namespace BecquerelMonitor
                 if (this.count2000 >= 2000)
                 {
                     this.count2000 = 0;
-                    if (activeDocument != null && (activeDocument.UpdateSpectrum || activeDocument.UpdateMeasurementResult))
+                    if (activeDocument != null && (activeDocument.UpdateSpectrum
+                        || activeDocument.UpdateMeasurementResult || activeDocument.UpdateDetectedPeaks))
                     {
-                        this.dcPeakDetectionView.ShowPeakDetectionResult();
-                    }
-                    if (activeDocument != null && activeDocument.UpdateDetectedPeaks)
-                    {
-                        this.dcPeakDetectionView.ShowPeakDetectionResult();
                         activeDocument.UpdateDetectedPeaks = false;
+                        if (activeDocument.EnergySpectrumView.PeakMode == PeakMode.Visible)
+                        {
+                            this.dcPeakDetectionView.ShowPeakDetectionResult();
+                        }
                     }
                 }
                 this.count1000 += elapsed;
@@ -718,11 +718,7 @@ namespace BecquerelMonitor
                     }
                     if (activeDocument != null && (activeDocument.UpdateSpectrum || activeDocument.UpdateMeasurementResult))
                     {
-                        // (`AMBER280`) Здесь звался `UpdateCalibrationPeak`: при галке
-                        // «Автокалибровка» — стабилизатор пиков (снят вместе с галкой,
-                        // Amber: «Автокалибратор - полностью удалить из бекмони.»), и
-                        // всегда — перерисовка спектра раз в секунду набора. Она и осталась.
-                        activeDocument.UpdateEnergySpectrum();
+                        // У графика свой интервал ChartRefreshCycle. Здесь только счётчики.
                         this.ShowCountsRate();
                         this.ShowDetectorFeature();
                     }
@@ -776,7 +772,9 @@ namespace BecquerelMonitor
                 {
                     if (activeDocument != null && activeDocument.UpdateSpectrum)
                     {
-                        this.RefreshDocumentChart(activeDocument);
+                        // Один проход подготовки и одно уведомление потребителей FSA.
+                        activeDocument.EnergySpectrumView.RecalcChartParameters();
+                        activeDocument.UpdateEnergySpectrum();
                     }
                     this.countChart = 0;
                 }
@@ -1139,6 +1137,14 @@ namespace BecquerelMonitor
         }
 
         // Token: 0x06000A51 RID: 2641 RVA: 0x0003D434 File Offset: 0x0003B634
+        void DocEnergySpectrum_PeakModeChanged(object sender, EventArgs e)
+        {
+            if (sender == this.activeDocument)
+            {
+                this.UpdateDetectedPeakView();
+            }
+        }
+
         public void UpdateDetectedPeakView()
         {
             if (this.activeDocument == null)
@@ -2527,6 +2533,7 @@ namespace BecquerelMonitor
             doc.EfficiencyChanged += this.DocEnergySpectrum_EfficiencyChanged;
             doc.FwhmCalibrationChanged += this.DocEnergySpectrum_FwhmCalibrationChanged;
             doc.FsaModeEntered += this.DocEnergySpectrum_FsaModeEntered;
+            doc.PeakModeChanged += this.DocEnergySpectrum_PeakModeChanged;
             foreach (ResultData resultData in doc.ResultDataFile.ResultDataList)
             {
                 MeasurementController measurementController = resultData.MeasurementController;
@@ -2552,6 +2559,7 @@ namespace BecquerelMonitor
             doc.EfficiencyChanged -= this.DocEnergySpectrum_EfficiencyChanged;
             doc.FwhmCalibrationChanged -= this.DocEnergySpectrum_FwhmCalibrationChanged;
             doc.FsaModeEntered -= this.DocEnergySpectrum_FsaModeEntered;
+            doc.PeakModeChanged -= this.DocEnergySpectrum_PeakModeChanged;
             foreach (ResultData resultData in doc.ResultDataFile.ResultDataList)
             {
                 this.CleanupMeasurementController(resultData.MeasurementController);
