@@ -1012,4 +1012,7 @@
   <data name="DockStability" xml:space="preserve"><value>Scale stability</value></data>
   <data name="DockSegments" xml:space="preserve"><value>Archive segments</value></data>
   <data name="DockMore" xml:space="preserve"><value>Additional tools</value></data>
+  <data name="DriftHint" xml:space="preserve"><value>Check the whole recording and compare maps without changing the original file.</value></data>
+  <data name="DriftCorrection" xml:space="preserve"><value>Drift correction · Preview</value></data>
+  <data name="GainInput" xml:space="preserve"><value>Open a completed local archive with up to 200000 rows. Wait for loading to finish.</value></data>
 </root>

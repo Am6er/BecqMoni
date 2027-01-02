@@ -133,6 +133,44 @@ namespace BecquerelMonitor
             findButton.Focus();
         }
 
+        void OpenDriftCorrection()
+        {
+            using (var dialog = CreateDriftPreview())
+            {
+                if (dialog == null) MessageBox.Show(this, Get("GainInput"), Get("DriftCorrection"));
+                else dialog.ShowDialog(this);
+            }
+        }
+
+        DriftPreview CreateDriftPreview()
+        {
+            var source = stamp;
+            bool Current()
+            {
+                var data = Acquisition?.ActiveResultData;
+                return !closed && !Saving && verifying == null && indexing == null &&
+                    source != null && stamp == source && source.Source == SourcePath &&
+                    source.V7 && source.Imported == null && !source.Incomplete &&
+                    source.Rows > 0 && source.Rows <= 200000 && source.Grid?.Id == 0 &&
+                    !source.SnapshotLost && !RecordingNow &&
+                    data?.MeasurementController.Waterfall.Busy != true &&
+                    data?.ResultDataStatus.NeedsDeviceStop != true;
+            }
+
+            if (!Current()) return null;
+            var dialog = new DriftPreview(source.Source, Current, First, Last, source.Rows);
+            // Called off the UI thread with the archive locked for reading.
+            dialog.ValidateSnapshot = token =>
+            {
+                if (!source.Same(SourceStamp.Read(source.Source)) || !source.Unchanged)
+                    throw new DriftArchiveException("Changed");
+                using (var reader = source.OpenForExport(token))
+                    if (reader.Count != source.Rows)
+                        throw new DriftArchiveException("Changed");
+            };
+            return dialog;
+        }
+
         void BuildAnalysis(TableLayoutPanel marks)
         {
             marksTable = marks;
@@ -220,6 +258,7 @@ namespace BecquerelMonitor
             ToolPair(links, AnalysisButton("DockJournal", () => { ShowJournal(false); Tools.SelectedTab = eventPage; }),
                 AnalysisButton("DockStability", ShowStability));
             ToolRow(results, links);
+            ToolRow(results, AnalysisButton("DriftCorrection", OpenDriftCorrection));
             ToolRow(results, AnalysisButton("AnalysisManual", CompareSelection));
 
             var segments = ToolGroup(page, "DockSegments");
@@ -474,6 +513,7 @@ namespace BecquerelMonitor
             Line(body, correctionDetails);
             Line(body, scaleLine);
             Line(body, AnalysisButton("StudyScales", ShowCalibration), AnalysisButton("AnalysisStability", ShowStability));
+            Line(body, AnalysisButton("DriftCorrection", OpenDriftCorrection));
             Line(body, AnalysisButton("FlowControlPeaks", ShowPeaks));
 
             Line(extra, LabelFor("FlowMap"), mapMode);
