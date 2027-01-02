@@ -51,24 +51,10 @@ def set_effsim(directory):
     global EFFSIM_DIR, EFFSIM
     EFFSIM_DIR = directory
     EFFSIM = os.path.join(directory, "effsim.exe")
-G4DIR = os.path.join(REPO, "tools", "g4cf")
-G4RUN = os.path.join(G4DIR, "run_g4cf.bat")
-G4EXE = os.path.join(G4DIR, "build", "g4cf.exe")
 
 
-def g4_env():
-    u"""Окружение Geant4 берём из `run_g4cf.bat`, а `g4cf.exe` зовём напрямую:
-    `cmd /c` спотыкается о пробелы в пути репозитория."""
-    env = dict(os.environ)
-    for line in io.open(G4RUN, encoding="latin-1"):
-        m = re.match(r'^\s*set\s+"([A-Za-z0-9_()]+)=(.*)"\s*$', line)
-        if not m:
-            continue
-        name, value = m.group(1), m.group(2)
-        value = re.sub(r"%([A-Za-z0-9_()]+)%",
-                       lambda mm: env.get(mm.group(1), ""), value)
-        env[name] = value
-    return env
+sys.path.insert(0, os.path.join(REPO, "tools", "g4cf"))
+from geant_runtime import BANNER, PROFILE, runtime as geant_runtime  # noqa: E402
 
 DEFAULT_GEOMS = ["Nano16Pro_tube", "Nano16Pro", "Nano16Pro_Marinelli",
                  "RadiaCode_AuthorMarinelli0.5"]
@@ -136,14 +122,14 @@ def run_g4(scene, energies, n):
     #    бины 57…59 — втрое (`A85`). Для такой сверки ключ `vacuum` ставится
     #    ПЕРВЫМ аргументом `g4cf` (см. `tools/g4cf/run_g4cf.bat`).
     out = {}
-    env = g4_env()
+    exe, env = geant_runtime("g4cf")
     started = time.time()
     for e in energies:
-        p = subprocess.run([G4EXE, "scene", scene, "mono", "%g" % e, str(n)],
+        p = subprocess.run([exe, "scene", scene, "mono", "%g" % e, str(n)],
                            capture_output=True, encoding="cp866",
                            errors="replace", env=env)
         peak = totalv = None
-        if p.returncode == 0:
+        if p.returncode == 0 and BANNER in p.stdout and "G4Exception-START" not in p.stdout:
             try:
                 for line in p.stdout.splitlines():
                     m = re.match(r"RESULT any=(\d+) eps_total=(\S+)", line)
@@ -245,6 +231,10 @@ def main():
           u"коробки (ЛСРМ бруса не умеет)."
           % (args.our, args.lsrm, args.seed, args.g4))
 
+    if "g4" not in skip:
+        print(PROFILE)
+    elif args.reuse:
+        print("Geant4: reused results from %s" % args.reuse)
     for g in geoms:
         src = os.path.join(MODELS, g + ".in")
         cyl = os.path.join(args.out, g + "_cyl.in")

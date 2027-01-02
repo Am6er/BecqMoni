@@ -6,8 +6,12 @@ import io, math, re, sys
 sys.stdout.reconfigure(encoding="utf-8")
 
 import os
-G4 = r"C:\Users\moroz\source\repos\GEANT4"
-SP = os.path.dirname(os.path.abspath(__file__))   # ион-логи кладут рядом
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from geant_runtime import data_paths
+from g4_logs import LOG_DIR, MONO_TAG, mono_peak, read_windows
+
+DATA = data_paths()
+
 
 
 def parse_photon(path):
@@ -78,38 +82,29 @@ def populations(levels, feeds):
     return gammas
 
 
-def read_ion(path):
-    out = {}
-    for line in io.open(path, encoding="utf-8", errors="replace"):
-        m = re.match(r"RESULT window=([\d.]+) counts=(\d+) eps=([\deE.+-]+)", line)
-        if m:
-            out[float(m.group(1))] = (int(m.group(2)), float(m.group(3)))
-    return out
-
-
-MONO = {604.7: 1.403560e-02, 795.9: 9.509450e-03, 1168.0: 5.657950e-03,
-        1365.2: 4.599650e-03, 1173.2: 5.621100e-03, 1332.5: 4.752300e-03}
 NUCDB = {604.7: 97.560, 795.9: 85.440, 1168.0: 1.800, 1365.2: 3.040,
          1173.2: 99.850, 1332.5: 99.983}
 
-for tag, zphot, zbeta, log in (
-        ("cs134", r"\PhotonEvaporation6.1.2\z56.a134",
-         r"\RadioactiveDecay6.1.2\z55.a134", r"\g4_ion_cs134.log"),
-        ("co60", r"\PhotonEvaporation6.1.2\z28.a60",
-         r"\RadioactiveDecay6.1.2\z27.a60", r"\g4_ion_co60.log")):
-    levels = parse_photon(G4 + zphot)
-    feeds = parse_beta(G4 + zbeta)
+for tag, zphot, zbeta in (
+        ("cs134", "z56.a134", "z55.a134"),
+        ("co60", "z28.a60", "z27.a60")):
+    levels = parse_photon(DATA["G4LEVELGAMMADATA"] / zphot)
+    feeds = parse_beta(DATA["G4RADIOACTIVEDATA"] / zbeta)
     gammas = populations(levels, feeds)
-    ion = read_ion(SP + log)
+    _, ion = read_windows(LOG_DIR / ("g4_ion_%s.log" % tag))
     print("=== %s (β-ветви: %s)" % (tag, {k: round(v, 3) for k, v in sorted(feeds.items())}))
     for win in sorted(ion):
         counts, eps_app = ion[win]
         near = [(e, p) for e, p in gammas.items() if abs(e - win) < 0.6]
-        if not near or win not in MONO:
+        key = round(win, 1)
+        if not near or key not in MONO_TAG:
             continue
+        mono = mono_peak(MONO_TAG[key], win)
+        if not mono or not mono[0] or not counts:
+            raise SystemExit("Missing or empty matching mono/ion result for %s keV" % win)
         p_g4 = sum(p for _, p in near) / 100.0
-        p_db = NUCDB[win] / 100.0
-        cf_db = p_db * MONO[win] / eps_app
-        cf_g4 = p_g4 * MONO[win] / eps_app
+        p_db = NUCDB[key] / 100.0
+        cf_db = p_db * mono[1] / eps_app
+        cf_g4 = p_g4 * mono[1] / eps_app
         print("  %7.1f: p_G4 %.5f против nucdb %.5f (%+.2f %%)  CF: %.4f -> %.4f"
               % (win, p_g4, p_db, 100.0 * (p_g4 / p_db - 1.0), cf_db, cf_g4))

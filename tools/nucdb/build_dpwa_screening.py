@@ -48,11 +48,12 @@ GPU `sim_electron.cuh`) берёт ядерную часть упругого с
 
 Числа пишутся `repr` (кратчайшая запись, восстанавливающая тот же double; разделитель — точка).
 
-ИСТОЧНИК ДАННЫХ И УСЛОВИЯ. Сечения — `G4EMLOW8.8/dpwa/dcss/{el,pos}` поставки Geant4 11.4
+ИСТОЧНИК ДАННЫХ И УСЛОВИЯ. Сечения — `G4EMLOW9.0/dpwa/dcss/{el,pos}` поставки Geant4 11.5.
+Поставочные TSV построены по G4EMLOW 8.8. Файлы DPWA в этих версиях совпадают
 (M. Novak, CERN, 2020; ELSEPA: F. Salvat, A. Jablonski, C.J. Powell, Comput. Phys. Commun. 165
 (2005) 157–190; потенциал — Salvat, Phys. Rev. A 68 (2003) 012708: Дирак—Фок, ядро Ферми, обмен
 Фёрнесса—Маккарти для e⁻, корреляция-поляризация LDA, без поглощения). Сетка — `dpwa/grid.dat`.
-⛔ Шапка `G4EMLOW8.8/README` говорит: «DATA ARE *NOT* FOR COMMERCIAL USE AND MUST BE USED
+⛔ Шапка `G4EMLOW9.0/README` говорит: «DATA ARE *NOT* FOR COMMERCIAL USE AND MUST BE USED
 WITHIN GEANT4». Лицензия Geant4 (http://cern.ch/geant4/license) требует при распространении
 сохранять уведомление и ссылку «This product includes software developed by Members of the Geant4
 Collaboration». Решение Amber 02.11.2026, дословно: «BecqMoni - не коммерческий продукт. Просто возьми
@@ -91,8 +92,10 @@ for _stream in (sys.stdout, sys.stderr):
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 MOTT_CS = os.path.join(ROOT, 'BecquerelMonitor', 'EfficiencyMaker', 'MottData.cs')
-# Поставка Geant4 рядом с деревом (`<repos>/GEANT4/G4EMLOW8.8`), иначе — `G4LEDATA` или `--g4emlow`.
-DEFAULT_G4EMLOW = os.path.join(ROOT, '..', 'GEANT4', 'G4EMLOW8.8')
+# По умолчанию тот же набор, что на стенде. G4LEDATA и --g4emlow задаются явно.
+sys.path.insert(0, os.path.join(ROOT, 'tools', 'g4cf'))
+from geant_runtime import data_paths
+DEFAULT_G4EMLOW = str(data_paths()['G4LEDATA'])
 
 # Константы — как в `EfficiencySimulator` / `ScatteringData` (CODATA 2018).
 ME = 510.99895                  # кэВ
@@ -519,7 +522,8 @@ def write_table(path, kind, rows, g4emlow):
     part = u'электрон (e⁻)' if kind == 'el' else u'позитрон (e⁺)'
     with io.open(path, 'w', encoding='utf-8', newline='\n') as f:
         f.write(u'# Экранирование упругого рассеяния по DPWA — %s (AMBER274, физика 29, Ф1; полоса screen29, 02.11.2026).\n' % part)
-        f.write(u'# Построено tools/nucdb/build_dpwa_screening.py из G4EMLOW8.8/dpwa (ELSEPA: Salvat, Jablonski, Powell,\n')
+        source = os.path.basename(os.path.normpath(g4emlow))
+        f.write(u'# Построено tools/nucdb/build_dpwa_screening.py из %s/dpwa (ELSEPA: Salvat, Jablonski, Powell,\n' % source)
         f.write(u'#   CPC 165 (2005) 157; таблицы M. Novak, CERN 2020). Условия: README G4EMLOW — «DATA ARE *NOT* FOR\n')
         f.write(u'#   COMMERCIAL USE AND MUST BE USED WITHIN GEANT4»; Geant4 Software License — уведомление и ссылка\n')
         f.write(u'#   «This product includes software developed by Members of the Geant4 Collaboration». Таблица — подгонка\n')

@@ -98,9 +98,8 @@
 // обратно из `G4EmParameters`). Рецепт сверки — журнал `handover/handover-2026-10-29-
 // amber274-e1-sample-beta.md`, раздел «Физика 28: страгглинг и GPU».
 //
-// Сборка — build_g4cf.bat рядом (vcvars64 обязан звать bat, не ps1: %PATH%
-// в cmd разворачивается при разборе строки). Прогон — run_g4cf.bat (env на
-// датасеты поставки). Сборка CF из логов — g4_cf.py, родные p_k — g4_pk.py.
+// Сборка — build.ps1. Прогон — run_g4cf.bat, профиль версии и данных в geant_runtime.py.
+// Сборка CF из логов — g4_cf.py, родные p_k — g4_pk.py.
 
 #include "G4RunManagerFactory.hh"
 #include "G4VUserDetectorConstruction.hh"

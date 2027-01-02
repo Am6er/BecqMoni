@@ -59,8 +59,8 @@ ZMAX = 92
 ME = 510.99895
 RE = 2.8179403262e-13
 
-SOURCE = (u'G4EMLOW8.8/dpwa/dcss (Geant4 11.4; DPWA ELSEPA — Salvat, Jablonski, Powell, CPC 165 (2005) 157; '
-          u'таблицы M. Novak, CERN 2020); подгонка tools/nucdb/build_dpwa_screening.py, полоса screen29 02.11.2026')
+SOURCE = (u'%s/dpwa/dcss (Geant4 %s; DPWA ELSEPA — Salvat, Jablonski, Powell, CPC 165 (2005) 157; '
+          u'таблицы M. Novak, CERN 2020); подгонка tools/nucdb/build_dpwa_screening.py')
 TERMS = (u'README G4EMLOW: «DATA ARE *NOT* FOR COMMERCIAL USE AND MUST BE USED WITHIN GEANT4»; Geant4 Software '
          u'License: уведомление и ссылка «This product includes software developed by Members of the Geant4 '
          u'Collaboration». Таблица — производная (подгонка). Решение Amber 02.11.2026, дословно: «BecqMoni - не '
@@ -181,19 +181,36 @@ def verify(rows, particle):
     return grid, worst
 
 
+def table_source(content):
+    # Поставочные TSV сохраняют происхождение 8.8, новые берут его из заголовка.
+    header = content.partition(b'\n')[2].partition(b'\n')[0].decode('utf-8')
+    for dataset, release in [('G4EMLOW8.8', '11.4'), ('G4EMLOW9.0', '11.5')]:
+        if ' из ' + dataset + '/dpwa ' in header:
+            history = u', полоса screen29 02.11.2026' if dataset == 'G4EMLOW8.8' else ''
+            return SOURCE % (dataset, release) + history
+    raise SystemExit('Неизвестный источник таблицы DPWA')
+
+
 def fill(db):
-    cur = db.cursor()
-    cur.executescript(SCHEMA)
+    verified = []
     for particle, name in FILES:
         path = os.path.join(DATA, name)
         with open(path, 'rb') as fh:
             # отпечаток — по содержимому с LF: git с core.autocrlf выписывает файл с CRLF
-            sha = hashlib.sha256(fh.read().replace(b'\r\n', b'\n')).hexdigest()
+            content = fh.read().replace(b'\r\n', b'\n')
+            sha = hashlib.sha256(content).hexdigest()
+            source = table_source(content)
         rows = read_tsv(path, particle)
         grid, worst = verify(rows, particle)
+        verified.append((particle, rows, grid, worst, sha, source))
+    if len({item[-1] for item in verified}) != 1:
+        raise SystemExit('Разные источники таблиц DPWA')
+    cur = db.cursor()
+    cur.executescript(SCHEMA)
+    for particle, rows, grid, worst, sha, source in verified:
         cur.executemany('insert into elastic_screening_dpwa values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)', rows)
         cur.execute('insert into elastic_screening_dpwa_meta values (?,?,?,?,?,?)',
-                    (particle, SOURCE, TERMS, sha, len(grid), ZMAX))
+                    (particle, source, TERMS, sha, len(grid), ZMAX))
         db.commit()
         got = cur.execute('select * from elastic_screening_dpwa where particle = ? order by z, energy_kev',
                           (particle,)).fetchall()
